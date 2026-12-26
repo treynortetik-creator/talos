@@ -130,7 +130,6 @@ struct PreSetupTests {
 @Suite("One quit rule")
 struct QuitPlanTests {
   typealias I = QuitPlan.Inputs
-
   @Test func ownedTerminalStopsFirstTmuxLetsTheAgentRun() {
     #expect(QuitPlan.decide(I(hostKeepsAgent: false, sessionActive: true)) == .stopThenTerminate)
     #expect(QuitPlan.decide(I(hostKeepsAgent: false, sessionActive: false)) == .terminateNow)
@@ -139,11 +138,18 @@ struct QuitPlanTests {
 
   /// #1555: a plain quit on the app's own terminal stops the app's pane, never SDK Main: the background helper runs that and keeps
   /// it running when the app quits. Only the owner's "Quit and stop" sends the helper the Stop, which stands until a Start.
-  @Test func onlyQuitAndStopStopsSdkMainThroughTheHelper() {
-    #expect(QuitPlan.stopsSdkMain(stopRequested: true, onSdk: true))
-    #expect(!QuitPlan.stopsSdkMain(stopRequested: false, onSdk: true))
-    #expect(!QuitPlan.stopsSdkMain(stopRequested: true, onSdk: false))
-    #expect(!QuitPlan.stopsSdkMain(stopRequested: false, onSdk: false))
+  /// A busy agent waits to move, or may not: the setting names one side, it runs on the other, and a Stop has to reach both.
+  @Test func aStopReachesTheSideThatRunsAndTheOneTheAgentMovesTo() {
+    func place(window: Bool = false, sdk: Bool = false, set: Bool) -> [Bool] {
+      let p = AgentPlace(windowUp: window, sdkUp: sdk, setToSdk: set)
+      #expect(QuitPlan.stopsSdkMain(stopRequested: true, onSdk: p.stopsHelper) == p.stopsHelper && !QuitPlan.stopsSdkMain(stopRequested: false, onSdk: true))
+      let start = RestartAgentMenu.offersStart(configured: true, onSdk: p.onSdk, sdkMainRunning: sdk, helperStopped: true)
+      return [p.onSdk, p.isUp, p.moveWaits, p.stopsWindow, p.stopsHelper, start]
+    }
+    #expect(place(window: true, set: true) == [false, true, true, true, true, false], "works in a window, set to run without")
+    #expect(place(sdk: true, set: false) == [true, true, true, true, true, false], "the other way")
+    #expect(place(window: true, set: false) == [false, true, false, true, false, false] && place(sdk: true, set: true) == [true, true, false, false, true, false])
+    #expect(place(set: true) == [true, false, false, false, true, true] && place(set: false) == [false, false, false, true, false, false])
   }
 
   @Test func aLogoutOrShutdownNeverWaits() {

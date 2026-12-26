@@ -176,7 +176,7 @@ public enum OnboardingCopy {
   public static let phoneYes = "Yes, on my phone too"
   public static let phoneYesBody = "Next, scan a code with your phone. iPhone or Android."
   public static let phoneNo = "Just this Mac for now"
-  public static let phoneNoBody = "You can connect your phone any time in \(MacSettingsText.phonePath)."
+  public static let phoneNoBody = "You can connect your phone any time: choose \(MacWords.settings) in the Talos menu."
 
   // 4b Pair
   public static let pairTitle = "Connect your phone"
@@ -217,7 +217,7 @@ public enum OnboardingCopy {
   /// A download that stopped for another reason: the one button is the same.
   public static let downloadStopped = "Talos couldn't finish downloading. Nothing is lost; press Try again now."
 
-  // 5 Hello (the greeting in the main chat; the bridge posts it: apps/bridge/src/onboarding-hello.ts). No screen here draws these lines.
+  // 5 Hello (the greeting after someone closed the first question; its text is in apps/bridge/src/onboarding-hello.ts). No screen here draws these lines.
   public static let helloGreeting = [
     "Hi, I'm Talos, your agent on this Mac.",
     "Let's do one small thing now.",

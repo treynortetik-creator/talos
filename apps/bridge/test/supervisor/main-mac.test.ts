@@ -353,6 +353,13 @@ it('#1555: an owner stop that holds an SDK Main off reads as stopped by the owne
   w.writeDesktop({ main: { runtime: 'cli' } })
   for (let i = 0; i < 4; i++) await w.advance(main, 6)
   if (main.status().paneRunBy === 'app') expect(main.status().note).not.toBe(SDK_HELD_STOPPED_LINE)
+  // a Stop, then a Start in the app's pane: that Start (the app sends it here too) runs nothing and lets a later change to the SDK go on
+  await main.stop()
+  await main.start()
+  expect(w.sdk.children).toHaveLength(1)
+  w.writeDesktop({ main: { runtime: 'sdk' } })
+  for (let i = 0; i < 3; i++) await w.advance(main, 5)
+  expect(w.sdk.children).toHaveLength(2)
   await main.stop()
 })
 

@@ -1,5 +1,5 @@
 // /reviews: the changes people suggested that the person decides (For you), their own (Yours) and the ones decided (Decided), and the pages to check again
-// (docs/API.md 11.3, and `expired_pages` of 7.2 with "Still right", 8.2.2). Turned off with NYX_REVIEWS: then none of it is there.
+// (and `expired_pages` with "Still right"). Turned off with NYX_REVIEWS: then none of it is there.
 import { error, fail, redirect } from '@sveltejs/kit';
 import { FLASH_NAME, flashChecked, readFlash } from '../flash.ts';
 import { isPageId } from '../links.ts';

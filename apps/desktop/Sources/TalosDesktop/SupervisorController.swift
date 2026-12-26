@@ -15,6 +15,8 @@ final class SupervisorController: ObservableObject {
   @Published var status: Supervisor.Status
   @Published var configured: Bool
   @Published var notice: String = ""
+  /// What is typed in the settings and not saved yet.
+  let typed = SettingsTyped()
   /// The text the last supervisor `.needsYou` event put in `notice`. While `notice` still equals it, the menu follows `status.needsYou`.
   private(set) var needsYouEventNotice: String?
   /// What the menu says about thread sessions, apart from Main's `notice`: it is true or stale by what the worker manager says
@@ -200,6 +202,7 @@ final class SupervisorController: ObservableObject {
     }
     supervisor.onEvent = { [weak self] e in Task { @MainActor in self?.handle(e) } }
     wire(workers)
+    wireHelperStop()
     // the Mac popup: the workers' dialogs, and Main's own development-channels warning (no bridge runs while Main waits on it).
     // The box, not the manager: the popup follows a manager that was replaced for a new Talos home.
     needsYouPopups = NeedsYouPopupController(
@@ -241,11 +244,17 @@ final class SupervisorController: ObservableObject {
       WorkersRunningPoll.poll(w) { running in if self.workersRunning != running { self.workersRunning = running } }
     }
     refreshThreadNotice()
+    // over for good once the agent runs again: hidden only, it would come back the next time the agent is off
+    if notice == SupervisorNotice.sdkStartOwnerStopped, liveNotice.isEmpty { notice = "" }
+    if notice == HostChoice.reopenFirst, startBlock == nil { notice = "" }  // the row was changed back
     followTalosHome()
     applyDesktopHandoff()
     let appHome = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
     ScreenHelperHost.shared.follow(home: appHome)
     RemoteShellController.shared.follow(home: appHome)
+    WebController.shared.followAgentPlace()
+    WebController.shared.tellAgentNow()
+    WebController.shared.macSettings.refresh()  // a setting changed anywhere reaches the page's Settings within a second
   }
 
   /// Everything the controller hangs on a worker manager, for the one built at launch and for one built for a new Talos home.
@@ -449,7 +458,13 @@ final class SupervisorController: ObservableObject {
     case .openSignIn:
       // shown, never forced on the owner: no activation, no key, and no login is started until he clicks (`showSignIn(startNow: false)`)
       if StatusCoordinator.shared.quietNow != true { showSignIn(startNow: false) }
-    case .sdkStartWanted: startSdkMainThroughHelper()
+    case .sdkStartWanted:
+      // the app's own ask, no press: it never goes out over the owner's Stop
+      if SdkMainStop.ownerStopMarker(FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.stopMarkerFile)) {
+        notice = SupervisorNotice.sdkStartOwnerStopped
+      } else {
+        startSdkMainThroughHelper()
+      }
     case .openTerminal:
       // Emitted when `open_terminal_on_dialog` is on. Nothing handled it, so the setting did nothing (audit D8).
       TerminalWindowController.shared.attach(model: self)
@@ -534,7 +549,7 @@ final class SupervisorController: ObservableObject {
   static func describe(_ n: Supervisor.NeedsYou, popup: Bool = false) -> String {
     switch n {
     case .dialog(let what): return SupervisorNotice.mainDialog(what, popup: popup)
-    case .confirmColdStart: return "accept the dev-channel warning in the Talos popup"
+    case .confirmColdStart: return "Claude asks whether it may start with Talos. Press the first button in the Talos popup"
     case .restartNotConfirmed(let why): return "the restart's dialog wasn't confirmed (\(why.rawValue))"
     case .stuck: return "the session looks stuck"
     case .startStalled: return "Claude has not finished starting; choose \(MacWords.restartMyAgent) to try again"
@@ -577,18 +592,25 @@ final class SupervisorController: ObservableObject {
         desktop: FileManager.default.contents(atPath: Self.configPath), bridgeConfig: FileManager.default.contents(atPath: workersHome + "/config.json"))
   }
 
+  /// Where the agent runs right now, read at each look like `mainOnSdkNow`.
+  var agentPlace: AgentPlace { AgentPlace(windowUp: sessionIsUp, sdkUp: sdkMainRunningNow, setToSdk: mainOnSdkNow) }
+
+  /// Why no start would work right now (`HostChoice.startBlock`); nil: go ahead.
+  var startBlock: String? {
+    HostChoice.startBlock(saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable, onSdk: mainOnSdkNow)
+  }
+
   /// Every start (Start, Restart, a new conversation) asks this first. The saved terminal host applies at the next launch; until
   /// then a start would run the agent in the old host and leave it alive under the new one, so it is refused with the reason
   /// (`HostChoice.startBlock`). When it goes ahead, the Import note ("Nothing has started") is no longer true and goes.
   /// On the SDK nothing runs in a host, so a changed tmux never refuses the start.
   func prepareToStart() -> Bool {
-    if let why = HostChoice.startBlock(
-      saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable, onSdk: mainOnSdkNow)
-    {
+    if let why = startBlock {
       notice = why
       return false
     }
     importNote = ""
+    if notice == SupervisorNotice.sdkStartOwnerStopped { notice = "" }  // a start that is refused for it says it again
     return true
   }
 
@@ -638,7 +660,7 @@ final class SupervisorController: ObservableObject {
       stop: { [weak self] in
         guard let self else { return }
         self.supervisor.startTicking()  // the stop's grace and SIGKILL are driven by the tick
-        self.supervisor.stop()
+        self.supervisor.stop(toQuit: true)
         self.stopSdkMainThroughHelper()  // #1467: on the SDK the supervisor above has no pane to stop; the helper runs Main
         // "stop the agent" means every session: nothing runs on with no supervisor. Asked, not waited for: the stop runs on
         // the workers' queue behind a tick that can take many seconds, and the quit's time limit is a timer on this thread.
@@ -682,15 +704,20 @@ final class SupervisorController: ObservableObject {
     status.sdkMainUp || MainSdkLive.running(sdkLiveData, nowMs: Date().timeIntervalSince1970 * 1000)
   }
 
-  func restart() {
+  func restart(asked: Bool = false) {
+    let place = agentPlace
+    // a restart would end on the other side: the agent goes there by itself once it has finished
+    if place.moveWaits { return notice = MacAgentNowText.restartWaits }
     guard prepareToStart() else { return }
     // On the SDK no pane runs: the background helper is kickstarted, which starts SDK Main again from the code on disk (#1419)
-    if mainOnSdkNow {
+    if place.onSdk {
       // Main is stopped (the owner's Stop, a failed start): a kickstart would leave it stopped, so Restart sends the helper its start (#1432)
-      if sdkHelperStoppedNow, !sdkMainRunningNow { return startSdkMainThroughHelper() }
-      return restartSdk()
+      // the same for a Stop made here that the helper has not heard of yet
+      if !place.isUp, sdkHelperStoppedNow || notRunningState == .stoppedByOwner { startFromPress(); return }
+      return restartSdk(asked: asked)
     }
     supervisor.startTicking(); supervisor.restartCold()
+    endStopAtHelper()
   }
 
   /// The helper's `launchctl` goes through the helper host's `run`, which a test replaces (never the real launchctl from a test).

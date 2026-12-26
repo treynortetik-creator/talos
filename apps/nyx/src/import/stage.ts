@@ -13,7 +13,7 @@ import { ApiError } from '../http.ts';
 
 const MB = 1024 * 1024;
 /** The largest import upload, in bytes (POST /api/imports and POST /upload/import/<token>). The edge's two upload caps in edge/routes.caddy are this
- *  number; test/edge-limits.test.ts fails if either side changes alone. */
+ *  number: change both together, no test checks it. */
 export const UPLOAD_MAX_BYTES = 200 * MB;
 export interface UploadLimits {
   maxBytes: number; // the whole upload

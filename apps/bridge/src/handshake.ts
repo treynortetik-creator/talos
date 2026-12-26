@@ -45,6 +45,7 @@ import {
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
   PROBLEMS_OWN_ATTACHED_FEATURE,
+  PROJECTS_FEATURE,
   READINESS_FEATURE,
   READY_WIDE_FEATURE,
   RUN_FEATURE,
@@ -81,7 +82,7 @@ import { ownerHost } from './platform.ts'
 import { supportsPhoneMainControl } from './supervisor/lock.ts'
 
 /**
- * `hello.client.features`: what THIS bridge implements right now (docs/V2-FEATURES.md V1). Search and memory need the
+ * `hello.client.features`: what THIS bridge implements right now. Search and memory need the
  * FTS5 probe; driving mode is the reply path (always on); health is advertised once WP-V1's beat runs. Most important
  * first: an older relay or app sees the first FEATURES_MAX_V1; the hello itself is cut to what the relay takes (helloFeatures).
  */
@@ -138,7 +139,7 @@ export function bridgeFeatures(svc: {
   /** A session's pane the bridge can type a built-in into (src/session/typed-command.ts): a live main bridge with tmux. */
   panes?: unknown
   /** Sub-threads: advertised only while the Mac app reports it checks a sub-thread's folder (workers.json). */
-  config?: { subthreadsSupported?(): boolean }
+  config?: { subthreadsSupported?(): boolean; projectsSupported?(): boolean }
 }): string[] {
   // Order matters: a page that reads only the first FEATURES_MAX_V1 (the relay passes an older one that many) loses the
   // tail. The keep-list comes first (APP_KEEP_FEATURES in test/features-budget.test.ts: what an older page cannot do
@@ -152,6 +153,7 @@ export function bridgeFeatures(svc: {
     ORIGINAL_TS_FEATURE,
     DRIVING_FEATURE,
     ...(svc.config?.subthreadsSupported?.() ? [SUBTHREADS_FEATURE] : []),
+    ...(svc.config?.projectsSupported?.() ? [PROJECTS_FEATURE] : []),
     SCHEDULES_FEATURE,
     SCHEDULES_FEATURE_V2,
     HEARTBEAT_FEATURE,

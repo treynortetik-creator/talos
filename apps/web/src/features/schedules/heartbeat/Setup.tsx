@@ -1,4 +1,4 @@
-// Heartbeat setup (docs/HEARTBEAT.md "Set up"): a form that builds a talos.heartbeat config and the job around it. Nothing is
+// Heartbeat setup (docs/HEARTBEAT.md "In the app"): a form that builds a talos.heartbeat config and the job around it. Nothing is
 // saved by it. [Test run] opens the test sheet; [Turn on] is enabled only by a passing test of exactly this config, and then
 // goes through the ordinary schedule card (`schedule.patch` -> approval card), never a direct write.
 import { HEARTBEAT_FEATURE, heartbeatConfigHashOf, ScheduleChange } from '@talos-app/protocol'

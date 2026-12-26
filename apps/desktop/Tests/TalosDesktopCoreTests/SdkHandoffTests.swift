@@ -5,7 +5,7 @@ import TalosTestSupport
 @testable import TalosDesktopCore
 
 /// The app's side of the pane/SDK hand-over files (`SdkHandoff`, `SdkWorkers`), held to the bridge's own reader by the shared vectors
-/// (Fixtures/sdk-handoff/vectors.json, read by apps/bridge/test/worker-lifecycle/handoff-vectors.test.ts too).
+/// (Fixtures/sdk-handoff/vectors.json).
 @Suite("The SDK hand-over files")
 struct SdkHandoffTests {
   private func home() throws -> String {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // "What happens next", in the owner's, the curator's and everyone else's words (UI-SPEC section 5, "Suggest a change.").
+  // "What happens next", in the owner's, the curator's and everyone else's words.
   import { W } from '#lib/words.ts';
 
   let { mode, team, owner, curators }: { mode: 'owner' | 'curator' | 'member'; team: string; owner: string | null; curators: string[] } = $props();

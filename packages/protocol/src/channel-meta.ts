@@ -19,7 +19,7 @@ export const CHANNEL_KINDS = [
   'schedule_held',
   // Claude Code integration (docs/CLAUDE-CODE.md C4.6): the owner asked for a new session from the Sessions view
   'spawn_request',
-  // v2 features (docs/V2-FEATURES.md V4.3): a row from share-to-Talos
+  // v2 features: a row from share-to-Talos
   'share',
   // Option C hand-off between the main session and a thread lead (docs/OPTION-C.md "Hand-offs")
   'handoff',
@@ -76,7 +76,7 @@ export const ChannelMeta = z
     // spawn_request (docs/CLAUDE-CODE.md C4.6)
     spawn_id: z.string().optional(),
     spawn_kind: z.string().optional(),
-    // v2 features (docs/V2-FEATURES.md V1.3)
+    // v2 features
     driving: z.enum(['true']).optional(), // the owner is listening, not reading
     memory_path: z.string().optional(), // absolute, re-checked
     memory_root: z.string().optional(),

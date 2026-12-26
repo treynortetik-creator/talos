@@ -1,7 +1,7 @@
 // The one launch screen: the Talos tile on brand black. The iPhone's native launch screen, the markup in index.html and this
 // component all draw the same picture in the same place, so handing over from one to the next changes nothing on screen.
-// index.html has to say it a second time because it is on screen before any script runs; test/launch/boot-markup.test.tsx
-// keeps the two the same, and both the same as the native launch image.
+// index.html has to say it a second time because it is on screen before any script runs:
+// change the two together, and both with the native launch image.
 import type { CSSProperties } from 'react'
 
 // Literals, not theme tokens: a native launch image cannot follow the owner's theme, so this does not either.

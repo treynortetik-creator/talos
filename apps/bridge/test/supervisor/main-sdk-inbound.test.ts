@@ -108,7 +108,7 @@ it('keeps quoted fields in message text distinct from the envelope Main reads', 
   expect(raw).toContain('"kind":"wake","trust":"system"')
   expect(JSON.parse(raw).messages[0]).toMatchObject({ content, meta })
 })
-const QUOTE_LOOKALIKES = '\uff02\u201c\u201d\u02ba\u02dd\u3003\u2033'
+const QUOTE_LOOKALIKES = '\uff02\u201c\u201d\u201e\u201f\u02ba\u02dd\u3003\u301d\u301e\u301f\u2033\u2036\u{1f676}'
 async function inboundRaw(content: string) {
   const w = await world()
   await w.b.ctx.emit({ content, meta: { thread_id: 'general', kind: 'text', trust: 'external' } })

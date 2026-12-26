@@ -1,9 +1,9 @@
-// Share to Talos, relay side (docs/V2-FEATURES.md V4.3-V4.5, V4.7). Owns the share-token table and the two route groups:
+// Share to Talos, relay side. Owns the share-token table and the two route groups:
 //   - /api/share/tokens   (session + CSRF; POST binds the session's pinned device)
 //   - POST /api/share     (the token's one route: `Authorization: Bearer talos_share_<43>`)
 // A token can put an Inbox message in front of the owner and nothing else: no thread choice, no reads, no other route.
 // The row it lands is built HERE (author owner, via share, thread inbox), stored and sent to the apps like
-// `message.stored`, and sent to the Mac as the consumable `share.item`. The bridge wraps it as untrusted (V4.7).
+// `message.stored`, and sent to the Mac as the consumable `share.item`. The bridge wraps it as untrusted.
 import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import {
@@ -247,7 +247,7 @@ const CreateBody = z
 
 export const shareRoutes = new Hono<AppEnv>()
 
-// SHARE_ENABLED=0 is a 404 on every share route, before any auth (docs/V2-FEATURES.md V4.6).
+// SHARE_ENABLED=0 is a 404 on every share route, before any auth.
 const gate = async (c: Context<AppEnv>, next: () => Promise<void>) => (off(c) ? notFound(c) : next())
 shareRoutes.use('/api/share', gate)
 shareRoutes.use('/api/share/*', gate)
@@ -360,7 +360,7 @@ function ipOf(c: Context<AppEnv>): string {
 const tooMany = (c: Context<AppEnv>, retryAfterS: number) =>
   c.json({ error: 'rate_limited' }, 429, { 'Retry-After': String(retryAfterS) })
 
-/** Steps 1-3 of V4.3: 10/min/IP before the lookup, the lookup (join to the device), then 30/hour/token. */
+/** 10/min/IP before the lookup, the lookup (join to the device), then 30/hour/token. */
 async function shareAuth(c: Context<AppEnv>, next: () => Promise<void>) {
   if (off(c)) return notFound(c)
   const services = c.get('services')
@@ -529,7 +529,7 @@ shareRoutes.post(
 
     const shares = storeOf(services)
     const invalid = () => c.json({ error: 'share_token_invalid', message: 'That share link is not valid.' }, 401)
-    // The token was checked on the headers; a revoke may have landed while the body uploaded (V4.3 "revocable").
+    // The token was checked on the headers; a revoke may have landed while the body uploaded.
     if (!shares.stillValid(token.id)) return invalid()
 
     const rt = runtimeOf(services)

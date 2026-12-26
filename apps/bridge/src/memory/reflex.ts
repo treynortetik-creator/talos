@@ -25,16 +25,17 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
-import type { MemoryIndexInfoT } from '@talos-app/protocol'
+import { type MemoryIndexInfoT, projectOf } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
 import { loadMemoryConfig, memoryJsonMtime } from './config.ts'
 import { buildIndex, NEVER_SINGLE, notesFingerprint, titleAndDescription } from './index-build.ts'
-import { judgeNote, READ_LIMIT } from './note-privacy.ts'
+import { atOnce, inPieces, type Steps } from './pieces.ts'
+import { openShareable } from './project-note.ts'
 import { norm } from './reflex-fold.ts'
 import { looseMatches } from './reflex-names.ts'
 import { defuseNote } from './reflex-sanitize.ts'
-import { asText, MemoryScope, readCapped } from './scope.ts'
+import { asText, MemoryScope } from './scope.ts'
 import { splitFrontmatter } from './text.ts'
 
 export const MAX_POINTERS = 3
@@ -481,22 +482,19 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     const note = deps.gaz.notes[idx] as GazNote
     // a file NAME is note text too: one that carries a tag, an order or a hidden character is never pointed at
     if (defuse(note.p) !== note.p || note.p.includes('===')) continue
-    if (note.p.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'personal')) continue // a gazetteer from an older build may list a private note
     const at = rootOf(deps.scope, note.p)
     // a note is "seen" under its root-and-path key (this side) or its agent-folder path (the kit hook, which shares the thread list)
     if (!at || deps.seen.has(`${at.root}/${at.rel}`) || deps.seen.has(note.p) || paths.has(note.p)) continue
-    const o = deps.scope.open(at.root, at.rel)
-    if (!o) continue
+    // THE gate (issue 2057): the note is read now, through the scope (roots, folder marks, deny list), and judged by the kit's privacy
+    // rule on what is in it today (project-note.ts). The index only says where to look; a stale or planted one gets no pointer past here.
+    // The title and description come from this same read, so words the owner corrected or removed since the index was built are never shown.
+    const got = openShareable(deps.scope, at.root, at.rel)
+    if (!got) continue
+    const { opened: o, head: whole, facts } = got
     let body: string | null = null
     let date = 'undated'
     let now = { t: '', d: '' }
     try {
-      // THE gate (issue 2057): the note is read now, through the scope that just opened it (roots, folder marks, deny list), and judged by the
-      // kit's privacy rule on what is in it today. The index only says where to look; a stale or planted one gets no pointer past here.
-      // The title and description come from this same read, so words the owner corrected or removed since the index was built are never shown.
-      const whole = readCapped(o, READ_LIMIT + 1)
-      const facts = judgeNote(whole)
-      if (facts.hidden) continue
       now = titleAndDescription(facts.fields, note.p)
       const buf = asText(whole.subarray(0, READ_BYTES), o.size > READ_BYTES)
       if (buf) {
@@ -523,21 +521,38 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
 
 const scopes = new WeakMap<
   BridgeContext,
-  { mtimeMs: number; scope: MemoryScope | null; agentDir: string; maxBytes: number }
+  { mtimeMs: number; scope: MemoryScope | null; pointers: boolean; agentDir: string; maxBytes: number }
 >()
 
 /**
  * The memory scope a thread session reads through: the one memory.json describes, built here because `ctx.memory` is only the
- * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off or unreadable,
- * the app's Memory switch is off, or the thread's own is. `thread` null is the main session, which has no switch of its own. Cached until memory.json changes;
- * a failed load is not, so a folder that was away (a drive not mounted yet) works again once it is back.
+ * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off, only for the screen or
+ * unreadable, the app's Memory switch is off, or the thread's own is, or the thread is a project (it looks things up itself:
+ * tools/memory-lookup.ts). `thread` null is the main session, which has no switch of its own.
  */
 export function scopeFor(
   ctx: BridgeContext,
   thread: string | null | undefined = ctx.worker?.thread,
 ): { scope: MemoryScope; agentDir: string; maxBytes: number } | null {
   try {
-    if (ctx.config.config.threads.find((t) => t.id === thread)?.session_opts?.memory === false) return null
+    const t = ctx.config.config.threads.find((x) => x.id === thread)
+    if (t?.session_opts?.memory === false || projectOf(t)) return null
+    const s = memoryScope(ctx)
+    return s?.pointers ? s : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The notes memory.json describes, whatever thread asks; null while Memory is off. `pointers` false: they are there to be looked up, and none
+ * comes along with a message by itself. Cached until memory.json changes; a failed load is not, so a folder that was away (a drive not
+ * mounted yet) works again once it is back.
+ */
+export function memoryScope(
+  ctx: BridgeContext,
+): { scope: MemoryScope; pointers: boolean; agentDir: string; maxBytes: number } | null {
+  try {
     if (!ctx.config.config.memory_browser) return null
     const mtimeMs = memoryJsonMtime(ctx.env.home)
     let hit = scopes.get(ctx)
@@ -546,13 +561,16 @@ export function scopeFor(
       hit = {
         mtimeMs,
         scope: cfg.ok && cfg.config.enabled ? new MemoryScope(cfg.config) : null,
+        pointers: cfg.ok && cfg.config.pointers !== false,
         agentDir: cfg.ok ? cfg.config.agent_dir : '',
         maxBytes: cfg.ok ? cfg.config.max_file_kb * 1024 : 0,
       }
       if (cfg.ok) scopes.set(ctx, hit)
       else scopes.delete(ctx)
     }
-    return hit.scope ? { scope: hit.scope, agentDir: hit.agentDir, maxBytes: hit.maxBytes } : null
+    return hit.scope
+      ? { scope: hit.scope, pointers: hit.pointers, agentDir: hit.agentDir, maxBytes: hit.maxBytes }
+      : null
   } catch {
     return null
   }
@@ -620,6 +638,8 @@ export function forgetPointers(ctx: BridgeContext): void {
 export const INDEX_RECHECK_MS = 60_000
 const checks = new Map<string, { at: number; sig: string }>()
 const inMemory = new Map<string, Gazetteer>()
+/** The build under way for each index: one that is no longer named here was overtaken, and keeps its result to itself. */
+const runs = new Map<string, symbol>()
 const problems = new Map<string, string>()
 const logged = new Set<string>()
 
@@ -666,30 +686,45 @@ function rootsCoverKitWiki(s: { scope: MemoryScope; agentDir: string }): boolean
  * the scope shows changed (a copy with an old time, a rename, a delete, a folder that became private), or when the kit (which knows only its own
  * wiki/ folder) wrote the file. A kit file with notes is kept only when no root covers the kit's wiki/ and the roots give nothing. A file of a newer
  * format than this reads is never overwritten (the build is kept in memory). The pointer check is the gate, not this. Never throws.
+ * Between two steps anything may happen: another build, other folders, Memory off. So what it built is written only if it is still wanted.
  */
-function ensureIndex(
+function* ensureIndex(
   ctx: BridgeContext,
   s: { scope: MemoryScope; agentDir: string },
   path: string,
   mode: 'lookup' | 'refresh',
-): Gazetteer | null {
+): Steps<Gazetteer | null> {
   const now = ctx.clock.now()
+  const run = Symbol()
   let gaz = loadGazetteer(path) ?? inMemory.get(path) ?? null
   try {
     if (mode === 'lookup' && gaz) return gaz
     const sig = sigOf(s.scope, s.agentDir)
     const last = checks.get(path)
-    if (mode === 'lookup' && last && last.sig === sig && now - last.at < INDEX_RECHECK_MS) return gaz // tried a moment ago
+    if (mode === 'lookup' && !runs.has(path) && last && last.sig === sig && now - last.at < INDEX_RECHECK_MS) return gaz // tried a moment ago
     checks.set(path, { at: now, sig })
+    runs.set(path, run)
     const m = gaz?.meta
     const ours = m?.source === 'bridge' && m.sig === sig
-    if (mode === 'refresh' && gaz && ours && m?.nsig === notesFingerprint(s.scope)) return gaz // nothing changed
-    const built = buildIndex(s.scope, { now, rootsSig: sig })
-    // only the kit's file: one this bridge built for folders since unpicked must not stay
-    if (gaz && m?.source !== 'bridge' && built.notes.length === 0 && gaz.notes.length > 0 && !rootsCoverKitWiki(s))
-      return gaz
-    const parsed = parseGazetteer(JSON.parse(JSON.stringify(built)))
+    if (mode === 'refresh' && gaz && ours && m?.nsig === (yield* notesFingerprint(s.scope))) return gaz // nothing changed
+    const built = yield* buildIndex(s.scope, { now, rootsSig: sig })
+    const text = JSON.stringify(built)
+    yield
+    const parsed = parseGazetteer(JSON.parse(text))
     if (!parsed) throw new Error('the built index did not parse')
+    yield
+    const s2 = scopeFor(ctx, null)
+    gaz = loadGazetteer(path) ?? inMemory.get(path) ?? null // the kit may have written its file meanwhile
+    if (runs.get(path) !== run || !s2 || sigOf(s2.scope, s2.agentDir) !== sig) return gaz
+    // only the kit's file: one this bridge built for folders since unpicked must not stay
+    if (
+      gaz &&
+      gaz.meta?.source !== 'bridge' &&
+      built.notes.length === 0 &&
+      gaz.notes.length > 0 &&
+      !rootsCoverKitWiki(s)
+    )
+      return gaz
     const disk = peekFile(path).format
     // a file of a newer format is never overwritten; an EMPTY index is never written over an older file either (the kit would not
     // rebuild it: it keeps what it finds at its own format, and the older file is rebuilt by the kit when it is next stale)
@@ -701,19 +736,23 @@ function ensureIndex(
         mkdirSync(dir, { recursive: true, mode: 0o700 })
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the state folder is a link')
         const tmp = `${path}.tmp.${process.pid}.${Math.random().toString(16).slice(2)}`
-        writeFileSync(tmp, JSON.stringify(built), { mode: 0o600, flag: 'wx' })
+        writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
         renameSync(tmp, path)
         inMemory.delete(path)
       } catch {
         inMemory.set(path, parsed) // not writable: kept for this process
       }
     problems.delete(path)
+    yield
     gaz = loadGazetteer(path) ?? parsed
+    yield
     if (built.notes.length === 0) setProblem(ctx, path, 'the memory folders hold no note the name index may list')
     return gaz
   } catch (e) {
     setProblem(ctx, path, `the name index could not be built (${(e as Error).message})`)
     return gaz
+  } finally {
+    if (runs.get(path) === run) runs.delete(path)
   }
 }
 
@@ -777,6 +816,7 @@ function dropIndexIfMemoryOff(ctx: BridgeContext): void {
     const path = gazetteerPath(cfg.config.agent_dir, process.env)
     inMemory.delete(path)
     checks.delete(path)
+    runs.delete(path)
     if (peekFile(path).source === 'bridge') rmSync(path, { force: true })
   } catch {
     // best effort
@@ -789,6 +829,15 @@ function dropIndexIfMemoryOff(ctx: BridgeContext): void {
  * Gives the state for Settings (issue 2059), counting only notes in the picked folders; undefined when no lookup is expected.
  */
 export function refreshIndex(ctx: BridgeContext): MemoryIndexInfoT | undefined {
+  return atOnce(refreshSteps(ctx))
+}
+
+/** The same in pieces, for the timer: with many notes a build takes seconds, and messages go on in between. */
+export function refreshIndexInPieces(ctx: BridgeContext, stopped?: () => boolean): Promise<unknown> {
+  return inPieces(refreshSteps(ctx), stopped)
+}
+
+function* refreshSteps(ctx: BridgeContext): Steps<MemoryIndexInfoT | undefined> {
   try {
     if (ctx.config.config.dev?.note_lookup === false || process.env.TALOS_MEMORY_REFLEX_OFF === '1') return undefined
     const s = scopeFor(ctx, null)
@@ -799,7 +848,7 @@ export function refreshIndex(ctx: BridgeContext): MemoryIndexInfoT | undefined {
     const path = gazetteerPath(s.agentDir, process.env)
     if (existsSync(join(dirname(path), KILL_NAME))) syncOffMarker(ctx) // ours from a Memory-off time is lifted now
     if (existsSync(join(dirname(path), KILL_NAME))) return undefined
-    const gaz = ensureIndex(ctx, s, path, 'refresh')
+    const gaz = yield* ensureIndex(ctx, s, path, 'refresh')
     if (s.scope.roots.length === 0) return undefined
     if (!gaz) return { state: 'missing', notes: 0 }
     const notes = gaz.notes.filter((n) => rootOf(s.scope, n.p)).length
@@ -812,6 +861,7 @@ export function refreshIndex(ctx: BridgeContext): MemoryIndexInfoT | undefined {
 /** Forgets what this process knows about index builds (tests). */
 export function forgetIndexState(): void {
   checks.clear()
+  runs.clear()
   inMemory.clear()
   problems.clear()
   logged.clear()
@@ -834,7 +884,7 @@ export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE):
     const path = gazetteerPath(s.agentDir, process.env)
     if (existsSync(join(dirname(path), KILL_NAME))) syncOffMarker(ctx)
     if (existsSync(join(dirname(path), KILL_NAME))) return []
-    const gaz = ensureIndex(ctx, s, path, 'lookup')
+    const gaz = atOnce(ensureIndex(ctx, s, path, 'lookup'))
     // the path is named from this agent folder (gazetteerPath), so the file is this folder's own
     if (!gaz) return []
     const sent = sentFor(ctx, dirname(path), thread !== null && THREAD_ID.test(thread) ? lane : MAIN_LANE)

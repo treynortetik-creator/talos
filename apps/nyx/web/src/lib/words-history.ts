@@ -1,4 +1,4 @@
-// The words of History (UI-SPEC section 5, "History.", and the boards PageHistory*, TeamHistory*). Used through W.history in words.ts.
+// The words of History (the boards PageHistory*, TeamHistory*). Used through W.history in words.ts.
 // Above the marker below: the spec's own words. Below it: words that are on no board and not in section 5, the plainest short words, to be checked.
 // Every one of them is listed in the report of the slice.
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;

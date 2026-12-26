@@ -14,7 +14,7 @@ lap() { echo "[step] $(($(date +%s) - LAP_T))s exit $((FAIL - LAP_FAIL > 0 ? 1 :
 
 # Positive controls first: the gates must be able to pass, or "fails" below proves nothing.
 # 0a. clean tests are green. ci.sh has just run them on this tree (TALOS_DESKTOP_TESTS_GREEN, its stamp of the tree and the canary
-#     flag); only the same stamp reuses that run. Otherwise they run here, with the same one rerun of a failed test that ci.sh gives.
+#     flag); only the same stamp reuses that run. Otherwise they run here, once: a failed test is not run again.
 CTL_OUT="$(mktemp)"
 STAMP="$(bash scripts/tests-green-stamp.sh || true)"
 if [ -n "$STAMP" ] && [ "${TALOS_DESKTOP_TESTS_GREEN:-}" = "$STAMP" ]; then ok "control: test.sh green with the canary off (ci.sh's run on this tree)"

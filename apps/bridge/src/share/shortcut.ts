@@ -1,9 +1,9 @@
-// `talos-app share shortcut` (docs/V2-FEATURES.md V4.3 P1): builds the iOS Shortcut that posts a share to
+// `talos-app share shortcut`: builds the iOS Shortcut that posts a share to
 // `POST <relay>/api/share` with a device-bound bearer token. The recipe is exactly the one in docs/SHARE.md.
 //
 // UNTRUSTED BY CONSTRUCTION: the file carries a text-or-files share token and nothing else. There is no trusted or
 // owner option anywhere in this module, and the relay has none to grant: a Shortcut cannot sign, so what it posts is
-// always `external` Inbox data (docs/V2-FEATURES.md V4.7). The owner rejected a "trusted" token.
+// always `external` Inbox data. The owner rejected a "trusted" token.
 import { spawn } from 'node:child_process'
 import { stillRunning, waitChild } from '../child-wait.ts'
 

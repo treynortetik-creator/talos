@@ -1,4 +1,4 @@
-// The two optional fields of a proposal that the core checks (docs/API.md 11.9): the source's link and the day to review the page by. The same checks the core
+// The two optional fields of a proposal that the core checks: the source's link and the day to review the page by. The same checks the core
 // makes, so a bad one is said before anything is sent.
 import { isDay } from './dates.ts';
 

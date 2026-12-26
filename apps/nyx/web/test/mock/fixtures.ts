@@ -1,4 +1,4 @@
-// Typed fixtures in the shapes of the API (docs/API.md), for the mock core. Invented ordinary names; none from the boards, no real company, person or product.
+// Typed fixtures in the shapes of the API, for the mock core. Invented ordinary names; none from the boards, no real company, person or product.
 // Times are written in a fixed zone (Asia/Tokyo, UTC+9, no daylight saving) so they read the same all year, and are sent as UTC instants (a trailing Z).
 import { wikiLink } from '../../../test/fixture-links.ts';
 import { PATHS } from '../../src/lib/server/paths.ts';
@@ -184,7 +184,7 @@ export const BAD_START: Record<string, Json> = {
 };
 Object.assign(START, BAD_START);
 
-// ---- GET /api/pages/:id (docs/API.md 6.3 and 8.1): the whole page, in the API's own shape
+// ---- GET /api/pages/:id: the whole page, in the API's own shape
 export const TODAY = '2026-12-08';
 const dayNum = (d: string): number => Date.parse(`${d}T00:00:00Z`) / 86_400_000;
 export const reviewOf = (by: string | null): Json | null => {

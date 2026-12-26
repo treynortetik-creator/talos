@@ -182,6 +182,7 @@ export function HeartbeatDetailBody({
     .reverse()
   const canEdit = canWrite && view.exact
   const gateOpen = Boolean(hash) && test.passed(config, t.now)
+  const mayTurnOn = Boolean(hash) && heartbeatTurnOnAllowed(s, canWrite && !held)
   const mutes = config.mutes
 
   const removeMute = (m: HeartbeatMuteT) => {
@@ -287,15 +288,17 @@ export function HeartbeatDetailBody({
               ? 'Running. Test it any time.'
               : gateOpen
                 ? 'The test passed for these exact settings.'
-                : 'Turn on needs a passing test of these exact settings.'}
+                : `These exact settings have not passed a test. Run a test first${mayTurnOn ? ', or turn it on anyway' : ''}.`}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canWrite || !hash} onClick={() => setTestOpen(true)}>
             Test run
           </Button>
           {heartbeatTurnOnOffered(s) ? (
+            // Warn, don't refuse, as in the test sheet
             <Button
-              disabled={!heartbeatTurnOnAllowed(s, canWrite && !held) || !gateOpen}
+              variant={gateOpen ? 'primary' : 'outline'}
+              disabled={!mayTurnOn}
               onClick={() =>
                 setPropose({
                   title: `Turn on ${s.name}`,
@@ -303,7 +306,7 @@ export function HeartbeatDetailBody({
                 })
               }
             >
-              Turn on
+              {gateOpen || !mayTurnOn ? 'Turn on' : 'Turn on anyway'}
             </Button>
           ) : null}
         </div>

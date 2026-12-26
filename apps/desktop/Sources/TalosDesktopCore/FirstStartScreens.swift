@@ -84,7 +84,7 @@ public enum FirstStartScreens {
 
   /// Claude Code says it is not signed in (2.1.322, Tests/Fixtures/real-first-start-2.1.322/not-logged-in.txt): its input box is up, with at
   /// most its footer under it, and the row just above the box's top rule is right-aligned and ends with `Not logged in · Run /login`. Only
-  /// that row counts, never the same words in a conversation or a tool's output (the Linux twin is `notLoggedIn` in oauth-token.ts).
+  /// that row counts, never the same words in a conversation or a tool's output (the Linux twin is `notLoggedIn` in apps/bridge/src/supervisor/screen.ts).
   public static func notLoggedInHint(_ rows: [String]) -> Bool {
     guard DialogMatcher.liveDialog(rows) == .none, let box = PointerTyper.inputBox(rows: rows), box.lowerBound >= 2 else { return false }
     guard rows[(box.upperBound + 1)...].filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }).count <= 3 else { return false }

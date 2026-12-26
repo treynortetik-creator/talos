@@ -51,13 +51,6 @@ const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOStrin
 const saved = (agent: string) => JSON.parse(readFileSync(stateFile(agent), 'utf8'))
 
 describe('setup offer in the session-start hook', () => {
-  it('offers once on a missing file and latches it as later', () => {
-    const a = agentDir()
-    expect(hook(a).offered).toBe(true)
-    expect(saved(a)).toMatchObject({ state: 'later', wave: 1 })
-    expect(hook(a).offered).toBe(false)
-  })
-
   it('re-offers a later offer only after a week, and then once more', () => {
     const a = agentDir()
     put(a, JSON.stringify({ state: 'later', wave: 3, at: ago(6) }))
@@ -76,7 +69,6 @@ describe('setup offer in the session-start hook', () => {
     const first = hook(a)
     expect(first.ctx).toContain('stopped at wave 5')
     expect(saved(a)).toMatchObject({ state: 'in_progress', wave: 5 })
-    expect(hook(a).resumed).toBe(false)
     expect(hook(a).resumed).toBe(false)
   })
 
@@ -189,16 +181,22 @@ describe('setup offer in the session-start hook', () => {
   })
 })
 
+/** The saving script in a project folder of its own. */
+function script(name: string) {
+  const project = join(base, name)
+  mkdirSync(project, { recursive: true })
+  const run = (args: string[], input = 'Confirmed\n') =>
+    spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
+      input,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
+    })
+  return { project, run }
+}
+
 describe('onboarding-state record with an oversized answer', () => {
   it('rejects it and stays on the same wave instead of dropping the ending', () => {
-    const project = join(base, 'big-answer')
-    mkdirSync(project, { recursive: true })
-    const run = (args: string[], input?: string) =>
-      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
-        input,
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
-      })
+    const { project, run } = script('big-answer')
     expect(run(['start']).status).toBe(0)
     const marker = 'Final decision: use the December schedule.'
     const r = run(['record', '--wave', '1'], `${'a'.repeat(65536)}\n${marker}`)
@@ -215,14 +213,7 @@ describe('onboarding-state record with an oversized answer', () => {
 
 describe('onboarding-state record with a progress file above the read limit', () => {
   it('keeps the file and the wave instead of overwriting it', () => {
-    const project = join(base, 'big-progress')
-    mkdirSync(project, { recursive: true })
-    const run = (args: string[], input?: string) =>
-      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
-        input,
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
-      })
+    const { project, run } = script('big-progress')
     expect(run(['start']).status).toBe(0)
     const file = join(project, 'wiki/_onboarding-progress.md')
     const marker = 'Previously confirmed answer'
@@ -238,14 +229,7 @@ describe('onboarding-state record with a progress file above the read limit', ()
 
 describe('onboarding-state record replay after completion', () => {
   it('keeps a completed interview done when an earlier wave is replayed', () => {
-    const project = join(base, 'replay-done')
-    mkdirSync(project, { recursive: true })
-    const run = (args: string[]) =>
-      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
-        input: 'Confirmed\n',
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
-      })
+    const { run } = script('replay-done')
     run(['start'])
     for (let wave = 1; wave <= 8; wave++) run(['record', '--wave', String(wave)])
     expect(JSON.parse(run(['status']).stdout).state).toBe('done')

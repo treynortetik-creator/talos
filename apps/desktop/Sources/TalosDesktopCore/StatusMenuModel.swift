@@ -219,6 +219,8 @@ public enum SettingsDoor: Equatable, Sendable {
   case page, window
 
   public static let path = "/settings"
+  /// A tab of "This Mac" there (apps/web settingsSections.ts): "general", "agent", "accounts", "permissions" or "setup".
+  public static func path(_ tab: String) -> String { "\(path)/this-mac?section=mac-\(tab)" }
 
   public static func choose(hasRelay: Bool, page: PageState) -> SettingsDoor { hasRelay && page == .signedIn ? .page : .window }
 }

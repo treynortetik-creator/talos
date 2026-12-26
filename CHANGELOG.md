@@ -1,5 +1,140 @@
 # Changelog
 
+## The Mac app says version 0.1.58
+
+- The entries below, down to version 0.1.57, are new in this version.
+
+## Your threads start higher up
+
+- The line under the name at the top of the thread list on your computer is gone, and so is the empty space around it. The phone's menu is a little tighter there too, and narrower, so you see more of the chat behind it. So is the panel about your agent on the right.
+
+## Threads start on your message sooner
+
+- When a thread is free or asleep, your message now reaches its agent right away, as it already does for your main agent. Before, the agent was first told that there was a message and had to fetch it. Shared pages, very long messages and messages sent while it works still take the old way, and so do threads with ChatGPT or Gemini.
+- When you send a file to a thread that is asleep, your Mac wakes it while the file is still on its way.
+
+## A message is not worked on twice
+
+- If your Mac goes off in the middle of an answer and your agent's conversation cannot be found afterwards, your main agent no longer starts on the same message a second time. Talos asks you instead whether it arrived.
+
+## The buttons on a card stay as they are
+
+- On a card that asks for permission, the orange button no longer changes from Allow to Deny, or back, a few seconds after the card came. While Talos works out what the request does, neither button is orange; you can already answer.
+
+## A message Claude's safeguards stopped is no longer met with silence
+
+- When Claude's safeguards stop a message and you choose to stay on the same model, the thread now says that your message was not answered and what you can do: write it differently, or send it again.
+
+## Memory: see what your agent remembers
+
+- Memory is now the first entry behind the three dots, on your phone and on your computer. It shows your agent's notes by people, projects, decisions and days. Tap one to read it; the notes it is linked to are below it.
+- Search looks through all your notes. Graph shows them as dots with lines between them: tap a dot, then open the note. Zoom in to see more names; Show all brings the whole picture back.
+- If you have connected Nyx, you find it at the bottom of Memory.
+
+## Projects
+
+- A project is a thread with a folder of its own. As soon as you have one, your thread list shows two groups, Agents and Projects. You can change the order inside each group. Without a project the list stays as it was.
+- To start one, open a new thread and tap "Start a project thread". Give it a name; Talos makes a new folder in Documents, or you choose a folder you already have. If more than one agent is ready, you also choose who answers it.
+- In a project's settings you decide whether it may look things up in your agent's memory. That is on from the start.
+- A thread you already have can become a project: open its settings and tap "Make it a project". Your messages stay. Your agent writes a note about where things stand, you can change it, and the project starts with that note.
+
+## A new start with your agent
+
+- After setup, Talos asks how you want to start: set up your own agent, start a project, or both. Close it if you'd rather just write.
+- Setting up your agent is now a short chat: five questions with answers to tap, or your own words. You can stop at any of them, and nothing you said is lost. At the end your agent shows what it knows now, and you can change it.
+- "Set up my agent" in Settings uses the same questions, in your agent's own chat instead of a thread called Setup.
+
+## Threads with ChatGPT and Gemini
+
+- ChatGPT and Gemini can now answer threads, ChatGPT on your own ChatGPT plan and Gemini on your own Google account. Each can read and change the files in its thread's folder and look things up on the web.
+- To set one up, open Settings, Other agents, and tap Sign in on its card. From then on, a new thread asks "Who answers?".
+- For ChatGPT, your Mac gets the program it needs and opens the ChatGPT page, which you can open again from the card; on your phone you get a link and a code. When you cancel or sign out, the program goes away again.
+- For Gemini, first get Google's own program, Antigravity, version 1.6 or newer, on your Mac. When you sign in, Google's page shows a code at the end; put it into the card.
+- If ChatGPT needs something elsewhere on your Mac, it asks you with a card. Gemini asks you before each command, but it never reaches anything outside its folder, also after a yes. Put a file into the folder if Gemini should see it.
+- When your limit is reached, the thread says so, and when it resets if that is known. If your sign-in ends, its threads say so and wait for you. Claude never answers in their place.
+- Google may use what is written in Gemini's threads to improve its products, and people there may read it. The card says where to switch that off.
+- Not possible yet with either: being your main agent, scheduled jobs in their threads, and your mail, calendar or other connected apps there. Who answers a thread can't be changed later; start a new thread instead.
+
+## Connected apps under the extra lock
+
+- The extra lock reads the arguments of connected apps more exactly.
+
+## Folders with a space in their name
+
+- Folders with a space in their name are checked like any other when the extra lock is on. A sign-in helper (`headersHelper`) in such a folder now works when you put its path in single quotes. The commands that setup prints can be copied as they are.
+
+## "Let my agent use any app" stays off when you turn it off
+
+- If you turn off "Let my agent use any app", it now stays off until you turn it on again in Settings on your Mac. If it was on, it stays on. If the file with your Mac's settings is damaged, it counts as off until the file is repaired.
+
+## Choosing a shortcut on your Mac
+
+- When you choose a new shortcut and press the keys of Talos's other shortcut, Talos now says that they are already in use. Before, the other shortcut opened.
+
+## Your agent knows when it can't speak
+
+- When spoken replies stop working, your agent now hears it at every reply that stays silent, so it can tell you or send you the audio another way. Before, only you were told, once.
+
+## A new key stays when GitHub is busy
+
+- If you paste a new GitHub key while GitHub has no time to check it, Talos now keeps the new key and tries again by itself. It tells you that the key is saved but not checked yet, and closing the setup no longer removes the connection. If GitHub refuses the key later, paste a key again. If GitHub refuses a new key right away, Talos goes back to your old one and tells you so.
+
+## A problem report says when your picture was left off
+
+- If you report a problem and your picture cannot be sent with it, Talos now tells you so. Before, it only said that your report was sent.
+
+## Cancel no longer pretends to stop a work app
+
+- When you turn a work app on or off, Cancel and closing now wait until the change is through, and you see it if the change did not work. Before, the app was turned on anyway after Cancel.
+
+## A message that could not be sent is still there after a restart
+
+- If you send a message, switch to another thread and the message cannot be sent, your words now wait in that thread, also after you close Talos. Before, closing Talos lost them.
+
+## Many notes no longer hold up your messages
+
+- If your agent has thousands of notes, your messages now go through while Talos reads the notes again. Before, they could wait a few seconds each time a note had changed.
+
+## Your answer to a job card reaches the thread that asked
+
+- When a thread asks for a scheduled job and you decline it or ask for changes, your answer now goes back to that thread. Before, it went to your main agent.
+
+## Turn on a heartbeat without a test
+
+- On a heartbeat's page, "Turn on anyway" now works without a test, as it already did in the test window. Talos warns you first. Before, the button on the page stayed grey.
+
+## A Talos server on your own Mac is updated too
+
+- If your Mac runs its own Talos server, an update now brings that server up to date and restarts it. If the new version does not start, your server goes back to the one before. Before, it always kept its old version.
+
+## A damaged setting no longer keeps your agent from starting
+
+- If the permission setting you chose in the chat can no longer be read, your agent now starts anyway. It asks you before it acts, and says so in the chat. Before, it did not start at all.
+
+## One Settings on your Mac
+
+- The settings of your Mac now stand in the Talos window, under Settings, This Mac: General, Agent, Accounts, Permissions and Setup. The search in Settings finds them too. "Mac Permissions & Startup" is gone from the menu; "Settings in a Separate Window…" opens the same settings by themselves, for example if you use VoiceOver.
+- At the top of Agent you see what your agent is doing, with Start or Stop, and Restart. Stop asks once, and an agent that runs without a window then stays off until you start it again.
+- The Tab key goes through Start, Stop and the other settings of your Mac in the order you see them. A setting you can't change right now says why.
+- With large text or in a small window, Settings shows either the list or one page, with an arrow back to the list. So the settings of your Mac have room at every text size.
+- The title bar of the Talos window is dark when Talos is dark.
+- If you change "Keep it working when I quit Talos" while your agent is off, Start is grey and says beside it that Talos has to be quit and opened again first. Change it back and Start works at once.
+- In the boxes you type in, such as the address of your Talos server, press Return to save. Closing the window no longer saves what you typed.
+
+## An agent you stopped stays stopped
+
+- When you stop your agent and then change whether it runs in a window, it now stays stopped until you start it again. Before, that change started it. The same goes for an agent that was not started when you opened Talos.
+- If your agent is busy when you change whether it runs in a window, it moves once it has finished. Until then you can still stop it on your Mac: it ends at once and stays stopped until you start it again. Restart is off until it has moved.
+
+## An agent you start again stays on
+
+- If you used "Quit Talos and stop my agent" while your agent was waiting to move into a window, it now stays on after you open Talos again. Before, it was off again the next time you switched it to run without a window.
+- "You stopped your agent" goes away by itself once your agent runs again. Before, it stayed until you pressed Dismiss.
+
+## "Restart it if it stops by itself" now works for every agent
+
+- When your agent runs without a window, Talos now follows this switch too. Before, it started such an agent again even with the switch off.
+
 ## The Mac app says version 0.1.57
 
 - The entries below, down to version 0.1.56, are new in this version.
@@ -3184,7 +3319,7 @@
 ## Creating a thread with Enter
 
 - Pressing Enter again while a new thread is saving creates it only once, with the first name you entered. At 40 threads, the form keeps the limit message and leaves your draft open.
-## Unreleased
+## Spend meter, invites and the schedule form
 
 - The company spend meter now finds `claude` in the installer's own folder (`~/.local/bin`) as Main does, so it is no longer silently off when the bridge has a bare PATH. When no `claude` is found, the bridge log says so once (#1472).
 - Invites now tell you when the server needs an update. If the server turns away your computer’s key, Talos explains who can help.

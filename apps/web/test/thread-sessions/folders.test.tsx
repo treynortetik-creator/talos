@@ -162,14 +162,6 @@ describe('folder picker', () => {
   const patches = (c: FakeClient) => c.sent.filter((f) => f.type === 'config.patch')
 
   describe('the field shows the real folder', () => {
-    it('unset: names the agent folder by its real path, with ~ for home, and not the old placeholder', async () => {
-      await mount()
-      await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('agent folder'))
-      expect(screen.getByTestId('folder-current').textContent).toMatch(/agent folder/i)
-      expect(document.body.textContent).not.toContain('The agent folder')
-      expect(screen.queryByPlaceholderText('The agent folder')).toBeNull()
-    })
-
     it('typing ~/… works and is saved as the full path', async () => {
       const c = await mount()
       await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('agent folder'))

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigFile } from '../src/config-file.ts'
-import { cmdMemory } from '../src/memory/cli.ts'
+import { cmdMemory, shareNotesOnce } from '../src/memory/cli.ts'
 import { startHarness, tempHome } from './helpers.ts'
 
 const made: string[] = []
@@ -58,19 +58,6 @@ describe('memory init --defaults', () => {
     }
   })
 
-  test('only the folders that are there: an agent with memory/ and no wiki/ shares memory/ alone', async () => {
-    const home = tempHome()
-    made.push(home)
-    const agent = tmp('talos-mem-defaults-agent-')
-    put(agent, 'memory/HANDOFF.md')
-    const o = io()
-    expect(await cmdMemory({ home } as never, ['init', '--defaults', '--agent-dir', agent], o.io)).toBe(0)
-    const saved = JSON.parse(readFileSync(join(home, 'memory.json'), 'utf8'))
-    expect(saved.roots.map((r: { path: string }) => r.path)).toEqual(['memory'])
-    // no config.json in this home: the file is written, and the output says when the switch turns on
-    expect(o.lines.join('\n')).toContain('the browser turns on after `talos-app init`')
-  })
-
   test("an owner's memory.json is never replaced: a working one and a broken one are left byte for byte", async () => {
     const home = tempHome()
     made.push(home)
@@ -111,5 +98,14 @@ describe('memory init --defaults', () => {
     expect(await cmdMemory({ home } as never, ['init', '--defaults', '--agent-dir', agent], o.io)).toBe(1)
     expect(existsSync(join(home, 'memory.json'))).toBe(false)
     expect(o.lines.join('\n')).toContain('has no memory or wiki folder')
+  })
+
+  test('an agent set up earlier gets it once, for the screen only, and not again after the owner removed it', () => {
+    const home = tempHome()
+    made.push(home)
+    expect(shareNotesOnce(home, newAgent())).toBe(true)
+    expect(JSON.parse(readFileSync(join(home, 'memory.json'), 'utf8')).pointers).toBe(false)
+    rmSync(join(home, 'memory.json'))
+    expect(shareNotesOnce(home, newAgent())).toBe(false)
   })
 })

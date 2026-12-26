@@ -45,7 +45,7 @@ public enum SupervisorNotice {
   public static let sdkRestartNothing = "Your agent is not running, so there is nothing to restart."
   public static let sdkStartNotSent = "Talos could not ask your agent's background helper to start. Try again in a minute, or restart your Mac."
   /// The helper refuses a start from the app while the owner's own Stop stands (a start needs him on the phone, or his words in a thread).
-  public static let sdkStartOwnerStopped = "You stopped your agent. Start it from your phone, or send it a message in a thread."
+  public static let sdkStartOwnerStopped = "You stopped your agent. Start it from the Talos menu or your phone, or send it a message in a thread."
   /// The sentence for a start the helper did not take: `note` is what `talos-app supervise start` said, `marker` the stop marker's bytes.
   public static func sdkStartFailure(note: String, marker: Data?) -> String {
     SdkMainStop.ownerStopMarker(marker) && SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.ownerStoppedRefusal) ? sdkStartOwnerStopped : sdkStartNotSent
@@ -68,7 +68,7 @@ public enum SupervisorNotice {
 
   public static func resumeFailedLine(agentName: String?) -> String {
     "\(agentName ?? "Your agent")'s last conversation can't be resumed, so Talos stopped it and changed nothing. "
-      + "To begin a new conversation, choose Start a new conversation in \(MacSettingsText.agentPath) on your Mac."
+      + "To begin a new conversation, choose Start a new conversation in \(MacSettingsText.setupPath) on your Mac."
   }
 
   public static func couldNotStartLine(agentName: String?) -> String {
@@ -204,6 +204,7 @@ public enum SupervisorNotice {
     // is not it. A restart that could not be asked for (`sdkRestartFailed`) leaves that old one running, so it stays until dismissed.
     if text == sdkRestartNotBack { return newProcessUp }
     if text == sdkRestartNothing || text == sdkStartNotSent { return agentBack }
+    if text == sdkStartOwnerStopped { return agentBack || phase == .running || phase == .starting }
     if text.hasPrefix(noLogYet) { return logExists }
     if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting || onSdk)) }
     if text == configUnreadable { return false }  // it stands for the whole run: no start can follow it
@@ -213,7 +214,7 @@ public enum SupervisorNotice {
   }
 
   /// Menu line when there is no `desktop.json`. Names only controls that exist.
-  public static let notSetUp = "Not set up yet: choose Set up Talos… in this menu, or take over a running agent in \(MacSettingsText.connectionPath)"
+  public static let notSetUp = "Not set up yet: choose Set up Talos… in this menu, or take over a running agent in \(MacSettingsText.setupPath)"
 
   /// What a prompt nobody named is, in the owner's words: `a 'Bash command' prompt`. Only the kind, which is ours (`Prompt.title`, a
   /// fixed table). The question on the pane is never quoted: it is screen text an agent or a file in a repository can write, and the

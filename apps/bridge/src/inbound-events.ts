@@ -27,7 +27,7 @@ async function tellPaused(ctx: BridgeContext, e: Of<'hook.event'>['event']): Pro
 
 export const eventsFrames = {
   /**
-   * A Shortcut share (docs/V2-FEATURES.md V4.3): stored in history.sqlite (so it is searchable after the relay buffer
+   * A Shortcut share: stored in history.sqlite (so it is searchable after the relay buffer
    * ages out), FILED by the bridge into the shared inbox (zero taps, no agent judgment; review note A), then notified
    * as `trust=external`. A replay under a new frame id is consumed without a second notification or a second filing.
    */
@@ -64,7 +64,7 @@ export const eventsFrames = {
     const fetched = await this.fetchAttachments(m.attachments, thread.id, 'token')
     const { files } = fetched
     // The dropped-file note names the file, and that name is the sender's text: say only how many, never the name, so
-    // nothing the sender chose sits outside the wrapper (V4.7).
+    // nothing the sender chose sits outside the wrapper.
     const dropped = fetched.notes.length
     const notes = dropped
       ? [

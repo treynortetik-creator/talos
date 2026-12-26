@@ -14,6 +14,7 @@ import { handoffTool } from './handoff.ts'
 import { talosHelp } from './help.ts'
 import { jobSteps } from './job-steps.ts'
 import { libraryPinned } from './library-pinned.ts'
+import { memoryLookupTool } from './memory-lookup.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { inboxRaw, inboxTriage, setStatus } from './misc.ts'
 import { talosModHello, talosModSync } from './mod.ts'
@@ -76,6 +77,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   ...APP_TOOL_RECORDS,
   readInboundTool,
   memoryNoteReadTool,
+  memoryLookupTool,
   handoffTool,
   peerSendTool,
   slackReplyTool,
@@ -107,7 +109,7 @@ export const SCHEDULE_BRIDGE_TOOLS = inGroup('schedule')
 export const CONFIG_BRIDGE_TOOLS = inGroup('config')
 /** The tool that brings back an owner attachment whose download failed for a reason other than a failed check. */
 export const ATTACHMENT_BRIDGE_TOOLS = inGroup('attachment')
-/** The app-view tools (docs/MCP-APPS-SPEC.md M5.3): registered only when the owner turned apps on. */
+/** The app-view tools (docs/APPS.md): registered only when the owner turned apps on. */
 export const APP_BRIDGE_TOOLS = inGroup('apps')
 /** `talos_mod_hello` / `talos_mod_sync`: mod-only, denied to the model by the mod's guard. */
 export const MOD_BRIDGE_TOOLS = inGroup('mod')

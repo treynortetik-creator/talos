@@ -43,7 +43,7 @@ export type RouteAuth =
   | 'bridge-sig'
   | 'verifier'
   | 'claim'
-  // docs/V2-FEATURES.md V1.4: `Authorization: Bearer talos_share_<43 base64url>` (one route, Inbox only)
+  // `Authorization: Bearer talos_share_<43 base64url>` (one route, Inbox only)
   | 'share-token'
   // docs/IOS-PUSH.md "Message text and quick actions": no cookie; the signature chain device key -> grant -> action key
   // is the credential, checked by the relay and again by the Mac. One route.
@@ -751,7 +751,7 @@ export const routes = {
     owner: 'WP1',
     note: 'WebSocket upgrade; the first frame must be a signed hello (4401 otherwise)',
   },
-  // ---- v2 features (docs/V2-FEATURES.md V1.4) ----------------------------------------------------------------------
+  // ---- v2 features ----------------------------------------------------------------------
   status: {
     id: 'status',
     method: 'GET',

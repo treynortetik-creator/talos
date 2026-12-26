@@ -19,8 +19,7 @@ meanings, both are given; the context decides, and a report should say which it 
 - **lead (thread lead)**: a worker given a role, a memory and a boot file in its own folder, so it does not inherit the main
   agent's rules (`docs/OPTION-C.md`, "Leads"). In the build docs, "the lead" is also the session that lands other machines'
   branches on `main` (`.claude/skills/talos-build/SKILL.md`, "Words used below").
-- **peer**: another Talos install of the same owner, linked with `talos-app peer` (`docs/LINKED-AGENTS.md`). In protocol and
-  review talk, "an older or newer peer" is simply the other end of a connection, such as a phone that has not reloaded.
+- **peer**: another Talos install of the same owner, linked with `talos-app peer` (`docs/LINKED-AGENTS.md`).
 - **card**: an item in the app that asks the owner to approve or answer something. Anything that sends, posts, deploys, pays
   or deletes goes through a card the owner approves. Card kinds are listed in `CARD_KIND_TABLE`
   (`packages/protocol/src/models.ts`).

@@ -1,7 +1,6 @@
 // The Chronos 0.3 `chronos api <verb>` wire format (JSON on stdout), as the REAL CLI prints it: the vendored goldens
 // (packages/testkit/fixtures/chronos-0.3/) plus real output for records an upgraded or hand-edited install holds
-// (packages/testkit/review-fixtures/). packages/protocol/test/chronos-goldens.test.ts and review-s0-real-chronos.test.ts
-// prove they all parse.
+// (packages/testkit/review-fixtures/). They must all parse.
 //
 // Rules (review F1, F2):
 // - The wire schemas describe what Chronos EMITS, not what Talos lets the owner write. Edit limits (name 60, catch-up

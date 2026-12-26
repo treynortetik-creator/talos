@@ -167,7 +167,7 @@ struct AdvancedSetupView: View {
       Divider()
       // The character is easy to miss: a switch right here, on the first screen the owner sees.
       Toggle("Show Talos character", isOn: $companionOn)
-      Text("A small character that shows what your agent is doing. You can turn it off any time here, in the Window menu, or in \(MacSettingsText.companionPath).")
+      Text("A small character that shows what your agent is doing. You can turn it off any time here, in the Window menu, or in \(MacSettingsText.generalPath).")
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
       // O7: the Dock icon is offered here, off until he turns it on. With it on, the menu at the top of the screen is always there.
@@ -185,8 +185,8 @@ struct AdvancedSetupView: View {
       HStack {
         Button("Check again") { ob.refresh(config: model.supervisor.currentConfig(), setupDone: model.configured) }.disabled(ob.checking)
         Button(MacWords.takeOver) { SettingsRouter.openAdopt(model: model) { openWindow(id: $0) } }
-        Button(MacWords.privacyAndAccess) { SettingsRouter.open(.access) { openWindow(id: $0) } }
-        Button(MacWords.macWindowItem) { SettingsRouter.open(.agent) { openWindow(id: $0) } }
+        Button(MacWords.privacyAndAccess) { SettingsRouter.open(.permissions) { openWindow(id: $0) } }
+        Button(MacWords.macWindowItem) { SettingsRouter.openMacWindow { openWindow(id: $0) } }
         Button("Help") { HelpRouter.open(model: model) { openWindow(id: $0) } }
       }
     }

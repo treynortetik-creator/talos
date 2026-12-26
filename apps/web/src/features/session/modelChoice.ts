@@ -1,6 +1,7 @@
 // What the Session panel's model row shows and changes: the session that answers this chat. Main takes `/model` and `/effort`;
 // a chat with its own agent has them in its settings (`session_opts`).
 import {
+  type AgentModelT,
   DOCUMENTED_EFFORTS,
   EFFORT_MAY_ASK_NOTE,
   effectiveSessionOpts,
@@ -17,6 +18,7 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { saveSessionOpts } from '../thread-sessions/OwnSession.tsx'
 import { useThreadSessionView } from '../thread-sessions/store.ts'
+import { agentModel, useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { sdkMainControls } from './logic.ts'
@@ -37,7 +39,16 @@ export type Choice = {
   note?: string | undefined
   /** The installed Claude cannot run it: greyed out, and `note` says why. */
   off?: boolean
+  /** Behind "Older models". */
+  older?: boolean
 }
+/** A model on the Mac's list of an agent, as a row. */
+export const agentModelRow = (m: AgentModelT): Choice => ({
+  value: m.id,
+  label: m.name,
+  note: [m.line, costNote(m.id)].filter(Boolean).join('. ') || undefined,
+  older: m.older,
+})
 /** A row, greyed out when there is a reason: the reason then stands in place of the row's own note. */
 const choice = (value: string, label: string, block: string | undefined, note?: string): Choice =>
   block ? { value, label, note: block, off: true } : { value, label, note }
@@ -73,7 +84,10 @@ export function useModelEffort(threadId: string): ModelEffort | null {
   const lead = config ? leadThreadFor(config, threadId) : undefined
   const main = useMainModelEffort(threadId)
   const own = useOwnModelEffort(lead ?? '', threadId)
+  const other = useOtherModel(threadId)
   if (!config) return null
+  // another agent's thread never shows Main's model, which is Claude's
+  if (other) return other
   // a chat's own agent the Mac is not running: Main answers, so Main's is what is in use
   return own ?? main
 }
@@ -192,6 +206,32 @@ function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
       if (value === (kind === 'model' ? model : effort)) return
       if (kind === 'model') await saveSessionOpts(apply, lead, { model: value })
       else await (value ? saveSessionOpts(apply, lead, { effort: value }) : saveSessionOpts(apply, lead, {}, 'effort'))
+    },
+  }
+}
+
+/** The model of a thread that another agent than Claude answers: that agent's own list, as the Mac says it. Null for Claude's threads. */
+function useOtherModel(threadId: string): ModelEffort | null {
+  const agent = useThreadAgent(threadId)
+  const saved = useTalos((s) => s.threads.find((t) => t.id === threadId)?.session_opts?.model)
+  const off = useBlockedWords()
+  const { busy, err, apply, setErr } = useThreadPatch()
+  if (!agent) return null
+  const current = agentModel(agent, saved)
+  return {
+    heading: 'Model',
+    model: current?.name,
+    models: agent.models.map(agentModelRow),
+    efforts: [],
+    currentModel: current?.id,
+    currentEffort: undefined,
+    blocked: off,
+    busy,
+    notes: ['Counts from your next message.'],
+    error: err ?? undefined,
+    forget: () => setErr(null),
+    async pick(_kind, value) {
+      if (value !== saved) await saveSessionOpts(apply, threadId, { model: value })
     },
   }
 }

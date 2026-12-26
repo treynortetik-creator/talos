@@ -105,7 +105,7 @@ public enum SubThreads {
   }
 
   static func link(_ t: [String: Any], in threads: [[String: Any]]) -> Link {
-    guard let raw = t["parent_id"], !(raw is NSNull) else { return .none }
+    guard let raw = t["parent_id"], !(raw is NSNull), ProjectStart.settings(of: t) == nil else { return .none }  // a project's is no thread
     guard let pid = raw as? String, WorkerSpec.isThreadId(pid) else { return .broken }
     // its own parent: no telling what a parent would allow, so not even its own list stands
     if pid == t["id"] as? String { return .broken }
@@ -179,7 +179,7 @@ public enum SubThreads {
   /// A dedicated sub-thread has a folder of its own inside its parent's, or none, or the parent's own: with none or the same it `shares`
   /// the parent's folder.
   public static func launch(_ t: [String: Any], in threads: [[String: Any]]) -> Launch? {
-    guard let raw = t["parent_id"], !(raw is NSNull) else { return nil }
+    guard let raw = t["parent_id"], !(raw is NSNull), ProjectStart.settings(of: t) == nil else { return nil }
     let mine = own(t)
     let eff = effective(t, in: threads)
     var parentCwd: String?

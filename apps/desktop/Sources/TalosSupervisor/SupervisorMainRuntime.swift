@@ -58,6 +58,15 @@ struct MainRuntimeState {
   var busySince: Double?
   var prepBusyTold = false
   var prepRefusedTold = false
+  /// The person's Stop goes along to the SDK side: the helper is told BEFORE Main settles there, as from then on it starts Main by itself. Asked on
+  /// a thread of its own; `quit`: the next open may lift it (`QuitStopMemory`). False: not taken, asked again. nil: a supervisor with no helper.
+  var tellHelperStop: (@Sendable (_ quit: Bool) -> Bool)?
+  var stopTold = Prep.idle
+  var stopToldAt: Double = -.infinity
+  /// Talos opened without starting its pane, and nobody has started it since: a change of runtime is no start either.
+  var notStarted = false
+  /// The Stop that stands is the one of "Quit and stop": it is handed on as that.
+  var stopToQuit = false
   /// When (wall clock, epoch ms) the app last asked for an SDK start (a switch settled, or the owner pressed Start): a give-up stamped before
   /// it is an earlier start's. nil until then: after a relaunch every give-up on file belongs to the helper's life that is still running.
   var sdkAskedAtMs: Double?
@@ -239,6 +248,7 @@ extension Supervisor {
     mainRuntime.switching = false
     mainRuntime.since = nil
     mainRuntime.quietLooks = 0
+    mainRuntime.notStarted = false
     resetSdkPrep()  // the next switch checks the helper again
     // The agent lock stays held on purpose: other checks read it as "the app owns Main", and on the SDK the app still does (the bridge hosts
     // the conversation, but the app decides its runtime). Releasing it here would tell them nobody does.
@@ -310,7 +320,8 @@ extension Supervisor {
     if now - mainRuntime.lastReadAt >= Self.mainRuntimeReadEvery { readMainRuntime() }
     // a start that waited on the SDK host's Main goes on once it is gone (a runtime that turned sdk meanwhile ends the wait: the tick settles it; on the sdk side the switch back asks for itself)
     if mainRuntime.waitsOnSdk, !isLive, !detached {
-      if mainRuntime.desired == .sdk || mainRuntime.active == .sdk { mainRuntime.waitsOnSdk = false } else if !sdkMainRunning() { startColdLocked(); return }
+      // a Stop pressed during the wait ends it; on the sdk side the wait stays on file, so the switch back knows that somebody pressed Start
+      if mainRuntime.desired == .sdk || ownerStopped { mainRuntime.waitsOnSdk = false } else if mainRuntime.active == .cli, !sdkMainRunning() { startColdLocked(); return }
     }
     sdkGaveUpTick()
     fellBackTellTick()
@@ -322,7 +333,12 @@ extension Supervisor {
       releaseSwitchHold()
     }
     guard !mainRuntime.switching, mainRuntime.desired != mainRuntime.active else {
-      if mainRuntime.desired == mainRuntime.active { mainRuntime.since = nil; mainRuntime.quietLooks = 0 }
+      if mainRuntime.desired == mainRuntime.active {
+        mainRuntime.since = nil
+        mainRuntime.quietLooks = 0
+        // a Stop during a move that was then taken back: on the SDK the helper keeps the Stop, and here nothing is stopped or started
+        if mainRuntime.active == .sdk, phase == .stopped(.user) { phase = .idle; publish() }
+      }
       return
     }
     switch mainRuntime.desired {
@@ -348,6 +364,7 @@ extension Supervisor {
   private func cliToSdk(_ now: Double) {
     switch phase {
     case .idle, .blocked, .stopped:
+      guard helperHoldsStop(now) else { return }
       settleOnSdk()  // no pane is running (never started, stopped, failed): nothing to wait for
     case .starting, .cleaningUp, .waitingToRestart, .stopping:
       // A start that has stalled (`startStalled`) never reaches `.running`, so waiting for it would leave the pane alive for as long as the app runs
@@ -383,11 +400,18 @@ extension Supervisor {
   /// of ours says otherwise: nothing hosts it on the Mac yet (`Options.sdkMainIdle`).
   private func sdkToCli() {
     guard !sdkMainRunning() else { return }
+    // the owner's Stop goes along: the one pressed here, or the helper's marker unless Start was pressed since
+    let stays = ownerStopped || (!mainRuntime.waitsOnSdk && SdkMainStop.ownerStopMarker(probe.readFile(talosAppHome + "/" + SdkMainStop.stopMarkerFile)))
     mainRuntime.switching = true
     audit("main_runtime_switch", ["to": "cli"])
     mainRuntime.active = .cli
     writeAppPane(clock.now(), force: true)  // before the pane exists: the bridge must stop hosting Main on the SDK
-    startColdLocked()
+    if stays {
+      phase = .stopped(.user)
+      publish()
+    } else {
+      startColdLocked()
+    }
     mainRuntime.switching = false
   }
 

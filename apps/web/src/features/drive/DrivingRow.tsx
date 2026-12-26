@@ -1,4 +1,4 @@
-// Settings -> Voice: the driving mode toggle and its preferences (docs/V2-FEATURES.md V4.1).
+// Settings -> Voice: the driving mode toggle and its preferences.
 import { useEffect, useState } from 'react'
 import { useInRouterContext } from 'react-router'
 import { macWords } from '../../lib/hostWords.ts'

@@ -1,88 +1,74 @@
 # SETUP-INTERVIEW — the onboarding conversation
 
-**For the agent running it.** The interview is optional and runs as the `talos-interview` skill (`.claude/skills/talos-interview/SKILL.md`): it is offered once, one wave at a time, and can stop after any wave. This file holds the questions; the skill holds the state, the phone rules and the ending. In the app, the agent name, owner's name and timezone go through `config_propose` (see the skill), not into CLAUDE.md.
+**For the agent running it.** The interview is optional and runs as the `talos-interview` skill (`.claude/skills/talos-interview/SKILL.md`). This file holds the questions; the skill says how to ask, save and end. In the app, the agent's name and the owner's name go through `config_propose` (see the skill), not into CLAUDE.md.
 
 Rules:
-- **One cluster at a time, conversationally.** Never paste all the questions at once.
-- Read answers back after each section. Let them correct you.
-- **Nothing gets written to disk until they have confirmed your read-back of that wave.** Then, and only then, the wave's answers go into `wiki/_onboarding-progress.md`, which is the resume anchor: a session that dies mid-interview picks up from what is recorded there.
-  *(The gate is confirmation, not abstinence: a wave is marked `done` only once its answers are written into the progress file, so "confirmed" and "recorded" happen together or not at all.)*
-- If they do not know an answer, write `TBD` and move on. This is not a form.
+- **Five short questions, one at a time.** Use the words below. No explanation around them, and no words the owner would not use: "wave" is only for you and these files.
+- Every question has buttons to tap, "Stop here" among them, and takes the owner's own words as well.
+- **Every answer is saved at once,** in `wiki/_onboarding-progress.md`, before the next question goes out. A stop, or a session that dies, loses nothing.
+- One read-back, at the end: "This is what I know now." They say it looks right, or change something. The newest answer counts.
+- No answer is fine: write `TBD` and move on. Never fill in an answer they did not give.
 - `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
-- **Say this once, at hello.** BOOTSTRAP step 0 says it; if that was skipped, say it now, because
-  it is the first thing anyone in a regulated field will ask and getting it wrong poisons everything after it:
-  *"The notes are files on your machine — yours, greppable, deletable. But the agent reading
-  them is Claude, so whatever it reads goes to Anthropic's API to be processed, under whatever
-  agreement you or your organisation has with them. If you handle regulated data, this is exactly
-  the conversation to have with whoever owns compliance before we connect anything."*
-  🔴 **Never say "nothing leaves your machine." It is false, and it is the claim that ends the
-  trust when somebody checks.**
+- If they ask where this goes, say it as it is: the notes are files on their computer, and the agent reading them is Claude, so what it reads goes to Anthropic. 🔴 **Never say "nothing leaves your machine." It is false.**
 
-**Waves 1-4 are the minimum viable agent. Stop after wave 4** and tell them how to resume. Everything after that can happen later — and will be better answered once they have used the thing for a few days.
+**Waves 1-4 are the five questions.** Waves 5-8 come only when the owner says "go on", that day or any later one.
 
-**There is a confirmation gate at the end of wave 4, not only at wave 8.** Read waves 1-4 back, get an explicit yes, and only then write anything. Wave 8 re-confirms what came after it; it does not stand in for this one.
-
-**After each wave, write BOTH the wave's status AND its confirmed answers to `wiki/_onboarding-progress.md`.** On any later session, read that file first and resume at the first unfinished wave. Do not re-ask a wave whose answers are recorded there. 🔴 **If a wave is marked done but its answers are NOT recorded, re-ask it** — a status with no answers behind it means the session died before persisting them, and inventing the answer is far worse than asking twice.
+On any later session, read the progress file first and go on at the first question without an answer. Do not re-ask a wave whose answers are recorded there. 🔴 **If a wave is marked done but its answers are NOT recorded, re-ask it**: inventing the answer is far worse than asking twice.
 
 ---
 
 ## Wave 1 — Who am I? *(→ `{{FAMILIAR_NAME}}`, `{{FAMILIAR_PERSONA}}`, `{{FAMILIAR_TONE}}`)*
 
-> "First: what do you want to call me?"
+**Question 1.** The very first message:
 
-Then persona and tone. **Most people freeze here**, so lead with a real example rather than an open field:
+> Hi, I'm your new agent. A few short questions, then I know you a little.
+>
+> What do you want to call me?
 
-> *"For reference, here is one persona: 'a dry, blunt chief of staff' — sarcastic when it earns it, zero
-> flattery, and it argues with its owner on purpose. That is one option. You could go the other way and
-> want something calm and precise that never editorializes. Which end are you
-> closer to?"*
+Buttons: `Atlas`, `Juno`, `Stop here`.
 
-Push for something with an actual edge. "Professional and helpful" is a non-answer that produces a boring, useless assistant. Ask what they want it to do when they are about to make a mistake.
+**Question 2.** With the new name in it:
 
-🔴 **If they still will not choose — and plenty of people genuinely do not care — do NOT write `TBD`,
-and do NOT invent a personality for them.** `{{FAMILIAR_PERSONA}}` renders into the config they read
-every session; a persona you made up is one they never agreed to and will not recognise. Offer this
-floor and get a yes: *"Then I'll default to direct and factual: I lead with the answer, I tell you
-when I think you're wrong, and I don't pad. You can change it any time in `CLAUDE.md`. Fine?"*
-Write that. It is a real default, it is honest about being a default, and it tells them where to change it.
+> Atlas it is. How should I talk to you?
 
-**Capture their tone rules as concrete instructions**, not adjectives. "Never apologize twice" beats "concise."
+Buttons: `Short and direct`, `Warm and chatty`, `With dry humor`, `Stop here`.
+
+`{{FAMILIAR_TONE}}` is their answer as rules you can follow ("Lead with the answer. No padding."). `{{FAMILIAR_PERSONA}}` is
+one line made only from that same answer ("A short and direct assistant."); do not make up a personality.
 
 ## Wave 2 — Who are you? *(→ `{{USER_NAME}}`, `{{USER_TITLE}}`, `{{USER_COMPANY}}`, `{{USER_ROLE_SUMMARY}}`, `{{USER_TIMEZONE}}`, `{{USER_MISSION}}`)*
 
-Name, title, company, and what they actually do all day (not the job description — the real one).
+> And who are you? Your name, and what you do.
 
-Timezone in IANA format (`America/Chicago`). Ask whether it observes daylight saving, and append the
-answer in parentheses: `America/Chicago (observes daylight saving)`.
+Buttons: `I work for myself`, `I have a job`, `I'm retired`, `Stop here`.
 
-Then the one that matters most:
-
-> "What are you actually trying to get to? Not this quarter's goals — the thing underneath."
-
-*(Keep going — waves 3 and 4 are part of the minimum set. Do not stop here.)*
-
----
+A button gives no name: then ask once "What's your name?", with only `Stop here`. Title, company and what they want to get
+to are written down when they say them, not asked for. The app knows the timezone; ask for it only without the app.
 
 ## Wave 3 — What should I take off your plate? *(→ `{{DELEGATE_TASKS}}`)*
 
-> "What do you do every week that you resent doing?"
+> What should I take off your plate?
 
-Look for: recurring, rule-shaped, low-judgment, and currently manual. Capture 3-5 concretely enough to act on. "Email" is useless; "triage the overnight inbox and draft replies to the routine ones" is actionable.
+Buttons: `Email`, `Planning my week`, `Things I forget`, `Stop here`.
 
-## Wave 4 — What else should I know? *(→ `{{ANYTHING_ELSE}}`)*
+Save what they say. When a real task comes up later, you will learn the rest.
 
-> "What should I always push back on? And is there anything else I should know about you?"
+## Wave 4 — When should I push back? *(→ `{{ANYTHING_ELSE}}`)*
 
-Write down what they say in their own words. If they have nothing, the answer is `TBD`.
+> Last one. When should I push back?
 
-**→ STOP HERE. This is the minimum viable agent.**
+Buttons: `When I plan too much`, `When I'm wrong`, `When I put things off`, `Stop here`.
 
-Tell them they have a working agent, that waves 5-8 can happen any time, and write the progress file.
+Write it down in their own words.
+
+**→ THE QUESTIONS END HERE.** Show what you know now, as the skill says.
 
 **A line without an answer is left out of `CLAUDE.md`,** and a heading with nothing under it goes too. Never fill it with
 a placeholder text, and never leave braces: `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` comes back empty, as BOOTSTRAP step 2 requires.
 
 ---
+
+**Only when they say "go on":** the same way, one question at a time, with buttons and "Stop here".
 
 ## Wave 5 — Your people *(→ `wiki/people/`)*
 
@@ -115,9 +101,7 @@ non-urgent into the morning", "decisions go in writing before we talk."
 
 ## Wave 8 — Read it all back
 
-Read the **entire** captured map back. Every field. Get an explicit yes.
-
-Then say what you are about to write to disk, and where.
+Show everything you know now, the way the first questions ended, and change what they want changed.
 
 ---
 

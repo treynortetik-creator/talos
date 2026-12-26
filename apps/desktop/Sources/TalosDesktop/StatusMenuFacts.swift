@@ -6,7 +6,7 @@ import TalosSupervisor
 extension SupervisorController {
   func menuFacts(web: WebController, status coordinator: StatusCoordinator, helper: SuperviseAgentHost) -> StatusMenuModel.Facts {
     var f = StatusMenuModel.Facts()
-    f.quitStopping = helper.quitStopping
+    f.quitStopping = helper.quitStopping || helper.stopping
     f.setupNeeded = OnboardingMarker.isNeeded(configured: configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
     f.configUnreadable = status.configUnreadable
     if case .blocked = status.phase { f.blocked = true }
@@ -42,7 +42,8 @@ extension SupervisorController {
   private func menuAgent(helper: SuperviseAgentHost, coordinator: StatusCoordinator, signedOut: inout Bool) -> StatusMenuModel.Agent {
     // Just opened: the app takes seconds to settle on the SDK, longest after a Mac restart, and reads as a pane not started until
     // then. The settings already say who runs the agent, so its helper is asked at once.
-    let settling = notRunningState == .notStarted && mainOnSdkNow
+    // And a Stop pressed during a move to a window counts here at once, while the agent without one may still be ending, or not have heard it.
+    let settling = (notRunningState == .notStarted && mainOnSdkNow) || (notRunningState == .stoppedByOwner && sdkMainRunningNow)
     switch settling ? nil : notRunningState {
     case .notStarted, .stoppedByOwner: return .off
     case .waitingToStart, .checking, .resetting: return .waitingToStart

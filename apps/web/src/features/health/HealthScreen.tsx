@@ -1,4 +1,4 @@
-// Settings -> Health (docs/V2-FEATURES.md V2.5). A relay feature: reachable, and honest, with the Mac offline.
+// Settings -> Health. A relay feature: reachable, and honest, with the Mac offline.
 import { SCHEDULES_FEATURE } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
@@ -20,7 +20,16 @@ import { Ticks } from '../schedules/shared.tsx'
 import { behindIssueOf, UpdateSchedulerButton } from '../schedules/UpdateScheduler.tsx'
 import { NOT_CONNECTED_LINE, useAgentRestartable } from '../settings/offline.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
-import { AGENT_AWAY_CAUSE, AgentAwayNext, RestartLink, useAgentAway } from './agentAway.tsx'
+import {
+  AGENT_AWAY_CAUSE,
+  AGENT_STOPPED_CAUSE,
+  AgentAwayNext,
+  agentStoppedNext,
+  RestartLink,
+  StartHereLink,
+  useAgentAway,
+  useAgentStoppedHere,
+} from './agentAway.tsx'
 import { gatherDiagnosticsText } from './gather.ts'
 import { limitsLine } from './limits.ts'
 import { PermissionRelaySwitch } from './PermissionRelaySwitch.tsx'
@@ -63,16 +72,19 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
   const host = useHost()
   const word = computerLabel(host)
   const words = useHostWords()
+  const stoppedHere = useAgentStoppedHere()
   const mac =
     connection !== 'online'
       ? `${word}: not known until connected`
       : presence.bridge_online
         ? `${word} online`
-        : presence.restart_helper
-          ? `${word} on, agent disconnected`
-          : getShell() !== null
-            ? 'Not connected to your server' // the Mac app's own window: this Mac is on, only its link is down
-            : `${word} offline`
+        : stoppedHere
+          ? `${word} on, agent off`
+          : presence.restart_helper
+            ? `${word} on, agent disconnected`
+            : getShell() !== null
+              ? 'Not connected to your server' // the Mac app's own window: this Mac is on, only its link is down
+              : `${word} offline`
   const seen = presence.last_seen ? ` · last seen ${ago(presence.last_seen, now)}` : ''
   const line = 'flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2 text-sm'
   return (
@@ -98,13 +110,13 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
           {seen}
         </span>
       </div>
-      {agentAway ? (
+      {agentAway || stoppedHere ? (
         <div data-testid="health-agent-away" role="status" className={line}>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span>{AGENT_AWAY_CAUSE}</span>
-            <AgentAwayNext />
+            <span>{stoppedHere ? AGENT_STOPPED_CAUSE : AGENT_AWAY_CAUSE}</span>
+            {stoppedHere ? <span className="text-text-2">{agentStoppedNext()}</span> : <AgentAwayNext />}
           </span>
-          <RestartLink />
+          {stoppedHere ? <StartHereLink /> : <RestartLink />}
         </div>
       ) : null}
       <div className={line}>

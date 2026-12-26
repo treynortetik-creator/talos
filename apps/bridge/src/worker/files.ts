@@ -25,9 +25,11 @@ import {
 import { ensureDir, readJsonFile, smallText, writeFileAtomic } from '../fsutil.ts'
 
 import { configuredRuntime, readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
+import { workerDir } from './nonce.ts'
+
+export { NONCE_IN_FILE, readNonce, workerDir } from './nonce.ts'
 
 export const workersJsonPath = (home: string) => join(home, 'workers.json')
-export const workerDir = (home: string, threadId: string) => join(home, 'workers', threadId)
 /** The live bridge's hub socket, in its own folder (config.ts `hubSock`); `hubSockLegacyPath` is where it was before. */
 export const hubSockPath = (home: string) => join(home, 'run', 'hub.sock')
 export const hubSockLegacyPath = (home: string) => join(home, 'hub.sock')
@@ -364,15 +366,6 @@ export function takeLook(home: string, threadId: string): boolean {
   }
   rmSync(taken, { recursive: true, force: true })
   return true
-}
-
-export function readNonce(home: string, threadId: string): string | undefined {
-  try {
-    const v = smallText(join(workerDir(home, threadId), WORKER_FILES.nonce), 1024, true)?.trim()
-    return v && v.length >= 16 && v.length <= 64 ? v : undefined
-  } catch {
-    return undefined
-  }
 }
 
 export function writeReady(home: string, ready: WorkerReadyT): void {

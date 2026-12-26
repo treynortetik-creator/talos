@@ -5,7 +5,7 @@ import Testing
 import TalosTestSupport
 
 /// The owner's stored "Always allow" tool rules in a thread session's settings (`permissions.allow`). The vectors in
-/// Fixtures/always-allow-rules.json are the ones apps/bridge/test/always-allow-rules-parity.test.ts runs against the bridge.
+/// Fixtures/always-allow-rules.json are shared with the bridge.
 @Suite("Always allow rules: thread settings")
 struct WorkerAlwaysRulesTests {
   struct Vectors: Decodable {

@@ -26,6 +26,7 @@ public enum ThreadStateSeed {
   ///    named in its preamble, put back at every boundary by the state hook, and not seeded;
   ///  - `shared`: another thread in a lead's folder (a marker there that names someone else, or nobody legible) is under the same fence,
   ///    so its file is `<folder>/.talos-threads/<id>.state.md`, inside the folder the fence leaves open. Never the lead's BOARD.md;
+  ///    A project (`project`) keeps its file there too, in its own folder, with or without a marker;
   ///  - `agent`: any other thread: `<agent>/threads/<id>.state.md`.
   /// A thread is a lead only when the marker names it. The marker must be a regular file (opened O_NOFOLLOW, never blocking, checked
   /// with fstat and read from that descriptor, at most `markerCap` bytes), valid UTF-8 JSON with a top-level string `thread` that is
@@ -50,13 +51,15 @@ public enum ThreadStateSeed {
   /// Where a sub-thread in a lead's folder keeps its state file.
   static let sharedStateDir = ".talos-threads"
 
-  public static func stateHome(cwd: String, agentDir: String, threadId: String) -> StateHome {
+  public static func stateHome(cwd: String, agentDir: String, threadId: String, project: Bool = false) -> StateHome {
     let plain = StateHome(kind: .agent, file: path(agentDir: agentDir, id: threadId), rules: (agentDir, "threads"))
     let folder = normalized(cwd)
     guard isOwnFolder(cwd, agentDir: agentDir), !isInside(folder, agentDir: agentDir), !isInside(cwd, agentDir: agentDir),
-      let marker = readMarker(folder + "/" + leadMarker), real(folder) != nil, real(agentDir) != nil
+      real(folder) != nil, real(agentDir) != nil
     else { return plain }
-    if let named = marker, Array(named.utf8) == Array(threadId.utf8) {
+    let marker = readMarker(folder + "/" + leadMarker)
+    guard project || marker != nil else { return plain }
+    if let named = marker ?? nil, Array(named.utf8) == Array(threadId.utf8) {
       return StateHome(kind: .lead, file: folder + "/BOARD.md", rules: nil)
     }
     return StateHome(kind: .shared, file: path(agentDir: folder, id: threadId, dir: sharedStateDir), rules: (folder, sharedStateDir))

@@ -3,8 +3,8 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// A locked server's command, and a headersHelper line, may not start another program from their arguments (#2042). The Mac twin of
-/// apps/bridge/test/os-sandbox-mcp-wrappers.test.ts; the shared recipe (Tests/Fixtures/os-sandbox) holds the same cases for both sides.
+/// A locked server's command, and a headersHelper line, may not start another program from their arguments (#2042). The
+/// shared recipe (Tests/Fixtures/os-sandbox) holds the same cases for both sides.
 /// Throwaway folders and fake programs; nothing is started.
 @Suite("OS sandbox: a command that starts another program")
 struct OsSandboxMcpWrappersTests {
@@ -13,8 +13,8 @@ struct OsSandboxMcpWrappersTests {
     "npx", "npm", "pnpm", "bun", "yarn",
   ]
 
-  func tree() throws -> SbxTree {
-    let t = try SbxTree()
+  func tree(spaced: Bool = false) throws -> SbxTree {
+    let t = try SbxTree(spaced: spaced)
     for n in Self.programs { chmod(try t.file("Bin/" + n, "#!/bin/sh\n"), 0o755) }
     try t.file("Opt/example/p.json", "{}")
     try t.file("Opt/example/server.py", "")
@@ -134,4 +134,25 @@ struct OsSandboxMcpWrappersTests {
     for a in ["r", "R", b + "r", "--tool=" + b + "r"] { #expect(!kept(t, ["command": b + "runit", "args": [a]]), "\(a)") }
   }
 
+  @Test func aFolderWithASpaceInItsNameIsCheckedLikeAnyOther() throws {
+    let t = try tree(spaced: true)
+    defer { t.cleanup() }
+    try t.link("my link", to: t.agent)
+    let b = t.root + "/Bin/", a = t.agent, rel = String(t.agent.dropFirst())
+    for w in ["x=\(a)/evil", "x:\(rel)/evil", "-ox=\(a)", "a,/\(a)//evil b", "x=\(t.root)/my link/evil", "x=\(a.lowercased())/evil", "--tool=\(b)r",
+      "x:\(a.replacingOccurrences(of: "/", with: String(repeating: "/", count: 200)))/evil", String(repeating: "a ", count: 50_000) + a] {
+      #expect(!kept(t, ["command": b + "runit", "args": [w]]), "\(w)")
+    }
+    for w in ["x=\(a)2/evil", "x:\(rel)-old", "--name=a b", "--tool=\(b)get-token"] { #expect(kept(t, ["command": b + "runit", "args": [w]]), "\(w)") }
+  }
+
+  @Test func aHelperInAFolderWithASpaceIsUsedWhenItsPathAloneIsInSingleQuotes() throws {
+    let t = try tree(spaced: true)
+    defer { t.cleanup() }
+    chmod(try t.file("Agent/mine", "#!/bin/sh\n"), 0o755)
+    let h = t.root + "/Bin/get-token"
+    guard case .ok(let out) = OsSandboxMcpHarden.harden(web("'\(h)' --flag"), ctx(t)) else { Issue.record("refused"); return }
+    #expect(ShellLine.split(out["headersHelper"] as? String ?? "") == [ctx(t).launcher, "/", "--", h, "--flag"])
+    for w in ["'\(h)';x", "'\(h)' ;x", "'\(h);x'", "'\(h)' '\(h)'", "'\(h)", "'\(h)'-x", "\"\(h)\"", "'\(t.agent)/mine'"] { #expect(!kept(t, web(w)), "\(w)") }
+  }
 }

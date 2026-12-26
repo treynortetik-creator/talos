@@ -24,7 +24,7 @@ import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePus
 import { PushRefRoute } from './features/pwa/PushRefRoute.tsx'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
-import { DriveScreen, MemoryScreen, SearchScreen, ShareScreen } from './features/registry.ts'
+import { DriveScreen, MemoryScreen, NyxScreen, SearchScreen, ShareScreen } from './features/registry.ts'
 import { useSessionController } from './features/session/store.ts'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
 import { StartRoute } from './features/start/StartRoute.tsx'
@@ -72,6 +72,12 @@ const ThreadFilesScreen = lazy(() =>
 )
 const ThreadOverviewScreen = lazy(() =>
   import('./features/threads/overview/ThreadOverview.tsx').then((m) => ({ default: m.ThreadOverviewScreen })),
+)
+const NewProjectScreen = lazy(() =>
+  import('./features/projects/NewProjectScreen.tsx').then((m) => ({ default: m.NewProjectScreen })),
+)
+const MakeProjectScreen = lazy(() =>
+  import('./features/projects/MakeProjectScreen.tsx').then((m) => ({ default: m.MakeProjectScreen })),
 )
 const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
 const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
@@ -382,8 +388,10 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   <Route path="needs-you" element={<StartRoute bell />} />
                   <Route path="threads" element={<ThreadList />} />
                   <Route path="new" element={<NewThreadScreen />} />
+                  <Route path="new/project" element={<NewProjectScreen />} />
                   <Route path="t/:thread" element={<ThreadScreen />} />
                   <Route path="t/:thread/overview" element={<ThreadOverviewScreen />} />
+                  <Route path="t/:thread/project" element={<MakeProjectScreen />} />
                   <Route path="card/:id" element={<CardRoute />} />
                   <Route path="open/:ref" element={<PushRefRoute />} />
                   <Route path="schedules" element={<SchedulesScreen />} />
@@ -394,7 +402,8 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   <Route path="settings/:section" element={<SettingsScreen />} />
                   <Route path="search" element={<SearchScreen />} />
                   <Route path="memory" element={<MemoryScreen />} />
-                  {/* the old memory browser's paths (notes, the graph) are gone: Nyx's screen is the nearest */}
+                  <Route path="memory/nyx" element={<NyxScreen />} />
+                  {/* paths of the memory browser before this one (/memory/graph) */}
                   <Route path="memory/*" element={<Navigate to="/memory" replace />} />
                   <Route path="files" element={<ThreadFilesScreen />} />
                   <Route path="terminal" element={<TerminalScreen />} />

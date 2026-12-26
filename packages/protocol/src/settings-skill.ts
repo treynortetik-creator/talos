@@ -1,14 +1,12 @@
 // The text of the kit skill `talos-settings` (kit/.claude/skills/talos-settings/SKILL.md): what the owner's agent may change, how,
 // what happens (made at once or a card), and how to undo it. The file is exactly `renderSettingsSkill()`: the lists of settings and
 // thread fields are read from SETTINGS_TABLE and THREAD_FIELD_RULES (agent rows only), so a row that is added, renamed or turns high
-// changes the skill; the prose (flows, rules, examples) is the constants below. A test (test/settings-skill.test.ts) fails when the file
-// and this function differ, and says the command below.
-//
-// Regenerate, from the repo root:
+// changes the skill; the prose (flows, rules, examples) is the constants below. No test compares the file with
+// this function, so regenerate it after a change, from the repo root:
 //   bun -e "import { renderSettingsSkill as r } from './packages/protocol/src/settings-skill.ts'; await Bun.write('kit/.claude/skills/talos-settings/SKILL.md', r())"
 //
 // The bridge's own words are the truth for what happens (apps/bridge/src/config-propose/service.ts and setup-gate.ts, tools/thread-setup.ts,
-// peer/link-cli.ts); change this prose when they change. `OWN_THREAD_FIELDS` is checked against config-propose.ts by the test.
+// peer/link-cli.ts); change this prose when they change. Keep `OWN_THREAD_FIELDS` the same as in config-propose.ts.
 import {
   AGENT_RULES,
   AGENT_SETTING_PATHS,

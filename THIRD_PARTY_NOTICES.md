@@ -6,16 +6,17 @@ from is in [`apps/chronos/PROVENANCE.md`](apps/chronos/PROVENANCE.md).
 
 ## Programs bundled inside the prebuilt Mac app
 
-`Talos.app` from a release carries these in `Contents/Helpers`, so a Mac with nothing installed can run Talos. The pinned versions
+`Talos.app` from a release carries these in `Contents/Helpers` (python in `Contents/Resources/python`), so a Mac with nothing installed can run Talos. The pinned versions
 and sha256 checks are in `apps/desktop/scripts/bundle-tools.sh`; each licence text is also inside the app, in
 `Contents/Resources/licenses`. They are signed with the app's identity and notarized with it.
 
-| Program  | Version | Upstream                         | Licence                                    |
-| -------- | ------- | -------------------------------- | ------------------------------------------ |
-| bun      | 1.4.4   | github.com/oven-sh/bun           | MIT                                        |
-| tmux     | 3.8     | github.com/tmux/tmux             | ISC                                        |
-| libevent | 2.1.13  | github.com/libevent/libevent     | BSD 3-clause (linked statically into tmux) |
-| utf8proc | 2.12.0  | github.com/JuliaStrings/utf8proc | MIT (linked statically into tmux)          |
+| Program  | Version | Upstream                                     | Licence                                                                                           |
+| -------- | ------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| bun      | 1.4.4   | github.com/oven-sh/bun                       | MIT                                                                                               |
+| tmux     | 3.8     | github.com/tmux/tmux                         | ISC                                                                                               |
+| libevent | 2.1.13  | github.com/libevent/libevent                 | BSD 3-clause (linked statically into tmux)                                                        |
+| utf8proc | 2.12.0  | github.com/JuliaStrings/utf8proc             | MIT (linked statically into tmux)                                                                 |
+| python   | 3.12.16 | github.com/astral-sh/python-build-standalone | PSF-2.0; the libraries linked into it keep their own licences, in the app's `licenses/python.txt` |
 
 ## Sources no longer vendored
 
@@ -1939,6 +1940,12 @@ Public License instead of this License.
 | `apps/bridge/src/usage/claude-usage-limits.ts`                      | github.com/pingdotgg/t3code `apps/server/src/provider/claudeUsageLimits.ts` @ `a22a4f9b`                                                                                                                                | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/descendants.ts`                         | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (makeClaudeDescendantPoll, process table tracker) @ `a22a4f9b`; `8c9654f3`, `1235b0cb` (marked-job sweep after the CLI ends) | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/spawn.ts`                               | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (spawnClaudeProcessGroup, CLAUDE_GROUP_WATCH_SCRIPT) @ `a22a4f9b`, `0fa3c084` (PATH line); `8c9654f3` (CLI marker)           | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/src/other-agents/wire.ts`                              | github.com/pingdotgg/t3code `packages/effect-codex-app-server/src/protocol.ts` (JSON lines, line bound, stray lines, open requests, answers) @ `e783df70`                                                               | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/src/chatgpt/driver.ts`                                 | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts` (start settings, turn and item mapping, shape only) @ `e783df70`                                                                | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/src/gemini/driver.ts`                                  | github.com/pingdotgg/t3code `apps/server/src/provider/acp/AntigravityAcpSupport.ts` (start settings, instructions, eager tools) @ `e783df70`                                                                            | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/src/gemini/login.ts`                                   | github.com/pingdotgg/t3code `apps/server/src/provider/antigravityAuthSupport.ts` (checks of the link and the code) @ `e783df70`                                                                                         | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/src/gemini/limits.ts`                                  | github.com/pingdotgg/t3code `apps/server/src/provider/acp/AntigravityTurnOutcome.ts` (used-up plan, when it goes on) @ `e783df70`                                                                                       | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/bridge/test/chatgpt/fake-app-server.ts`                       | github.com/pingdotgg/t3code `packages/effect-codex-app-server/test/fixtures/codex-app-server-mock-peer.ts` @ `e783df70`                                                                                                 | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/web/src/features/threads/markdownStreamBlocks.ts`             | github.com/pingdotgg/t3code `apps/web/src/components/chat/markdownStreamBlocks.ts` and `markdownFragments.ts` (githubHeadingSlug) @ `e783df70`                                                                          | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/web/test/threads/markdown-stream-blocks.test.ts`              | github.com/pingdotgg/t3code `apps/web/src/components/chat/markdownStreamBlocks.test.ts` @ `e783df70` (drawn by this app's renderer)                                                                                     | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/marked.ts`                              | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (withMarker, selectMarkedMacOsDescendants, startedSince) @ `8c9654f3`, `1235b0cb`                                            | MIT, Copyright (c) 2026 T3 Tools Inc.       |
@@ -1948,7 +1955,7 @@ Public License instead of this License.
 | `apps/bridge/test/usage/claude-usage-limits.test.ts`                | github.com/pingdotgg/t3code `apps/server/src/provider/claudeUsageLimits.test.ts` @ `a22a4f9b`                                                                                                                           | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/usage/transcript-reader.ts`                        | github.com/pingdotgg/t3code `apps/server/src/usage/usageTranscriptReader.ts, apps/server/src/provider/Drivers/claudeUsage.ts (folded in)` @ `a22a4f9b`                                                                  | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/test/usage/transcript-reader.test.ts`                  | github.com/pingdotgg/t3code `apps/server/src/usage/usageTranscriptReader.test.ts` @ `a22a4f9b`                                                                                                                          | MIT, Copyright (c) 2026 T3 Tools Inc.       |
-| `apps/relay/test/bench/transfer-budget.ts`                          | github.com/pingdotgg/t3code `apps/server/benchmarks/TransferBudgetReport.integration.ts` (transferBudgetViolations) @ `e783df70`                                                                                        | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/relay/test/bench/transfer-budget.ts`                          | github.com/pingdotgg/t3code `apps/server/benchmarks/TransferBudgetReport.integration.ts` (transferBudgetViolations; the file here is gone) @ `e783df70`                                                                 | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/permissions.ts`                         | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (`permissionResultFromDecision`, `toSessionPermissionUpdates`) @ `a22a4f9b`                                                  | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/test/sdk-thread/permissions.test.ts`                   | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (session permissions tests) @ `a22a4f9b`                                                                                | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/text-coalescer.ts`                      | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts` @ `a22a4f9b`                                                                                                      | MIT, Copyright (c) 2026 T3 Tools Inc.       |
@@ -2039,9 +2046,9 @@ Public License instead of this License.
 | `apps/relay/src/core/catchup-snapshot.ts`                           | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/ThreadStream.ts` (decideThreadResume and its bounds) @ `e783df70`                                                                                         | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `packages/protocol/src/pasted-key.ts`                               | github.com/pingdotgg/t3code `packages/client-runtime/src/secretRequest.ts` (key formats, looksRandom, the public-name list) @ `62611089`                                                                                | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 
-A file taken or ported from T3 Code keeps T3's wording. Its first lines carry a header naming the T3 file and commit (`Ported from t3code <path>, commit <sha8>`; `Adapted from` and `Taken from` count too), and it has a row in this table. `scripts/third-party-notices.test.ts` checks that every such header has its row.
+A file taken or ported from T3 Code keeps T3's wording. Its first lines carry a header naming the T3 file and commit (`Ported from t3code <path>, commit <sha8>`; `Adapted from` and `Taken from` count too), and it has a row in this table.
 
-The OpenClaw MIT notice is kept below under "Sources no longer vendored". The T3 licence text is under "T3 Code licence (MIT)".
+The OpenClaw MIT notice is kept above under "Sources no longer vendored". The T3 licence text is under "T3 Code licence (MIT)".
 
 ## Dependencies and generated scaffolding
 
@@ -2049,7 +2056,7 @@ The OpenClaw MIT notice is kept below under "Sources no longer vendored". The T3
 `capacitor-swift-pm`), MIT, Copyright (c) Ionic Team / Drifty Co., and on the Capacitor plugins `@capacitor/haptics` 8.0.2 and
 `@capacitor/keyboard` 8.0.6, MIT, Copyright 2020-present Ionic (the licence texts are in the generated section above). The iOS scaffold (`AppDelegate.swift`,
 `SceneDelegate.swift`, `LaunchScreen.storyboard`, asset catalogs, `CapApp-SPM`) was generated by `cap add ios` and then
-modified; the app icon and splash images are Capacitor's stock assets.
+modified; the app icon and splash images are Talos's own (`assets/brand/make-icons.sh`).
 
 ## Data
 

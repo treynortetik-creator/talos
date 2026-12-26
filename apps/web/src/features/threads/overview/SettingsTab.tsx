@@ -1,14 +1,16 @@
 // The Settings tab: the fields the thread sheet used to hold for an existing thread (name, color, icon, notifications, parent,
 // its own agent, archive), the same components and the same save path (useThreadForm -> useThreadPatch -> config.patch).
-import { LINKED_THREADS_FEATURE, type ThreadT } from '@talos-app/protocol'
+import { LINKED_THREADS_FEATURE, otherAgent, projectOf, type ThreadT } from '@talos-app/protocol'
 import { useId } from 'react'
 import { useNavigate } from 'react-router'
 import { useFeature } from '../../../lib/v2Client.ts'
-import { IconSearch } from '../../../ui/icons.tsx'
+import { IconFolder, IconOtherAgent, IconSearch } from '../../../ui/icons.tsx'
 import { Button } from '../../../ui/index.ts'
 import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
 import { THREAD_FILES_TITLE, threadFilesPath, useThreadFilesOn } from '../../files/threadFilesLink.ts'
+import { useCanBecomeProject } from '../../projects/handover.ts'
 import { OwnSession } from '../../thread-sessions/OwnSession.tsx'
+import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { withArchiveToggled } from '../archiveTree.ts'
 import { ColorField, IconField, NameField, NotifyField, UpdateMacNote } from '../manage/ThreadFields.tsx'
 import { archiveNote, useThreadDeletes } from '../manage/threadLimit.ts'
@@ -16,11 +18,13 @@ import { UnderPicker } from '../manage/UnderPicker.tsx'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
 import { DeleteThread } from './DeleteThread.tsx'
 import { SaveRow } from './OtherTabs.tsx'
+import { makeProjectPath } from './paths.ts'
 
 export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
   const { threads, defaultThread, macOnline, busy, apply, rich, system } = form
   const live = threads.find((t) => t.id === thread.id) ?? thread
   const isDefault = defaultThread === thread.id
+  const other = useThreadAgent(thread.id)
   const pendingCards = useAwaitingOwner(thread.id).length
   const deletes = useThreadDeletes()
   const activeCount = threads.filter((t) => !t.archived && t.id !== 'inbox').length
@@ -34,6 +38,17 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
         {!thread.archived && <ThreadFilesButton id={thread.id} />}
       </div>
 
+      {other && (
+        <div className="flex flex-col gap-1" data-testid="thread-who-answers">
+          <span className="text-sm font-medium">Who answers</span>
+          <span className="flex items-center gap-1.5 text-sm">
+            <IconOtherAgent width={16} height={16} aria-hidden="true" />
+            {other.name}
+          </span>
+          <span className="text-xs text-text-2">This can’t be changed. To ask someone else, start a new thread.</span>
+        </div>
+      )}
+
       <NotifyField form={form} />
       <NameField form={form} onEnter={() => void form.save()} />
       {rich ? (
@@ -46,23 +61,28 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
       )}
       <SaveRow form={form} />
 
-      <LinkedThreadPicker thread={live} form={form} />
+      {/* tasks from other threads and sub-threads are Claude's */}
+      {!other && <LinkedThreadPicker thread={live} form={form} />}
 
       {/* Sub-threads: hidden unless this Mac takes them (subthreads/1); the Mac judges the rules again and its refusal shows */}
-      <UnderPicker
-        thread={live}
-        threads={threads}
-        locked={!macOnline || busy}
-        save={
-          (parent) =>
-            parent
-              ? apply((latest) => latest.map((t) => (t.id === live.id ? { ...t, parent_id: parent } : t)))
-              : apply((latest) => latest, {}, { clearParent: new Set([live.id]) }) // sent as parent_id: null
-        }
-      />
+      {!other && !projectOf(live) && (
+        <UnderPicker
+          thread={live}
+          threads={threads}
+          locked={!macOnline || busy}
+          save={
+            (parent) =>
+              parent
+                ? apply((latest) => latest.map((t) => (t.id === live.id ? { ...t, parent_id: parent } : t)))
+                : apply((latest) => latest, {}, { clearParent: new Set([live.id]) }) // sent as parent_id: null
+          }
+        />
+      )}
 
       {/* Option C (docs/OPTION-C.md 9.2): hidden unless the owner allowed thread sessions and this thread may have one */}
       <OwnSession thread={live} />
+
+      <MakeProject thread={live} />
 
       {!live.archived && pendingCards > 0 && (
         <p className="m-0 text-xs text-warn" data-testid="archive-cards-note">
@@ -93,12 +113,32 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
   )
 }
 
+/** For an agent's thread that may become a project; one that can't right now says why. */
+function MakeProject({ thread }: { thread: ThreadT }) {
+  const nav = useNavigate()
+  const can = useCanBecomeProject(thread)
+  if (!can) return null
+  return (
+    <div className="flex flex-col items-start gap-0.5 border-t border-line pt-3">
+      <Button variant="outline" disabled={can.why !== null} onClick={() => nav(makeProjectPath(thread.id))}>
+        <IconFolder width={18} height={18} aria-hidden="true" />
+        Make it a project
+      </Button>
+      <span className="text-xs text-text-2">
+        {can.why ?? 'Give it a folder of its own. Your messages stay; the agent starts fresh with a note.'}
+      </span>
+    </div>
+  )
+}
+
 function LinkedThreadPicker({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
   const id = useId()
   const feature = useFeature(LINKED_THREADS_FEATURE)
   if (feature === 'off' || thread.archived || thread.kind === 'system') return null
   const { threads, busy, apply } = form
-  const choices = threads.filter((t) => t.id !== thread.id && !t.archived && t.kind !== 'system')
+  const choices = threads.filter(
+    (t) => t.id !== thread.id && !t.archived && t.kind !== 'system' && otherAgent(t) === undefined,
+  )
   const current = thread.handoff_to ?? ''
   const unavailable = current && !choices.some((t) => t.id === current)
   if (!choices.length && !unavailable) return null

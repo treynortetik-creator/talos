@@ -52,6 +52,6 @@ public enum MainNarrowed {
 
   /// The one line the thread gets, naming the mode, with the way out.
   public static func line(_ mode: String) -> String {
-    "This thread's own session did not start: the main session runs in \(mode), and a thread session can't be held to that. Messages go to the main session. To use this thread's own session, turn that mode off in the Mac app's settings (the main session's arguments, or its environment), restart the main session, then restart this thread's session."
+    "This thread's own session did not start: the main session runs in \(mode), and a thread session can't be held to that. Messages wait in this thread; a card there lets you give them to the main session. To use this thread's own session, turn that mode off in the Mac app's settings (the main session's arguments, or its environment), restart the main session, then restart this thread's session."
   }
 }

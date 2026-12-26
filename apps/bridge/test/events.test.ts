@@ -1,5 +1,5 @@
 // gate-reads: apps/bridge/src/*
-// The bridge side of the events registry (docs/HOOKS-AND-COMMANDS.md B2): emitEvent refuses what is not registered, every call
+// The bridge side of the events registry: emitEvent refuses what is not registered, every call
 // site names a registered event, and the fields a real call carries parse against the registered payload.
 import { describe, expect, test } from 'bun:test'
 import { eventInfo, THREAD_FOLDER_CHOSEN_EVENT, type ThreadT } from '@talos-app/protocol'

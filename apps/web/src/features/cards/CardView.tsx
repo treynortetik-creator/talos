@@ -38,6 +38,7 @@ import { IconAlert, IconClip } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { answeredSaid, choiceLabel, quoted } from './announceAnswer.ts'
 import { type AnswerDraft, forgetAnswerDraft, loadAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
 import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
@@ -169,8 +170,52 @@ function pressedWords(
 
 export { CardViewWithReview as CardView }
 
+/** "Have Main take it": the card for messages a thread's agent did not take (bridge router/thread-offers.ts). */
+const offeredThread = (card: CardT): string | undefined => {
+  const lead = (card.payload as { thread_offer?: { lead?: unknown } } | null | undefined)?.thread_offer?.lead
+  return typeof lead === 'string' ? lead : undefined
+}
+const offersMain = (card: CardT) => offeredThread(card) !== undefined
+
+/**
+ * Main is Claude and never answers for another agent. A Mac on an older Talos does not know that and still makes the card, so in such a
+ * thread it says only that the messages wait, with the card's other button.
+ */
+function MainOffer(props: CardViewProps) {
+  const { card } = props
+  const other = useThreadAgent(offeredThread(card))
+  const client = useTalosClient()
+  const [state, setState] = useState<'open' | 'busy' | 'sent' | 'failed'>('open')
+  if (!other) return <CardView {...props} />
+  const kill = async () => {
+    setState('busy')
+    try {
+      await client.resolveCard(card.id, { action: 'kill', payloadHash: renderedHash(card) })
+      setState('sent')
+    } catch {
+      setState('failed')
+    }
+  }
+  return (
+    <article className="rounded-card border border-line bg-surface p-4" data-testid="offer-other-agent">
+      <p className="m-0 text-sm">{other.name} can’t answer right now. Your messages wait in this thread.</p>
+      {state !== 'sent' && (
+        <Button variant="outline" className="mt-3" disabled={state === 'busy'} onClick={() => void kill()}>
+          {revealHidden(card.kill_label)}
+        </Button>
+      )}
+      {state === 'failed' && (
+        <p role="alert" className="m-0 mt-2 text-sm text-danger">
+          That didn’t go through. Try again.
+        </p>
+      )}
+    </article>
+  )
+}
+
 function CardViewWithReview(props: CardViewProps) {
   if (props.card.kind === 'secret') return <SecretCard key={props.card.id} {...props} />
+  if (props.card.state === 'pending' && offersMain(props.card)) return <MainOffer key={props.card.id} {...props} />
   // keyed: another card in the same place gets buttons, drafts and state of its own
   return <CardView key={props.card.id} {...props} />
 }

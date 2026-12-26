@@ -1,4 +1,4 @@
-// The folder picker for a thread's own session (docs/OPTION-C.md 9.2, docs/SECURITY.md "Folder listing"). The app names a
+// The folder picker for a thread's own session (docs/OPTION-C.md 9.2, docs/internal/SECURITY-DETAILS.md "Folder listing"). The app names a
 // folder on the Mac with a signed `fs.list`; the Mac answers with the NAMES of the folders inside it, never files, never
 // contents. The refusals live on the Mac (apps/bridge/src/folders); this file is the wire shape and the words both sides use.
 import { z } from 'zod'

@@ -1,4 +1,4 @@
-// Driving mode's voice queue (docs/V2-FEATURES.md V4.1). ONE HTMLAudioElement plays every voice reply, first in first
+// Driving mode's voice queue. ONE HTMLAudioElement plays every voice reply, first in first
 // out, at the saved speed. The element is unlocked by the tap that turns driving on (a 50 ms silent clip), so replies
 // that arrive later can start without another tap. No Web Audio: WebKit 291892 leaves an AudioContext silent after a
 // PWA returns from the background.

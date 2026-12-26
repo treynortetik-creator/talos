@@ -42,7 +42,9 @@ import {
   newThreadNameIssue,
   newUlid,
   ownValue,
+  PROJECTS_FEATURE,
   payloadHash,
+  projectIssue,
   READINESS_FEATURE,
   RECOVER_SENT_TEXT,
   type RouteRes,
@@ -54,6 +56,7 @@ import {
   SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
   sessionFieldsIssue,
+  settleProjects,
   shownWebhookHost,
   signOwnerFrame,
   stripDeviceHidden,
@@ -86,6 +89,7 @@ import {
   TalosClientError,
 } from './client.ts'
 import { endNeedsYou } from './endNeedsYou.ts'
+import { createFakeAgentSignIn, type FakeAgentSignIn } from './fakeAgentSignIn.ts'
 import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './fakeAgentsMd.ts'
 import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
@@ -192,6 +196,7 @@ export function seedState(): ClientState {
         'memory/1',
         'memory-graph/1',
         'threads/2',
+        PROJECTS_FEATURE, // the fake Mac starts projects, and makes their folders
         'speak/1',
         'folders/1',
         'files/1',
@@ -300,6 +305,7 @@ export type FakeClient = TalosClient & {
   /** The fake Mac's folders: fail the next listing, change a folder's contents. */
   readonly fakeFolders: FakeFolders
   readonly fakeVoiceLocal: FakeVoiceLocal
+  readonly agentSignIn: FakeAgentSignIn
   /** CC-C3: scripted Claude Code session (state, inventory, control answers). */
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
@@ -644,6 +650,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       macOnline: () => store.getState().presence.bridge_online,
       nyxUrl: () => store.getState().config?.memory?.nyx_url,
     }),
+    agentSignIn: createFakeAgentSignIn({ macOnline: () => store.getState().presence.bridge_online }),
     voiceLocal: fakeVoiceLocal,
     fakeVoiceLocal,
     bugs,
@@ -874,6 +881,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         threadRemovalIssue(cfg, parsed.data) ??
         reusedThreadIssue(cfg, parsed.data)
       if (issue) throw new TalosClientError('bad_frame', issue)
+      const project = projectIssue(cfg, parsed.data, { owner: true, macSupports: true })
+      if (project) throw new TalosClientError('thread_session_refused', project)
+      parsed.data = settleProjects(parsed.data)
       const nameIssue = newThreadNameIssue(cfg, parsed.data)
       if (nameIssue) throw new TalosClientError('bad_frame', nameIssue)
       const sessionIssue = dedicatedPatchIssue(cfg, parsed.data)

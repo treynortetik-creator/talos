@@ -159,27 +159,7 @@ describe('markdown 2004', () => {
 describe('markdown d34', () => {
   const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 
-  // Audit D34: task lists and math render instead of printing raw.
-  describe('D34: task lists', () => {
-    it('draw a glyph and the text, never an input', () => {
-      const html = renderMarkdown('- [ ] write the brief\n- [x] book the room\n- [X] send it\n- plain')
-      const d = dom(html)
-      expect(d.querySelectorAll('input')).toHaveLength(0)
-      const items = [...d.querySelectorAll('li')]
-      expect(items.map((li) => li.textContent?.trim())).toEqual([
-        '\u2610 write the brief',
-        '\u2611 book the room',
-        '\u2611 send it',
-        'plain',
-      ])
-      expect(items[0]?.className).toContain('md-task-open')
-      expect(items[1]?.className).toContain('md-task-done')
-      expect(items[3]?.className).toBe('')
-      expect(html).not.toContain('[ ]')
-      expect(html).not.toContain('[x]')
-    })
-  })
-
+  // Audit D34: math renders instead of printing raw.
   describe('D34: math', () => {
     beforeAll(async () => {
       // First sight of a formula starts the lazy load; wait for it so the rest of the file sees MathML.

@@ -15,6 +15,7 @@ import { MAX_CARD_PAYLOAD_BYTES } from './card-edits.ts'
 import type { ErrorCodeT } from './errors.ts'
 import { INVISIBLE_OR_BIDI } from './invisible-chars.ts'
 import { bindingFrom, type CardT } from './models.ts'
+import { cleanOpens } from './permission-opens.ts'
 import type { CardSeenT } from './permission-seen.ts'
 
 export const PERMISSION_REQUEST_METHOD = 'notifications/claude/channel/permission_request' as const
@@ -363,6 +364,8 @@ export type ComposePermissionCardInput = {
    * `cleanSessionRules` accepts it and every rule is for this call's own tool; otherwise the card is as it always was.
    */
   session_allow?: { rules: unknown }
+  /** What a yes opens for this one call (permission-opens.ts). What cannot be shown whole makes no card: this throws. */
+  opens?: unknown
 }
 
 /** The title the composer writes for a tool name (hidden characters shown as markers; a very long name gets a fixed title). */
@@ -376,6 +379,8 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
   const r = PermissionRequestParams.parse(input.request)
   const hidden = permissionHiddenReasons(r)
   const tooLong = hidden.includes('too_long')
+  const opens = input.opens === undefined ? undefined : cleanOpens(input.opens)
+  if (input.opens !== undefined && (!opens || hidden.length > 0)) throw new Error('what a yes opens cannot be shown')
   const card: CardT = {
     id: input.card_id,
     thread_id: input.thread_id,
@@ -408,7 +413,7 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
     risk: permissionRisk(r.tool_name),
     origin: 'background',
     // Too long to bind whole: the payload carries the id; the bridge keeps its own copy of the call and answers that one.
-    payload: tooLong ? { request_id: r.request_id, oversize: true } : bindFields(r),
+    payload: tooLong ? { request_id: r.request_id, oversize: true } : { ...bindFields(r), ...(opens ? { opens } : {}) },
     payload_hash: `sha256:${'0'.repeat(64)}`,
     state: 'pending',
     created_at: new Date(input.now).toISOString(),
@@ -438,11 +443,13 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
 
 const BOUND_KEYS = ['description', 'input_preview', 'request_id', 'tool_name']
 
-/** The bound request, if the payload is exactly the four fields in the documented format. */
+/** The bound request, if the payload is exactly the four fields in the documented format, and what a yes opens where there is that. */
 export function permissionRequestOf(card: Pick<CardT, 'kind' | 'payload'>): PermissionRequestT | null {
   if (card.kind !== 'permission') return null
-  const p = card.payload
-  if (typeof p !== 'object' || p === null || Array.isArray(p)) return null
+  const all = card.payload
+  if (typeof all !== 'object' || all === null || Array.isArray(all)) return null
+  const { opens, ...p } = all as Record<string, unknown>
+  if ('opens' in all && !cleanOpens(opens)) return null
   if (Object.keys(p).sort().join(',') !== BOUND_KEYS.join(',')) return null
   const r = PermissionRequestParams.safeParse(p)
   return r.success ? r.data : null

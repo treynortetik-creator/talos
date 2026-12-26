@@ -1,4 +1,4 @@
-// defineEphemeralFramesContract (docs/V2-FEATURES.md V1.3, V8): what a relay does with the signed v2 reads. The real
+// defineEphemeralFramesContract: what a relay does with the signed v2 reads. The real
 // relay runs it with a FakeBridge behind it (WP-V0); the testkit runs it against FakeRelay. Request ids are the point:
 // an answer reaches the socket that asked and nobody else, unknown or wrong-type answers are dropped, nothing is stored,
 // and a Mac that is offline is said at once.

@@ -40,6 +40,8 @@ export const HubPermSdk = {
   sdk: z.literal(true).optional().catch(undefined),
   note: z.unknown().optional(),
   default_to_no: z.literal(true).optional().catch(undefined),
+  /** What a yes opens for this one call (permission-opens.ts `cleanOpens`). An answer says `opens: true` when the card showed it. */
+  opens: z.unknown().optional(),
   /** The thread's own agent made this tool call, so it can make it again if the card runs out. */
   ask_again: z.literal(true).optional().catch(undefined),
 }

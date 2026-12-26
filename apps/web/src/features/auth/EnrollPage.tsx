@@ -5,7 +5,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { failure } from '../../lib/failure.ts'
-import { hostWords, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
+import { hostWords, MAC_APP_CONNECT, macPhoneLink, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { isNativeShell } from '../../lib/native.ts'
@@ -262,7 +262,7 @@ export function EnrollPage() {
           {macApp
             ? MAC_APP_CONNECT
             : host === 'mac'
-              ? MAC_PHONE_LINK
+              ? macPhoneLink()
               : `Start on your computer: ${PAIR_WAYS}. Copy the link, then paste it here.`}
         </p>
       )

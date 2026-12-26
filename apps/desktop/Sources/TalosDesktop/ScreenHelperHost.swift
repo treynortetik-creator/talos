@@ -29,9 +29,10 @@ final class ScreenHelperHost {
     let store = ScreenAllowStore.live(talosHome: home)
     self.store = store
     let configPath = SupervisorController.configPath
+    ScreenAllowListWithSetting.keepOff(configPath: configPath, store: store)
     let s = ScreenSocket(
       path: ScreenSocket.path(talosHome: home),
-      proto: ScreenProtocol(service: ScreenCore.live(talosHotkeys: { ScreenHelperHost.talosHotkeys.value }), allowList: ScreenAllowListWithSetting(base: store, anyApp: { ScreenAllowListWithSetting.anyAppSetting(configPath: configPath) }), signing: LiveCodeSigning(), store: store,
+      proto: ScreenProtocol(service: ScreenCore.live(talosHotkeys: { ScreenHelperHost.talosHotkeys.value }), allowList: ScreenAllowListWithSetting(base: store, anyApp: { ScreenAllowListWithSetting.anyAppNow(configPath: configPath, store: store) }), signing: LiveCodeSigning(), store: store,
         paneRun: WebController.shared.runChannel))
     do {
       try s.start()

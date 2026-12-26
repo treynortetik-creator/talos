@@ -2,14 +2,24 @@
 // Other. A tap sends the choice as the owner's own message through the client's normal signed send (queued while offline), with
 // `reply_to` the agent's message. Each choice is drawn as text, never as markdown, a link or HTML.
 
-import { isSpokenFollowUp, type MessageT } from '@talos-app/protocol'
+import {
+  isKnownSummary,
+  isProjectOffer,
+  isSpokenFollowUp,
+  type MessageT,
+  START_PROJECT,
+  STOP_HERE,
+} from '@talos-app/protocol'
 import { useRef } from 'react'
+import { useNavigate } from 'react-router'
 import { create } from 'zustand'
 import { useTalosClient } from '../../lib/client.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { Button } from '../../ui/button.tsx'
+import { IconBook } from '../../ui/icons.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
+import { NEW_PROJECT_PATH } from './newThread.ts'
 
 const isQuestion = (m: MessageT): boolean =>
   m.author === 'agent' && m.kind === 'text' && !!m.choices && m.choices.length > 0
@@ -73,18 +83,25 @@ export function ChoiceButtons({ m }: { m: MessageT }) {
   const choices = Array.isArray(m.choices) ? m.choices : []
   if (choices.length === 0) return null
 
-  const pick = async (choice: string) => {
-    if (sending.current) return
+  const pick = async (choice: string): Promise<boolean> => {
+    if (sending.current) return false
     sending.current = true
     markTap(m.id, false)
     try {
       await client.sendMessage({ threadId: m.thread_id, text: choice, replyTo: m.id })
       // the owner's message answers this question, so these go; the guard stays on until then
+      return true
     } catch {
       sending.current = false
       markTap(m.id, true)
+      return false
     }
   }
+  const summary = isKnownSummary(m)
+  const stops = choices.at(-1) === STOP_HERE // a question of the setup interview
+  const offer = isProjectOffer(m)
+  const size = stops || summary || offer ? 'text-base' : undefined
+  const answers = stops ? choices.slice(0, -1) : choices
   const other = () => {
     const excerpt = excerptOf(m.text ?? '', m.format)
     useComposerStore.getState().setReplyTo(m.thread_id, { id: m.id, author: 'agent', excerpt })
@@ -93,20 +110,64 @@ export function ChoiceButtons({ m }: { m: MessageT }) {
   return (
     <div className="mt-2" data-testid="msg-choices">
       <div className="flex flex-wrap gap-2">
-        {choices.map((c) => (
-          <AnswerButton key={c} variant="outline" onClick={() => void pick(c)} data-testid="msg-choice">
-            <span className="[overflow-wrap:anywhere]">{c}</span>
-          </AnswerButton>
-        ))}
-        <Button variant="ghost" onClick={other} data-testid="msg-choice-other">
-          Other
-        </Button>
+        {offer ? (
+          <ProjectButton onPick={() => pick(START_PROJECT)} />
+        ) : (
+          answers.map((c, i) => (
+            <AnswerButton
+              key={c}
+              variant={summary && i === 0 ? 'primary' : 'outline'}
+              className={size}
+              onClick={() => void pick(c)}
+              data-testid="msg-choice"
+            >
+              <span className="[overflow-wrap:anywhere]">{c}</span>
+            </AnswerButton>
+          ))
+        )}
+        {summary || offer || answers.length === 0 ? null : (
+          <Button variant={stops ? 'outline' : 'ghost'} className={size} onClick={other} data-testid="msg-choice-other">
+            {stops ? 'Something else' : 'Other'}
+          </Button>
+        )}
       </div>
+      {stops && (
+        <AnswerButton
+          variant="ghost"
+          className="mt-1 px-0 text-base text-text-2"
+          onClick={() => void pick(STOP_HERE)}
+          data-testid="msg-choice"
+        >
+          {STOP_HERE}
+        </AnswerButton>
+      )}
+      {summary && (
+        <p className="m-0 mt-3 flex items-center gap-2 text-sm text-text-2">
+          <IconBook width={16} height={16} />
+          You find it any time in Memory.
+        </p>
+      )}
       {failed && (
         <p role="alert" className="m-0 mt-1 text-sm text-text-2" data-testid="msg-choice-error">
           Couldn't send that. Tap it again.
         </p>
       )}
     </div>
+  )
+}
+
+/** The project after the interview (the person chose Both): the answer goes out, and the screen for a new project opens. */
+function ProjectButton({ onPick }: { onPick: () => Promise<boolean> }) {
+  const navigate = useNavigate()
+  return (
+    <AnswerButton
+      className="text-base"
+      onClick={async () => {
+        if (await onPick()) navigate(NEW_PROJECT_PATH)
+      }}
+      data-testid="msg-choice"
+    >
+      {START_PROJECT}
+    </AnswerButton>
   )
 }

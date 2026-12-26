@@ -118,7 +118,7 @@ export function register(services: RelayServices): void {
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
-  registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
+  registerShare(services) // share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(READINESS_FEATURE)
   registerRelayFeature(FOLLOW_FEATURE) // takes the Mac's `follow.state` for the Lock Screen box (core/follow.ts)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)

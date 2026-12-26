@@ -1,5 +1,5 @@
-// /page/:id/suggest: the form for a change to a shared page, and its sends (docs/API.md 11.9). The checks come first (nothing is sent for a change without its
-// reason, its source and the day of it: UI-SPEC rule 4); then the person is asked of Nyx and the form's token is spent (a form is sent once); then POST
+// /page/:id/suggest: the form for a change to a shared page, and its sends. The checks come first (nothing is sent for a change without its
+// reason, its source and the day of it: web/README rule 4); then the person is asked of Nyx and the form's token is spent (a form is sent once); then POST
 // /api/proposals with the browser's own Origin. Whatever happens, the words stay with the person: every answer that is not a redirect carries them.
 import { error, fail, redirect } from '@sveltejs/kit';
 import { dayOf, formatDay } from '../dates.ts';

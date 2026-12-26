@@ -22,7 +22,7 @@ enum Entry {
   }
 }
 
-/// The menu bar item, and the windows: Mac settings (Your agent, Phone & Mac, Privacy & access, General, Advanced) and the setup
+/// The menu bar item, and the windows: this Mac's settings (General, Agent, Accounts, Permissions, Setup) and the setup
 /// checklist. Help is not a window: it is a page in the Talos window (`HelpRouter`).
 struct TalosApp: App {
   // SwiftUI rebuilds the menu at the top of the screen each time this body runs again, and the body runs again each time
@@ -95,10 +95,11 @@ struct TalosApp: App {
     } label: {
       MenuBarLabel(status: status)
         .task {
-          web.openLocalSettings = { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
+          web.openLocalSettings = { SettingsRouter.open(.setup) { openWindow(id: $0) } }
           web.openLocalJoin = {
             SettingsNavigator.shared.joinRequested = true
-            SettingsRouter.open(.advanced) { openWindow(id: $0) }
+            SettingsNavigator.shared.selected = .setup
+            SettingsRouter.openMacWindow { openWindow(id: $0) }  // that window puts the sheet up
           }
           web.signInToClaude = { model.showSignIn(startNow: true) }
           web.claudeSignedOut = { model.claudeSignInSeenGone }
@@ -120,8 +121,9 @@ struct TalosApp: App {
             canReload: { WebController.shared.webWindowIsFront },
             updateTitle: { UpdateController.shared.menuTitle },
             updateDot: { UpdateController.shared.menuDot })
+          SettingsRouter.openWindow = { openWindow(id: $0) }
           UpdateController.shared.openWindow = { openWindow(id: "updates") }
-          CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.access) { openWindow(id: $0) } }
+          CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.permissions) { openWindow(id: $0) } }
           AppMenu.shared.install()
           AppMenu.shared.keepInstalled()
           NewPairCodeRoute.asked = { SignInAction.restart(model: model) }
@@ -138,7 +140,7 @@ struct TalosApp: App {
                 // `web.show()`, then the navigation; it waits for the page if it is still loading.
                 guard WebController.shared.hasRelay else {
                   model.notice = MacSettingsText.noRelayYet
-                  SettingsRouter.open(.advanced) { openWindow(id: $0) }
+                  SettingsRouter.open(.setup) { openWindow(id: $0) }
                   return
                 }
                 WebController.shared.show()
@@ -239,7 +241,9 @@ extension SupervisorController {
     let logExists = notice.hasPrefix(SupervisorNotice.noLogYet) && FileManager.default.fileExists(atPath: bridgeLogPath)
     let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.safetyDialog != nil)
     return SupervisorNotice.isStale(
-      shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists, agentBack: mainOnSdk && sdkMainRunningNow,
+      shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists,
+      // "You stopped your agent" is over wherever the agent runs, also while the app still has its own Stop on file
+      agentBack: shown == SupervisorNotice.sdkStartOwnerStopped ? agentPlace.isUp : mainOnSdk && sdkMainRunningNow,
       onSdk: status.mainRuntime == .sdk && status.phase == .idle,
       newProcessUp: shown == SupervisorNotice.sdkRestartNotBack
         && SupervisorNotice.newProcessUp(sdkLiveData, before: sdkPidBeforeRestart, nowMs: Date().timeIntervalSince1970 * 1000))

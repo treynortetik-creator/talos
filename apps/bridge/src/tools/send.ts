@@ -13,6 +13,7 @@ import {
   type MessageT,
   newId,
   parentThread,
+  projectOf,
   spokenText,
   VOICE_FOLLOW_UP_FAILED_TEXT,
   wantVoiceReply,
@@ -28,6 +29,7 @@ import { kindFor, mimeFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
 import { VOICE_ONE_SHOT_WAIT_MS, VOICE_REFUSAL_WAIT_MS } from '../speak/service.ts'
+import { closedToSend } from '../supervisor/project-start.ts'
 import { assertFrameFits } from '../transport.ts'
 import { synthesize, type TtsResult } from '../tts.ts'
 import { hubVoice } from '../worker/hub-files.ts'
@@ -42,14 +44,16 @@ export function workerOpts(ctx: BridgeContext) {
 }
 
 /** The same, for the thread whose session the live bridge is sending for (hub/worker-files.ts): from the bridge's own config. */
-export function senderFor(ctx: Pick<BridgeContext, 'config'>, thread: string) {
+export function senderFor(ctx: Pick<BridgeContext, 'config' | 'env'>, thread: string) {
   // the EFFECTIVE folder: a sub-thread with none (or sharing its parent's) works in its parent's, so a lead's marker there binds it
   const cwd = effectiveSessionOpts(ctx.config.config, thread).cwd
   // a sub-thread is bound by its parent lead's markers as well as its own folder's (it may keep a folder outside the parent's)
   const parentCwd = parentThread(ctx.config.config, thread)?.session_opts?.cwd
+  const project = projectOf(ctx.config.config.threads.find((t) => t.id === thread))
   return {
     worker: true,
     thread,
+    ...(project && !project.agentFolder ? { closed: closedToSend(ctx.env.userHome, ctx.env.claudeConfigDir) } : {}),
     ...(cwd ? { leadCwd: cwd } : {}),
     ...(parentCwd ? { leadParentCwd: parentCwd } : {}),
   }
@@ -275,7 +279,7 @@ export const reply: ToolRecord = {
       if (voiceText && voiceText.length > 1500) throw new ToolError('voice_text is over 1500 characters')
       const cfg = ctx.config.config
       const now = ctx.clock.now()
-      // docs/V2-FEATURES.md V4.1: driving mode speaks every reply. In it and outside it the TEXT goes out first, the voice follows.
+      // Driving mode speaks every reply. In it and outside it the TEXT goes out first, the voice follows.
       const driving = drivingActive(cfg, now)
       // `voice_text` always makes audio when a TTS command is set up; the owner's setting (or driving mode) only adds voice to a
       // reply that carries none. When no audio can be made, say so in the result, so the agent can send an audio file instead of
@@ -307,14 +311,19 @@ export const reply: ToolRecord = {
       })
       // the text is out: a slow TTS holds neither it nor, but for a moment, this tool call
       let noVoice = ''
+      const failing = wantVoice && !driving && voiceFailedLast(ctx)
       if (wantVoice && driving) void sendVoiceFollowUp(ctx, message, spoken)
-      else if (wantVoice) noVoice = await speakAfterText(ctx, message, spoken)
+      else if (wantVoice) noVoice = await speakAfterText(ctx, message, spoken, failing)
       // after the send, so a failed one never carries it; the message itself is not touched
       const inline = inlineCommandNote(text)
       const notes = [
         ...(noVoice && voiceText
           ? [`voice_text made no audio: ${noVoice}. Send an audio file in files if he needs one.`]
-          : []),
+          : noVoice && failing
+            ? [
+                `No spoken version was made: ${noVoice}. It failed last time too; the owner was told only the first time.`,
+              ]
+            : []),
         ...(inline ? [inline] : []),
         ...confirmedNote(ctx, settles),
       ]
@@ -348,15 +357,24 @@ const LATE = Symbol('voice audio not ready in time')
 /**
  * Starts the audio for a text that has gone out, and answers why there is none when that is known at once (no voice set up), so the
  * agent hears it. Else '' and the audio follows as its own silent message, which the app draws in the text's own row.
- * A one-shot command (`talos-app post`) ends with its call, so it stays for the audio, for a limited time. Never rejects: the text
- * is out, and a failed tool call would have the agent send it again.
+ * A one-shot command (`talos-app post`) ends with its call, so it stays for the audio, for a limited time. So does a reply after a
+ * spoken version that failed (`failing`): the owner gets no second notice, so the agent must hear it. Never rejects: the text is
+ * out, and a failed tool call would have the agent send it again.
  */
-async function speakAfterText(ctx: BridgeContext, message: MessageT, spoken: string): Promise<string> {
+async function speakAfterText(
+  ctx: BridgeContext,
+  message: MessageT,
+  spoken: string,
+  failing: boolean,
+): Promise<string> {
   const oneShot = ctx.mode !== 'live' && !ctx.worker
   const voiceP = detachedCall(() => voiceAttachment(ctx, spoken))
   let handle: unknown
   const cutoff = new Promise<typeof LATE>((resolve) => {
-    handle = ctx.clock.setTimeout(() => resolve(LATE), oneShot ? VOICE_ONE_SHOT_WAIT_MS : VOICE_REFUSAL_WAIT_MS)
+    handle = ctx.clock.setTimeout(
+      () => resolve(LATE),
+      oneShot || failing ? VOICE_ONE_SHOT_WAIT_MS : VOICE_REFUSAL_WAIT_MS,
+    )
   })
   const got = await Promise.race([voiceP, cutoff])
   ctx.clock.clearTimeout(handle)
@@ -397,7 +415,7 @@ export async function voiceAttachment(ctx: BridgeContext, spoken: string): Promi
 }
 
 /**
- * The spoken follow-up (V4.1.2), driving mode's and every other reply's: its own message, `reply_to` the text it reads, with a `voice_reply`
+ * The spoken follow-up, driving mode's and every other reply's: its own message, `reply_to` the text it reads, with a `voice_reply`
  * attachment. The audio or its failure notice is silent so a spoken reply only pushes once.
  */
 export const sendVoiceFollowUp = (ctx: BridgeContext, replyTo: MessageT, spoken: string): Promise<void> =>
@@ -405,6 +423,15 @@ export const sendVoiceFollowUp = (ctx: BridgeContext, replyTo: MessageT, spoken:
 
 /** Set while the last spoken version failed and the owner was told; shared by every session, kept over a restart. */
 const VOICE_FAILED_TOLD = 'voice_failed_told'
+
+/** Whether the last spoken version failed. Unreadable: no. */
+function voiceFailedLast(ctx: BridgeContext): boolean {
+  try {
+    return ctx.store.kvGet(VOICE_FAILED_TOLD) === '1'
+  } catch {
+    return false
+  }
+}
 
 /** Notes whether the owner knows that the voice is broken; true when he did before. Unreadable or unwritable: he is told (again). */
 function noteVoiceFailed(ctx: BridgeContext, failed: boolean): boolean {

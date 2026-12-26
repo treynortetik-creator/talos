@@ -33,13 +33,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   var observer: ((NativeNotice) -> Void)?
   func resetRateLimitForTest() { limiter = NotificationPolicy.RateLimiter(window: 60) }
 
-  func show(_ n: NativeNotice) {
+  /// `asks: false`: where macOS was never asked whether Talos may notify, nothing is shown and nothing is asked.
+  func show(_ n: NativeNotice, asks: Bool = true) {
     guard limiter.allow(n.tag, now: Date()) else { return }
     observer?(n)
     guard let center else { return }
     center.getNotificationSettings { s in
       switch s.authorizationStatus {
-      case .notDetermined:
+      case .notDetermined where asks:
         center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
           if ok { Self.post(center, n) }
           // The answer changes what Settings should say.

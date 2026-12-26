@@ -1,4 +1,4 @@
-// Memory browser (docs/V2-FEATURES.md V5): a read-only view of folders the owner listed in a Mac-only `memory.json`. The
+// Memory browser: a read-only view of folders the owner listed in a Mac-only `memory.json`. The
 // relay never stores these frames; every read is signed. Out-of-scope paths answer `memory_not_found`, whatever the reason.
 import { z } from 'zod'
 import { Marks } from './fts-query.ts'
@@ -43,7 +43,7 @@ export const MessageRef = z
 /** `memory.tree` with `root_id: null` lists the roots; `path: ''` is the top of a root. */
 export const MemoryTreePath = z.union([z.literal(''), MemoryPath])
 
-/** Bytes kept free below MAX_FRAME_BYTES when a listing or a file chunk is fit (V1.3). */
+/** Bytes kept free below MAX_FRAME_BYTES when a listing or a file chunk is fit. */
 export const MEMORY_FRAME_SLACK = 2 * 1024
 /**
  * Links ride on the first chunk only, at most this many encoded bytes, and are dropped first when room runs short. The

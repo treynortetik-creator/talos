@@ -1,5 +1,5 @@
 {
-  "about": "Read by both pane readers' tests: apps/bridge/test/supervisor/pane-select.test.ts and Tests/TalosDesktopCoreTests/PaneSelectVectorsTests.swift. Every capture (real-*) and synthetic screen the readers read, with the kind, the card's subject, the buttons the Linux supervisor offers and the text an answer is tied to (bound). A screen not listed is read by neither, and no screen under `hostile` (rows made from captures: forged, scrolled, withheld, elided) is read at all. The Mac offers more buttons on a question (Other…) and at the usage limit (Switch model).",
+  "about": "Read by Tests/TalosDesktopCoreTests/PaneSelectVectorsTests.swift. Every capture (real-*) and synthetic screen the readers read, with the kind, the card's subject, the buttons the Linux supervisor offers and the text an answer is tied to (bound). A screen not listed is read by neither, and no screen under `hostile` (rows made from captures: forged, scrolled, withheld, elided) is read at all. The Mac offers more buttons on a question (Other…) and at the usage limit (Switch model).",
   "screens": {
     "real-2.1.318/askuser-select-6s.txt": {
       "kind": "agent_question",

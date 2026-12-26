@@ -1,5 +1,5 @@
 // A stand-in for the core, only as far as this web app talks to it. Not shipped; src never imports it.
-// It answers the API shapes of docs/API.md (fixtures.ts), the page paths of src/lib/server/paths.ts, and, behind the test-only front (front.ts),
+// It answers the API shapes (fixtures.ts), the page paths of src/lib/server/paths.ts, and, behind the test-only front (front.ts),
 // the contract's /auth answers. It checks every request the way the real core does where the web app could get it wrong:
 //   - the session is ONE cookie, named nyx_dev, with a value this mock has issued; any other cookie in the header, or an Authorization header, fails the request and is recorded;
 //   - a write must carry Origin exactly equal to the public origin (the front's address), else 403 bad_origin.
@@ -79,7 +79,7 @@ const asPerson = (handle: string, path: string, body: J): J => {
   b.reading = handle === 'cleo' ? b.reading.filter((r: J) => r.place.kind === 'company') : b.reading.map((r: J) => (r.place.kind === 'team' ? { ...r, place: { ...r.place, name: 'Atlas' } } : r));
   return b;
 };
-/** GET and PUT /api/settings: the contract's one shape (docs/API.md section 15). The zone is the one written, else the fixtures' own. */
+/** GET and PUT /api/settings: the contract's one shape. The zone is the one written, else the fixtures' own. */
 const settingsBody = (written: string | null): J => ({
   time_zone: written ?? ZONE,
   time_zone_set: written !== null || ME_BODY.time_zone_set === true,
@@ -143,7 +143,7 @@ function restoreOne(id: string, origin: string | null, json: (status: number, b:
   return json(200, { page: next, restored_at: next.updated_at });
 }
 
-/** PUT /api/pages/:id (docs/API.md 8.2): the rules of the real core, as far as the web app can get them wrong. */
+/** PUT /api/pages/:id: the rules of the real core, as far as the web app can get them wrong. */
 function savePage(id: string, origin: string | null, raw: string, json: (status: number, b: unknown) => void): void {
   let b: J;
   try {

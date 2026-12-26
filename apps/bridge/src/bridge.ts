@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { AGENTS_FEATURE, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
+import { AGENTS_FEATURE, neutralizeControlTags, projectOf, supervisorFresh } from '@talos-app/protocol'
 import { defaultKeychainRunner, ServerSecrets } from './apps/keychain.ts'
 import { AppService } from './apps/service.ts'
 import { attestHandler } from './attest.ts'
@@ -56,11 +56,13 @@ import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
 import { mcpAddedFor } from './mcp-added/service.ts'
 import { MediaStore } from './media.ts'
 import { MediaRetention } from './media-retention.ts'
+import { shareNotesOnce } from './memory/cli.ts'
 import { installMemory } from './memory/install.ts'
 import { memoryRootsFor } from './memory/roots.ts'
 import { fileKeyStore, ModLink } from './mod/link.ts'
 import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
+import { AgentSignIn } from './other-agents/signin.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
 import { clientAfterRemovals, httpAfterRemovals } from './owed-removals.ts'
 import { withPaneRun } from './pane-run.ts'
@@ -90,8 +92,9 @@ import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { stepJobsOf } from './step-jobs/service.ts'
 import { PendingResults, within } from './stopping.ts'
 import { pauseSuperseded, rejoin, type SupersedeParts } from './superseded/pause-rejoin.ts'
+import { loginEnvOf } from './supervisor/login-env-file.ts'
 import { createPaneIO, createTermService } from './term/wiring.ts'
-import { callTool, toolsFor } from './tools/index.ts'
+import { callTool, toolsFor, toolsForThread } from './tools/index.ts'
 import { workerStoreOf } from './tools/read-inbound.ts'
 import { HttpTransport, LiveTransport } from './transport.ts'
 import { Tripwire } from './tripwire.ts'
@@ -107,7 +110,7 @@ export { agentInstructions, WORKER_INSTRUCTIONS } from './instructions.ts'
 import { WaitingMessages } from './waiting-messages.ts'
 
 export type { BridgeOptions }
-// scripts/size-budget.test.ts looks for this exact line; the text itself lives in instructions.ts.
+// The text itself lives in instructions.ts.
 export const INSTRUCTIONS = INSTRUCTIONS_TEXT
 
 export const PRUNE_EVERY_MS = 6 * 3600_000
@@ -337,7 +340,7 @@ export class Bridge {
         keyInfo: () => (this.keyRef ? { publicKeyB64: this.keyRef.publicKeyB64, keyId: this.keyRef.keyId } : undefined),
       })
     }
-    // search (docs/V2-FEATURES.md V3): the FTS5 probe decides whether `search/1` is advertised; only the live bridge reconciles
+    // search: the FTS5 probe decides whether `search/1` is advertised; only the live bridge reconciles
     this.ctx.search = createSearchService(store, { live, log: this.log, mediaDir: p.media })
     // the Files sheet's list (src/files/sent.ts): the files sent in Talos, from the same history
     this.ctx.filesSent = filesSentFor(this.ctx, store)
@@ -356,7 +359,7 @@ export class Bridge {
       ...(opts.heartbeat ? { heartbeat: opts.heartbeat } : {}),
     })
     if (live) {
-      // WP-V1: the health beat (docs/V2-FEATURES.md V2.2); advertised as health/1 once it exists
+      // WP-V1: the health beat; advertised as health/1 once it exists
       this.health = new HealthMonitor(this.ctx, { connected: () => client?.connected ?? false })
       this.ctx.health = this.health
       if (!worker) this.mediaRetention = new MediaRetention(this.ctx, p.media)
@@ -379,11 +382,22 @@ export class Bridge {
     // The one browser the owner watches and the agent uses (src/browser)
     if (live && !worker) this.ctx.browser = createBrowserService(this.ctx, env, opts.browser)
     // WP-V5: the memory browser (only a live bridge answers the app; headless processes would just hold a second index)
+    if (live && !worker && this.ctx.config.config.memory_browser) {
+      if (shareNotesOnce(env.home, opts.agentDir ?? agentDirFromEnv(process.env)))
+        this.log.info('memory folders set up')
+    }
     if (live) this.stopMemory = installMemory(this.ctx)
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.agentDir) // Settings > Memory folders
     if (live && !worker) this.ctx.mcpAdded = mcpAddedFor(this.ctx, opts.mcpAdded) // "Add a tool" (src/mcp-added/)
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
     if (live) installVoice(this.ctx, Boolean(worker), opts)
+    // Settings, Other agents: only the owner's signed device reaches it (never in a thread session's process)
+    if (live && !worker && process.platform === 'darwin')
+      this.ctx.agentSignIn = new AgentSignIn({
+        ...{ home: p.home, log: this.log, now: () => this.clock.now(), env: () => loginEnvOf(p.home) },
+        key: () => this.keyRef,
+        ...opts.agentSignIn,
+      })
     if (live && !worker) this.ctx.threadTrace = threadTraceService(p.home, () => this.clock.now(), this.ctx.env.mainSdk) // Behind the curtain
     // the folder picker: folder names under home for the owner's signed device (never in a thread session's process)
     if (live && !worker) this.ctx.folders = new FolderService(folderDeps(env.home, process.env, opts.folders))
@@ -430,7 +444,7 @@ export class Bridge {
         relayUrl: env.relayUrl as string,
         loadKeys: () => this.loadKeyCandidates(),
         client: { name: BRIDGE_CLIENT_NAME, version: BRIDGE_VERSION.slice(0, 40) },
-        // read at each hello: search/memory/health appear once their services are installed (docs/V2-FEATURES.md V1)
+        // read at each hello: search/memory/health appear once their services are installed
         features: () => bridgeFeatures(withPaneRun(this.ctx, () => void this.client?.restartNow({ keepKey: true }))),
         agentConfigRev: () => this.ctx.config.config.rev,
         clock: this.clock,
@@ -527,7 +541,9 @@ export class Bridge {
   }
 
   get tools() {
-    return toolsFor(this.ctx.env)
+    const tools = toolsFor(this.ctx.env)
+    const own = this.ctx.worker?.thread
+    return own ? toolsForThread(tools, projectOf(this.ctx.config.thread(own))) : tools
   }
 
   /**
@@ -717,6 +733,7 @@ export class Bridge {
     this.relayFeatureNames = ready?.features ?? []
     this.ctx.session.setRelayFeatures(ready?.features ?? [])
     this.router?.setRelayFeatures(ready?.features ?? [])
+    ctx.permission.setRelayFeatures(ready?.features ?? [])
     this.router?.resendStatus()
     // before anything held: a held reply sends a push, and its icon number counts the threads that wait on the owner (#2161)
     this.sendWorkersStatus()
@@ -995,6 +1012,7 @@ export class Bridge {
     this.hubClient?.close()
     await this.hub?.close().catch(() => {})
     ;(this.ctx.search as Partial<SearchServiceHandle> | undefined)?.stop?.()
+    this.ctx.agentSignIn?.close()
     this.ctx.speak?.stop?.() // a voice command kept warm between read-aloud pieces
     // A hand-over already made when stop began finishes its books (seen, consumed) before the store closes, or the relay would
     // replay a message the agent has. Waiting work is refused now; a handler stuck on something else is not waited for past the cap.

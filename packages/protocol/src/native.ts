@@ -2,13 +2,21 @@
 // Version 1 of the shell API. Every message is a JSON object with a `type`; every schema is strict, so a field either
 // side does not know about is refused rather than ignored. The web side validates what it receives from the shell and
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
-// one-time setup code (`POST /api/auth/enroll/session`, docs/SPEC.md 5.3).
+// one-time setup code (`POST /api/auth/enroll/session`).
 //
-//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · dropped_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
-//   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · folder_dropped · capture_drop
+//   web -> native   mac_settings_get · mac_settings_set · mac_settings_open · ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · dropped_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
+//   native -> web   mac_settings · mac_settings_result · mac_agent_now · navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · folder_dropped · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
 import { FolderDropId, MsgId, ThreadId } from './ids.ts'
+import {
+  MAC_CHARACTER_SIZES,
+  MAC_QUIT_SHORTCUTS,
+  MAC_SETTING_SWITCH_KEYS,
+  MAC_SETTINGS_ROWS,
+  MAC_SETTINGS_SECTIONS,
+  type MacSettingKey,
+} from './mac-settings-rows.ts'
 
 export const NATIVE_SHELL_API = 1
 export const NATIVE_FEATURES_MAX = 32
@@ -227,7 +235,7 @@ export const NativeDroppedFolder = msg('dropped_folder', { req: PickReq })
 // ---- the owner's own shell in the Mac app's Terminal pane (docs/TERMINAL-PANE.md) ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,shell-pane`) when it lays a shell over the pane's slot. */
 export const SHELL_FEATURE_SHELL_PANE = 'shell-pane'
-/** The feature the Mac app lists in its user agent when Mac Permissions & Startup has the field for a Slack bot's token (#1812). */
+/** The feature the Mac app lists in its user agent when its own settings have the field for a Slack bot's token (#1812). */
 export const SHELL_FEATURE_SLACK_BOT_TOKEN = 'slack-bot-token'
 /**
  * Where the page has left room for a thread's Terminal pane, in page pixels from the top-left of the page, or null while the
@@ -266,7 +274,92 @@ export const NativeCaptureAck = msg('capture_ack', {
   reason: z.enum(['not_signed_in', 'bad_image', 'no_thread']).optional(),
 })
 
+// ---- one Settings on the Mac: the "This Mac" group (rows and keys: mac-settings-rows.ts) ----
+/**
+ * The feature the Mac app lists in its user agent (`TalosFeatures/…,mac-settings`) when it answers these. No app lists it yet,
+ * so it covers every section, `agent_now` too: the first app to list it draws them all.
+ */
+export const SHELL_FEATURE_MAC_SETTINGS = 'mac-settings'
+/** The feature the page lists in its `ready` when it draws the group. */
+export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
+/** The text sizes of the web's own control (apps/web/src/lib/theme.ts `TextSize`). */
+export const MAC_SETTINGS_TEXT_SIZES = ['default', 'large', 'larger', 'largest'] as const
+
+const MacSwitchKey = z.enum(MAC_SETTING_SWITCH_KEYS)
+const MacCharacterSize = z.enum(MAC_CHARACTER_SIZES)
+const MacQuitShortcut = z.enum(MAC_QUIT_SHORTCUTS)
+/** null = the default thread. Whether the thread exists is the Mac app's to check (`unknown_thread`). */
+const MacNotifyThread = ThreadId.nullable()
+
+/** The page asks for every page row; the answer is `mac_settings`, the current list, even when its `rev` is not new. */
+export const NativeMacSettingsGet = msg('mac_settings_get', {})
+/**
+ * Change one page row. The value's type and range go with the key. A native row has no key here, so it cannot be set: the
+ * message is refused whole. Every message the Mac app can read is answered with `mac_settings_result`, a refusal too.
+ *
+ * The order of the answer: the app applies the set (or refuses it), sends `mac_settings` if anything a list says changed, and
+ * only then the result for that `req`. When a list already showed the new value and the save then fails, the list with the old
+ * value goes out before the refusal. So the page never writes a value from a result: `ok` only ends the waiting, and the newest
+ * list is what shows.
+ *
+ * A `press` row (mac-settings-rows.ts) is taken only after a person's own press on that row in that window: a real click or key at
+ * the Mac, never page script and not an assistive press. One press is spent by one set: a second set needs a second press, else
+ * `needs_click`. It is not the click `run_witness` spends, and it never vouches for a Run.
+ */
+export const NativeMacSettingsSet = z.discriminatedUnion('key', [
+  msg('mac_settings_set', { req: CompanionReq, key: MacSwitchKey, value: z.boolean() }),
+  msg('mac_settings_set', { req: CompanionReq, key: z.literal('character_size'), value: MacCharacterSize }),
+  msg('mac_settings_set', { req: CompanionReq, key: z.literal('quit_shortcut'), value: MacQuitShortcut }),
+  msg('mac_settings_set', { req: CompanionReq, key: z.literal('notify_thread'), value: MacNotifyThread }),
+])
+/**
+ * Where the page has left room for a native part (a tab, or `agent_now` at the top of the Agent tab, under which no page row
+ * may scroll), in page pixels, or null while the native part must be hidden (a sheet, a menu or the bell popup is open).
+ * `theme` and `text_size` are what the page is drawn with, so the two look alike.
+ * `agent_now` is as high as the app asked for (`mac_agent_now`), at most 200 px; in a window too low for that and the rows the page sends no rectangle, which is not an error.
+ *
+ * `theme.name` is a built-in theme, one of `STOCK_THEME_IDS` (theme.ts), and the Mac app paints with its own copy of that
+ * palette. The page never sends a custom theme's name or any colour: for a custom theme it sends the nearest built-in, with
+ * the right `mode`. A well-formed name the app does not know (a newer page) is drawn as `talos`, never refused; a malformed
+ * one is refused. The schema therefore checks the shape of the name only. `row` (search) asks the app to
+ * scroll to one native row of that section and highlight it; it goes only with a rectangle. A well-formed id this app does not
+ * know (a newer page) opens the section with no highlight; a page row or a row of another section is refused.
+ *
+ * `enter`: the person's Tab reached the page's one stop for the part, so the keyboard goes on into it. The app does it only with that Tab
+ * seen by itself a moment ago; past the part's last control it gives the keyboard back to the stop.
+ *
+ * `rect: null` is obeyed at once, always: it needs no key window and no sign-in. A rectangle that arrives while the window is
+ * not key is remembered and applied, because the page sends each state once. Only clicks in the part, and
+ * `mac_settings_set`, need the key window.
+ *
+ * What the app must do with it, because a compromised page chooses `rect` and `row` and must not steer the owner's real click
+ * onto a permission switch:
+ * - show its part only at or above a minimum size, and only with its own heading visible (`agent_now`: its state line);
+ * - ignore clicks for a short time after its part appears, moves, or scrolls to a row;
+ * - show nothing for a page that is not signed in, and take clicks only in the key window.
+ */
+export const NativeMacSettingsOpen = msg('mac_settings_open', {
+  section: z.enum(MAC_SETTINGS_SECTIONS),
+  rect: z.strictObject({ x: TerminalCoord, y: TerminalCoord, width: TerminalCoord, height: TerminalCoord }).nullable(),
+  theme: z.strictObject({ mode: z.enum(['light', 'dark']), name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/) }),
+  text_size: z.enum(MAC_SETTINGS_TEXT_SIZES),
+  row: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,63}$/)
+    .optional(),
+  enter: z.literal(true).optional(),
+}).refine((m) => {
+  if (m.enter && m.rect === null) return false
+  if (m.row === undefined) return true
+  if (m.rect === null) return false
+  const known = MAC_SETTINGS_ROWS.find((r) => r.id === m.row)
+  return known === undefined || (known.draw === 'native' && known.tab === m.section)
+}, 'row is a native row of that section, and row and enter go only with a rect')
+
 export const WEB_TO_NATIVE = {
+  mac_settings_get: NativeMacSettingsGet,
+  mac_settings_set: NativeMacSettingsSet,
+  mac_settings_open: NativeMacSettingsOpen,
   ready: NativeReady,
   notify: NativeNotify,
   badge: NativeBadge,
@@ -290,6 +383,9 @@ export const WEB_TO_NATIVE = {
   new_pair_code: NativeNewPairCode,
 } as const
 export const WebToNative = z.discriminatedUnion('type', [
+  NativeMacSettingsGet,
+  NativeMacSettingsSet,
+  NativeMacSettingsOpen,
   NativeReady,
   NativeNotify,
   NativeBadge,
@@ -486,7 +582,123 @@ export const NativeCaptureDrop = msg('capture_drop', {
   height: CaptureEdge,
   mode: z.enum(['full', 'window', 'region']),
 })
+// ---- one Settings on the Mac: what the app tells the page ----
+/** Why a `mac_settings_set` did not happen. The page words them. */
+export const MAC_SETTING_REASONS = [
+  /** The row needs the owner's own click or key in that window just before, and there was none. */
+  'needs_click',
+  'locked_while_running',
+  'locked_while_threads_run',
+  'locked_while_agent_and_threads_run',
+  'always_on',
+  'unknown_thread',
+  'could_not_save',
+  'not_available',
+] as const
+/**
+ * Why a row cannot be changed right now. `keep_working` says what has to be stopped, as the app's own switch does:
+ * `locked_while_running` the agent, `locked_while_threads_run` the thread agents, `locked_while_agent_and_threads_run` both.
+ * `always_on`: the agent runs without a window, so it outlives the app whatever the switch says.
+ */
+export const MAC_SETTING_LOCKS = [
+  'locked_while_running',
+  'locked_while_threads_run',
+  'locked_while_agent_and_threads_run',
+  'always_on',
+  'not_available',
+] as const
+/**
+ * What to say under a row, and the keys each code goes with. The page owns the words.
+ * `character_snoozed`: the character is switched on but snoozed away. A `mac_settings_set` of `character_show` to true ends the
+ * snooze (also when the value already reads true), which is how "End snooze" survives without a message of its own.
+ * `after_reopen`: saved; applies when Talos is next opened, and the agent can't start until then.
+ * `character_art_problem`: no character art could be loaded or drawn at all (a few rejected clips do not count). It wins over
+ * `character_snoozed`. The code only: the app's own text for it holds a file path and is never sent.
+ * `character_replies_held`: reply bubbles are held back because a mic has been in use for so long it looks stuck (`micStuck`).
+ * `character_mic_unknown`: Talos can't tell whether you're in a meeting, so replies are NOT held back.
+ */
+export const MAC_SETTING_NOTES = {
+  login_needs_approval: ['open_at_login'],
+  on_battery: ['keep_awake_on_ac'],
+  awake_refused: ['keep_awake_on_ac'],
+  character_snoozed: ['character_show'],
+  character_art_problem: ['character_show'],
+  character_replies_held: ['character_replies'],
+  character_mic_unknown: ['character_replies'],
+  after_reopen: ['keep_working'],
+} as const satisfies Record<string, readonly MacSettingKey[]>
+export type MacSettingNote = keyof typeof MAC_SETTING_NOTES
+/** The most rows one `mac_settings` carries: room for a newer app's rows, which an older page drops. */
+export const MAC_SETTINGS_ROWS_MAX = 64
+
+/** A lock this page does not know keeps the row locked (`not_available`). */
+const MacLocked = z.union([z.enum(MAC_SETTING_LOCKS), z.null(), z.string().transform(() => 'not_available' as const)])
+/** As sent. Which code is kept is decided with the key, below. */
+const MacNote = z.string().nullable()
+/**
+ * A row as the page reads it, gently: a newer app's extra field is stripped, and a code this page does not know, or one that
+ * does not go with the key, becomes null. The row stays either way.
+ */
+export const MacSettingsRowValue = z
+  .discriminatedUnion('key', [
+    z.object({ key: MacSwitchKey, value: z.boolean(), locked: MacLocked, note: MacNote }),
+    z.object({ key: z.literal('character_size'), value: MacCharacterSize, locked: MacLocked, note: MacNote }),
+    z.object({ key: z.literal('quit_shortcut'), value: MacQuitShortcut, locked: MacLocked, note: MacNote }),
+    z.object({ key: z.literal('notify_thread'), value: MacNotifyThread, locked: MacLocked, note: MacNote }),
+  ])
+  .transform((row) => {
+    const known = Object.entries(MAC_SETTING_NOTES).find(
+      ([code, keys]) => code === row.note && (keys as readonly string[]).includes(row.key),
+    )
+    return { ...row, note: (known?.[0] ?? null) as MacSettingNote | null }
+  })
+export type MacSettingsRowValueT = z.infer<typeof MacSettingsRowValue>
+/**
+ * Every page row the app has, sent on `mac_settings_get` and after every change, wherever it was made. A key that is not
+ * listed is one this app does not have. `rev` only grows while the app runs, and it grows whenever a value, a lock, a note or
+ * the set of rows differs from the last list: an equal `rev` means the same content, and the page ignores an older one. A row this page
+ * cannot read (a newer app's key, a wrong value) is dropped and the rest stay; of two rows with one key the first stands.
+ */
+export const NativeMacSettings = msg('mac_settings', {
+  rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  rows: z
+    .array(z.unknown())
+    .max(MAC_SETTINGS_ROWS_MAX)
+    .transform((raw) => {
+      const byKey = new Map<string, MacSettingsRowValueT>()
+      for (const r of raw) {
+        const p = MacSettingsRowValue.safeParse(r)
+        if (p.success && !byKey.has(p.data.key)) byKey.set(p.data.key, p.data)
+      }
+      return [...byKey.values()]
+    }),
+})
+/**
+ * The answer to one `mac_settings_set`: `reason` is there exactly when `ok` is false. A reason this page does not know reads
+ * as `not_available`, so a newer app's refusal is still shown.
+ */
+export const NativeMacSettingsResult = msg('mac_settings_result', {
+  req: CompanionReq,
+  ok: z.boolean(),
+  reason: z.union([z.enum(MAC_SETTING_REASONS), z.string().transform(() => 'not_available' as const)]).optional(),
+}).refine((m) => m.ok === (m.reason === undefined), 'a reason goes with a refusal, and only with one')
+
+/** How high "My agent now" may be, in page pixels: the page leaves the most until the app says less (`mac_agent_now`), the rest scrolls inside. */
+export const MAC_AGENT_NOW_ROOM = { min: 60, max: 200 } as const
+/**
+ * What the page may know about "My agent now": whether the person's own Stop keeps the agent of this Mac off, so that no notice of the page
+ * calls it disconnected or offers a restart that would be refused; and how high its part wants to be, absent until it was drawn once. Sent after `ready` and whenever it changes. It starts nothing: Start
+ * stands in the part the Mac app draws.
+ */
+export const NativeMacAgentNow = msg('mac_agent_now', {
+  stopped: z.boolean(),
+  height: z.number().int().min(MAC_AGENT_NOW_ROOM.min).max(MAC_AGENT_NOW_ROOM.max).optional(),
+})
+
 export const NATIVE_TO_WEB = {
+  mac_settings: NativeMacSettings,
+  mac_settings_result: NativeMacSettingsResult,
+  mac_agent_now: NativeMacAgentNow,
   navigate: NativeNavigate,
   compose: NativeCompose,
   enroll_code: NativeEnrollCode,
@@ -502,6 +714,9 @@ export const NATIVE_TO_WEB = {
   capture_drop: NativeCaptureDrop,
 } as const
 export const NativeToWeb = z.discriminatedUnion('type', [
+  NativeMacSettings,
+  NativeMacSettingsResult,
+  NativeMacAgentNow,
   NativeNavigate,
   NativeCompose,
   NativeEnrollCode,

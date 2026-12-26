@@ -1,7 +1,7 @@
 // Owner messages, one at a time and as a backlog after the Mac was offline.
 // Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
-import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
+import { type AttachmentRefT, leadThreadFor, type MessageT } from '@talos-app/protocol'
 import { askAgainNotes } from './ask-again.ts'
 import { type AttachmentSource, attachmentDropNote } from './attachment-retry.ts'
 import { clockMeta, localTime } from './clock-meta.ts'
@@ -10,6 +10,7 @@ import { receiptFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from './inbound-shared.ts'
 import { type BacklogItem, backlogNotification, shownName, textNotification, wrapShared } from './notify.ts'
+import { warmThread } from './router/warm.ts'
 import { threadLinks } from './thread-links.ts'
 import { improveThreadName } from './thread-namer.ts'
 import { noteSharedPage } from './trust.ts'
@@ -91,7 +92,7 @@ export const messagesFrames = {
   /** What a message carries besides its text: downloaded files, and the outcome of an attached memory note. */
   async messageExtras(this: Inbound, f: Of<'message'>) {
     const { files, notes } = await this.fetchAttachments(f.attachments, f.thread_id, f.share_content ? 'page' : 'owner')
-    // [Ask {agent}] on a memory note (docs/V2-FEATURES.md V5.2): re-checked here; a ref no longer allowed is dropped
+    // [Ask {agent}] on a memory note: re-checked here; a ref no longer allowed is dropped
     let refMeta: Record<string, string> = {}
     if (f.refs?.length) {
       const m = this.ctx.memory
@@ -132,6 +133,8 @@ export const messagesFrames = {
     noteOwnerDevice(ctx, it) // not seen before, and for a thread that exists
     const thread = threadRef(ctx, f.thread_id)
     if (f.intent === 'run' || f.run_where !== undefined) return this.onRun(it, f, thread)
+    // its files are fetched first: a sleeping thread's session starts meanwhile, as when the owner types (sdk-thread/warm.ts)
+    if (f.attachments.length > 0) warmThread(ctx, leadThreadFor(ctx.config.config, f.thread_id) ?? f.thread_id)
     const { files, notes, refMeta } = await this.messageExtras(f)
     const prev = ctx.store.kvGet('last_owner_ts')
     const replyTo = this.replyContext(f)
@@ -154,7 +157,7 @@ export const messagesFrames = {
         ...(f.intent === 'what_did_i_miss' ? { askedSince: prev ?? 'the start' } : {}),
         files,
         notes,
-        // the signed /share page: the typed note is owner words, the shared material is data (V4.7)
+        // the signed /share page: the typed note is owner words, the shared material is data
         shareContent: f.share_content,
         extraMeta: refMeta,
         clock: clockMeta(ctx, thread.id, f.ts, f.client_msg_id),

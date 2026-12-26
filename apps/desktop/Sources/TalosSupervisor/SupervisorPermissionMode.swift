@@ -16,7 +16,7 @@ extension Supervisor {
     q.async { self.clearPermissionWait() }
     mutateConfig(
       { $0.args = adds ? MainChannelFlag.ensured(PermissionModeSetting.applying(mode, to: $0.args)) : PermissionModeSetting.applying(mode, to: $0.args) },
-      then: then)
+      then: { _ in then?() })
     if restart { restartColdIfLive() }
   }
 

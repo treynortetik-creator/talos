@@ -170,23 +170,22 @@ def list_hooks(root, kill_dir, claude_home):
                 for hk in g.get("hooks") or []:
                     cmd = str((hk or {}).get("command") or "")
                     paths = script_paths(cmd, root)
-                    base, extra = "", ""
+                    # only the program's or script's name: this page needs no token, and arguments (or a leading NAME=value) can hold a secret
                     if paths:
                         base = os.path.basename(paths[-1])
-                        m = re.match(r"^\s*(?:(?:bash|python3?|sh)\s+)?[^\s=;]+\.(?:py|sh)\b\s*([^;|&]*)$", cmd)
-                        extra = clip(m.group(1), 40) if (m and len(paths) == 1) else ""
                     else:
                         try:
-                            base = os.path.basename(shlex.split(cmd)[0]) if cmd.strip() else "(empty)"
+                            words = [w for w in shlex.split(cmd) if not re.match(r"[A-Za-z_]\w*=", w)]
+                            base = os.path.basename(words[0]) if words else "(empty)"
                         except ValueError:
-                            base = clip(cmd, 40)
+                            base = "(unreadable)"
                     kills = honored_kill_switches(paths) if paths else []
                     ks = None
                     if kills:
                         name = kills[0]
                         ks = {"name": name, "file": _home_label(os.path.join(kill_dir, name + ".off")),
                               "off": os.path.exists(os.path.join(kill_dir, name + ".off"))}
-                    rows.append({"event": event, "matcher": clip(g.get("matcher") or "(all)", 90), "command": base + ((" " + extra) if extra else ""),
+                    rows.append({"event": event, "matcher": clip(g.get("matcher") or "(all)", 90), "command": base,
                                  "scope": label, "kill": ks})
     return rows
 

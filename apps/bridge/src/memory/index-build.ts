@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { judgeNote, READ_LIMIT } from './note-privacy.ts'
+import type { Steps } from './pieces.ts'
 import { norm } from './reflex-fold.ts'
 import { type MemoryScope, readCapped } from './scope.ts'
 
@@ -153,9 +154,11 @@ export function fingerprintOf(seen: Seen[]): string {
 }
 
 /** The fingerprint now (a walk of names, times and sizes; no file is read). */
-export function notesFingerprint(scope: MemoryScope): string {
+export function* notesFingerprint(scope: MemoryScope): Steps<string> {
   const seen: Seen[] = []
-  for (const root of scope.roots) for (const f of scope.walk(root, MAX_NOTES).files) seen.push({ root: root.id, ...f })
+  for (const root of scope.roots)
+    for (const f of (yield* scope.walkSteps(root, MAX_NOTES)).files) seen.push({ root: root.id, ...f })
+  yield
   return fingerprintOf(seen)
 }
 
@@ -215,7 +218,8 @@ export function proseOf(text: string): string {
   }
 }
 
-export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
+/** Builds the index from every note. It yields after each note and between its parts, so a caller can do it in pieces (pieces.ts). */
+export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltIndex> {
   const configDir = opts.configDir ?? process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config')
   const ignore = new Set(IGNORE)
   const notes: Row[] = []
@@ -236,9 +240,10 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
   }
   for (const root of scope.roots) {
     const base = rootBase(root.cfg.path)
-    const { files } = scope.walk(root, MAX_NOTES)
+    const { files } = yield* scope.walkSteps(root, MAX_NOTES)
     for (const f of files) walked.push({ root: root.id, ...f })
     for (const f of files) {
+      yield
       if (notes.length >= MAX_NOTES) break
       const segs = f.path.split('/')
       const name = segs[segs.length - 1] as string
@@ -329,6 +334,7 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
   }
   const entOnly = (idxs: number[]) => idxs.some((i) => (notes[i] as Row).e === 1)
   prune(alias, () => true, 2)
+  yield
   for (const k of [...tit.keys()]) {
     if (k.split(' ').length === 1 && !(tit.get(k) as number[]).every((i) => (notes[i] as Row).e === 1)) {
       const keep = (tit.get(k) as number[]).filter((i) => (notes[i] as Row).e === 1)
@@ -336,16 +342,20 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
       else tit.delete(k)
     }
   }
+  yield
   prune(tit, entOnly)
+  yield
   prune(sur, () => true)
   for (const k of [...giv.keys()]) if (ignore.has(k) || k.length < 2) giv.delete(k)
   // single words that are also ordinary English: the system dictionary and how this corpus uses the word
   const singles = new Set<string>()
   for (const t of [tit, sur, alias]) for (const k of t.keys()) if (!k.includes(' ')) singles.add(k)
+  yield
   const dictionary = wordSet(opts.dictionary ?? '/usr/share/dict/words', true)
   const tot = new Map<string, number>()
   const low = new Map<string, number>()
   for (const b of bodies) {
+    yield
     let text = b.text
     const m = /^﻿?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text)
     if (m) text = text.slice(m[0].length)
@@ -358,6 +368,7 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
       }
     }
   }
+  yield
   const ordinary = new Set<string>()
   for (const k of singles) {
     const t = tot.get(k) ?? 0
@@ -370,6 +381,9 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
   const first = wordSet(opts.propernames ?? '/usr/share/dict/propernames', false)
   for (const k of [...sur.keys()]) if (first.has(k) || ordinary.has(k)) sur.delete(k)
   const obj = (m: Map<string, number[]>) => Object.fromEntries(m)
+  yield
+  const notesSig = fingerprintOf(walked)
+  yield
   return {
     version: 1,
     format: INDEX_FORMAT,
@@ -377,7 +391,7 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
     roots_sig: opts.rootsSig,
     // the root folders (relative to the agent folder) the notes came from: the kit hook points only at a note under one of them
     roots: [...new Set(scope.roots.map((r) => rootBase(r.cfg.path) || '.'))],
-    notes_sig: fingerprintOf(walked),
+    notes_sig: notesSig,
     built_ms: opts.now,
     built: new Date(opts.now).toISOString().slice(0, 19),
     notes,

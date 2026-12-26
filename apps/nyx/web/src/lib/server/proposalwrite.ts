@@ -39,7 +39,7 @@ export function newFieldErrors(v: unknown): NewErrors {
 }
 
 /**
- * POST /api/proposals (docs/API.md 11.9) with the browser's own Origin: a new shared page. Everything the core can answer becomes one of the kinds above;
+ * POST /api/proposals with the browser's own Origin: a new shared page. Everything the core can answer becomes one of the kinds above;
  * only "signed out" is thrown, for the caller to end the whole answer.
  */
 export async function createProposal(core: { send: (method: 'POST', path: string, body: unknown, origin: string | null) => Promise<unknown> }, body: Record<string, unknown>, origin: string | null): Promise<ProposalResult> {

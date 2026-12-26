@@ -3,7 +3,7 @@
 // words for every reason (a missing file, a denied name, a link out, a private folder, a switch that is off).
 
 import { excerptOf, scopeFor } from '../memory/reflex.ts'
-import { asText, readCapped } from '../memory/scope.ts'
+import { asText, type Opened, readCapped } from '../memory/scope.ts'
 import { splitFrontmatter, titleOf } from '../memory/text.ts'
 import { ok } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
@@ -11,6 +11,19 @@ import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 const NOT_FOUND = 'not found'
 /** What one read puts into a session's context: about 16k tokens. A longer note is cut, and the cut says so. */
 export const NOTE_READ_BYTES = 64 * 1024
+
+/** An open note as a session reads it: a head line, the start of the note, then the note; null when it is not text. */
+export function wholeNote(o: Opened, root: string, path: string, maxBytes: number): string | null {
+  // never more than the phone shows of it (memory.json max_file_kb), and never more than NOTE_READ_BYTES
+  const cap = Math.min(NOTE_READ_BYTES, maxBytes)
+  const cut = o.size > cap
+  const text = asText(readCapped(o, cap), cut)
+  if (!text) return null
+  const whole = text.toString('utf8')
+  const more = cut ? `\n[cut here: the note goes on for ${o.size - text.length} more bytes]` : ''
+  const name = path.split('/').pop() ?? path
+  return `${titleOf(whole, name)} (${root}/${path})\n${excerptOf(splitFrontmatter(whole).body)}\n---\n${whole}${more}`
+}
 
 export const memoryNoteReadTool: ToolRecord = {
   name: 'memory_note_read',
@@ -38,16 +51,7 @@ export const memoryNoteReadTool: ToolRecord = {
     const o = s?.scope.open(root, path)
     if (!s || !o) return ok(NOT_FOUND)
     try {
-      // never more than the phone shows of it (memory.json max_file_kb), and never more than NOTE_READ_BYTES
-      const cap = Math.min(NOTE_READ_BYTES, s.maxBytes)
-      const cut = o.size > cap
-      const text = asText(readCapped(o, cap), cut)
-      if (!text) return ok(NOT_FOUND)
-      const whole = text.toString('utf8')
-      const more = cut ? `\n[cut here: the note goes on for ${o.size - text.length} more bytes]` : ''
-      const name = path.split('/').pop() ?? path
-      const head = `${titleOf(whole, name)} (${root}/${path})`
-      return ok(`${head}\n${excerptOf(splitFrontmatter(whole).body)}\n---\n${whole}${more}`)
+      return ok(wholeNote(o, root, path, s.maxBytes) ?? NOT_FOUND)
     } catch {
       return ok(NOT_FOUND)
     } finally {

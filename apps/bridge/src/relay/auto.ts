@@ -1,4 +1,4 @@
-// The bridge keeps its own online relay on the newest release (docs/deploy-railway.md "Keeping the relay up to date").
+// The bridge keeps its own online relay on the newest release (docs/deploy-railway.md "Keeping a release relay up to date").
 //
 // On the bridge's poll (bridge.ts `notes`), when the owner connected the relay (`talos-app relay connect`, or the Mac app set it up)
 // and auto-update is on:

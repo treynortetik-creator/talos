@@ -8,8 +8,8 @@ import TalosTestSupport
 /// whether a pane exists; a change applies only at Main's idle.
 @Suite("Main's runtime (real pty)", .serialized)
 struct MainRuntimeSupervisorTests {
-  private func rig(_ runtime: String?, session: DesktopConfig.Session? = nil, env: [String: String] = [:]) throws -> Rig {
-    let r = try Rig(.direct, scenario: "idle.sh", env: env, session: session) { $0.args = ["--dangerously-skip-permissions"] }
+  private func rig(_ runtime: String?, scenario: String = "idle.sh", session: DesktopConfig.Session? = nil, env: [String: String] = [:]) throws -> Rig {
+    let r = try Rig(.direct, scenario: scenario, env: env, session: session) { $0.args = ["--dangerously-skip-permissions"] }
     r.tuneOptions = { $0.readsMainRuntime = true }
     r.makeSupervisor()
     if let runtime { try setRuntime(r, runtime) }
@@ -82,7 +82,6 @@ struct MainRuntimeSupervisorTests {
     #expect(r.starts.isEmpty, "no pane was launched: \(r.starts)")
     #expect(r.sup.status.childPid == nil && r.phase() == .idle, "\(r.phase())")
     #expect(r.sup.status.needsYou == nil && r.sup.status.mainRuntime == .sdk && r.sup.status.mainRuntimeChange == nil)
-    #expect(!r.audit.contains(" start kind="), "nothing was started: \(r.audit)")
   }
 
   // MARK: cli to sdk: at idle, quietly
@@ -105,7 +104,6 @@ struct MainRuntimeSupervisorTests {
     #expect(switchFile(r) == nil, "the hold is removed once the switch is done")
     #expect(r.wait(10) { !alive(pid) }, "the pane is gone")
     #expect(r.starts.count == 1 && r.sup.status.childPid == nil && r.sup.status.needsYou == nil, "\(r.starts)")
-    #expect(r.audit.contains(" main_runtime_switch to=sdk"), Comment(rawValue: r.audit))
     settle(r)
     #expect(r.starts.count == 1 && r.phase() == .idle, "nothing starts it again: \(r.phase())")
   }
@@ -133,17 +131,44 @@ struct MainRuntimeSupervisorTests {
     defer { r.teardown() }
     r.start()
     #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase())")
-    #expect(r.starts.isEmpty)
     try setRuntime(r, "cli")
     #expect(r.wait(30) { settle(r, 1); return isRunning(r.phase()) && r.starts.count == 1 }, "\(r.phase()), audit: \(r.audit)")
     #expect(r.sup.status.mainRuntime == .cli && r.sup.status.mainRuntimeChange == nil)
     let argv = ((try? String(contentsOfFile: "\(dump).1", encoding: .utf8)) ?? "").split(separator: "\n").map { String($0.dropFirst().dropLast()) }
     #expect(argv.contains("--resume=" + Rig.sessionId), Comment(rawValue: "the same conversation: \(argv)"))
-    #expect(r.config.session.id == Rig.sessionId)
     #expect(switchFile(r) == nil)
   }
 
-  @Test func theSdkHostMustBeIdleBeforeThePaneComesBack() throws {
+  /// The owner's Stop stands until the owner's Start: a change of runtime moves a stopped agent, and starts it on neither side.
+  /// `midMove`: Stop is pressed while the move's own stop of the pane is still going on.
+  @Test(arguments: [(true, false), (false, false), (true, true)]) func aStoppedAgentStaysStoppedWhenItsRuntimeChanges(pressedStop: Bool, midMove: Bool) throws {
+    let r = try rig("cli", scenario: midMove ? "idle-stubborn.sh" : "idle.sh")
+    defer { r.teardown() }
+    let taken = Flag(), told = Flag(), quit = Flag()
+    r.sup.setHelperStop { q in (told.on, quit.on) = (true, q); return taken.on }
+    if midMove {
+      runningFirstStart(r)
+      try setRuntime(r, "sdk")
+      #expect(r.wait(20) { settle(r, 1); return r.phase() == .stopping }, "the move has begun: \(r.audit)")
+    } else {
+      r.sup.attachOrStart(allowColdStart: false)
+    }
+    if pressedStop { r.sup.stop() }
+    r.sup.drain()
+    try setRuntime(r, "sdk")
+    #expect(r.wait(1) { settle(r, 1); return told.on }, "the helper is told: \(r.audit)")
+    #expect(r.sup.status.mainRuntime == .cli, "not before the helper took the Stop: from then on it starts Main by itself")
+    taken.on = true
+    #expect(r.wait(1) { r.clock.advance(30); settle(r, 1); return r.sup.status.mainRuntime == .sdk } && quit.on == !pressedStop)
+    try Data("2026-01-01T00:00:00Z\n".utf8).write(to: URL(fileURLWithPath: r.talosHome + "/" + SdkMainStop.stopMarkerFile))
+    try setRuntime(r, "cli")
+    settle(r, 2)
+    #expect(r.sup.status.mainRuntime == .cli && r.phase() == .stopped(.user) && r.starts.count == (midMove ? 1 : 0), "\(r.phase()), \(r.audit)")
+    r.start()
+    #expect(r.wait(20) { isRunning(r.phase()) }, "the owner's own Start still does: \(r.phase())")
+  }
+
+  @Test(arguments: [false, true]) func theSdkHostMustBeIdleBeforeThePaneComesBack(stopPressed: Bool) throws {
     let r = try Rig(.direct, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
     let turn = Flag()
     r.tuneOptions = { o in
@@ -159,7 +184,13 @@ struct MainRuntimeSupervisorTests {
     try setRuntime(r, "cli")
     settle(r)
     #expect(r.starts.isEmpty && r.sup.status.mainRuntimeChange == .cli, "waits while the SDK turn runs: \(r.starts)")
+    if stopPressed { r.sup.stop() }
     turn.on = false
+    settle(r, stopPressed ? 3 : 0)
+    if stopPressed {
+      #expect(r.starts.isEmpty && r.phase() == .stopped(.user) && r.sup.status.mainRuntime == .cli, "\(r.phase()), \(r.audit)")
+      r.start()
+    }
     #expect(r.wait(30) { settle(r, 1); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
   }
 

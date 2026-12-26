@@ -1,4 +1,4 @@
-// Feature flags the relay hands the app (docs/V2-FEATURES.md V1, review finding 7).
+// Feature flags the relay hands the app.
 //   - Relay features (`ready.features`): what THIS relay implements, filled from its own code. A module adds its flag in
 //     its register() (`registerRelayFeature(HEALTH_FEATURE)` in WP-V1, `SHARE_FEATURE` in WP-V4), so Settings -> Health
 //     and share tokens stay reachable while the Mac is down.

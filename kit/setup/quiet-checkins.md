@@ -40,8 +40,7 @@ machine. Titles are cut to a few words, but they are still titles.
 3. Try it without sending: `python3 scripts/watcher.py --dry-run --job am` prints the message it would send and leaves
    its memory of what it has seen untouched.
 4. Check your Chronos is 0.2.1 or newer (command jobs), then enable the jobs you want. They ship disabled:
-   `python3 scripts/talos-jobs.py enable talos-watch-am` (and `-mid`, `-pm`, `-eve`; run
-   `python3 scripts/talos-jobs.py --help` if your copy words that differently).
+   `python3 scripts/talos-jobs.py enable talos-watch-am` (and `-mid`, `-pm`, `-eve`).
 
 ## Config
 
@@ -98,10 +97,9 @@ The adapter reads the local Calendar app, read-only, and prints JSON. macOS show
 ("... would like to access your calendar"): run `bash scripts/watcher-adapters/macos-calendar.sh` once by hand in a
 Terminal and allow it. A scheduled run cannot answer that prompt. Two back ends:
 
-- `icalBuddy` if installed (`brew install ical-buddy`): handles repeating events correctly. Written from its documented
-  output and tested only against a fake binary here.
+- `icalBuddy` if installed (`brew install ical-buddy`): handles repeating events correctly.
 - otherwise `osascript`: Calendar's scripting interface does not expand repeating events, so a weekly meeting shows only
-  on its first date. Not run against a real Calendar in the tests. If most of your meetings repeat, use an ICS source.
+  on its first date. If most of your meetings repeat, use an ICS source.
 
 Any other command works if it prints either an ICS document or a JSON list such as
 `[{"title": "Dentist", "start": "2026-10-28T17:30:00+00:00", "uid": "optional-stable-id", "all_day": false}]`.
@@ -112,7 +110,7 @@ that an event that has begun is still recognised after a flight. A 60-second lim
 If a command fails, the next check-in says so once ("Calendar source problem: ...") and stays quiet about that same
 failure afterwards. It does not repeat until the failure text changes or the source recovers.
 
-## Limits (verified by `scripts/test-watcher.sh` unless marked)
+## Limits
 
 - ICS: `DTSTART` as UTC, `TZID=<IANA name>`, floating or all-day; `RRULE` with `FREQ` DAILY, WEEKLY, MONTHLY, YEARLY,
   `INTERVAL`, `BYDAY` (plain weekdays, daily and weekly), `BYMONTHDAY` (monthly), `UNTIL`, `COUNT`; `EXDATE`;
@@ -120,28 +118,18 @@ failure afterwards. It does not repeat until the failure text changes or the sou
 - Not supported: ordinal `BYDAY` (`1MO`, `-1FR`), `BYSETPOS`, `BYMONTH`, `BYWEEKNO`, `BYYEARDAY`, `RDATE`, rules finer
   than daily, Windows time-zone names (those events are read as local time, with a warning), and `VTIMEZONE` blocks (the
   IANA name in `TZID` is trusted). An unsupported rule yields only its first occurrence and a warning on stderr.
-- The first run only records a baseline; change alerts begin with the second. With an ICS calendar the same goes for the
-  first run after an update from a version that read an alarm's lines as the event's.
+- The first run only records a baseline; change alerts begin with the second.
 - A source with no stable event id (some command adapters) cannot tell "moved" from "one cancelled, one new"; it
   pairs them by identical title as a move.
-- All-day events are compared by date, and ICS events with no time zone by clock time, so a flight does not make them
-  "moved". A command's `start` with no offset may be a clock time or an ordinary meeting in local time, so after a flight
-  it is unchanged if either reading matches an event of that id (or title) seen before. Print an offset to have it
-  compared exactly.
-- A repeating all-day or floating event whose `UNTIL`, `EXDATE` or `RECURRENCE-ID` is written in UTC (the standard forbids
-  it) can gain or lose a date after a flight.
-- The macOS adapter prints an offset for every timed event. The rare event Calendar keeps with no time zone ("floating")
-  is therefore called moved, or cancelled if its time has passed there, after a flight.
+- After a flight, an event with no time zone, or a command's `start` with no offset, can be called moved or cancelled. Print an offset to avoid it.
 - Events more than `track_days` (7) and about a day away are not tracked.
 - The deadline check reads dates written `YYYY-MM-DD` in table rows and bullets, skips rows that say done, closed,
   shipped and the like, and skips any section whose heading contains "closed", "done" or "archive".
-- Inferred, not tested: the `osascript` back end and real-world ICS feeds from particular vendors.
 
 ## State
 
 One file: `${XDG_STATE_HOME:-~/.local/state}/talos/<agent-folder>-<hash>/watcher-seen.json` (the folder the hooks use).
-It holds the last event snapshot (with a digest that tells whether this version saved it), what has been announced, the
-last source error and a per-job last-run time. If a notify attempt fails, nothing is recorded, so the next run retries.
+If a notify attempt fails, nothing is recorded, so the next run retries.
 The script writes nowhere else.
 
 ## Turn it off

@@ -1,4 +1,4 @@
-// What the web app asks the core for: every path is the contract (docs/API.md). test/mock/core.ts imports this file.
+// What the web app asks the core for: every path is the contract. test/mock/core.ts imports this file.
 export const PATHS = {
   me: '/api/me',
   start: '/api/start',
@@ -40,7 +40,7 @@ export const PATHS = {
   proposalWithdraw: (id: string): string => `/api/proposals/${encodeURIComponent(id)}/withdraw`,
   /** API.md 8.2.2: "Still right". */
   pageChecked: (id: string): string => `/api/pages/${encodeURIComponent(id)}/checked`,
-  /** History (docs/UI-SPEC.md, routes proposed, NYX_HISTORY): every version of a page, newest first. `limit` and `cursor` only when there are some. */
+  /** History (NYX_HISTORY): every version of a page, newest first. `limit` and `cursor` only when there are some. */
   versions: (id: string, limit: number, cursor: string | null): string => {
     const sp = new URLSearchParams({ limit: String(limit) });
     if (cursor) sp.set('cursor', cursor);

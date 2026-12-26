@@ -117,7 +117,7 @@ public enum FirstRun {
       r.append(
         found
           ? Row(id: "talosapp", title: "talos-app command", state: .ok)
-          : Row(id: "talosapp", title: "talos-app command", state: .fix("Not found, so Sign in can't run. \(MacSettingsText.connectionPath) \u{2192} talos-app command.")))
+          : Row(id: "talosapp", title: "talos-app command", state: .fix("Not found, so Sign in can't run. \(MacSettingsText.setupPath) \u{2192} talos-app command.")))
     }
     if let out = i.tmuxVersionOutput, TmuxCommands.versionIsSupported(out) {
       r.append(Row(id: "tmux", title: "tmux \(out.split(separator: " ").last.map(String.init) ?? "")", state: .ok))
@@ -162,19 +162,19 @@ public enum FirstRun {
     // whether Claude trusts a folder, so this row says only what it knows.
     case .some(true): return Row(id: "trust", title: "First start confirmed", state: .ok)
     case .some(false):
-      return Row(id: "trust", title: "First start confirmed", state: .fix("Choose \(MacWords.startMyAgent) in the menu bar item if it isn't running, then accept the dev-channel warning in the Talos popup\u{2026}."))
+      return Row(id: "trust", title: "First start confirmed", state: .fix("Choose \(MacWords.startMyAgent) in the menu bar item if it isn't running, then press the first button in the Talos popup when Claude asks whether it may start with Talos."))
     case .none:
       return Row(
         id: "trust", title: "First start confirmed",
         state: .unknown(
           i.setupDone == false
             ? "Comes after the first step above."
-            : "Not started yet. The first time, Claude asks about the folder (answer it in \(MacWords.agentScreenPath)) and the dev-channel (answer it in the Talos popup)."))
+            : "Not started yet. The first time, Claude asks about the folder (answer it in \(MacWords.agentScreenPath)) and whether it may start with Talos (press the first button in the Talos popup)."))
     }
   }
 
   public static let setupStep =
-    "Not set up. Create a new Talos agent, Adopt a Claude Code folder you already use, or Choose a Talos agent folder you have. Nothing starts until you do. To use your own launch command instead, Import it in \(MacSettingsText.sessionPath)."
+    "Not set up. Create a new Talos agent, Adopt a Claude Code folder you already use, or Choose a Talos agent folder you have. Nothing starts until you do. To use your own launch command instead, Import it in \(MacSettingsText.setupPath)."
 
   /// The checklist's trust row from what the config holds: nil before setup (nothing can have been confirmed), else whether a
   /// human has confirmed a first start. This is what makes the row's fix state reachable.

@@ -264,7 +264,7 @@ describe('CardView: pending card', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/Check whether it ran/)
   })
 
-  // The relay's refusals keep their own words (test/socket-card-resolve.test.ts has the real client rejecting with them).
+  // The relay's refusals keep their own words.
   it.each([
     ['card_not_pending', /^This card was already decided\.$/],
     ['card_hash_mismatch', /^This card changed after it was drafted\. Don't approve it\.$/],
@@ -283,7 +283,7 @@ describe('CardView: pending card', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
   })
 
-  // What the real client throws when the relay never answered (test/socket-card-resolve.test.ts): the phone only claims
+  // What the real client throws when the relay never answered: the phone only claims
   // "nothing was sent" when the frame never left it, and says nothing about the outcome otherwise. No special card state.
   it.each([
     [

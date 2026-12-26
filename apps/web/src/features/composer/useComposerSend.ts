@@ -26,6 +26,7 @@ import {
   endFirst,
   giveBackFirst,
   keepFirst,
+  keepSendFailure,
   saveDraft,
   useComposerStore,
 } from './composerStore.ts'
@@ -193,8 +194,10 @@ export function useComposerSend(o: {
       if (generation.current !== startedIn) {
         // The owner left the thread while the command ran: this box is gone. A refused command waits in the store for
         // its own thread's box, like a failed message; a command that went through leaves nothing behind.
-        if (o.kind === 'error' && (o.local || o.giveBack))
+        if (o.kind === 'error' && (o.local || o.giveBack)) {
           useComposerStore.getState().addSendFailure(threadId, sentText, o.text)
+          void keepSendFailure(storage, threadId)
+        }
         return
       }
       if (o.kind === 'error' || !typed.skill || !noteNotUploaded()) setNote(o)
@@ -277,6 +280,7 @@ export function useComposerSend(o: {
         useComposerStore.getState().setChips(to, giveBack)
         useComposerStore.getState().addQuotes(to, sentQuotes)
         useComposerStore.getState().addSendFailure(to, sentText, message)
+        void keepSendFailure(storage, to)
         // the files went along to the new thread: their words must not come back in this box too
         if (to !== threadId) void dropKept(storage, threadId, fileKeys).catch(() => {})
         return

@@ -1,6 +1,6 @@
-// The pure part of Settings -> Health (docs/V2-FEATURES.md V2.5): GET /api/status in, rows / notes / banner out. Times are
+// The pure part of Settings -> Health: GET /api/status in, rows / notes / banner out. Times are
 // read against the status' own `at`, never the browser's clock, so a row never disagrees with the server that wrote it.
-// (The V2.5 "External check" row is dropped: the hourly external check is not built, owner 2026-10-29.)
+// (The "External check" row is dropped: the hourly external check is not built, owner 2026-10-29.)
 import {
   DISK_LOW_BYTES,
   DISK_RECOVERED_BYTES,
@@ -462,7 +462,7 @@ export type HealthBannerInfo = {
 }
 
 /**
- * Home banner (V2.5): `mod_quiet` always; `key_refused` always (a refused key is not a closed lid); `bridge_offline` only
+ * Home banner: `mod_quiet` always; `key_refused` always (a refused key is not a closed lid); `bridge_offline` only
  * outside the quiet window (a closed lid at night is normal). A Mac that just dropped is the presence banner's.
  */
 export function bannerFor(

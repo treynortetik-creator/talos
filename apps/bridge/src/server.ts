@@ -10,6 +10,7 @@ import {
   PERMISSION_CAPABILITY,
   PERMISSION_REQUEST_METHOD,
   PERMISSION_VERDICT_METHOD,
+  projectOf,
   ThreadId,
   trustOn,
 } from '@talos-app/protocol'
@@ -183,6 +184,7 @@ async function main() {
       instructions: agentInstructions({
         worker: Boolean(worker),
         memory: bridge.ctx.config.config.threads.find((t) => t.id === env.workerThread)?.session_opts?.memory !== false,
+        project: projectOf(bridge.ctx.config.thread(env.workerThread ?? '')) !== undefined,
         apps: Boolean(env.apps),
         nyxUrl: bridge.ctx.config.config.memory.nyx_url,
         trust: trustOn(bridge.ctx.config.config),

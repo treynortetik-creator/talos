@@ -17,6 +17,14 @@ import Foundation
 /// event that comes later never rides it. After each event of a request the window asks the script to answer its token
 /// (`__talosGuardAck`): the app is told "handled" after every drop of that token was reported, never before.
 ///
+/// It also says which row of one Settings a person pressed (`[data-talos-setting="<key>"]`, the rows with `press` in
+/// packages/protocol/src/mac-settings-rows.ts). The mark proves nothing: the page may put it anywhere. What counts is a trusted click that
+/// ends a person's own press that BEGAN on the same marked element: a mouse press and its release, or an Enter or Space key press. A click
+/// the page makes (`click()`, a tied or wrapping label, an Enter or Space it sends itself) has no such beginning, also when it comes in the
+/// middle of a person's press somewhere else. Nor has a click with no event behind it (VoiceOver, another Accessibility press), or one from
+/// another program: those use the Mac's own settings window. Nothing is cancelled here. The window hears "aimed" as soon as a person's
+/// release or key reaches a marked row, before any handler of the page, so that press never vouches for a Run (`SettingsPress`).
+///
 /// The text between the `begin` and `end` markers is what the window injects, and what apps/web/test/protected-input.test.tsx runs.
 public enum ProtectedInputScript {
   /// Name of the content world and of the script message handler.
@@ -30,6 +38,7 @@ public enum ProtectedInputScript {
       const REQUIRE_TRUSTED = true;
       const FRESH_MS = 700;
       const PROTECTED = '[data-talos-protected]';
+      const SETTING = '[data-talos-setting]';
       const TEXT_BOX = 'textarea, input[type="text"], input:not([type])';
       const DOWN = ['leftMouseDown', 'rightMouseDown', 'otherMouseDown'];
       const UP = ['leftMouseUp', 'rightMouseUp', 'otherMouseUp'];
@@ -57,6 +66,25 @@ public enum ProtectedInputScript {
         }
         return false;
       };
+      let began = null;
+      const settingPress = (e) => {
+        const row = e.target && e.target.closest ? e.target.closest(SETTING) : null;
+        const s = REQUIRE_TRUSTED && !e.isTrusted ? null : human();
+        const key = e.type === 'keydown' && (keyName(e) === 'Enter' || keyName(e) === ' ');
+        if (e.type === 'pointerdown' || e.type === 'mousedown') {
+          began = row && s && s.type === 'leftMouseDown' ? { row, by: 'mouse' } : null;
+        } else if (key && !e.repeat) {
+          began = row && s && s.type === 'keyDown' && KEY_NAME[s.keyCode] === keyName(e) ? { row, by: 'key' } : null;
+        } else if (e.type === 'click') {
+          const by = s && s.type === 'leftMouseUp' && e.detail > 0 ? 'mouse' : s && isKeyStamp(s) && s.keySeen && e.detail === 0 ? 'key' : '';
+          const b = began;
+          if (b && b.row === row && b.by === by) {
+            began = null;
+            tell({ setting: String(row.getAttribute('data-talos-setting')) });
+          }
+        }
+        if (row && s && (key || e.type === 'pointerup' || e.type === 'mouseup')) tell({ aimed: true });
+      };
       const guard = (e) => {
         const inside = e.target && e.target.closest ? e.target.closest(PROTECTED) : null;
         if (!inside) return;
@@ -80,6 +108,8 @@ public enum ProtectedInputScript {
         if (name === ' ' && e.target && e.target.matches && e.target.matches(TEXT_BOX)) return;
         guard(e);
       };
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'keydown', 'click'])
+        window.addEventListener(t, settingPress, true);
       for (const t of ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit'])
         window.addEventListener(t, guard, true);
       for (const t of ['keydown', 'keyup', 'keypress']) window.addEventListener(t, guardKey, true);

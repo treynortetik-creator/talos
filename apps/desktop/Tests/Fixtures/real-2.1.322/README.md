@@ -5,16 +5,13 @@ calls. Nothing was sent to a real model. Every prompt was cancelled with Esc: no
 
 The scripted turn: the main session starts a background sub-agent of a project agent named `talos-builder`
 (`.claude/agents/talos-builder.md` in the sandbox), and the sub-agent calls Bash with
-`bash -c 'unset $(env | grep -o "^TALOS_[A-Z_]*"); export TMPDIR=…; echo gate step 1 ok; … rm -f …/old.log'`. A `-c` script longer
-than 2,000 characters that runs `rm` is one Claude Code does not check, so it asks even in bypass mode:
-`This shell -c script runs rm and could not be checked`. This is the prompt that sat in a thread session's pane on 2026-11-11.
+`bash -c 'unset $(env | grep -o "^TALOS_[A-Z_]*"); export TMPDIR=…; echo gate step 1 ok; … rm -f …/old.log'`. A `-c` script longer than 2,000 characters that runs `rm` is one Claude Code does not check, so it asks even in bypass mode.
 
 Pane 150x53 unless the name says otherwise:
 
 - `perm-subagent-rm-unchecked.txt`: the ask, one sub-agent. A rule row, `Bash command · from the talos-builder agent`, the call's
   description, a `╌╌╌` box with the script (each wrapped row starts `│ `), the reason, `Do you want to proceed?`, `❯ 1. Yes`, `2. No`,
-  and the footer `Esc to cancel · Tab to amend · ctrl+x ctrl+k twice to stop background agents`. Fourteen captures one second apart
-  were byte-identical: nothing in it ticks.
+  and the footer `Esc to cancel · Tab to amend · ctrl+x ctrl+k twice to stop background agents`.
 - `perm-subagent-rm-unchecked-cursor2.txt`: the same with the cursor on `2. No`. The footer is the same row.
 - `perm-subagent-rm-withheld.txt`: a script of about 10,000 characters. It is not drawn: the box holds
   `(value cannot be shown in full — approval withheld; one-time options only)`. So the header never scrolls off for a long script.
@@ -35,9 +32,7 @@ Tests use these files as they are. Do not edit them; capture again the same way 
 
 `tmux capture-pane -p -J` (and `-e` for the colour copy) of the real Claude Code 2.1.322 at 120x40, in a throwaway session in the
 neutral folder `/private/tmp/tcap-cu/proj` on its own private tmux socket, `--dangerously-skip-permissions`, while macOS had NOT
-granted Accessibility or Screen Recording to the program. The session was asked to call the computer-use tools
-`list_granted_applications` (it does not raise the dialog: it returns "Accessibility and Screen Recording permissions are
-required. Call request_access to show the permission panel.") and then `request_access`, which does.
+granted Accessibility or Screen Recording to the program.
 
 - `computer-use-permissions.txt`: the dialog. A rule row, the title `Computer Use needs macOS permissions`, the rows
   `Accessibility: ✘ not granted` and `Screen Recording: ✘ not granted`, two rows of text, then three UNNUMBERED options with the cursor

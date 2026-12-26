@@ -1,6 +1,6 @@
 // Browser-safe setup catalog: the wizard copy for every integration, with no verifier, poller or node:* import behind it.
 // The web app imports this through `@talos-app/integrations/catalog`; the relay's full catalog (catalog.ts) must agree
-// with it, which test/setup-catalog.test.ts checks.
+// with it.
 import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
 import { calendlySetup } from './calendly/setup.ts'
 import { forwardSetup } from './forward/setup.ts'

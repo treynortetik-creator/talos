@@ -95,6 +95,26 @@ it('a saved mode that does not parse is audited and told on a follow', () => {
   expect(said).toEqual([{ kind: 'sdk_line', text: readSaid }])
 })
 
+it('a damaged saved mode does not stop the start: Main asks, and the owner is told once', () => {
+  for (const bad of ['{"session":', 'null', `{"session":"${A}","mode":"yolo"}`]) {
+    const h = home()
+    rememberMainMode(h, A, 'auto')
+    writeFileSync(stateFile(h), bad, { mode: 0o600 })
+    const said: Array<{ kind: string; text?: string }> = []
+    const start = () =>
+      restoredMainMode(
+        h,
+        A,
+        () => 'bypassPermissions',
+        (e) => said.push(e as { kind: string }),
+      )
+    expect([start(), start()]).toEqual(['default', 'default'])
+    expect(said.map((e) => e.text)).toEqual([
+      'Main could not read its saved permission setting, so it now uses Ask me. You can change it again at any time.',
+    ])
+  }
+})
+
 // The hook MainRuntime itself gives the pane's supervisor, not one a test puts in its place.
 describe('through MainRuntime, on the pane', () => {
   /** Main on the pane under session ID; the CLI then reports session B (the owner's /clear). */

@@ -18,7 +18,7 @@ work mail sent through them would not get the work thread or the work retention 
 The script trades the claim code for the signing secret on its first run. The code works once and expires after 30
 minutes, so the pasted text never holds a live secret. If the claim fails, make a fresh script in the app.
 
-What it sends, the filters and the quota are exactly as in [gmail.md](gmail.md).
+What it sends and the filters are exactly as in [gmail.md](gmail.md).
 
 ## Update the script
 

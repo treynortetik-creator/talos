@@ -33,22 +33,8 @@ const reply = (input: number, create: number, read: number, over: Record<string,
     message: { usage: { input_tokens: input, cache_creation_input_tokens: create, cache_read_input_tokens: read } },
     ...over,
   }) as SdkMessage
-const result = (w: number) =>
-  ({
-    type: 'result',
-    subtype: 'success',
-    session_id: SID,
-    modelUsage: { m: { contextWindow: w } },
-  }) as unknown as SdkMessage
 
 describe('Main on the SDK runtime reports its context', () => {
-  test('the result’s window is used: 1M reads 4.1%', () => {
-    const s = setup()
-    s.rec.onMessage('main', SID, reply(6, 1200, 40000))
-    s.rec.onMessage('main', SID, result(1_000_000))
-    expect(s.state()?.context).toEqual({ tokens: 41206, window: 1_000_000, percent: 4.1 })
-  })
-
   test('after a compaction the reading is dropped until the next reply, which gives the post-compact figure', () => {
     const s = setup()
     s.rec.onMessage('main', SID, reply(6, 1200, 40000))

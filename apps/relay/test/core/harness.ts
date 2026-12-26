@@ -22,7 +22,7 @@ export const ORIGIN = 'https://relay.example.com'
  * client in one process, and a long fake-clock advance replays the relay's timers synchronously, sometimes for seconds (up to
  * 12.8 s, 2026-11-19): neither side's real keep-alive timer can run meanwhile, so when the loop frees, fetch sends down a pooled
  * socket at the moment the server's 5 s timeout closes it, and fails with ECONNRESET (red main at 50b976cb). A test server never
- * closes an idle socket that way; production's own close is tested at 5 s in keepalive-production.test.ts.
+ * closes an idle socket that way.
  */
 export const TEST_KEEP_ALIVE_MS = 10 * 60_000
 
@@ -52,7 +52,7 @@ export async function startTestRelay(
     apnsAuthority?: (env: 'sandbox' | 'production') => string
     /** Keep production's keep-alive (Node's default) instead of TEST_KEEP_ALIVE_MS: for the test of production's own close. */
     productionKeepAlive?: boolean
-    /** The event-loop watch's readings and timer (loop-stall.test.ts). */
+    /** The event-loop watch's readings and timer. */
     loopWatch?: import('@talos-app/protocol/event-loop-stall').LoopWatchSeams
     /** What the data volume has free. Default: plenty, whatever this machine's own disk holds. */
     disk?: () => DiskSpace | null

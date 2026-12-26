@@ -21,3 +21,7 @@ export const FOLDER_DROP_PASS = ['folder-drop-request.json', 'folder-drops']
 
 /** Names no command reaches by any spelling, and nothing in them: the secret store, the keys that wait for a server, a folder drop under way. */
 export const PRIVATE_NAMES = ['secrets', ...KEY_DIRS, ...FOLDER_DROP_PASS]
+
+/** Files that programs keep keys and sign-ins in, by name, wherever they lie. Not `.key`: Keynote saves that. */
+export const SIGN_IN_FILE =
+  /^(?:.*\.env|\.env\..*|\.envrc|[._]netrc|\.npmrc|\.yarnrc\.yml|\.pypirc|\.pgpass|\.my\.cnf|\.git-credentials|\.dockercfg|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|p8|p12|pfx|ppk))$/i

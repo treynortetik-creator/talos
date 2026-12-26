@@ -21,6 +21,7 @@ import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { isSdkMain, sdkMainControls } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
 import { useSettingsHere } from '../settings/useSettingsHere.ts'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
@@ -77,6 +78,7 @@ export function Palette({
   const { pathname } = useLocation()
   // the thread on screen, if any: Search this thread and slash commands follow it
   const onThread = useMatch('/t/:thread')?.params.thread ?? null
+  const other = useThreadAgent(onThread ?? undefined)
   const threads = useVisibleThreads()
   useRecordOpens(viewing, threads)
   const cards = useAwaitingOwner()
@@ -120,7 +122,7 @@ export function Palette({
   }, [mode])
 
   const commands = useSlashCommands({
-    query,
+    query: other && !other.commands ? '' : query,
     ownSession,
     threadInv,
     inventory,

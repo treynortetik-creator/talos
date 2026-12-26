@@ -1,4 +1,4 @@
-// The commands list tells the truth in both directions (docs/HOOKS-AND-COMMANDS.md A): the CLI has no command COMMANDS does not
+// The commands list tells the truth in both directions: the CLI has no command COMMANDS does not
 // list, the usage text is made from COMMANDS, a terminal-only row is never marked for the agent, and the JSON has a schema.
 import { describe, expect, test } from 'bun:test'
 import { COMMANDS } from '../src/talos.ts'

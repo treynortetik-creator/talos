@@ -42,10 +42,20 @@ export class EnrollError extends Error {
   }
 }
 
+/** The Mac's key by the code of the link that named it, until the pairing with that code goes through. */
+const macOf = new Map<string, string>()
+
 export function parseSetupLink(input: string): string | null {
-  // A browser pins nothing, so `fp` is read and dropped; but a malformed one fails here too, so a tampered link fails everywhere.
+  // A malformed `fp` fails here too, so a tampered link fails everywhere.
   const r = parseEnrollFragment(cleanPasted(input))
+  if (r.ok && r.fp) macOf.set(r.code, r.fp)
   return r.ok ? r.code : null
+}
+
+/** Pairing went through: this device knows its Mac by the key in the link. A failure costs only what the Mac signs (a sign-in's code). */
+async function keepMac(code: string, client: SocketClient): Promise<void> {
+  const fp = macOf.get(code)
+  if (fp) await client.knowMac?.(fp).catch(() => {})
 }
 
 /**
@@ -232,6 +242,7 @@ export async function runEnrollment(
       pinKey = key
       await pinDevice(key)
     }
+    await keepMac(normalized, client)
     return { deviceId: key.deviceId, words: [...fingerprintWords(key.deviceId)] }
   } catch (e) {
     if (e instanceof EnrollError) throw e
@@ -242,8 +253,10 @@ export async function runEnrollment(
         await useSession.getState().refresh()
         // The pin must be THIS key's: the session may be pinned to another device while the local store yielded a new key.
         const me = useSession.getState().me
-        if (me?.device_pinned === true && me.device_id === pinKey.deviceId)
+        if (me?.device_pinned === true && me.device_id === pinKey.deviceId) {
+          await keepMac(normalized, client)
           return { deviceId: pinKey.deviceId, words: [...fingerprintWords(pinKey.deviceId)], alreadyPinned: true }
+        }
       }
       throw new EnrollError('expired', 'This link expired.', failed(e, 'This link expired.').why)
     }

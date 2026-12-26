@@ -213,7 +213,7 @@ describe('message actions failed rows', () => {
 
 // A message's Open terminal action in the Mac app: a button that goes to the Terminal screen with that thread's tab picked, even though
 // the screen was not open when the button was pressed (a select request from before the screen opened is not for it, so the choice is
-// kept as "wanted" until the tab list is there). Only the shell is faked, as in terminal-tabs.test.tsx.
+// kept as "wanted" until the tab list is there). Only the shell is faked.
 describe('message actions mac', () => {
   afterEach(cleanup)
 

@@ -1,4 +1,4 @@
-// The words of Suggest a change, the suggestion's own page, Reviews and one review (UI-SPEC section 5, "Suggest a change." and "Reviews.", and the boards
+// The words of Suggest a change, the suggestion's own page, Reviews and one review (the boards
 // Suggest*, SuggestMember*, SuggestSent*, SuggestApproved*, Reviews*, ReviewOpen*, ReviewAsk*, ReviewReject*, ReviewOwn*, ReviewOwnDone*, ReviewDecided*,
 // ReviewBeaten*). Used through W.suggest, W.suggestion, W.board and W.review in words.ts. The API has no pronoun field, so wherever the spec says
 // [Pronoun] or [their] the person's name is used. Words marked NOT DRAWN are on no board and not in section 5: the plainest short words, to be checked.
@@ -21,7 +21,7 @@ export const SUGGEST_WORDS = {
   /** The owner's version (NOT DRAWN, worded in the spec). */
   owner: 'You own this page, so you can decide this yourself.',
   approveBold: 'Approve it now.',
-  approveCurator: (owner: string): string => ` It's live right away. The history says you suggested it and you approved it, and ${owner}, who owns the page, is told.`,
+  approveCurator: (owner: string): string => ` It's live right away. The history says you suggested it and you approved it. ${owner} owns the page and gets no message about it.`,
   approveOwner: " It's live right away. The history says you suggested it and you approved it.",
   sendBold: (owner: string): string => `Or send it to ${owner}.`,
   sendBody: (): string => ' They can approve it, ask you a question, or reject it with a reason. The answer shows up on your Mine page.',
@@ -90,7 +90,7 @@ export const SUGGESTION_WORDS = {
   /** Own approval. */
   approvedTitle: "You approved your own change; it's in the history",
   approvedLine: (when: string, neu: string | null, team: string, owner: string | null): string =>
-    `${when}. The page now ${neu ? `says "${neu}"` : 'has your change'}, and everyone in ${team} sees it.${owner ? ` ${owner} has been told.` : ''}`,
+    `${when}. The page now ${neu ? `says "${neu}"` : 'has your change'}, and everyone in ${team} sees it.${owner ? ` ${owner} owns the page and gets no message about it.` : ''}`,
   history: 'What the history says',
   historyLine: (what: string, person: string, when: string): string => `${what}. Suggested and approved by ${person}, ${when}.`,
   changed: (old: string | null, neu: string | null): string => (old && neu ? `Changed "${old}" to "${neu}"` : neu ? `Added "${neu}"` : old ? `Took out "${old}"` : 'Changed the words of the page'),
@@ -199,13 +199,13 @@ export const REVIEW_WORDS = {
   yourOwn: (when: string): string => `You suggested this change on ${when}.`,
   ownTitle: 'This is your own change',
   ownCurator: (owner: string | null): string =>
-    `You can approve it because you're the curator. The history will say you suggested it and you approved it${owner ? `, and ${owner}, who owns the page, is told` : ''}.`,
+    `You can approve it because you're the curator. The history will say you suggested it and you approved it.${owner ? ` ${owner} owns the page and gets no message about it.` : ''}`,
   ownOwner: 'You can approve it because you own this page. The history will say you suggested it and you approved it.',
   approveOwn: 'Approve my own change',
   leaveFor: (owner: string): string => `Leave it for ${owner}`,
   takeBack: 'Take it back',
   ownDoneTitle: "You approved your own change; it's in the history",
-  ownDoneBody: (time: string, owner: string | null): string => `It's live as of ${time}.${owner ? ` ${owner}, who owns this page, has been told.` : ''}`,
+  ownDoneBody: (time: string, owner: string | null): string => `It's live as of ${time}.${owner ? ` ${owner} owns this page and gets no message about it.` : ''}`,
   seeHistory: 'See the history',
   nextReview: 'Next review',
   /** Already decided. `when` is "today at 9:31 AM". */

@@ -1,5 +1,5 @@
 // A `needs_you` the agent set with `set_status` ends when the owner answers the thread's last open card, as it does when the owner
-// replies (needs-you-cleared.test.ts): before, the thread came back under Needs you once its card was approved (#2415).
+// replies: before, the thread came back under Needs you once its card was approved (#2415).
 import { bindingFrom, type CardT, payloadHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'

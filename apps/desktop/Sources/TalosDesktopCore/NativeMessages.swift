@@ -56,6 +56,16 @@ public enum WebToNative: Equatable, Sendable {
   /// The page's pairing screen ended without a connection and the owner pressed Start again (`new_pair_code`): this window gets a fresh
   /// code. It carries nothing: no code, no device, no name.
   case newPairCode
+  /// The page asks for every page row of the This Mac group (`mac_settings_get`).
+  case macSettingsGet
+  /// Change one page row (`mac_settings_set`). A native row has no key, so the message does not decode.
+  case macSettingsSet(req: String, key: MacSettingKey, value: MacSettingValue)
+  /// Where the page left room for a native tab (`mac_settings_open`), nil while the native part must be hidden.
+  /// `row`: the native row of that section to scroll to and highlight (search), only with a rect; nil for an id this app does
+  /// not know. The page chooses `rect` and `row`, so what shows them must (native.ts, `NativeMacSettingsOpen`): show only at or
+  /// above a minimum size with its own tab heading visible, ignore clicks for a short time after it appears, moves or scrolls
+  /// to a row, and act only in the signed-in key window. `enter`: the person's Tab reached the place, so the keyboard goes into the part.
+  case macSettingsOpen(MacSettingsSection, rect: TerminalViewRect?, look: MacSettingsLook, row: MacSettingsNativeRow? = nil, enter: Bool = false)
 
   /// Decodes what `WKScriptMessage.body` carries (a JSON object). nil = refuse.
   public static func decode(_ body: Any) -> WebToNative? {
@@ -66,6 +76,33 @@ public enum WebToNative: Equatable, Sendable {
       return required.isSubset(of: k) && k.isSubset(of: required.union(optional))
     }
     switch type {
+    case "mac_settings_get":
+      return only([]) ? .macSettingsGet : nil
+    case "mac_settings_set":
+      guard only(["req", "key", "value"]), let req = o["req"] as? String, CompanionReq.isValid(req),
+        let key = (o["key"] as? String).flatMap(MacSettingKey.init(rawValue:)), let value = MacSettingValue.decode(o["value"], for: key)
+      else { return nil }
+      return .macSettingsSet(req: req, key: key, value: value)
+    case "mac_settings_open":
+      guard allowed(required: ["section", "rect", "theme", "text_size"], optional: ["row", "enter"]),
+        let section = (o["section"] as? String).flatMap(MacSettingsSection.init(rawValue:)),
+        let theme = o["theme"] as? [String: Any], Set(theme.keys) == ["mode", "name"],
+        let mode = (theme["mode"] as? String).flatMap(MacSettingsLook.Mode.init(rawValue:)),
+        let name = (theme["name"] as? String).flatMap(MacSettingsLook.theme),
+        let size = (o["text_size"] as? String).flatMap(MacSettingsLook.TextSize.init(rawValue:))
+      else { return nil }
+      let look = MacSettingsLook(mode: mode, name: name, textSize: size)
+      // A row id this app does not know (a newer page) opens the section with no highlight. A page row is never one to open.
+      var row: MacSettingsNativeRow?
+      if let raw = o["row"] {
+        guard let s = raw as? String, MacSettingsNativeRow.isRowId(s), MacSettingKey(rawValue: s) == nil else { return nil }
+        row = MacSettingsNativeRow(rawValue: s)
+        if let row, row.section != section { return nil }
+      }
+      if let e = o["enter"], JSONValue.bool(e) != true { return nil }
+      if o["rect"] is NSNull { return o["row"] == nil && o["enter"] == nil ? .macSettingsOpen(section, rect: nil, look: look) : nil }
+      guard let r = rect(o["rect"]) else { return nil }
+      return .macSettingsOpen(section, rect: r, look: look, row: row, enter: o["enter"] != nil)
     case "ready":
       guard only(["shell_api", "features", "signed_in"]), JSONValue.int(o["shell_api"]) == 1,
         let features = o["features"] as? [Any], features.count <= 32,
@@ -246,9 +283,25 @@ public enum NativeToWeb: Equatable, Sendable {
   /// The screenshot hotkey's picture (`capture_drop`): the page puts it in a thread's composer as a pending attachment, never
   /// sent, and answers `capture_ack`. nil thread = the one last on screen. Only a page that lists `capture-drop` gets it.
   case captureDrop(req: String, threadId: String?, dataB64: String, width: Int, height: Int)
+  /// Every page row of the This Mac group (`mac_settings`). `rev` only grows while the app runs.
+  case macSettings(rev: Int, rows: [MacSettingRow])
+  /// The answer to one `mac_settings_set` (`mac_settings_result`): no reason = it was done.
+  case macSettingsResult(req: String, reason: MacSettingReason?)
+  /// Whether the person's own Stop keeps the agent of this Mac off (`mac_agent_now`), and how high "My agent now" wants to be in the page;
+  /// nil: not drawn yet.
+  case macAgentNow(stopped: Bool, height: Int?)
 
   public var object: [String: Any] {
     switch self {
+    case .macSettings(let rev, let rows): return ["type": "mac_settings", "rev": rev, "rows": rows.map(\.object)]
+    case .macSettingsResult(let r, let reason):
+      var o: [String: Any] = ["type": "mac_settings_result", "req": r, "ok": reason == nil]
+      if let reason { o["reason"] = reason.rawValue }
+      return o
+    case .macAgentNow(let stopped, let height):
+      var o: [String: Any] = ["type": "mac_agent_now", "stopped": stopped]
+      if let height { o["height"] = height }
+      return o
     case .compose(let t, let x): return ["type": "compose", "thread_id": t, "text": x]
     case .navigate(let p): return ["type": "navigate", "path": p]
     case .enrollCode(let c): return ["type": "enroll_code", "code": c]
@@ -286,6 +339,9 @@ public enum NativeToWeb: Equatable, Sendable {
   /// Builds the message only when it passes the page's own rules (thread id, 1..32000 chars, AppPath, a setup code).
   public static func validated(_ m: NativeToWeb) -> NativeToWeb? {
     switch m {
+    case .macSettings(let rev, let rows): return rev >= 0 && MacSettingRow.areValid(rows) ? m : nil
+    case .macSettingsResult(let r, _): return CompanionReq.isValid(r) ? m : nil
+    case .macAgentNow(_, let height): return height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
     case .compose(let t, let x):
       return ThreadIdRule.isValid(t) && (1...32_000).contains(x.utf16.count) ? m : nil
     case .navigate(let p): return AppPath.isValid(p) ? m : nil

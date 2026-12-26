@@ -89,7 +89,7 @@ export const IntegrationId = z.enum([
   'peer',
 ])
 
-// ---- v2 features (docs/V2-FEATURES.md V1.1) -----------------------------------------------------------------------
+// ---- v2 features -----------------------------------------------------------------------
 export const ShareTokenId = z.string().regex(new RegExp(`^sh_${ULID_BODY}$`))
 export const MemoryRootId = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/)
 

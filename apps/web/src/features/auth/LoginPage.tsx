@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { hostSteps, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
+import { hostSteps, MAC_APP_CONNECT, macPhoneLink, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { useStripRoom } from '../../lib/macInfo.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
@@ -98,7 +98,7 @@ export function LoginPage() {
             {macApp ? (
               <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
             ) : host === 'mac' ? (
-              <p className="m-0 text-text-2">This app signs in with a setup link from your Mac. {MAC_PHONE_LINK}</p>
+              <p className="m-0 text-text-2">This app signs in with a setup link from your Mac. {macPhoneLink()}</p>
             ) : (
               <p className="m-0 text-text-2">
                 This app signs in with a setup link from your computer: {PAIR_WAYS}. Then paste the link here.

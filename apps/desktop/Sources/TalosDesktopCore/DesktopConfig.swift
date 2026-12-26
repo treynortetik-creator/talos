@@ -130,7 +130,8 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   public var unstickMain: Bool
   /// Setting "Let my agent use any app" (`screen_any_app`): the screen tools skip the per-app allowed list and raise no "Let your
   /// agent control X" card. macOS's own permissions, the locked-screen refusal and the rule that nothing an agent sends answers an
-  /// approval card or a permission prompt stay. On by default (a file without the key reads as on); off keeps the allowed list.
+  /// approval card or a permission prompt stay. On by default (a file without the key reads as on, a value
+  /// that is neither on nor off as off); off keeps the allowed list. Off is also kept in the sealed record (`ScreenAllowStore.anyAppOff`).
   public var screenAnyApp: Bool = true
   /// The launch fingerprint (`launchFingerprint`: folder, resolved program, flags without the resume id, env) of the last start that got
   /// through the dev-channel dialog. The auto-accept presses Enter only while this start's fingerprint equals it; a changed launch (or none
@@ -243,7 +244,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     // A value of the wrong type costs this one setting, not the file.
     openWindowAtLaunch = ((try? c.decodeIfPresent(Bool.self, forKey: .openWindowAtLaunch)) ?? nil) ?? d.openWindowAtLaunch
     unstickMain = ((try? c.decodeIfPresent(Bool.self, forKey: .unstickMain)) ?? nil) ?? d.unstickMain
-    screenAnyApp = ((try? c.decodeIfPresent(Bool.self, forKey: .screenAnyApp)) ?? nil) ?? d.screenAnyApp
+    screenAnyApp = c.contains(.screenAnyApp) ? (try? c.decode(Bool.self, forKey: .screenAnyApp)) ?? false : d.screenAnyApp
     confirmedLaunch = (try? c.decodeIfPresent(String.self, forKey: .confirmedLaunch)) ?? nil
     confirmedLaunchParts = (try? c.decodeIfPresent([String: String].self, forKey: .confirmedLaunchParts)) ?? nil
     confirmedLaunchMac = (try? c.decodeIfPresent(String.self, forKey: .confirmedLaunchMac)) ?? nil

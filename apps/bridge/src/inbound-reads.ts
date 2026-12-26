@@ -59,6 +59,7 @@ export const readsFrames = {
           it.frame.type === 'mcp_sign_in_start' ||
           it.frame.type === 'mcp_sign_in_complete' ||
           it.frame.type === 'nyx.read' ||
+          it.frame.type === 'agent.signin' || // a sign-out tells OpenAI, and one sign-in runs at a time (src/other-agents/signin.ts)
           (it.frame.type === 'voice.local' && it.frame.action === 'sample')
         )
           void this.answerRead(it.frame)
@@ -269,7 +270,7 @@ export const readsFrames = {
                   linux: 'The memory graph is not available on this computer.',
                 }),
               )
-            out = readAnswerFrame(now(), 'memory.graph_result', f.request_id, m.graph())
+            out = readAnswerFrame(now(), 'memory.graph_result', f.request_id, m.graph(f.cursor))
           } else if (f.type === 'memory.tree')
             out = readAnswerFrame(now(), 'memory.listing', f.request_id, await m.tree(f))
           else if (f.type === 'memory.read') out = readAnswerFrame(now(), 'memory.file', f.request_id, await m.read(f))
@@ -301,6 +302,12 @@ export const readsFrames = {
               }),
             )
           out = readAnswerFrame(now(), 'voice.local_result', f.request_id, await vl.request(f))
+          break
+        }
+        case 'agent.signin': {
+          const as = ctx.agentSignIn
+          if (!as) return fail('internal', 'Other agents run only on a Mac for now.')
+          out = readAnswerFrame(now(), 'agent.signin_result', f.request_id, await as.request(f))
           break
         }
         case 'fs.list': {
@@ -453,7 +460,7 @@ export const readsFrames = {
 
   onHistoryRequest(this: Inbound, f: Of<'history.request'>) {
     const { ctx } = this
-    // The search context view pages on `ord` by message id (docs/V2-FEATURES.md V3.2); WP-V2's service answers it.
+    // The search context view pages on `ord` by message id; WP-V2's service answers it.
     const byId = f.before_id !== undefined || f.after_id !== undefined || f.around_id !== undefined
     const fromSearch = byId ? (ctx.search?.history?.(f) ?? null) : null
     const page = fromSearch

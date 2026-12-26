@@ -2,7 +2,7 @@
 
 import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, initialClientState, NoAnswerError, TalosClientError } from './client.ts'
-import { deleteDeviceKey, loadDeviceKey } from './deviceKey.ts'
+import { deleteDeviceKey, loadDeviceKey, saveMacKey } from './deviceKey.ts'
 import { linkSessionStarted } from './linkShown.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { detachCandidate } from './socket-candidate.ts'
@@ -14,7 +14,10 @@ import type { OutboxEntry, SocketClient } from './socket-types.ts'
 
 export function createClientSession(
   c: SocketCtx,
-): Pick<SocketClient, 'start' | 'ensureDevice' | 'deviceKey' | 'onQueueWiped' | 'setPinned' | 'reconnect' | 'close'> {
+): Pick<
+  SocketClient,
+  'start' | 'ensureDevice' | 'deviceKey' | 'knowMac' | 'onQueueWiped' | 'setPinned' | 'reconnect' | 'close'
+> {
   const { WS, configWaiters, isOnline, meta, queueKeptAt, set, setMeta, settleConfig, storage, store, writtenOn } = c
   return {
     async start(o) {
@@ -106,6 +109,7 @@ export function createClientSession(
       c.key ??= await loadDeviceKey(storage)
       return c.key
     },
+    knowMac: (fp) => saveMacKey(storage, fp),
     setPinned(pinned) {
       set(() => ({ devicePinned: pinned }))
       if (pinned) {

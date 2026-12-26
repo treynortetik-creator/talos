@@ -1,5 +1,5 @@
 // Proof that a restored database is the database that was backed up and still enforces who may see what.
-// Used by test/restore.test.ts and by the restore proof run. Returns counts only: never a title, a body, an address or a secret.
+// Used by the restore proof run. Returns counts only: never a title, a body, an address or a secret.
 import pg from 'pg';
 import { checkForceRls, checkRoles } from './migrate.ts';
 

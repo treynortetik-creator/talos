@@ -74,7 +74,7 @@ export const historyFrames = {
     }
     store.rememberSeen(`hq:${frame.id}`)
     this.historyFrameIds.set(frame.id, this.d.clock.now())
-    // The search context view (docs/V2-FEATURES.md V3.2): paging by message id is the Mac's, always forwarded.
+    // The search context view: paging by message id is the Mac's, always forwarded.
     if (frame.before_id !== undefined || frame.after_id !== undefined || frame.around_id !== undefined) {
       if (!this.bridgeOnline()) {
         this.sendApp(
@@ -304,7 +304,7 @@ export const historyFrames = {
     } else if (f.type === 'reply' || f.type === 'message.stored') {
       const msg = (f as unknown as { message: MessageT }).message
       // Owner rows come from a `message` frame, except a share and a reply typed in a notification (RELAY-5): neither has
-      // such a frame, so they are kept (docs/V2-FEATURES.md V4.4; hub-cards.ts stores the native reply as message.stored)
+      // such a frame, so they are kept (hub-cards.ts stores the native reply as message.stored)
       if (
         f.type === 'message.stored' &&
         msg.author === 'owner' &&

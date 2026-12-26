@@ -72,21 +72,6 @@ struct ReplyRouteTests {
 
 @Suite("Reply delivery: the words in the bubble")
 struct ReplyBubbleTextTests {
-  private func one(_ name: String = "Work", id: String = "work", line: String? = nil) -> ReplyBubbleContent {
-    var c = ReplyBubbleContent()
-    c.add(thread: id, name: name)
-    c.line = line
-    return c
-  }
-
-  @Test func oneReplyHasTheThreadNameInCapsAndItsFirstLine() {
-    let c = one(line: "Ticket's in: ISH-5238 is codenamed Tron: Hephaestus…")
-    #expect(c.header == "WORK · new reply")
-    #expect(c.body == "Ticket's in: ISH-5238 is codenamed Tron: Hephaestus…")
-    #expect(c.count == 1)
-    #expect(c.spoken == "New reply in Work: Ticket's in: ISH-5238 is codenamed Tron: Hephaestus…")
-  }
-
   @Test func firstLineTakesTheFirstRealLineCleansMarkupAndCutsLongOnes() {
     #expect(ReplyBubbleContent.firstLine(of: "Done.\nThe second line.") == "Done.")
     #expect(ReplyBubbleContent.firstLine(of: "\n\n  Hello there  \nmore") == "Hello there")

@@ -8,7 +8,7 @@ import TalosSupervisor
 extension SupervisorController {
   /// The helper's published phase (`supervisor-status.json`) says stopped now: read at each call, like `sdkMainRunningNow`.
   var sdkHelperStoppedNow: Bool {
-    guard mainOnSdkNow else { return false }
+    guard agentPlace.onSdk else { return false }
     return SdkMainStop.helperStopped(FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.statusFile))
   }
 
@@ -18,24 +18,49 @@ extension SupervisorController {
     supervisor.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.statusFile)))
   }
 
-  /// What the setup's Start again and its start wait call: the app's own start, and on the SDK also the helper's. False = it did not start.
-  func startFromPress() -> Bool {
+  /// A person's Start (the menu's, "My agent now"'s, the setup's Start again) and the setup's start wait: the app's own start, and on the SDK also
+  /// the helper's. It ends the person's older Stop on both sides: this one's, so no move hands it on afterwards, and the helper's.
+  /// `asOwner`: the menu's, which needs no proof of the press. False = it did not start.
+  @discardableResult func startFromPress(asOwner: Bool = false) -> Bool {
     noteSdkStartAsked()  // before the start: a give-up from before this press must not send Main back to its pane
-    let ok = start()
-    if ok { startSdkMainThroughHelper() }
-    return ok
+    guard start() else { return false }
+    if mainOnSdkNow { startSdkMainThroughHelper(asOwner: asOwner) } else { endStopAtHelper(asOwner: asOwner) }
+    return true
+  }
+
+  /// A person started the agent in its window: a Stop the helper still has on file from before would keep it off at a later change to the SDK. With
+  /// the runtime on the pane the helper's start only takes that Stop away. Without a press (`OwnerPress`) nothing is sent: the app's own start, a
+  /// web message and a move leave the Stop.
+  func endStopAtHelper(asOwner: Bool = false) {
+    let marker = FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.stopMarkerFile)
+    guard !mainOnSdkNow, !supervisor.status.mainFellBack, SdkMainStop.ownerStopMarker(marker), SuperviseAgentHost.shared.takeOwnerPress() || asOwner else { return }
+    let cfg = supervisor.currentConfig()
+    SuperviseAgentHost.shared.askToStartSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv), asOwner: true) { _, _ in }
   }
 
   /// #1655: the menu's Start is shown while SDK Main is stopped (the helper's phase says so and no host runs).
   var sdkStartOffered: Bool {
     RestartAgentMenu.offersStart(
-      configured: configured, onSdk: mainOnSdkNow, sdkMainRunning: sdkMainRunningNow, helperStopped: sdkHelperStoppedNow)
+      configured: configured, onSdk: agentPlace.onSdk, sdkMainRunning: sdkMainRunningNow, helperStopped: sdkHelperStoppedNow)
   }
 
   /// The menu's Start: the owner's own press, so the start runs as the owner at a terminal and lifts the owner's Stop.
   func startSdkMainFromMenu() {
     guard prepareToStart() else { return }
     startSdkMainThroughHelper(asOwner: true)
+  }
+
+  /// A stopped agent whose place changes to the SDK: the helper gets the Stop first, so the change does not start it (`helperHoldsStop`).
+  func wireHelperStop() {
+    let sup = supervisor, env = launchEnv
+    let run = SuperviseAgentHost.shared.run, resolve = SuperviseAgentHost.shared.resolve
+    sup.setHelperStop { [weak sup] quit in
+      guard let cfg = sup?.currentConfig(), let r = resolve(cfg) else { return false }
+      return SuperviseAgentRunner.run(
+        arguments: quit ? SuperviseAgent.quitStopArguments : SuperviseAgent.stopArguments, command: r.command, env: r.env,
+        home: SuperviseAgent.expandedHome(Self.talosHome(cfg: cfg, env: env), userHome: NSHomeDirectory()), timeout: 30, via: run
+      ).ok
+    }
   }
 
   /// Sends `talos-app supervise start` when Main runs on the SDK. A start that cannot be sent says so (`notice`), never silence.

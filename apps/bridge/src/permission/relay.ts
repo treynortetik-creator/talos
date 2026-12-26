@@ -9,6 +9,7 @@
 import { join } from 'node:path'
 import {
   alwaysToolHash,
+  CARD_OPENS_FEATURE,
   cleanDenyNote,
   cleanSessionRules,
   composePermissionCard,
@@ -57,7 +58,7 @@ import {
   type RelayNote,
   type ResolveOutcome,
 } from './relay-types.ts'
-import { sdkSessionOk } from './sdk-ask.ts'
+import { OPENS_NOT_SHOWN, sdkSessionOk } from './sdk-ask.ts'
 import { besideCall } from './seen.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
 
@@ -120,6 +121,12 @@ export class PermissionRelay {
   private explainer: Explainer | undefined
 
   constructor(private readonly ctx: BridgeContext) {}
+
+  /** Do the relay and its app show what a yes opens? Not known, or an older one: a request that needs it gets no card. */
+  private showsOpens = false
+  setRelayFeatures(features: readonly string[]): void {
+    this.showsOpens = features.includes(CARD_OPENS_FEATURE)
+  }
 
   setSender(fn: VerdictSender) {
     this.sender = fn
@@ -735,6 +742,7 @@ export class PermissionRelay {
     }
     const call = renderHookCall(req.tool_name, req.tool_input)
     if (!call) return none('unreadable')
+    if (req.opens !== undefined && !this.showsOpens) return none(OPENS_NOT_SHOWN)
     // Only the session this bridge is the channel of can have a relay twin: Claude Code sends that session's prompt to the
     // channel too. A twin means the relay card answers it; a second card would be a double.
     const sessionPids = this.sessionPids
@@ -824,6 +832,7 @@ export class PermissionRelay {
       // a rule Claude Code offered, plain enough to show: the card offers "for this session" too (permission.ts refuses an offer it cannot show whole)
       ...(req.suggest && !onceOnly && sdkSessionOk(req, request) ? { session_allow: req.suggest } : {}),
       ...(req.default_no ? { default_no: true } : {}),
+      ...(req.opens !== undefined ? { opens: req.opens } : {}),
       ...(this.askedWhy(req, mainSession) ? { asked_why: 'your_rule' as const } : {}),
       ...besideCall(this.explainer !== undefined, req.tool_name, req.tool_input, req.cwd, ctx.env),
       // the relay may be asking the same thing in a card of its own (its preview did not match exactly): say so, keep Allow

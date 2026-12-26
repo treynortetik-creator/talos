@@ -4,30 +4,29 @@ import Foundation
 /// (S6). The names follow the owner's call of 2026-11-01 (O6): "Mac settings" is this window, "Settings" is the page inside
 /// the Talos window, "Companion" is the character.
 public enum MacSettingsText {
-  public static let windowTitle = MacWords.macWindow
+  public static let windowTitle = "Settings"
   public static let companionName = "Talos character"
   public static let companionHint = "A small Talos figure on your screen that shows what your agent is doing."
-  /// Where the Talos server address and the talos-app command live now: Advanced. Every notice that points there uses this.
-  public static let connectionPath = MacWords.path(MacWords.tabAdvanced)
-  /// Where importing a start-up command and taking over a running agent live.
-  public static let sessionPath = MacWords.path(MacWords.tabAdvanced)
+  /// Where the Talos server address, the talos-app command, importing a start-up command, taking over a running agent, a new conversation and
+  /// the logs are. Every notice that points there uses this.
+  public static let setupPath = MacWords.path(MacWords.tabSetup)
   public static let agentPath = MacWords.path(MacWords.tabAgent)
-  public static let phonePath = MacWords.path(MacWords.tabPhone)
-  /// The Companion has no tab of its own any more: it is a card on General.
-  public static let companionPath = MacWords.path(MacWords.tabGeneral)
+  public static let accountsPath = MacWords.path(MacWords.tabAccounts)
+  public static let permissionsPath = MacWords.path(MacWords.tabPermissions)
   public static let generalPath = MacWords.path(MacWords.tabGeneral)
-  public static let permissionsPath = MacWords.path(MacWords.tabAccess)
 
-  /// The screenshot hotkey on Settings → General, and what Privacy & access says after a press without the permission.
-  public static let screenshotCaption = "Pick part of your screen. It lands in your last thread, ready to send."
+  /// Under a setting that does nothing for an agent that runs without a window.
+  public static let onlyInAWindow = "Used when your agent runs in a window."
+  /// In a Talos window that is too small for the settings this Mac draws.
+  public static let tooSmallHere = "There is too little room for these settings here."
+  public static let openSeparately = "Open in a separate window"
+  /// Under a box with something typed that is not saved.
+  public static let pressReturn = "Press Return to save this."
+
+  /// What Permissions says after a press of the screenshot shortcut without the permission.
   public static let screenshotNeedsScreen =
     "To take a screenshot into a thread, allow \u{201C}\(MacWords.screenRowTitle)\u{201D} below. If macOS offers Quit & Reopen, say yes."
 
-  public static let autoUpdateTitle = "Update Talos by itself"
-  public static let autoUpdateHelp =
-    "Installs each new release by itself, only while your agent is not working, and says so in your default thread. Off: Talos never looks for one."
-
-  public static let quitShortcutTitle = "Quit with \u{2318}Q"
   public static func quitShortcutChoice(_ s: QuitShortcut) -> String {
     switch s {
     case .hold: return "Hold"
@@ -43,15 +42,6 @@ public enum MacSettingsText {
     case .once: return "One press quits Talos."
     }
   }
-
-  public static let sdkDefaultTitle = "Run your agent and threads without a window"
-  /// What the switch moves: Main (your agent) too, when desktop.json has no `main.runtime` of its own, and every thread with its own session that has no
-  /// choice. `main.runtime` set to "cli" keeps Main in its window. The toggle here, the phone and an agent may all change the switch.
-  public static let sdkDefaultHelp =
-    "Your agent and every thread that has no choice of its own run inside Talos, without a window. A thread already in a window moves over when it is quiet, never in the middle of a reply, and moves back the same way when this is off. It keeps the same conversation. Threads set up as fleet leads, or set to use a window, stay as they are. To keep your agent in its window, set \u{201C}main.runtime\u{201D} to \u{201C}cli\u{201D} in desktop.json. While your agent runs inside Talos it has no window to open."
-
-  public static let unstickHelp =
-    "When the agent's model request looks stuck on your message, Talos presses Esc once in its window and sends the message again, then says so in your thread. Only once per message, and never while you are typing there or a question is on screen. Off: Talos only tells you."
 
   public enum Setting: String, CaseIterable, Sendable {
     case agentFolder, launchCommand, permissionMode, host, notifyThread
@@ -73,7 +63,7 @@ public enum MacSettingsText {
     case .autoConfirmRestart: return "Applies from the next start."
     case .startSessionOnLaunch: return "Applies the next time Talos opens."
     case .openTerminalOnDialog: return "Applies from the next time the agent needs you."
-    case .relayAddress: return "Applies when you press Return or close this window. The Talos window reloads then."
+    case .relayAddress: return "Applies when you press Return. The Talos window reloads then."
     case .talosAppCommand: return "Applies to the next Sign in or Forget this Mac."
     case .composeHotkey, .captureHotkey: return "Applies now."
     case .startAtLogin: return "Applies the next time you log in."
@@ -92,25 +82,15 @@ public enum MacSettingsText {
 
   public static let changesApply = "Changes apply the next time your agent starts."
   public static let restartNow = "Restart now"
-  public static let keepWorkingTitle = "Keep it working when I quit Talos"
-  public static let restartIfStopsTitle = "Restart it if it stops by itself"
-  public static let problemsInTitle = "Tell me about problems in"
-
   // MARK: wording fixes (M22 to M30)
 
   /// M22. The old label read as if Talos asked you to confirm; on means Talos presses Enter for you.
-  public static let autoConfirmTitle = "Answer Claude's start-up question for me"
   public static let autoConfirmHelp =
-    "Every time the agent starts, Talos presses Enter on the development-channel dialog for you, but only when it is exactly the dialog for the channel Talos launched with. Anything else waits for you."
-
-  /// M26. Off still joins an agent that is already running; it only stops Talos starting a new one.
-  public static let startOnOpenTitle = "Start Talos when the app opens"
-  public static let startOnOpenHelp =
-    "Off still reconnects to an agent that is already running. It only stops Talos from starting a new one."
+    "Claude asks at every start whether it may start with Talos. Talos says yes for you, but only to exactly that question. Anything else waits for you."
 
   /// M23/M24. The relay box shows nothing for the generic placeholder, so its hint is true.
   public static let relayHint = "auto (from bridge.env)"
-  public static let noRelayYet = "Talos can't find your Talos server yet. Add its address in \(connectionPath)."
+  public static let noRelayYet = "Talos can't find your Talos server yet. Add its address in \(setupPath)."
   /// The reason shown at the top of the Connection tab when a door (Help, Show Talos) sent the owner there for want of a relay
   /// address. Only those two notices, and only while there is still no address: any other notice belongs to other screens.
   public static func connectionNotice(_ notice: String, hasRelay: Bool) -> String {

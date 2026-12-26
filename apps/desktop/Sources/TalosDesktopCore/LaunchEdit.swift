@@ -18,7 +18,7 @@ public enum LaunchEdit {
   public static let folderPointer = "The folder has its own box above. Leave `cd …` out of this line."
   public static let resumePointer = "Talos keeps the conversation itself. Leave `--resume`, `--session-id`, `--continue` (`-c`) and `--fork-session` out of this line."
   public static let coldNote =
-    "Saved. The next start of the agent is a cold start: you confirm the development-channel dialog once in the terminal pane. Nothing restarts on its own."
+    "Saved. It counts from the next start of your agent; nothing restarts on its own. Claude then asks once whether it may start with Talos: press the first button in the Talos popup."
 
   /// What the box shows: the program and its arguments, shell-quoted. No `cd`, no environment, no conversation id.
   public static func line(for cfg: DesktopConfig) -> String {

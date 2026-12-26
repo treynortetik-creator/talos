@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import TalosDesktopCore
 import TalosTestSupport
@@ -107,6 +108,38 @@ struct SyntheticInputGuiTests {
     #expect(SyntheticInputGuard.origin(of: try guiMouse(.leftMouseUp, in: w), flight: flight) == .synthetic)
     flight.handled(t)
     #expect(SyntheticInputGuard.origin(of: try guiMouse(.leftMouseUp, in: w), flight: flight) == .human)
+  }
+
+  /// The part of Settings the Mac draws over the page (LOCKED): the page gets nothing of a click or a key in it, and a press on the page is no
+  /// press on "My agent now".
+  @Test func aPressInTheMacsPartOfSettingsIsNoneOnThePageAndTheOtherWayRound() throws {
+    let w = window(), page = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)), part = MacSettingsPartView(takesPress: { true })
+    w.contentView = page
+    part.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+    let block = NSHostingView(rootView: PressWindowReader(site: .agentNow)), box = NSTextField(frame: NSRect(x: 10, y: 10, width: 80, height: 22))
+    part.hold(block)
+    block.addSubview(box)
+    page.addSubview(part)
+    block.layoutSubtreeIfNeeded()
+    var told: [String] = []
+    w.stamp = { _, name, _, _ in told.append(name) }
+    w.setActivationKeyForTest { true }
+    let clock = Monotonic.now() + 60  // timing-ok: the clock the window is told, no wait
+    w.setActivationClockForTest { clock }
+    func click(_ y: CGFloat) throws -> NSEvent {
+      let up = try guiMouse(.leftMouseUp, in: w, at: NSPoint(x: 150, y: y))
+      w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: NSPoint(x: 150, y: y)))
+      w.sendEvent(up)
+      return up
+    }
+    let inside = try click(50)
+    w.makeFirstResponder(box)
+    for (chars, code) in [("\r", UInt16(36)), (" ", 49)] { w.sendEvent(try guiKey(.keyDown, in: w, chars: chars, code: code)) }
+    #expect(!w.takeHumanActivation() && told.isEmpty)
+    let outside = try click(150)
+    #expect(w.takeHumanActivation() && told == ["leftMouseDown", "leftMouseUp"])
+    #expect(PressWindows.place(of: .agentNow, event: inside) == .window(w.windowNumber))
+    #expect(PressWindows.place(of: .agentNow, event: outside) == .window(0))
   }
 
   @Test func theWindowsThatAnswerPromptsAreTheNativeOnesAndNotThePage() {
@@ -248,15 +281,15 @@ struct ProtectedInputScriptGuiTests {
   static let html =
     #"<html><body><button id="p" data-talos-protected onclick="window.hits=(window.hits||0)+1">Approve</button><button id="o" onclick="window.others=(window.others||0)+1">Other</button></body></html>"#
 
-  func load(_ flight: SyntheticInput.Flight) async throws -> WKWebView {
+  func load(_ flight: SyntheticInput.Flight, _ html: String = Self.html) async throws -> WKWebView {
     _ = NSApplication.shared
     let cfg = WKWebViewConfiguration()
     SyntheticInputGuard.install(in: cfg, flight: flight)
     let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200), configuration: cfg)
-    wv.loadHTMLString(Self.html, baseURL: URL(string: "https://relay.example.com/")!)
+    wv.loadHTMLString(html, baseURL: URL(string: "https://relay.example.com/")!)
     for _ in 0..<40 {
       await pump(0.1)
-      if (try? await wv.evaluateJavaScript("document.readyState") as? String) == "complete" { break }
+      if (try? await wv.evaluateJavaScript("location.host + ' ' + document.readyState") as? String) == "relay.example.com complete" { break }  // a new view's empty page is complete too
     }
     return wv
   }
@@ -336,6 +369,42 @@ struct ProtectedInputScriptGuiTests {
     w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: at))
     for _ in 0..<30 where await hits() == 0 { await pump(0.1) }
     #expect(await hits() == 1)
+  }
+
+  /// One Settings (LOCKED): what WebKit itself calls a trusted click is not enough. Only a person's press that began on the marked row is one;
+  /// a label the page clicks, wrapping or tied, a key it sends, in a shadow root or not, alone or inside a person's click elsewhere, is none.
+  @Test func onlyAPersonsOwnPressOnAMarkedRowIsOneInARealPage() async throws {
+    let mark = #"data-talos-setting="auto_update""#
+    let wv = try await load(
+      SyntheticInput.Flight(),
+      #"<html><body style="margin:0"><button id="row" \#(mark) style="position:absolute;left:0;top:0;width:100px;height:50px">Row</button><button id="o" style="position:absolute;left:150px;top:0;width:100px;height:50px" onclick="fake()">Other</button><div style="position:absolute;top:100px"><label id="tied" for="b1">x</label><input type="checkbox" id="b1" \#(mark)><label id="wrap">y<input type="checkbox" id="b2" \#(mark)></label><div id="host" \#(mark)></div></div><script>const inner = document.getElementById('host').attachShadow({ mode: 'open' }); inner.innerHTML = '<label for="b3">z</label><input type="checkbox" id="b3" \#(mark)><label>w<input type="checkbox" \#(mark)></label>'; window.runs = 0; function fake() { for (const l of [...document.querySelectorAll('label'), ...inner.querySelectorAll('label'), document.getElementById('row'), inner.getElementById('b3')]) { l.click(); l.focus(); for (const key of ['Enter', ' ']) for (const t of ['keydown', 'keypress', 'keyup']) l.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true, composed: true })); } window.runs++ }</script></body></html>"#)
+    let w = WebNSWindow(contentRect: NSRect(x: 60, y: 60, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    w.contentView = wv
+    NSApp.activate(ignoringOtherApps: true)
+    w.makeKeyAndOrderFront(nil)
+    defer { w.orderOut(nil) }
+    await pump(1)  // past the moment in which a click only brings the window forward
+    w.setActivationKeyForTest { true }
+    w.stamp = { o, n, t, c in SyntheticInputGuard.stamp(wv, o, n, token: t, keyCode: c) }
+    let top = w.contentLayoutRect.height - 25
+    func pressed(_ x: Double, pid: Int64 = 0) async throws -> Bool {
+      w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: NSPoint(x: x, y: top), pid: pid))
+      w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: NSPoint(x: x, y: top), pid: pid))
+      await pump(0.5)
+      return w.takeSettingPress(.autoUpdate)
+    }
+    guard try await pressed(50) else {
+      try Test.cancel("this session does not deliver injected mouse events to WebKit; run it by hand (.claude/skills/verify, Mac app route)")
+      return
+    }
+    #expect(!w.takeSettingPress(.autoUpdate) && !w.takeHumanActivation(), "spent, and it vouches for no Run")
+    #expect(try await !pressed(50, pid: 4242), "another program's click")
+    #expect(try await !pressed(200), "a person's click elsewhere, with the page's own clicks inside it")
+    #expect(try await wv.evaluateJavaScript("window.runs") as? Int == 1, "the page did try")
+    _ = try await wv.evaluateJavaScript("fake()")
+    await pump(0.5)
+    #expect(!w.takeSettingPress(.autoUpdate), "the page's clicks alone")
   }
 }
 

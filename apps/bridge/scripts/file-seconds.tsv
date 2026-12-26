@@ -4,7 +4,6 @@ test/adopt.test.ts	3.6
 test/agent-cli.test.ts	10.4
 test/agent-plugins.test.ts	31.2
 test/agent-recover.test.ts	6.3
-test/agent-tool-lists.test.ts	0.0
 test/agent-tool-table.test.ts	0.0
 test/agents-md-bridge.test.ts	1.7
 test/agents-md.test.ts	0.2
@@ -481,7 +480,6 @@ test/term/tmux-real.test.ts	2.4
 test/term/typing-wiring.test.ts	0.0
 test/terminal-gate.test.ts	5.3
 test/test-bridge-spawn.test.ts	1.3
-test/theme-cli.test.ts	0.0
 test/theme-propose.test.ts	2.7
 test/thread-context.test.ts	5.1
 test/thread-plugins-propose.test.ts	4.4

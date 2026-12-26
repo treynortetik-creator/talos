@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { DEFAULT_EMBED_MODEL, DEFAULT_RERANK_MODEL, EMBED_DIM } from '../src/semantic.ts';
 
-// A stand-in for one TEI service with TEI's real request and response shapes (test/tei-real.test.ts checks those shapes against the real image).
+// A stand-in for one TEI service with TEI's real request and response shapes.
 // Meaning = which concept words a text uses, spread over a 768-number vector. `bodies` records what the core sent, for the tests to look at.
 const CONCEPTS: string[][] = [['pottery', 'clay', 'glaze', 'kiln', 'ceramics'], ['tax', 'invoice', 'finance', 'budget'], ['hiring', 'interview', 'recruit']];
 export const vec = (t: string): number[] => {

@@ -44,6 +44,11 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   const rec = h.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
   restoreRec(rec, s)
   rec.lostWork = lostWork(s, p.clock.now())
+  // before the cut turn is judged: a message put into it goes back, unless the turn had begun to work on it (first-turn.ts).
+  // One with that mark is settled even while its old group still runs: the mark is used up below
+  const tools = rec.turn?.tools === true
+  if ((!stuck || tools) && p.first?.recover(id, rec.entry.cwd, rec.entry.session_id, tools) && rec.turn)
+    rec.turn = { ...rec.turn, tools: true }
   if (rec.retryable) retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
   if (was === 'running') cutTurn(rec, p.audit, (line) => h.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
   if (stuck) {

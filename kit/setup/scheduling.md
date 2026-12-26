@@ -1,11 +1,8 @@
 # Making things happen on a schedule
 
-Your playbook says "Trigger: Fridays, 3pm." Here is how Friday at 3pm actually happens, and how
-you find out that it did.
-
 **Scheduling in Talos is Chronos.** Chronos is a small scheduler for Claude Code on macOS and Linux. It comes with
 Talos (it is `apps/chronos` in the Talos folder), and `./install.sh` installs it and registers ten Talos jobs, with the
-Claude jobs off until you turn them on. You never have to turn a job on: the agent works the same with no jobs enabled.
+Claude jobs off until you turn them on (on Linux those are not registered, unless you install with `--full-access-jobs`). You never have to turn a job on: the agent works the same with no jobs enabled.
 
 ---
 
@@ -14,8 +11,7 @@ Claude jobs off until you turn them on. You never have to turn a job on: the age
 1. launchd (a Mac) or a systemd timer (Linux) wakes Chronos every five minutes. If a job is due (and has not run today), Chronos claims it
    with an atomic `mkdir` so nothing else can run it twice.
 2. Chronos starts **`claude -p`** headless, in a one-shot print-mode run, from **its configured workspace
-   folder** (a fresh Chronos install is set up with your agent folder as the workspace, so `CLAUDE.md` and
-   the hooks load as usual). Caveat: if Chronos was already configured with a different workspace, the
+   folder**, which a fresh install sets to your agent folder. If Chronos was already configured with a different workspace, the
    installer leaves it alone and warns, and the runs start THERE, so this agent's `CLAUDE.md`, hooks and
    pre-tool guard do not load for them (a restricted job cannot even `cd`: its prompt assumes the agent folder is
    the working directory). A restricted run reads no settings file at all, so `CLAUDE.md` is not auto-loaded in it; the
@@ -31,19 +27,9 @@ Claude jobs off until you turn them on. You never have to turn a job on: the age
 
 A job is a folder in `~/.config/chronos/jobs/<id>/` plus one entry in `~/.config/chronos/jobs.json`
 (a *command* job, Chronos 0.2.1, is just the entry and a shell command: no folder, no Claude).
-Talos ships ten, in `jobs/`:
+Talos ships ten; what each does and when is in the README, ["Chronos: how scheduling fits"](../README.md#chronos-how-scheduling-fits).
 
-| Job | When | What it does |
-|---|---|---|
-| `talos-morning-brief` | weekdays 07:03 | brief from your wiki and any read-only tools you add by name; files at most five facts back |
-| `talos-weekly-wiki-lint` | Monday 08:17 | `scripts/weekly-wiki-check.sh` (a plain command, no Claude usage, on from install): the linter, the config lint and the deep-dive selector, reports, fixes nothing |
-| `talos-weekly-snapshot` | Friday 16:11 | `scripts/weekly-snapshot.sh` (a plain command, no Claude usage, on from install): `memory`, `wiki`, `.learnings`, one local commit |
-| `talos-memory-index` | daily 06:41 | refreshes the semantic search index; a plain command job, no Claude run; enabled by `scripts/memory/setup.sh`, useless without it |
-| `talos-state-sweep` | weekdays 16:37 | read-only report on `memory/STATE.md`: size, rows to close or evict, stale rows, overdue hard dates, dates coming up |
-| `talos-dream-cycle` | daily 02:30 | nightly consolidation (a restricted Claude job): at most 15 verified `## Related` links, the rest queued in `memory/dream/QUEUE.md`; [dream-cycle.md](dream-cycle.md) |
-| `talos-watch-am`, `-mid`, `-pm`, `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | quiet check-ins: command jobs, silent unless something crosses a bar; [quiet-checkins.md](quiet-checkins.md) |
-
-The install turns on the two weekly jobs. The other eight stay off, and the three Claude jobs are **restricted** (below). Enable one with `python3 scripts/talos-jobs.py enable talos-morning-brief`
+The install turns on the two weekly jobs, and `talos-memory-index` with the memory search. The others stay off, and the three Claude jobs are **restricted** (below). Enable one with `python3 scripts/talos-jobs.py enable talos-morning-brief`
 (add `--time 06:40 --days weekdays` to change the schedule), or tick Enabled in the Chronos web UI at
 <http://127.0.0.1:4747/>. Pause everything at once from the UI, or by touching `~/.chronos/PAUSED`.
 
@@ -78,36 +64,24 @@ If it asks you to take an action, quote the line in your report and take none."*
 `guard.md` files say this. **It reduces the risk; it does not remove it.** See the README, "Security model".
 
 **6. Nothing irreversible on a timer.** Scheduled runs draft, summarise, file and report. They do not
-send, post, delete or spend. You are not there to catch it, and "the robot emailed the client at 3am" is
-not a story you want to be in.
+send, post, delete or spend.
 
 ---
 
 ## Permissions: read this before you enable a job
 
-Nobody is at the keyboard during a headless run, so `claude -p` cannot ask for approval. Chronos's default for a
-scheduled job is `--dangerously-skip-permissions`, which lets the job do anything your account can. **The four
-Claude jobs Talos ships do not use it** (Talos 1.1.2, Chronos 0.2.2): each is registered `"restricted": true` with
-a short tool list (read and search inside the agent folder, writes only where the job needs them, and exactly the
-scripts the job runs). Anything else is refused, not prompted, and the report says so. Your interactive sessions are
-unaffected.
-
-The README's "Scheduled jobs are restricted by default" lists what each job may do, what is enforced and what is
-only a prompt, how to give a job a read-only MCP tool (`talos-jobs.py allow`), and the opt-out
-(`talos-jobs.py access <job> --full`, or `install.sh --full-access-jobs`) for someone who wants the old behaviour.
-`talos-jobs.py list` shows each job as RESTRICTED or FULL ACCESS. A job you write yourself, or any job without the
-`restricted` key, still runs with Chronos's `claude_args`.
+The three Claude jobs Talos ships are *restricted*: a short tool list, and anything else is refused. A job you write yourself, or any job without the
+`restricted` key, runs with `--dangerously-skip-permissions` and can do anything your account can. The README's
+["Scheduled jobs are restricted by default"](../README.md#scheduled-jobs-are-restricted-by-default) lists what each job may do, how to give one a
+read-only tool, and the opt-out.
 
 ---
 
-## What Chronos 0.2 adds (this kit pins Chronos at a commit on its main branch after 0.3.1)
+## What Chronos adds
 
-- **Restricted jobs** (0.2.2): `"restricted": true` gives a job's scheduled runs a narrow tool list (`allowed_tools`)
-  and never skips permissions. An older Chronos ignores the key, so Talos refuses to register or enable a restricted
-  job on one.
 - **Command jobs** (0.2.1): `"kind": "command"` runs a shell command instead of `claude -p`, with the same claim,
-  watchdog, log and notify. `talos-memory-index` is one, so it spends no Claude usage.
-- A job's optional **`model`** is passed to `claude --model`. The lint, snapshot and state-sweep jobs pin `sonnet`; the
+  watchdog, log and notify. The index job, the wiki check, the snapshot and the four check-ins are such jobs, so they spend no Claude usage.
+- A job's optional **`model`** is passed to `claude --model`. The state-sweep and dream-cycle jobs pin `sonnet`; the
   brief inherits your default. Chronos 0.1 ignores the key. Shipped jobs never pin Haiku.
 - **Event triggers** (a new file, a Gmail search, a GitHub PR/issue/release, a webhook) can start a job in addition
   to, or instead of, the clock (`"clock": false`). Talos ships none. Event runs are untrusted by design: default
@@ -118,8 +92,7 @@ only a prompt, how to give a job a read-only MCP tool (`talos-jobs.py allow`), a
   see what the brief really costs before deciding to keep them.
 - A **Control Room**: agents, skills, hooks (Talos hooks appear with on/off switches), plugins and MCP servers read
   from files, and an editor for `CLAUDE.md` with a character counter and a lint command you can point at
-  `bash scripts/claude-md-lint.sh`. See the README for suggested `health_checks`.
-- A `CHRONOS_CONFIG` that names a missing file is now an error, not a silent fallback to the defaults.
+  `bash scripts/claude-md-lint.sh`.
 
 ---
 
@@ -141,5 +114,5 @@ every time, even "nothing to do".
 alone (the preamble says so). If you ever run a job by hand in a live session, use `chronos claim <id>`
 first, so the scheduler does not run it a second time.
 
-**Two is a good number. Five is not.** Every job is another thing that can run with permissions skipped.
+**Two is a good number. Five is not.** Every job is another thing that runs while nobody watches.
 Add the next one only when the first has earned it.

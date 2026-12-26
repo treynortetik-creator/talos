@@ -28,11 +28,14 @@ import { useNeedsYouCount as useHomeNeedsYouCount } from '../home/useHomeModel.t
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
+import { ThreadKinds } from './projectGroups.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
 import { onBeforeSidebarChange, setSidebarCollapsed, toggleSidebar, useSidebarCollapsed } from './sidebarPref.ts'
+import { splitProjectGroups } from './splitProjects.ts'
 import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from './subThreads.ts'
 import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
@@ -232,7 +235,7 @@ export function Sidebar() {
       aria-label="Sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
     >
-      <div className={cn('flex items-center pt-5 pb-4', collapsed ? 'flex-col gap-3 pr-1.5 pl-0' : 'gap-3 px-4')}>
+      <div className={cn('flex items-center pt-3', collapsed ? 'flex-col gap-3 pr-1.5 pl-0' : 'gap-3 px-4')}>
         {/* the Talos logo: the mascot's plain still (the owner asked for it back over the black-figure tile). Never a clip and
             never a seasonal look: the season is for the mascot itself, not the logo (owner, 2026-12-10). */}
         <Mascot state={mood} size={36} name={agent} animate={false} seasonal={false} />
@@ -264,7 +267,8 @@ export function Sidebar() {
         aria-label="Primary"
         className={cn('flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto', collapsed ? 'pr-2.5 pl-1' : 'px-2 pr-3')}
       >
-        <div className="mx-2 mt-2 border-t border-chrome-line pt-2">
+        {/* close under the name; the little air keeps the search box's focus ring from being cut by the scrolling list */}
+        <div className="mx-2 pt-1">
           {collapsed ? (
             // the folded rail keeps the bell, and the magnifier, which unfolds the sidebar and opens the search box in it
             <div className="flex flex-col items-center">
@@ -325,7 +329,14 @@ export function Sidebar() {
                   </WorkingIcon>
                   {/* a long name is cut with an ellipsis; the full name shows on hover (the folded rail's link already has it) */}
                   <span className={collapsed ? 'sr-only' : 'min-w-0 truncate'} title={collapsed ? undefined : t.name}>
-                    {t.name}
+                    {collapsed ? (
+                      t.name
+                    ) : (
+                      <>
+                        <span className="block truncate">{t.name}</span>
+                        <AgentMark thread={t} className="font-normal text-on-chrome-2" />
+                      </>
+                    )}
                   </span>
                   {shown > 0 && count(shown, `${shown} unread`)}
                   {shortcut && <span className="sr-only">{shortcut}</span>}
@@ -372,7 +383,13 @@ export function Sidebar() {
             const { live, quiet } = splitQuiet(groups, quietIds)
             return (
               <>
-                {live.map(groupRows)}
+                <ThreadKinds
+                  {...splitProjectGroups(live)}
+                  narrow={collapsed}
+                  className="pl-[calc(1.375rem+28px)]" // a row's padding and gap, and its picture
+                >
+                  {(shown) => shown.map(groupRows)}
+                </ThreadKinds>
                 <QuietGroup groups={quiet} current={current} narrow={collapsed}>
                   {(shown) => shown.map(groupRows)}
                 </QuietGroup>

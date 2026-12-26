@@ -1,5 +1,6 @@
 // The per-storage-jar device key (spec 3.5): ECDSA P-256, non-extractable, stored as a CryptoKey in IndexedDB.
 import { createDeviceKey, type DeviceKey } from '@talos-app/protocol'
+import { macFingerprint } from './macInfo.ts'
 import type { Storage } from './storage.ts'
 
 const KEY = 'device'
@@ -57,6 +58,13 @@ export async function ensureDeviceKey(storage: Storage): Promise<DeviceKey> {
     return created
   })
 }
+
+const MAC = 'mac'
+/** The fingerprint of the Mac's key, from the setup link this device was paired with. It is public; what counts is that it came with the link. */
+export const saveMacKey = (storage: Storage, fp: string): Promise<void> => storage.put('keys', MAC, fp)
+/** The iPhone app has its own, and checks the Mac with it. A device paired before this was kept has none. */
+export const loadMacKey = async (storage: Storage): Promise<string | undefined> =>
+  (await macFingerprint()) ?? (await storage.get<string>('keys', MAC))
 
 export async function deleteDeviceKey(storage: Storage): Promise<void> {
   await storage.del('keys', KEY)

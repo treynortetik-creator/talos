@@ -111,7 +111,9 @@ export class MemoryRoots {
     const names = agentDir ? this.shown(agentDir, cfg) : []
     const listed = new Set(names)
     // picked: the plain top-level roots that are in the list (a link, a nested path or `.` is kept but never shown)
-    const chosen = (cfg?.roots ?? []).map((r) => r.path).filter((p) => plain(p) && listed.has(p))
+    const chosen = (cfg?.pointers === false ? [] : (cfg?.roots ?? []))
+      .map((r) => r.path)
+      .filter((p) => plain(p) && listed.has(p))
     const index = this.d.index?.()
     return {
       folders: names.map((name) => ({

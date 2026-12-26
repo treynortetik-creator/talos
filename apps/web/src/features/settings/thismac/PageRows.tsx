@@ -1,0 +1,194 @@
+// General and Agent: drawn by the page from the shared list, with the values the Mac app sent. Before its first answer every
+// row shows without a value; after it, a row the app did not send is not shown.
+import {
+  MAC_CHARACTER_SIZES,
+  MAC_QUIT_SHORTCUTS,
+  MAC_SETTINGS_ROWS,
+  type MacSettingsRow,
+  type MacSettingsTabId,
+} from '@talos-app/protocol'
+import { useEffect } from 'react'
+import { useTalos } from '../../../lib/client.ts'
+import { Button, Switch } from '../../../ui/index.ts'
+import { onShellReady } from '../../native/shellReady.ts'
+import { macAnchor } from '../settingsIndex.ts'
+import { pressMark } from './pressMark.ts'
+import {
+  forgetMacErrors,
+  type MacState,
+  macSettings,
+  requestMacSettings,
+  setMacSetting,
+  shownValue,
+  useMacSettings,
+} from './store.ts'
+import { LEFT_OUT_WORDS, MAC_NOTE_WORDS, MAC_REASON_WORDS, macLockWords, QUIT_LABEL, QUIT_WORDS } from './words.ts'
+
+type PageRow = Extract<MacSettingsRow, { draw: 'page' }>
+const SIZE_LABEL: Record<(typeof MAC_CHARACTER_SIZES)[number], string> = { standard: 'Standard', mini: 'Small' }
+
+function ThreadPick({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
+  const all = useTalos((s) => s.threads)
+  // before the first `ready` the list may be missing or old, so a thread it lacks is not known to be gone
+  const listed = useTalos((s) => (s.readySeq ?? 0) > 0)
+  const threads = all.filter((t) => !t.archived && t.kind !== 'system')
+  const picked = typeof value === 'string' ? value : ''
+  const other = picked !== '' && !threads.some((t) => t.id === picked)
+  const found = all.find((t) => t.id === picked)
+  const otherName = found
+    ? `${found.name}${found.archived ? ' (archived)' : ''}`
+    : listed
+      ? 'A thread that is gone'
+      : 'Loading'
+  return (
+    <select
+      {...pressMark(row)}
+      aria-label={row.title}
+      disabled={disabled}
+      value={value === undefined ? '' : picked}
+      onChange={(e) => setMacSetting(row.id, e.target.value || null)}
+      className="h-11 max-w-56 min-w-0 rounded-button border border-line bg-surface px-2 text-sm text-text disabled:opacity-50"
+    >
+      <option value="">{value === undefined ? '' : 'Default thread'}</option>
+      {threads.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.name}
+        </option>
+      ))}
+      {other && <option value={picked}>{otherName}</option>}
+    </select>
+  )
+}
+
+/** A choice of a few words side by side. */
+function Choice<T extends string>({
+  row,
+  value,
+  disabled,
+  options,
+  label,
+}: {
+  row: PageRow
+  value: unknown
+  disabled: boolean
+  options: readonly T[]
+  label: Record<T, string>
+}) {
+  return (
+    <div role="radiogroup" aria-label={row.title} className="flex flex-wrap justify-end gap-2">
+      {options.map((o) => (
+        <Button
+          key={o}
+          {...pressMark(row)}
+          role="radio"
+          aria-checked={value === o}
+          variant={value === o ? 'primary' : 'outline'}
+          disabled={disabled}
+          onClick={() => setMacSetting(row.id, o)}
+        >
+          {label[o]}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function Control({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
+  if (row.id === 'notify_thread') return <ThreadPick row={row} value={value} disabled={disabled} />
+  if (row.id === 'character_size')
+    return <Choice row={row} value={value} disabled={disabled} options={MAC_CHARACTER_SIZES} label={SIZE_LABEL} />
+  if (row.id === 'quit_shortcut')
+    return <Choice row={row} value={value} disabled={disabled} options={MAC_QUIT_SHORTCUTS} label={QUIT_LABEL} />
+  return (
+    <Switch
+      {...pressMark(row)}
+      aria-label={row.title}
+      checked={value === true}
+      disabled={disabled}
+      // Radix calls this inside the click: the message leaves while the owner's click is still the Mac app's to see.
+      onCheckedChange={(on) => setMacSetting(row.id, on)}
+    />
+  )
+}
+
+function Row({ row, state }: { row: PageRow; state: MacState }) {
+  const known = state.rows?.get(row.id)
+  const value = shownValue(state, row.id)
+  const locked = known?.locked ?? null
+  const error = state.errors[row.id]
+  const note = known?.note ?? null
+  const line = row.id === 'quit_shortcut' ? QUIT_WORDS[value as keyof typeof QUIT_WORDS] : row.explanation
+  return (
+    <div id={macAnchor(row.id)} data-mac-row={row.id} className="border-b border-line py-3">
+      {/* a control that leaves the words too little room stands under them */}
+      <div className="flex min-h-11 flex-wrap items-center justify-end gap-3">
+        <div className="min-w-0 flex-1 basis-40">
+          <div className="text-base">{row.title}</div>
+          {line && <p className="m-0 text-xs text-text-2">{line}</p>}
+        </div>
+        <Control row={row} value={value} disabled={!known || locked !== null} />
+      </div>
+      {error ? (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {MAC_REASON_WORDS[error]}
+        </p>
+      ) : null}
+      {locked ? <p className="m-0 text-sm text-text-2">{macLockWords(row.id, locked)}</p> : null}
+      {note ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="m-0 text-sm text-text-2">{MAC_NOTE_WORDS[note]}</p>
+          {note === 'character_snoozed' && (
+            <Button variant="outline" disabled={locked !== null} onClick={() => setMacSetting('character_show', true)}>
+              Bring it back
+            </Button>
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function PageRows({ tab }: { tab: MacSettingsTabId }) {
+  const state = useMacSettings()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a refusal belongs to the visit it was said in, not to the next one
+  useEffect(() => {
+    forgetMacErrors()
+    requestMacSettings()
+    // the app may not have been listening yet: ask again after the page's next `ready`, until there is a list
+    return onShellReady(() => {
+      if (!macSettings().rows) requestMacSettings()
+    })
+  }, [tab])
+  const rows = MAC_SETTINGS_ROWS.filter(
+    (r): r is PageRow => r.draw === 'page' && r.tab === tab && (state.rows === null || state.rows.has(r.id)),
+  )
+  return (
+    // a Mac row's value never goes into a bug report's picture
+    <div
+      data-left-out={LEFT_OUT_WORDS}
+      // a held Enter or Space would click again on every repeat: one press is one change
+      onKeyDownCapture={(ev) => {
+        if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) ev.preventDefault()
+      }}
+    >
+      {state.silent && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p role="status" className="m-0 text-sm text-text-2">
+            Your Mac didn't answer.
+          </p>
+          <Button variant="outline" onClick={requestMacSettings}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {rows.map((r, i) => (
+        <div key={r.id}>
+          {r.group && r.group !== rows[i - 1]?.group && (
+            <h3 className="m-0 mt-5 mb-1 text-base font-medium">{r.group}</h3>
+          )}
+          <Row row={r} state={state} />
+        </div>
+      ))}
+    </div>
+  )
+}

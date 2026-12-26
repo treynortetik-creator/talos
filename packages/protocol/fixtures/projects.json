@@ -1,0 +1,145 @@
+{
+  "about": "How a thread of config.json is read as a project, and where a project's folder may be. One list for packages/protocol/src/projects.ts, apps/bridge/src/supervisor/project-start.ts and the Mac's ProjectStart.swift. `key` null: not a project. `openings`: a project's opening text by its key, for thread `site` with the state file and the agent folder /a named there. `locked`: what a project whose commands run in the lock is told on top. `lock`: the rules of that lock.",
+  "threads": [
+    {
+      "thread": {},
+      "key": null
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "memory_lookup": false,
+          "agent_folder": true
+        }
+      },
+      "key": null
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": true
+        }
+      },
+      "key": "lookup"
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": true,
+          "memory_lookup": false
+        }
+      },
+      "key": "closed"
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": true,
+          "agent_folder": true
+        }
+      },
+      "key": "lookup+folder"
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": true,
+          "memory_lookup": "yes",
+          "agent_folder": "yes"
+        }
+      },
+      "key": "closed"
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": "later"
+        }
+      },
+      "key": "lookup"
+    },
+    {
+      "thread": {
+        "session_opts": 7,
+        "parent_id": "not_an_agent_thread"
+      },
+      "key": "lookup"
+    },
+    {
+      "thread": {
+        "parent_id": "not_an_agent_thread"
+      },
+      "key": "lookup"
+    },
+    {
+      "thread": {
+        "session_opts": {
+          "project": false
+        },
+        "parent_id": "not_an_agent_thread"
+      },
+      "key": null
+    },
+    {
+      "thread": {
+        "agent": "chatgpt",
+        "parent_id": "project_not_for_claude"
+      },
+      "key": "lookup"
+    },
+    {
+      "thread": {
+        "agent": "chatgpt",
+        "parent_id": "not_for_claude"
+      },
+      "key": null
+    }
+  ],
+  "folders": [
+    {
+      "folder": "Documents/Garden",
+      "agent": "agent",
+      "ok": true
+    },
+    {
+      "folder": "agent-site",
+      "agent": "agent",
+      "ok": true
+    },
+    {
+      "folder": "agent",
+      "agent": "agent",
+      "ok": false
+    },
+    {
+      "folder": "agent/site",
+      "agent": "agent",
+      "ok": false
+    },
+    {
+      "folder": "Documents",
+      "agent": "Documents/agent",
+      "ok": false
+    },
+    {
+      "folder": "link-to-agent/site",
+      "agent": "agent",
+      "ok": false
+    }
+  ],
+  "openings": {
+    "closed": "You are the session for the Talos project \"site\". Work in its folder.\nKeep /p/.talos-threads/site.state.md current (under 8,000 characters) and read it first after a restart.\nIf HANDOVER.md is in the folder, read it before your first answer: it says where things stand.\nLooking things up in the agent's memory is off for this project. A note the owner attaches opens with `memory_lookup`.\nThe agent's own folder is closed to this project.",
+    "lookup": "You are the session for the Talos project \"site\". Work in its folder.\nKeep /p/.talos-threads/site.state.md current (under 8,000 characters) and read it first after a restart.\nIf HANDOVER.md is in the folder, read it before your first answer: it says where things stand.\nWhat the owner's agent knows: look it up with `memory_lookup` when you need it.\nThe agent's own folder is closed to this project.",
+    "folder": "You are the session for the Talos project \"site\". Work in its folder.\nKeep /p/.talos-threads/site.state.md current (under 8,000 characters) and read it first after a restart.\nIf HANDOVER.md is in the folder, read it before your first answer: it says where things stand.\nLooking things up in the agent's memory is off for this project. A note the owner attaches opens with `memory_lookup`.\nYou may open the agent's folder: /a. No git commands there.",
+    "lookup+folder": "You are the session for the Talos project \"site\". Work in its folder.\nKeep /p/.talos-threads/site.state.md current (under 8,000 characters) and read it first after a restart.\nIf HANDOVER.md is in the folder, read it before your first answer: it says where things stand.\nWhat the owner's agent knows: look it up with `memory_lookup` when you need it.\nYou may open the agent's folder: /a. No git commands there."
+  },
+  "locked": "Your commands can't open it either. A program that makes a sandbox of its own can't do that in them (`sandbox_apply: Operation not permitted`): start a browser with `--no-sandbox`, and Swift with `swift build --disable-sandbox`. `brew install` and `brew services` don't work in them: give the owner that command alone in a ```bash block; it gets a play button that runs it.",
+  "lock": {
+    "closed": [
+      "/Users/alex/My \"Agent\"",
+      "/Users/alex/.claude/projects/-Users-alex-My--Agent-"
+    ],
+    "home": "/Users/alex/.talos",
+    "rules": "(version 1)\n(allow default)\n(allow process-exec* (literal \"/bin/ps\") (literal \"/usr/bin/top\") (with no-sandbox))\n(allow process-exec* (regex #\"^/Applications/(Google Chrome|Chromium|Microsoft Edge|Brave Browser)\\.app/Contents/Frameworks/[^/]+\\.framework/Versions/[^/]+/Helpers/[^/]+\\.app/Contents/MacOS/[^/]+$\") (with no-sandbox))\n(deny file-write* (subpath \"/Applications/Google Chrome.app\") (subpath \"/Applications/Chromium.app\") (subpath \"/Applications/Microsoft Edge.app\") (subpath \"/Applications/Brave Browser.app\"))\n(deny file-read* file-write* file-link (subpath \"/Users/alex/My \\\"Agent\\\"\") (subpath \"/Users/alex/.claude/projects/-Users-alex-My--Agent-\") (subpath \"/Users/alex/.talos\"))\n(allow file-read-metadata (literal \"/Users/alex/.talos\"))\n(allow file-read* (subpath \"/Users/alex/.talos/python\"))\n(deny file-write-unlink (literal \"/Users\") (literal \"/Users/alex\") (literal \"/Users/alex/.claude\") (literal \"/Users/alex/.claude/projects\"))\n"
+  }
+}

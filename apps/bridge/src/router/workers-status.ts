@@ -1,7 +1,10 @@
 // The thread-session picture the bridge sends the app every tick (`workers.status`): one item per thread with its own session, plus any
 // thread that has messages parked for the owner (so a parked message stays findable after the thread was switched off), and Main's own
 // wait and wake_me timers. Pure reading: nothing here writes.
+import { join } from 'node:path'
 import {
+  type AgentModelT,
+  standsAlone,
   supervisorFresh,
   threadSessionMode,
   WAKE_STATUS_MAX,
@@ -10,9 +13,13 @@ import {
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { fileStamp } from '../fsutil.ts'
+import { sdkMainState } from '../main-wake.ts'
 import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
+import { MAIN_INVENTORY_FILE, readMainInventory } from '../session/sdk-main-inventory.ts'
 import { threadLane, threadOfLane } from '../session-lane.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
+import { agentList, claudeModels } from '../thread-agents.ts'
 import { pendingOf } from '../wake-me/service.ts'
 import type { WakeMeStore } from '../wake-me/store.ts'
 import { deafStatus } from './deaf.ts'
@@ -21,6 +28,19 @@ import { mainNeedsYou, workerStatusItem } from './status-line.ts'
 import type { ThreadOffers } from './thread-offers.ts'
 
 type Deps = { ctx: BridgeContext; wakes: WakeMeStore; offers: ThreadOffers }
+
+/** Claude's models as Main's session lists them; the list is read again only when its file or the model Main runs changed. */
+const keptModels = new WeakMap<BridgeContext, { from: string; models: AgentModelT[] }>()
+function claudeModelsNow(ctx: BridgeContext, now: number): AgentModelT[] {
+  const main = sdkMainState(ctx.paths.home, now)
+  const running = main?.state.model?.id
+  const from = `${main?.epoch} ${running} ${fileStamp(join(ctx.paths.home, MAIN_INVENTORY_FILE))}`
+  const kept = keptModels.get(ctx)
+  if (kept?.from === from) return kept.models
+  const models = claudeModels(readMainInventory(ctx.paths.home, main?.epoch)?.supported_models ?? [], running)
+  keptModels.set(ctx, { from, models })
+  return models
+}
 
 export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {
   const { ctx } = d
@@ -36,7 +56,8 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, ctx.config.sdkDefault), e, now)
     Object.assign(item, deaf?.get(t.id))
     const wl = parked.get(t.id)
-    if (wl) item.waiting = { count: wl.count, ids_hash: wl.ids_hash, oldest_at: wl.oldest_at }
+    // another agent's messages, and a project's, are never Main's to take, so the thread has no such line
+    if (wl && !standsAlone(t)) item.waiting = { count: wl.count, ids_hash: wl.ids_hash, oldest_at: wl.oldest_at }
     const w = pendingOf(d.wakes, threadLane(t.id))
     if (w.total > 0) Object.assign(item, { wakes: w.wakes, wakes_total: w.total })
     threads.push(item)
@@ -49,6 +70,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   // What the Mac app can do, only in its own words and whatever the heartbeat's age (a closed app still has its Settings). No list is never
   // a "none": apps up to 0.1.45 have fields and list nothing, and the command-line supervisor is not the Mac app.
   const appFeatures = file?.supervisor.app_features
+  const agents = agentList(ctx.paths.home, cfg.threads, () => claudeModelsNow(ctx, now))
   return {
     supported: fresh && file?.supervisor.workers_supported === true,
     supervisor_online: fresh,
@@ -59,6 +81,8 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     warm: true, // warm.ts
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
     ...(ctx.folderDrop?.available ? { folder_drop: true as const } : {}), // files/folder-drop.ts
+    ...(agents ? { agents } : {}),
+    ...(ctx.agentSignIn ? { agent_signin: true as const } : {}), // other-agents/signin.ts
     ...(appFeatures ? { app_features: appFeatures } : {}),
     ...(mainWait ? { main_needs_you: mainWait } : {}),
     ...(jobs.length > 0 ? { jobs } : {}),

@@ -5,8 +5,6 @@ Cinzel V flipped and scaled so its bottom sits on the baseline and its top at ca
 
 The variable font's default instance is weight 400, so it is pinned to 900 first. Writes wordmark.svg beside this file
 and apps/web/src/ui/wordmark-path.ts (what <Wordmark> draws). Needs fontTools; the app never runs this.
-After a change, rewrite the reference render the browser test compares against:
-  cd apps/web && WORDMARK_REFERENCE_UPDATE=1 pnpm exec playwright test test/ui/wordmark-vector.spec.ts --project=desktop
 """
 import pathlib
 import re

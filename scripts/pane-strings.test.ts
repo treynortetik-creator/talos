@@ -58,17 +58,11 @@ const ALLOWED: Allowed[] = [
   },
   { file: 'apps/bridge/src/supervisor/screen.ts', line: "login: ['Please run /login'", why: SCREEN, row: 'detect' },
   { file: 'apps/bridge/src/supervisor/box-frame.ts', line: "'Run /login',", why: SCREEN, row: 'detect' },
-  // developer text: the owner-typed talos-app command gate (on purpose) and the developer's attach command
+  // developer text: the owner-typed talos-app command gate (on purpose)
   {
     file: 'apps/bridge/src/cli-main.ts',
     line: 'only runs in Terminal, typed by you',
     why: 'the gate is the point: this command must be typed by the owner, never an agent',
-    row: 'advanced',
-  },
-  {
-    file: 'apps/desktop/Sources/TalosDesktopCore/MacWords.swift',
-    line: 'public static let copyAttachCommand = "Copy tmux attach command"',
-    why: 'a developer menu item, now only in the Advanced submenu and the Advanced tab',
     row: 'advanced',
   },
   // not a pane prompt: installing tmux with Homebrew

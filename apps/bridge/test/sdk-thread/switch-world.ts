@@ -1,5 +1,5 @@
-// The world the switch tests share: the real pane lifecycle on its fake panes and the real SDK runner on a fake query, on one home
-// (switch-both-ways.test.ts, switch-races.test.ts). The runner and the lifecycle each ask the other the way the supervisor wires them.
+// The world the switch tests share: the real pane lifecycle on its fake panes and the real SDK runner on a fake query, on one home.
+// The runner and the lifecycle each ask the other the way the supervisor wires them.
 import type { WorkerThread } from '@talos-app/protocol'
 import { fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'

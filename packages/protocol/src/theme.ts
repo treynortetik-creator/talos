@@ -65,8 +65,8 @@ export type ThemeMode = 'light' | 'dark'
 export type ContrastPair = { fg: string; bg: string; min: number; label?: string }
 const TEXT = 4.5
 /**
- * Every pair a theme has to keep readable, in both modes. apps/web/test/tokens.test.ts runs this same list against
- * tokens.css, so the shipped palette and the validator cannot drift apart.
+ * Every pair a theme has to keep readable, in both modes. tokens.css, the
+ * shipped palette, must keep to it too.
  */
 export const THEME_CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: '--text', bg: '--bg', min: TEXT },

@@ -18,6 +18,7 @@ import {
 } from '@talos-app/protocol'
 import { isPriority, tabCounts } from '../features/inbox/logic.ts'
 import type { TalosApi } from './client.ts'
+import { loadMacKey } from './deviceKey.ts'
 import { createClientOwner } from './socket-client-owner.ts'
 import { createClientSend } from './socket-client-send.ts'
 import { createClientSession } from './socket-client-session.ts'
@@ -34,6 +35,7 @@ import { createSocketRequests } from './socket-requests.ts'
 import { createSocketState } from './socket-state.ts'
 import type { SocketClient, SocketClientOptions } from './socket-types.ts'
 import { createSocketUpload } from './socket-upload.ts'
+import { createSocketAgentSignIn } from './socketAgentSignIn.ts'
 import { createSocketAgentsMd } from './socketAgentsMd.ts'
 import { createSocketBrowser } from './socketBrowser.ts'
 import { createSocketBugs } from './socketBugs.ts'
@@ -191,6 +193,10 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
   const mcpAdded = createSocketMcpAdded({ ask: (frame) => c.askRead(frame, 'mcp_added.result') })
   const waiting = createSocketWaiting({ ask: (frame) => c.askRead(frame, 'waiting.result') })
+  const agentSignIn = createSocketAgentSignIn({
+    ask: (frame) => c.askRead(frame, 'agent.signin_result', 28_000),
+    macKey: () => loadMacKey(c.storage),
+  })
   const nyxRead = createSocketNyxRead({ ask: (frame) => c.askRead(frame, 'nyx.read_result', 28_000) })
   const bugs = createSocketBugs({
     ask: (frame) => c.askRead(frame, 'bug.context_result'),
@@ -259,6 +265,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     mcpAdded,
     waiting,
     nyxRead,
+    agentSignIn,
     voiceLocal,
     bugs,
     term: createSocketTerm(c),

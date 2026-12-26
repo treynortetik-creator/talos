@@ -35,7 +35,7 @@ struct StatusMenuContent: View {
       .keyboardShortcut("n")
     if StatusMenuModel.showsRestart(configured: model.configured, fix: line.fix) {
       Button(MacWords.restartMyAgent) { model.restartFromPress(site: .statusMenu) }.disabled(
-        helper.quitStopping || !RestartAgentMenu.enabled(
+        helper.quitStopping || helper.stopping || model.agentPlace.moveWaits || !RestartAgentMenu.enabled(
           configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow,
           helperStopped: model.sdkHelperStoppedNow, sessionIsUp: model.sessionIsUp, holdsSessionLock: model.supervisor.holdsSessionLock))
     }
@@ -71,12 +71,13 @@ struct StatusMenuContent: View {
       model.setAsideIfStale()  // a file that is no longer good opens the setup screens (#1362)
       openWindow(id: "onboarding")
       NSApp.activate(ignoringOtherApps: true)
-    case .seeBlocked: SettingsRouter.open(.advanced) { openWindow(id: $0) }  // its blocked panel lists every process
+    case .seeBlocked: SettingsRouter.open(.setup) { openWindow(id: $0) }  // its blocked panel lists every process
     case .seeAgent: SettingsRouter.open(.agent) { openWindow(id: $0) }
+    case .startAgent where model.startBlock != nil: SettingsRouter.open(.agent) { openWindow(id: $0) }  // the reason stands there, beside Start
     case .startAgent:
       // Only a plain Start, as the button says: the card can have changed since the menu was drawn (to "Reset and start", which
       // ends things), and then nothing happens here. On the SDK it is the background helper's own Start.
-      if model.notRunningCard?.action == .start { model.perform(.start) } else if model.sdkStartOffered { model.startSdkMainFromMenu() }
+      if model.notRunningCard?.action == .start { model.startFromPress(asOwner: true) } else if model.sdkStartOffered { model.startSdkMainFromMenu() }
     case .signIn: model.showSignIn(startNow: true)
     case .connectMac: SignInAction.start(model: model)
     case .tryAgain:

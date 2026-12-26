@@ -1,5 +1,5 @@
 // gate-reads: apps/bridge/src/*
-// WP-V0 acceptance, bridge part (docs/V2-FEATURES.md V1-V5, V8): the history post-commit seam and the single opener, the
+// WP-V0 acceptance, bridge part: the history post-commit seam and the single opener, the
 // signed reads on their own queue, the driving send path, the two config rules, the share notification shapes with the
 // zero-tap filing (review rev 2 note A), the silent voice follow-up (note B), feature flags, refs and the id-keyed pages.
 // Real bridge (live, in process) + FakeRelay + FakeApp, as the other bridge suites do.
@@ -56,7 +56,7 @@ const searchQuery = (rid = newUlid()) => ({
 const fromBridge = (x: Harness, type: string) =>
   x.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === type).map((r) => r.raw)
 
-// ---- history.sqlite seam (V3.1 isolation) ------------------------------------------------------------------------
+// ---- history.sqlite seam ------------------------------------------------------------------------
 
 describe('HistoryStore.onWrite and openHistory', () => {
   test('TALOS_APP_HISTORY_DAYS: unset or unreadable is no number, so nothing is deleted', async () => {
@@ -66,7 +66,7 @@ describe('HistoryStore.onWrite and openHistory', () => {
   })
 })
 
-// ---- signed reads on the readQueue (V1.3) -------------------------------------------------------------------------
+// ---- signed reads on the readQueue -------------------------------------------------------------------------
 
 describe('signed reads', () => {
   test('with a service: the answer goes back with the same request_id and parses; a ReadError is its code', async () => {
@@ -125,7 +125,7 @@ describe('signed reads', () => {
 
 // ---- feature flags (V1) -------------------------------------------------------------------------------------------
 
-// ---- driving mode (V4.1, V4.6) --------------------------------------------------------------------------------------
+// ---- driving mode --------------------------------------------------------------------------------------
 
 const SLOW_TTS = {
   TALOS_APP_TTS_CMD: JSON.stringify([fixture('fake-tts-slow.sh'), 'file', '{out}', '{text}']),
@@ -185,7 +185,7 @@ describe('config.patch rules', () => {
   })
 })
 
-// ---- shares (V4.3, V4.7; review rev 2 note A) ------------------------------------------------------------------------
+// ---- shares ------------------------------------------------------------------------
 
 const shareItem = (over: { text?: string; note?: string; id?: string } = {}) => {
   const id = over.id ?? newId('m')

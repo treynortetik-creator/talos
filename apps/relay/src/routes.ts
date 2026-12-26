@@ -45,7 +45,7 @@ export function buildApp(services: RelayServices): Hono<AppEnv> {
   app.route('/', nyxRoutes)
   app.route('/', authRoutes)
   app.route('/', hookRoutes)
-  app.route('/', v2Routes) // docs/V2-FEATURES.md V1.4: declared-guard placeholders until WP-V1 / WP-V4 land
+  app.route('/', v2Routes) // declared-guard placeholders until WP-V1 / WP-V4 land
   assertRouteTable(app)
   return app
 }

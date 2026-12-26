@@ -31,7 +31,7 @@ Links must be `http(s)`; anything else (`javascript:`, `data:`) is dropped and t
 
 ## Limits and behaviour
 
-- 1 MB body at most (413 above). More than 600 deliveries an hour to one connection are acknowledged and dropped.
+- 1 MB body at most (413 above). More than 600 deliveries an hour or 120 a minute to one connection are answered 429; send them again later.
 - A wrong secret, bad signature or stale timestamp is a 401 with no explanation in the response; the reason is in
   **Recent deliveries** on the connection page.
 - Rotating the secret keeps the old one valid for 24 hours.

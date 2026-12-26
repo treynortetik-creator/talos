@@ -7,7 +7,7 @@
     talos-update.py trust-key PUBKEYFILE [--vendor DIR]
     talos-update.py folders  [--vendor DIR]
 
-Run from the owner's Terminal. It refuses without a terminal and inside a Claude Code session. That is a speed bump for an agent, not
+The agent may run it when the owner asks; only trust-key refuses without a terminal and inside a Claude Code session. That is a speed bump, not
 a lock: the agent runs as the same user, so it could fake a terminal and clear the variable, or write to the release folder itself. What
 stands behind the bump: the guard hook denies these commands and writes to the vendor folder, every bundle must carry a signature the
 installed release trusts, and each session start checks that the live release still matches its recorded content hash and says so loudly. Exit codes: 0 done, 1 refused or failed with nothing left half done (or

@@ -87,7 +87,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request
   const url = new URL(req.url)
   // Share to Talos (Android and desktop Chrome): the manifest share_target POSTs here. Keep the material (files too) in
-  // IndexedDB for 24 h and answer 303 /share?pending=<id>; the relay never sees the files (docs/V2-FEATURES.md V4.3).
+  // IndexedDB for 24 h and answer 303 /share?pending=<id>; the relay never sees the files.
   if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_TARGET_PATH) {
     event.respondWith(handleShareTarget(req, { store: idbPendingStore(), now: () => Date.now() }))
     return

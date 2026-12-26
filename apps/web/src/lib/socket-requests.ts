@@ -161,7 +161,7 @@ export function createSocketRequests(c: SocketCtx) {
   }
 
   /**
-   * Signs and sends a read (docs/V2-FEATURES.md V1.3) and resolves with the answer frame that carries its `request_id`.
+   * Signs and sends a read and resolves with the answer frame that carries its `request_id`.
    * The relay never acks these: the answer, `error{ref}` (rejects) or 20 s of silence ends the wait.
    */
   async function askRead(
@@ -182,6 +182,7 @@ export function createSocketRequests(c: SocketCtx) {
       | 'files.sent_list'
       | 'memory.folders_result'
       | 'nyx.read_result'
+      | 'agent.signin_result'
       | 'voice.local_result'
       | 'mcp_added.result'
       | 'waiting.result'

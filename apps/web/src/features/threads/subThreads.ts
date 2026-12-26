@@ -1,7 +1,7 @@
 // Sub-threads in the thread lists (docs/THREADS.md "Sub-threads"): a thread with a live parent is drawn under it, as an
 // accordion row that opens and closes. Which parents are open is remembered per device (localStorage), like the sidebar's
 // own fold. While a parent is closed, its row counts its sub-threads' unread replies with its own.
-import { SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
+import { otherAgent, SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -37,7 +37,14 @@ export const SIDE_CHAT_BLOCKED = 'A side chat can’t be started under this thre
 export function useCanStartSideChat(thread: ThreadT): boolean {
   const subthreads = useFeature(SUBTHREADS_FEATURE)
   const sessionsOn = useTalos((s) => !!s.config && threadSessionsAllowed(s.config))
-  return subthreads === 'on' && sessionsOn && !thread.parent_id && !thread.archived && thread.kind !== 'system'
+  return (
+    subthreads === 'on' &&
+    sessionsOn &&
+    otherAgent(thread) === undefined &&
+    !thread.parent_id &&
+    !thread.archived &&
+    thread.kind !== 'system'
+  )
 }
 
 /** The list in drawn order: each parent followed by its sub-threads. The keyboard's thread numbers follow it. */

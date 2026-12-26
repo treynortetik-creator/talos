@@ -30,6 +30,8 @@ export type TerminalFlipPorts = {
   mainPaneIsApps?(): boolean
   /** The supervisor has no tmux (NO_PANES_FILE): no flip, nothing is switched to a pane that cannot start; the open is answered as having no pane. */
   noPanes?(): boolean
+  /** Another agent than Claude answers in this thread, and a pane is Claude's: its open is the ordinary one, which finds no pane. */
+  anotherAgents?(thread: string): boolean
   inherited?(thread: string): boolean
   defaultOn?(): boolean
   setRuntime(thread: string, to: 'sdk' | 'cli', restoreDefault?: boolean): boolean
@@ -127,6 +129,7 @@ export class TerminalFlip {
       if (!opening) removeFile(mainHandover(this.p.home))
       return 'flipped'
     }
+    if (this.p.anotherAgents?.(thread)) return 'native'
     const rt = this.p.runtime(thread)
     const r = this.read()
     const now = this.p.clock.now()

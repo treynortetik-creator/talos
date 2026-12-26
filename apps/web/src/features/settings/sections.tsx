@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
 import { type Failure, failure } from '../../lib/failure.ts'
-import { capital, PHONE_LINK_STEP } from '../../lib/hostWords.ts'
+import { capital, phoneLinkStep } from '../../lib/hostWords.ts'
 import { createHttp, HttpError, sessionOver } from '../../lib/http.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
@@ -281,7 +281,7 @@ export function AccountSection(_props: SectionProps) {
       <div id="connect-phone">
         <h3 className="m-0 mb-1 text-base font-medium">Connect a phone</h3>
         <p className="m-0 text-text-2">
-          {capital(PHONE_LINK_STEP)}, then open the setup link it shows on the new device. {agent} asks you to confirm
+          {capital(phoneLinkStep())}, then open the setup link it shows on the new device. {agent} asks you to confirm
           the device on your Mac before it can send anything.
         </p>
       </div>
@@ -332,20 +332,20 @@ export function AccountSection(_props: SectionProps) {
                 <span className="block">It is signed out and stops getting notifications.</span>
                 {confirm.device.shared_passkey && <span className="block">{SHARED_PASSKEY_BEFORE}</span>}
                 <span className="block">
-                  To use it again, {PHONE_LINK_STEP} to get a new link, and open it on that device.
+                  To use it again, {phoneLinkStep()} to get a new link, and open it on that device.
                 </span>
               </>
             ) : confirm?.kind === 'revoke-self' ? (
               <>
                 <span className="block">You are on this device right now. Removing it signs you out here.</span>
                 {confirm.device.shared_passkey && <span className="block">{SHARED_PASSKEY_BEFORE}</span>}
-                <span className="block">To use it again, {PHONE_LINK_STEP} to get a new link, and open it here.</span>
+                <span className="block">To use it again, {phoneLinkStep()} to get a new link, and open it here.</span>
               </>
             ) : confirm?.kind === 'sign-out-here' ? (
               <>
                 <span className="block">This signs this iPhone out and turns off its notifications.</span>
                 <span className="block">
-                  To sign back in you need a new setup link: {PHONE_LINK_STEP} to get one. Nothing is deleted from your
+                  To sign back in you need a new setup link: {phoneLinkStep()} to get one. Nothing is deleted from your
                   Mac.
                 </span>
               </>
@@ -356,7 +356,7 @@ export function AccountSection(_props: SectionProps) {
                 </span>
                 <span className="block">
                   Browsers sign back in with your passkey. The iPhone and Mac apps need a new setup link:{' '}
-                  {PHONE_LINK_STEP} to get one. Nothing is deleted from your Mac.
+                  {phoneLinkStep()} to get one. Nothing is deleted from your Mac.
                 </span>
               </>
             )}

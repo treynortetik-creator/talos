@@ -1,4 +1,4 @@
-// WP-V1 acceptance, bridge part (docs/V2-FEATURES.md V2.2, V2.6): the REAL bridge (live, in process) + FakeRelay, a mod
+// WP-V1 acceptance, bridge part: the REAL bridge (live, in process) + FakeRelay, a mod
 // scripted through the real talos_mod_hello / talos_mod_sync tools, a fake clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'

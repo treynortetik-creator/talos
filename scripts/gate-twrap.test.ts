@@ -1,6 +1,6 @@
 // Every step of scripts/gate.sh that runs a tree's own test, lint or script code goes through twrap (the land broker's seatbelt,
 // GATE_TEST_WRAP), and the gate's machinery is read from where the gate script lives, not from the tree under test. Read from the
-// source, as the guards in scripts/gate-inputs.test.ts are: a new step that skips twrap fails here.
+// source: a new step that skips twrap fails here.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

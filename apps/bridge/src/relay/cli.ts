@@ -1,4 +1,4 @@
-// `talos-app relay connect | disconnect | update | auto on|off | status` (docs/deploy-railway.md "Keeping the relay up to date").
+// `talos-app relay connect | disconnect | update | auto on|off | status` (docs/deploy-railway.md "Keeping a release relay up to date").
 //   connect      the owner's, in a terminal only: reads a Railway token hidden (never from the command line), finds out which kind it is
 //                and which service is the relay, asks to confirm, and keeps the token in the key store.
 //   update       the agent may run it unless "Lock Talos settings" is on (agent-cli.ts decides): one redeploy, then it watches /healthz.

@@ -118,7 +118,7 @@ export function createWebPushTransport(
 
 /**
  * Templates that are not about chat content and so ignore the quiet window and per-thread settings. The Mac-side health
- * templates (`session_stopped`, `mod_quiet`, `mac_back`) are NOT here: they respect the quiet window (V2.3 rule 5).
+ * templates (`session_stopped`, `mod_quiet`, `mac_back`) are NOT here: they respect the quiet window.
  */
 const SYSTEM_TEMPLATES = new Set<PushIntent['template']>([
   'device_pinned',

@@ -114,7 +114,7 @@ it('continues polling with the working GitHub token after a replacement is refus
   const c = await githubConn(s)
   expect(workingPolls).toBe(1)
   const res = await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { token: replacement } })
-  expect(await res.json()).toMatchObject({ ok: false, detail: 'GitHub answered 401' })
+  expect(await res.json()).toMatchObject({ ok: false, detail: 'GitHub answered 401. Talos uses your old key again.' })
   s.f.clock.advance(2 * 3600_000)
   await s.tick()
   expect(attempts).toHaveLength(3)
@@ -122,6 +122,30 @@ it('continues polling with the working GitHub token after a replacement is refus
     lastToken: 'working',
     titles: ['After failed save'],
   })
+})
+
+it('keeps a new GitHub token that GitHub only had no time to check', async () => {
+  const used: Array<string | null> = []
+  let busy = false
+  const s = setup({
+    random: () => 0,
+    fetch: (async (_url, init) => {
+      used.push(new Headers(init?.headers).get('authorization'))
+      return busy ? new Response(null, { status: 403, headers: { 'retry-after': '60' } }) : Response.json([])
+    }) as typeof fetch,
+  })
+  const c = await githubConn(s)
+  busy = true
+  const token = `ghp_${'b'.repeat(36)}`
+  // ok: the wizard deletes the connection of a key that is answered with a refusal. The second time it is the same key.
+  for (const _ of [1, 2]) {
+    const res = await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { token } })
+    expect(await res.json()).toMatchObject({ ok: true, detail: expect.stringContaining('saved but not checked yet') })
+  }
+  busy = false
+  s.f.clock.advance(2 * 3600_000)
+  await s.tick()
+  expect(used).toEqual([TOKEN, token, token, token].map((t) => `Bearer ${t}`))
 })
 
 it('keeps a deleted connection out of poll storage after an in-flight response', async () => {

@@ -1,5 +1,5 @@
 /* biome-ignore-all lint/suspicious/noExplicitAny: frames are untyped JSON */
-// WP-V5 acceptance, bridge part (docs/V2-FEATURES.md V5.4). Real bridge (live, in process) + FakeRelay + FakeApp on a
+// WP-V5 acceptance, bridge part. Real bridge (live, in process) + FakeRelay + FakeApp on a
 // synthetic agent folder made in a temp dir. Nothing here reads a real notes folder.
 
 import { Database } from 'bun:sqlite'
@@ -312,7 +312,7 @@ describe('search and freshness', () => {
   test(
     'a new file becomes searchable by itself while the watch is on (no rescan is asked for)',
     async () => {
-      // docs/V2-FEATURES.md promises "a new file is searchable within 3 s": the watcher waits this long after the last change
+      // A new file is searchable within 3 s: the watcher waits this long after the last change
       // before it rescans. The wait runs on a fake clock here, so only the OS's own file event is waited for in real time.
       expect(WATCH_DEBOUNCE_MS).toBeLessThan(3000)
       const agent = makeAgent()

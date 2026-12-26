@@ -659,7 +659,7 @@ handoff_belt() {
   return 1
 }
 
-# tests: what race_mode says for <old>,<new> (scripts/gate-push.test.ts), and nothing else
+# tests: what race_mode says for <old>,<new> (the gate-push.*.test.ts files), and nothing else
 if [ -n "${GATE_PUSH_PRINT_RACE:-}" ]; then
   out="$(race_mode "${GATE_PUSH_PRINT_RACE%%,*}" "${GATE_PUSH_PRINT_RACE#*,}")"
   if [ -n "${GATE_PUSH_PRINT_RACE_WHY:-}" ]; then echo "$out"; else echo "${out%%:*}"; fi

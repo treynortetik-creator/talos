@@ -38,6 +38,7 @@ import {
   TERMINAL_ONLY,
 } from './launch-env.ts'
 import { preToolInto } from './pretool-hook.ts'
+import { SHELL_ENV } from './project-lock.ts'
 import { SHELL_STEERING_ENV, SHELL_STEERING_PREFIXES, shellSteeringKey } from './shell-steering.ts'
 import {
   HOOK_LANG,
@@ -231,6 +232,10 @@ export type WorkerInputs = {
   /** The thread's stored "Always allow" rules as Claude Code rule strings (always-rules.ts), read for this start; written into `permissions.allow`. */
   alwaysAllow?: readonly string[]
   memory?: boolean
+  /** The thread is a project (project-start.ts): no pointers from a hook, and no leave to edit the shared notes. */
+  project?: boolean
+  /** The shell a project's commands start through, which locks them (project-lock.ts). */
+  projectShell?: string
   autoMemory?: { autoMemoryEnabled: boolean; autoMemoryDirectory?: string } // Main's auto-memory, mirrored; absent: Claude Code's default
 }
 
@@ -271,6 +276,8 @@ export type Trusted = {
    * which must be in the settings (the parent's fence holds in a folder the parent does not contain).
    */
   parentDeny?: readonly string[]
+  /** The shell that locks a project's commands (project-lock.ts): both environments must name it. */
+  projectShell?: string
   /** The session's folder is not the agent folder: only `user` settings may load. */
   outsideAgentFolder?: boolean
   /** The supervisor's own read: the session's real folder is the agent folder (`isAgentFolder`). Absent: not known. */
@@ -526,7 +533,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.TALOS_SESSION_ROLE = 'worker'
   // Keep Main's state out of a worker with its own hook, even when that hook's memory switch is off.
   if (i.permissionHook.state) env[THREAD_STATE_ENV] = '1'
-  if (i.memory === false) env.TALOS_MEMORY_REFLEX_OFF = '1'
+  if (i.memory === false || i.project) env.TALOS_MEMORY_REFLEX_OFF = '1'
   env.TALOS_APP_HOME = i.talosHome
   env.TALOS_APP_WORKER_NONCE = i.nonce
   // after the strip above: a login environment that had them never carries them in; only a resume of a cut turn does
@@ -537,6 +544,8 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.TELEGRAM_STATE_DIR = noChannel
   env.IMESSAGE_STATE_DIR = noChannel
   Object.assign(env, compactWindowEnv(i.compactWindow))
+  const lockedShell = i.projectShell ? { [SHELL_ENV]: i.projectShell } : {}
+  Object.assign(env, lockedShell)
   // with a list, claude.ai connectors are not fetched (the setting below says the same; some versions read only one of them)
   if (connectorsOff(mcp)) env[CONNECTORS_ENV] = 'false'
 
@@ -568,7 +577,12 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   const plugins = workerPluginSwitches(i.threadPlugins, mcp?.disabledPlugins, isInstructionPlugin)
   let settings: Json = withInstructionFiles({
     enabledPlugins: plugins,
-    env: { TELEGRAM_STATE_DIR: noChannel, IMESSAGE_STATE_DIR: noChannel, ...compactWindowEnv(i.compactWindow) },
+    // the locked shell here too: the owner's user settings may name another, and these win
+    env: {
+      ...{ TELEGRAM_STATE_DIR: noChannel, IMESSAGE_STATE_DIR: noChannel },
+      ...compactWindowEnv(i.compactWindow),
+      ...lockedShell,
+    },
   })
   if (i.effort !== null) settings.effortLevel = i.effort
   Object.assign(settings, QUIET_NOTICE_SETTINGS)
@@ -669,6 +683,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     outsideAgentFolder: i.cwd !== null && i.settingSources !== undefined,
     inAgentFolder,
     osSandbox: i.osSandbox ?? null,
+    ...(i.projectShell ? { projectShell: i.projectShell } : {}),
     ...(i.autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit: i.autoContinueAtLimit }),
     allow: workerAllowRules(i),
   })
@@ -814,6 +829,8 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
       if (v !== spec.env[k]) no('forbidden_env', `settings.env.${k}`)
     } else if (strippedKey(k) || isInheritedClaudeVar(k)) no('forbidden_env', `settings.env.${k}`)
   }
+  if (trusted.projectShell && [spec.env, senv].some((e) => e[SHELL_ENV] !== trusted.projectShell))
+    no('fence_missing', "the project's commands would not run in their lock")
   // with the developer switch off (the supervisor's own read) the session has Main's access: no Talos-home fence is asked for, but the
   // write deny on the sessions' own files (workers/) always is
   if (fenceMissing(spec.settingsJSON, home, trusted.threadFence !== false).length > 0)
@@ -823,7 +840,10 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
     const have = new Set(Array.isArray(deny) ? deny : [])
     const lost = trusted.parentDeny.filter((r) => !have.has(r))
     if (lost.length > 0)
-      no('fence_missing', `the parent thread folder's deny rules are not in the settings: ${lost.join(', ')}`)
+      no(
+        'fence_missing',
+        `the folder deny rules (the parent thread's, a project's) are not in the settings: ${lost.join(', ')}`,
+      )
   }
   // the switch is on (the supervisor's own read): the settings carry the sandbox it built, locked, and its environment
   if (trusted.osSandbox) {

@@ -57,8 +57,6 @@ const createDraft = (meta: unknown, when: unknown = { type: 'times', days: 'week
   meta,
 })
 
-// Split from heartbeat-guard.test.ts (2026-11-29) so neither file runs into the 300 s per-file cap; same helpers, tests unchanged.
-
 describe('R1-4: a heartbeat job has to run in the live session', () => {
   const cases: Array<[string, Record<string, unknown>]> = [['runner headless', { runner: 'headless' }]]
   for (const [name, over] of cases) {

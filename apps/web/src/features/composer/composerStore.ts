@@ -12,7 +12,7 @@ import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useWaitingEditStore } from '../threads/waitingEditStore.ts'
-import { forgetHeld } from './fileWords.ts'
+import { exclusive, forgetHeld } from './fileWords.ts'
 import type { Mark } from './ImageAnnotationOverlay.tsx'
 import { quoteKey, type TerminalQuote } from './terminalQuote.ts'
 import { tooBigNote, uploadFailureNote } from './uploadError.ts'
@@ -66,7 +66,8 @@ export type FolderDrop = {
   /** The folder was no longer what the card said, so it asks again. */
   changed?: boolean
 }
-export type SendFailure = { texts: string[]; message: string }
+/** `kept`: the words as the thread's stored draft holds them, in front of the rest (see keepSendFailure). */
+export type SendFailure = { texts: string[]; message: string; kept?: string }
 /**
  * `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). `instead`: a box that holds exactly one of
  * these texts, offered earlier and not touched since, takes the new text in its place.
@@ -193,12 +194,12 @@ export const useComposerStore = create<State>((set, get) => ({
   },
   sendFailure: {},
   addSendFailure(threadId, text, message) {
-    set((s) => ({
-      sendFailure: {
-        ...s.sendFailure,
-        [threadId]: { texts: [...(ownValue(s.sendFailure, threadId)?.texts ?? []), text], message },
-      },
-    }))
+    set((s) => {
+      const cur = ownValue(s.sendFailure, threadId)
+      return {
+        sendFailure: { ...s.sendFailure, [threadId]: { ...cur, texts: [...(cur?.texts ?? []), text], message } },
+      }
+    })
   },
   takeSendFailure(threadId) {
     const v = ownValue(get().sendFailure, threadId)
@@ -316,9 +317,44 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
   otherTabDraft.delete(threadId)
   bump(loads, threadId, 1)
   const f = firsts.get(threadId)
-  if (!f) return stored
+  if (!f) return withoutFailed(threadId, stored)
   if (stored !== wholeDraft(f)) f.rest = stored // another tab's newer draft: the box shows it, and the words stay in front of it
   return f.rest
+}
+
+/** A stored draft without the words of a failed send in front of it: the box takes those from memory, with the failure line. */
+function withoutFailed(threadId: string, stored: string): string {
+  const kept = ownValue(useComposerStore.getState().sendFailure, threadId)?.kept
+  if (!kept) return stored
+  if (stored === kept) return ''
+  return stored.startsWith(`${kept}\n\n`) ? stored.slice(kept.length + 2) : stored
+}
+
+/** Threads whose box is on the screen: it takes the words of a failed send itself, and saves them. */
+const openBoxes = new Set<string>()
+export const noteBoxClosed = (threadId: string): void => void openBoxes.delete(threadId)
+
+/**
+ * A send failed after its box was gone: the words also go in front of the thread's stored draft, so they are still there when
+ * the app is closed before the owner returns. Under the lock a box reads its draft in, so one that opens meanwhile waits.
+ */
+export function keepSendFailure(storage: Storage, threadId: string): Promise<void> {
+  const reset = resets
+  return exclusive(threadId, async () => {
+    const failed = () => ownValue(useComposerStore.getState().sendFailure, threadId)
+    if (!failed() || openBoxes.has(threadId) || firsts.has(threadId)) return // a first message is still in its stored draft
+    const stored = (await storage.get<string>('drafts', threadId)) ?? ''
+    const f = failed()
+    if (!f || resets !== reset) return
+    const kept = f.texts.join('\n\n')
+    const rest = withoutFailed(threadId, stored)
+    await saveDraft(storage, threadId, rest.trim() ? `${kept}\n\n${rest}` : kept)
+    if (resets !== reset) return
+    useComposerStore.setState((s) => {
+      const now = ownValue(s.sendFailure, threadId)
+      return now ? { sendFailure: { ...s.sendFailure, [threadId]: { ...now, kept } } } : s
+    })
+  }).catch(() => {}) // not stored: the words are still in this page
 }
 
 /**
@@ -449,6 +485,7 @@ export function noteDraftEdit(threadId: string, text?: string): void {
  * empty text over a draft another tab saved.
  */
 export function noteBoxOpened(threadId: string): void {
+  openBoxes.add(threadId)
   cleanVer.set(threadId, editVer.get(threadId) ?? 0)
   sendEmptied.delete(threadId) // the first empty text of this box is the owner's own deletion, not that Send's
 }

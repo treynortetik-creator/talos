@@ -248,7 +248,7 @@ describe('digest body', () => {
 
 describe('events at rest', () => {
   // The relay reads inbox and webhook events whether a row holds plain text (event_json) or a sealed event (event_enc), and
-  // one row that no longer opens degrades only itself. Writing sealed rows is tested in events-sealed-at-rest.test.ts.
+  // one row that no longer opens degrades only itself.
   afterEach(() => resetAuthImplementation())
 
   function sample(title: string, id = newId('e'), over: Loose = {}): Loose {

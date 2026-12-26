@@ -76,18 +76,27 @@ export function threadArg(ctx: BridgeContext, args: Record<string, unknown>): st
 /**
  * The thread for a tool that POSTS (`reply`, `attach`, `app_show`). An archived thread is refused: the app leaves it out of
  * the thread list and out of every badge, so a row stored there would say "sent" and never be seen. The error names the
- * default thread, where the agent can post it instead. Reading an archived thread stays allowed (`threadArg`).
+ * default thread, where the agent can post it instead. Reading an archived thread stays allowed (`threadArg`). So is a thread
+ * another agent answers in, for everyone but its own session: a line of Claude's there would read as that agent's.
  */
 export function postThreadArg(ctx: BridgeContext, args: Record<string, unknown>): string {
   const asked = str(args.thread_id) ?? str(args.chat_id)
   const t = asked ? ctx.config.thread(asked) : undefined
-  if (t?.archived) {
+  const why = t?.archived
+    ? 'is archived, so the owner would not see this there'
+    : t && ctx.worker?.thread !== t.id && ctx.config.anotherAgents(t.id)
+      ? 'is answered by another agent, and only that one posts there'
+      : null
+  if (t && why) {
     const fallback = ctx.config.config.default_thread
+    const other = fallback !== t.id && !ctx.config.thread(fallback)?.archived
     throw new ToolError(
-      `Thread "${t.id}" is archived, so the owner would not see this there. Nothing was posted. ` +
-        (fallback !== t.id && !ctx.config.thread(fallback)?.archived
+      `Thread "${t.id}" ${why}. Nothing was posted. ` +
+        (other
           ? `Post it to "${fallback}" instead and say it is about "${t.name}".`
-          : 'Ask the owner to unarchive it.'),
+          : t.archived
+            ? 'Ask the owner to unarchive it.'
+            : 'Tell the owner in another thread.'),
     )
   }
   return threadArg(ctx, args)

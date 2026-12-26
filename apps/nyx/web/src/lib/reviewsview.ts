@@ -4,13 +4,13 @@ import type { PagePerson } from './server/types.ts';
 import type { Proposal, ProposalRow, ProposalState } from './server/types-reviews.ts';
 import { W } from './words.ts';
 
-/** Days waiting from which the mark "Waiting [n] days" is drawn (my choice, UI-SPEC section 8). */
+/** Days waiting from which the mark "Waiting [n] days" is drawn (my choice). */
 export const WAITING_FROM = 5;
 export const waitingNote = (days: number): string | null => (days >= WAITING_FROM ? W.board.waiting(days) : null);
 
 export type Tab = 'foryou' | 'yours' | 'decided';
 export const isTab = (v: unknown): v is Tab => v === 'foryou' || v === 'yours' || v === 'decided';
-/** The core's `view` for each tab (docs/API.md 11.3). */
+/** The core's `view` for each tab. */
 export const VIEW: Record<Tab, 'waiting' | 'mine' | 'decided'> = { foryou: 'waiting', yours: 'mine', decided: 'decided' };
 
 /** "today at 3:20 PM", "yesterday at 3:20 PM", or "Dec 4". */

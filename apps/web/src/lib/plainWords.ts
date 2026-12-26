@@ -63,6 +63,7 @@ const TALOS_TOOLS: Record<string, string> = {
   library_pinned: 'Checking pinned files',
   list_apps: 'Checking your apps',
   list_threads: 'Looking at your threads',
+  memory_lookup: 'Checking memory',
   memory_note_read: 'Checking memory',
   peer_send: OTHER_AGENT,
   permission_mode: 'Handling a permission setting',

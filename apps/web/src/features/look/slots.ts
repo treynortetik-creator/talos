@@ -1,5 +1,5 @@
 // Which panel of the jar a thread lives on. A pure function of the thread id, so a thread always turns to the same place:
-// FNV-1a over the id's UTF-8 bytes, modulo 12 (three bands, four angles each; the same 12 as the jar's slots.json:
+// FNV-1a over the id's UTF-8 bytes, modulo 12 (three bands, four angles each; the same 12 as in jarSpec.ts:
 // lower-1..4, main-1..4, upper-1..4). The angles keep clear of the two handles, which sit at 0 and 180 degrees.
 
 export const BAND_COUNT = 3

@@ -1,4 +1,4 @@
-// Driving mode's brain (docs/V2-FEATURES.md V4.1). Watches the client store while `driving_until` is in the future:
+// Driving mode's brain. Watches the client store while `driving_until` is in the future:
 //   - a voice reply that arrives LIVE goes into the FIFO (queue.ts); history is never spoken (judged by relay seq);
 //   - each agent text reply has its OWN 20 s phone-voice backup; only its own clip STARTING cancels it, a clip that
 //     fails leaves it running, and a reply the phone already read drops a late clip;

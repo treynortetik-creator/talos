@@ -1,4 +1,4 @@
-// Optional ntfy topic (docs/V2-FEATURES.md V2.3 rule 6): a phone push that does not depend on Web Push. Only health
+// Optional ntfy topic: a phone push that does not depend on Web Push. Only health
 // templates go here, and only the same fixed template text the Web Push carries. The topic URL is a capability, so it is
 // never logged, never returned by any route, and a failure logs the error name only.
 import type { Logger } from '../services.ts'

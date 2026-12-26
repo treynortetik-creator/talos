@@ -1,4 +1,4 @@
-// The environment the gate's own tests (gate.test.ts, gate-push.test.ts) run gate.sh, gate-push.sh and the hook in. These
+// The environment the gate's own tests (gate.test.ts, gate-push.*.test.ts) run gate.sh, gate-push.sh and the hook in. These
 // tests also run inside a real gate (its `vitest related` step), and a gate run exports what it decides: gate-push.sh --from
 // sets GATE_LANDING_HANDOFF, gate.sh sets TALOS_TEST_TIME_FACTOR, the heavy lock sets TALOS_HELD_LOCKS, a hook hands over
 // GIT_DIR and friends. Inherited, those changed what the scripts under test printed (a landing gate silenced the small-machine

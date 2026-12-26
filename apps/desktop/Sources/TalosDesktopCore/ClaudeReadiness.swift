@@ -60,8 +60,7 @@ public enum ClaudeRowState: Equatable, Sendable {
 }
 
 public enum ClaudeReadiness {
-  /// One state for the Claude row. The order is the precedence and it is the same as `claudeRowState` in
-  /// apps/web/src/features/agent-config/readiness.ts: a running install says so first, then no data, not found, too old, signed out,
+  /// One state for the Claude row. The order is the precedence: a running install says so first, then no data, not found, too old, signed out,
   /// a refused account, ready. A sign-in that is not known (nil) is not a sign-in problem.
   public static func state(_ facts: ReadyFacts?) -> ClaudeRowState {
     guard let facts else { return .checking }

@@ -70,7 +70,7 @@ async function hanging() {
   const claude = join(bin, 'claude')
   writeFileSync(
     claude,
-    `#!/bin/sh\ncase "$1" in agents) echo '[]'; exit 0;; esac\necho $$ >> ${pidFile}\nexec /bin/sleep 300\n`,
+    `#!/bin/sh\ncase "$1" in agents) echo '[]'; exit 0;; esac\necho $$ >> "${pidFile}"\nexec /bin/sleep 300\n`,
   )
   chmodSync(claude, 0o755)
   writeFileSync(

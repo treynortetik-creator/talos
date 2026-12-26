@@ -12,7 +12,9 @@ import {
   type WorkerEntryT,
   type WorkerThread,
 } from '@talos-app/protocol'
+import { firstRequestText, THREAD_FIRST_LINE } from '../main-wake.ts'
 import { setMcpOff } from '../mcp-off.ts'
+import { agentName, chooseAgent, inPaneLine } from '../other-agents/agents.ts'
 import { SdkDebtGate } from '../reply-debt-turn.ts'
 import { ownerZone } from '../router/owner-zone.ts'
 import { hitForResult, noteLimit } from '../router/stop-reason-words.ts'
@@ -22,6 +24,7 @@ import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
 import { markSaved, tellGone, turnEnded } from './conversation-gone.ts'
+import { settleFirstTurn, startWithMessage, tookMessage } from './first-turn.ts'
 import { debtPaid, folderReplaced, owedStart } from './folder-debt.ts'
 import { DEFAULT_BOUNDS, type GroupBounds } from './group.ts'
 import { type CancelledStart, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
@@ -97,7 +100,11 @@ export class SdkThreadRunner {
   private readonly debt = new SdkDebtGate<Rec>({
     p: () => this.p,
     clean: (rec, m) => sdkStopLine(m, this.nameOf(rec.id)) === null,
-    asked: (rec) => rec.asks.takeRaised(),
+    asked: (rec) => {
+      const posted = rec.textPosted
+      rec.textPosted = false
+      return rec.asks.takeRaised() || posted
+    },
     superseded: (rec) => rec.owed || this.draining || !!rec.ending || this.p.runtime(rec.id) !== 'sdk',
     nudge: (rec, text) => !!rec.input && !rec.input.ended && !this.nap.active(rec) && this.intoTurn(rec, text, false),
   })
@@ -281,7 +288,7 @@ export class SdkThreadRunner {
     }
     if (
       (rec.state === 'running' || rec.state === 'idle') &&
-      (rec.parkAfterTurn === 'update' || launchChanged(rec, thread))
+      (rec.parkAfterTurn === 'update' || launchChanged(rec, thread, this.p))
     ) {
       rec.owed = true
       this.save(rec)
@@ -301,7 +308,7 @@ export class SdkThreadRunner {
         }
         return 'delivered'
       case 'idle':
-        this.pointer(rec)
+        await this.deliver(rec)
         return 'delivered'
       default:
         retry.oweMessage(rec, this.p.clock)
@@ -314,10 +321,10 @@ export class SdkThreadRunner {
   async checkLaunch(threadId: string): Promise<void> {
     const [rec, thread] = [this.recs.get(threadId), this.thread(threadId)]
     if (!rec || !thread || rec.parkAfterTurn) return
-    if (rec.warm && !launchChanged(rec, thread) && !overLimit(this.recs.values(), this.p)) return
+    if (rec.warm && !launchChanged(rec, thread, this.p) && !overLimit(this.recs.values(), this.p)) return
     if (rec.warm) return this.endChild(rec, 'idle', 'parked') // ended, never restarted: nobody is waiting for it
     if (folderReplaced(rec, thread) && !this.paid(rec)) return void (await this.retryBegin(rec, thread))
-    if (launchChangeSettled(rec, thread, this.p.clock.now())) await this.parkForUpdate(rec)
+    if (launchChangeSettled(rec, thread, this.p.clock.now(), this.p)) await this.parkForUpdate(rec)
   }
 
   private async parkForUpdate(rec: Rec): Promise<void> {
@@ -361,12 +368,14 @@ export class SdkThreadRunner {
 
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
   interrupt(threadId: string, turn: string, how?: OwnerStopHow) {
+    const agent = this.recs.get(threadId)?.agent ?? null
     return ownerStop(
       forStop(this.recs.get(threadId), this.p),
       turn,
       {
         bound: (p) => bounded(this.p.clock, p, this.bounds.interruptMs),
         say: (t) => this.say(threadId, t),
+        who: agent === null ? undefined : agentName(agent),
         settle: (r) => clearRequestWatch(r, this.p.clock),
         save: (r) => this.save(r),
         cancelSteer: (r) => releaseSteer(r, this.p.clock),
@@ -380,6 +389,7 @@ export class SdkThreadRunner {
   private readonly requestSilent = requestFire({
     audit: (e, f) => this.p.audit(e, f),
     name: (id) => this.nameOf(id),
+    who: (rec) => agentName(rec.agent),
     stop: (rec, turn, how) => this.interrupt(rec.id, turn, how),
   })
 
@@ -434,10 +444,18 @@ export class SdkThreadRunner {
         return this.p.audit('sdk_switch_waits', { thread: threadId, why: 'group alive' })
       forgetChild(rec)
     }
+    // another agent's conversation is nothing for a pane, and the entry is what says whose thread this is: kept, unless it is Claude's again
+    const saved = this.p.threads()?.find((t) => t.id === threadId)?.agent
+    if (rec.agent !== null && this.p.agentOf?.(threadId, saved) !== 'claude') return this.switchHold(rec, false)
     // the session id and a message still owed go to the pane engine, which starts for it (a message is never left for Main)
     // The id is left BEFORE the entry goes: a crash between the two leaves both (the pane engine skips an owned thread); the reverse could lose the id.
     if (this.p.runtime(threadId) === 'sdk') return
-    this.p.handoff?.give(threadId, rec.entry.session_id, rec.owed && !this.paid(rec), ranFolder(rec))
+    this.p.handoff?.give(
+      threadId,
+      rec.agent === null ? rec.entry.session_id : null,
+      rec.owed && !this.paid(rec),
+      ranFolder(rec),
+    )
     if (!this.p.store.delete(threadId)) return this.p.audit('sdk_switch_waits', { thread: threadId, why: 'file' })
     this.recs.delete(threadId)
     this.p.audit('sdk_switched_out', { thread: threadId })
@@ -541,6 +559,16 @@ export class SdkThreadRunner {
       this.fail(rec, 'start_failed', unknown)
       return 'failed'
     }
+    // who answers, before anything is built for the start; a choice that cannot be followed starts nothing, never Claude instead
+    const who = p.agentOf ? p.agentOf(rec.id, thread.agent) : (thread.agent ?? null)
+    const chosen = typeof who === 'object' && who !== null ? who : chooseAgent(who, rec.agent)
+    const driver = chosen && 'id' in chosen && thread.inPane ? { refused: inPaneLine(chosen.name) } : chosen
+    if (driver && 'refused' in driver) {
+      this.go(rec, 'starting') // as above
+      this.say(rec.id, driver.refused)
+      this.fail(rec, 'start_failed', driver.refused)
+      return 'failed'
+    }
     // the live cap: a quiet SDK session of ours makes room; none that can, over the limit or hold (cap-room.ts)
     const [max, elsewhere] = [p.maxLive?.() ?? null, p.liveElsewhere?.() ?? 0]
     const room = roomFor(this.recs.values(), now, max, elsewhere, p.keepLive?.() ?? null)
@@ -564,9 +592,10 @@ export class SdkThreadRunner {
       if (!gone) return hold(HOLD.child)
       forgetChild(rec)
     }
+    p.first?.recover(rec.id, rec.entry.cwd, rec.entry.session_id) // what a session that could not be ended until now had been given
     rec.holdSince = null
     this.switchHold(rec, false) // only now: a hold just above still waits, so the router must too
-    const session = { ...prepareSession(rec, thread, p, env, now), env }
+    const session = { ...prepareSession(rec, thread, p, env, now, driver?.id ?? null), env, driver }
     this.go(rec, 'starting')
     p.trace?.begin?.(rec.id)
     const { out, dropped } = await launchPastStall(this.tryHost, rec, thread, session)
@@ -585,8 +614,9 @@ export class SdkThreadRunner {
       }
       // the message that started this goes in now (the pointer); with none owed the session waits
       const current = this.thread(rec.id)
-      if (current && launchChanged(rec, current)) await this.endChild(rec, rec.warm ? 'idle' : 'update', 'parked')
-      else if (rec.owed) this.pointer(rec)
+      if (current && launchChanged(rec, current, this.p))
+        await this.endChild(rec, rec.warm ? 'idle' : 'update', 'parked')
+      else if (rec.owed) await this.deliver(rec)
       else if (rec.lostWork.length > 0) this.intoTurn(rec, withLostWork(rec, null, p.clock.now()), false)
       else {
         this.go(rec, 'idle')
@@ -604,6 +634,26 @@ export class SdkThreadRunner {
     return null
   }
 
+  /** A message for a resting session: its turn starts with the message itself when it can, else with the pointer (first-turn.ts). */
+  private deliver(rec: Rec): Promise<void> {
+    const rests = () => !!rec.input && !rec.input.ended && !rec.ending && !this.detached && !this.nap.active(rec)
+    if (this.p.first && !rec.owed) {
+      rec.owed = true // until it is in: a stop or a crash leaves it for the next start
+      this.save(rec)
+    }
+    clearTimer(rec, this.p.clock, 'idleTimer')
+    return startWithMessage(rec, this.p.first, {
+      rests,
+      line: () => this.pointer(rec),
+      put: (text, turn) => {
+        rec.owed = false
+        rec.turn = { tools: false, rerun: false }
+        this.intoTurn(rec, firstRequestText(text, THREAD_FIRST_LINE), false, turn)
+      },
+      more: () => void (this.p.messageWaits?.(rec.id) !== false && this.notify(rec.id)),
+    })
+  }
+
   /** Types the pointer line into the session's stream; the session is in a turn from here. */
   private pointer(rec: Rec): void {
     if (!rec.input || rec.input.ended || this.nap.wake(rec)) return
@@ -614,12 +664,12 @@ export class SdkThreadRunner {
   }
 
   /** One user message that starts a turn: the idle timer is cleared, the turn's tools start empty, the session is running. */
-  private intoTurn(rec: Rec, text: string, pointerTurn: boolean): true {
+  private intoTurn(rec: Rec, text: string, pointerTurn: boolean, uuid?: string): true {
     clearTimer(rec, this.p.clock, 'idleTimer')
     rec.seen = { tools: [] }
     rec.pointerTurn = pointerTurn
     if (rec.state !== 'running') this.debt.turnStarts(rec) // a turn right after another goes on with what that one read
-    const sent = userText(text)
+    const sent = userText(text, uuid)
     rec.sentUuid = sent.uuid ?? null
     rec.input?.push(sent)
     const now = turnStamp(rec, this.p.clock.now())
@@ -641,7 +691,7 @@ export class SdkThreadRunner {
           finishedResults.add(m.uuid)
         }
         rec.reply.offer(m)
-        this.onMessage(rec, m)
+        this.onMessage(rec, rec.asks.result(m))
       }
     } catch (e) {
       err = e
@@ -705,7 +755,9 @@ export class SdkThreadRunner {
     if (rec.state === 'running' && !ownersEnd && jobResult(rec, m)) return void this.jobEnded(rec, m)
     const steer = steerResult(rec, m, this.p.clock, this.late, ownersEnd)
     const told = this.p.signInTold?.(rec.id) === true // its sign-in line is the owner's one line for the turn
-    const unclaimed = ownersEnd || told ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
+    const failed = 'agent_stop' in m // another agent's failed turn says itself why (stop-reason.ts)
+    const back = settleFirstTurn(rec, this.p.first, ownersEnd || tookMessage(m)) // the owner's Stop never brings the message again
+    const unclaimed = ownersEnd || told || failed ? null : judgeTurn(rec.seen, m, rec.pointerTurn || back)
     const nowMs = this.p.clock.now()
     const limit = noteLimit(rec, m as { api_error_status?: unknown }, ownersEnd, {
       hit: hitForResult(m as { result?: unknown; errors?: unknown }, rec.seen.limit, rec.lastLimit, nowMs),
@@ -717,7 +769,8 @@ export class SdkThreadRunner {
     rec.turn = null
     if (unclaimed) reportUnclaimed(this.p.audit, rec.id, unclaimed, (line) => this.say(rec.id, line))
     this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
-    if (!ownersEnd && !told) this.say(rec.id, notedStop(this.p.audit, rec.id, m, this.nameOf(rec.id), limit))
+    if (!ownersEnd && !told)
+      this.say(rec.id, notedStop(this.p.audit, rec.id, m, this.nameOf(rec.id), limit, agentName(rec.agent)))
     const at = isoOf(this.p.clock.now())
     rec.entry = turnEnded(rec, at, this.p)
     this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })
@@ -726,7 +779,7 @@ export class SdkThreadRunner {
       return
     }
     const current = this.thread(rec.id)
-    if (rec.owed && current && launchChanged(rec, current)) rec.parkAfterTurn ??= 'update'
+    if (rec.owed && current && launchChanged(rec, current, this.p)) rec.parkAfterTurn ??= 'update'
     if (rec.parkAfterTurn || steer === 'restart' || this.p.runtime(rec.id) !== 'sdk') {
       const why = rec.parkAfterTurn ?? (steer === 'restart' ? 'restart' : 'owner')
       this.finishPark(rec, why)
@@ -883,6 +936,7 @@ export class SdkThreadRunner {
   private childEnded(rec: Rec, err: unknown, pid: number, gone: boolean): void {
     const p = this.p
     this.debt.abandon(rec) // what the child read is the restart report's business now
+    settleFirstTurn(rec, p.first, !!rec.ending && rec.sentUuid === null) // before the end is in the file: a cut turn's message waits again
     const now = p.clock.now()
     const at = isoOf(now)
     const asked = rec.ending?.asked ?? null

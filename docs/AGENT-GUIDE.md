@@ -17,27 +17,11 @@ parts talk to each other:
 - **Bridge** (`apps/bridge`): runs on the Mac as an MCP server for the agent, and keeps the messages (for good unless the owner chooses a time).
 
 `apps/desktop` is the optional Swift menu-bar app that starts and watches the agent. `packages/protocol` is the contract all of
-them share. The one-screen picture is [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
+them share. The one-screen picture is in [`README.md`](../README.md), "How it is built".
 
 ## Where things are
 
-| You want to change                      | Look in                                                                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A message, frame or HTTP route shape    | `packages/protocol/src`: frames, models, http; who may send or store a frame: `packages/protocol/src/frame-table.ts`      |
-| Card kinds, and who may create each     | `CARD_KIND_TABLE` in `packages/protocol/src/models.ts`; every other list and rule follows it                              |
-| What the agent is told and can call     | `INSTRUCTIONS` in `apps/bridge/src/instructions.ts`; tools in `apps/bridge/src/tools`                                     |
-| Relay routes, hub, storage              | `apps/relay/src/routes.ts`, `apps/relay/src/route-table.ts`, `apps/relay/src/core/hub.ts`, `apps/relay/src/core/store.ts` |
-| Relay database changes                  | `apps/relay/migrations`                                                                                                   |
-| App screens                             | `apps/web/src/features/<name>`; the socket client is `apps/web/src/lib/socketClient.ts`                                   |
-| Error reports (problems)                | `docs/ERRORS.md`; `packages/protocol/src/problems.ts`, `apps/web/src/features/problems`, `apps/bridge/src/problems`       |
-| Settings screen                         | `apps/web/src/features/settings`                                                                                          |
-| A theme token (colour, font, radius)    | `apps/web/src/theme/tokens.css`. Setting, card kind, tool: `docs/CUSTOMIZE.md`                                            |
-| Webhook sources (Gmail, GitHub, ...)    | `packages/integrations/src/<name>`, user docs in `docs/integrations`                                                      |
-| Fakes and contract tests                | `packages/testkit/src`                                                                                                    |
-| Mac menu-bar app                        | `apps/desktop/Sources`                                                                                                    |
-| The plugin that runs inside Claude Code | `plugins/talos-app-mod`                                                                                                   |
-| CI and local checks                     | `scripts/ci-local.sh`, `docs/CI-LOCAL.md`                                                                                 |
-| Relay environment variables             | `.env.example`. Bridge and hook variables (`TALOS_APP_HOME`, `bridge.env`) are in `docs/bridge.md` and `docs/APPS.md`.    |
+The table is in [`AGENTS.md`](../AGENTS.md).
 
 Deeper docs, read when the task needs them: [`docs/SECURITY.md`](SECURITY.md) (what is protected and how),
 [`docs/PROTOCOL.md`](PROTOCOL.md), [`docs/bridge.md`](bridge.md), [`docs/THREADS.md`](THREADS.md),

@@ -1,4 +1,4 @@
-import { type InboxItemT, MsgId, ownValue } from '@talos-app/protocol'
+import { type InboxItemT, MsgId, NAME_QUESTION, ownValue, STOP_HERE } from '@talos-app/protocol'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
@@ -25,8 +25,11 @@ import { ContextView, InboxScreen } from '../registry.ts'
 import { ThreadSearchPanel } from '../search/ThreadSearchPanel.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { MainTop } from '../start/MainTop.tsx'
+import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { JobLine } from '../thread-sessions/JobLine.tsx'
 import { SESSION_TONE, SessionDetails, SessionPill, useSessionDetails } from '../thread-sessions/SessionStatus.tsx'
+import { SignInAgainLine } from '../thread-sessions/SignInAgainLine.tsx'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { UsageLimitLine } from '../thread-sessions/UsageLimitLine.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { StuckLine, WaitingLine } from '../thread-sessions/WaitingLine.tsx'
@@ -48,6 +51,9 @@ import { useMissingThread } from './useMissingThread.ts'
 import { useThreadFindBar } from './useThreadFindBar.ts'
 import { useAgentName } from './useThreads.ts'
 import { useThreadState, WorkingRow } from './WorkingRow.tsx'
+
+/** The chat's title while the agent has no name yet. */
+const UNNAMED = 'Your agent'
 
 export function ThreadScreen({ highlightCard }: { highlightCard?: string }) {
   const { thread: threadId = '' } = useParams()
@@ -81,6 +87,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const nav = useNavigate()
   const agent = useAgentName()
   const macName = useMacName() // iPhone app with two or more Macs: the message box names the Mac, as the header does
+  const other = useThreadAgent(threadId) // who answers, when it is not Claude
   const chatWidth = useChatWidth()
   const threads = useTalos((s) => s.threads)
   const thread = threads.find((t) => t.id === threadId)
@@ -101,6 +108,12 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const chatEmpty = useTalos(
     (s) => (ownValue(s.messages, threadId)?.length ?? 0) === 0 && !s.cards.some((c) => c.thread_id === threadId),
   )
+  // the setup interview asks for the agent's name: the last message of this chat is that question
+  const naming = useTalos((s) => {
+    const last = ownValue(s.messages, threadId)?.at(-1)
+    return last?.author === 'agent' && last.choices?.at(-1) === STOP_HERE && !!last.text?.endsWith(NAME_QUESTION)
+  })
+  const unnamed = naming && agent === 'Talos' // the name it comes with
   const [item, setItem] = useState<InboxItemT | null>(null)
   // the phone's thread search, laid over the thread (which stays mounted, so closing keeps the scroll place)
   const location = useLocation()
@@ -161,7 +174,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
           <>
             <div className={findBar.open ? 'hidden' : 'contents'}>
               <PhoneHeader
-                thread={thread}
+                thread={unnamed ? { ...thread, name: UNNAMED } : thread}
                 state={state}
                 statusLabel={status?.label}
                 searching={searching || findBar.open}
@@ -203,16 +216,18 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                 )}
               >
                 {fold > 2 ? null : <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={40} />}
-                <h1
-                  data-look-title
+                <div
                   className={cn(
-                    'm-0 max-w-max flex-1 truncate font-display text-xl font-semibold leading-tight',
+                    'max-w-max flex-1 font-display text-xl',
                     nameCh(fold, hasCount) === 10 ? 'min-w-[10ch]' : 'min-w-[6ch]',
                     fold === 5 && 'min-w-[min(6ch,100%)] max-w-none',
                   )}
                 >
-                  {thread.name}
-                </h1>
+                  <h1 data-look-title className="m-0 truncate font-display text-xl font-semibold leading-tight">
+                    {unnamed ? UNNAMED : thread.name}
+                  </h1>
+                  <AgentMark thread={thread} className="font-sans" />
+                </div>
                 {/* Size the pill alongside the title: one row (headerFold.ts makes the room). */}
                 <div aria-live="polite" className="contents">
                   {session ? (
@@ -337,16 +352,23 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <div className="relative h-0 shrink-0">
           <UndoStrip />
         </div>
-        <UsageLimitLine threadId={threadId} />
+        {(!other || other.limits) && <UsageLimitLine threadId={threadId} />}
         <StuckLine threadId={threadId} name={thread?.name ?? 'This thread'} />
         <WaitingLine threadId={threadId} />
         <JobLine threadId={threadId} />
+        <SignInAgainLine threadId={threadId} />
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
         <TimelineScrollProvider value={scrollRef}>
           <Composer
             threadId={threadId}
-            placeholder={isInbox ? 'Ask about your inbox' : `Message ${macName ?? agent}`}
+            placeholder={
+              isInbox
+                ? 'Ask about your inbox'
+                : naming
+                  ? 'Or type a name'
+                  : `Message ${other?.name ?? macName ?? agent}`
+            }
           />
         </TimelineScrollProvider>
         <ItemSheet item={item} onClose={() => setItem(null)} />

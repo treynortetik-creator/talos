@@ -2,30 +2,13 @@
 
 **Optional, macOS only. Runs as part of the seed, in Step 3, alongside the four connectors.**
 
-Every other source in this kit captures what *happened* to you: mail you received, meetings you
-were invited to, channels you sat in. This one captures **what you concluded** — the note you
-chose to type while the meeting was still going. It has already been through a human filter
-deciding it was worth writing down, which makes it, per staged word, the densest source in the kit.
-
-It is also the only source with no work/personal boundary, so it has two gates the others do not.
+This one captures **what you concluded**. It is also the only source with no work/personal boundary, so it has two gates the others do not.
 
 ---
 
 ## Why this is allowed when Google Drive and Notion are not
 
-`SEED-WIKI.md` closes the connector list at Gmail, Calendar, Slack and Zoom, and turns away shared
-document stores on two grounds. **That closure stands.** Apple Notes is not a connector and is not
-a document store; it is a local, single-user app. Checked against the same two tests, it passes
-both:
-
-- **Reach.** The objection to Drive is that a recency listing returns whatever the whole company
-  touched, and a bare listing can surface a spreadsheet of individual customer
-  records nobody asked for. Apple Notes cannot do that. It is one person's own note store on
-  their own machine, and nothing another person wrote can appear in it. That is a **tighter** blast
-  radius than Gmail, which is full of other people's words.
-- **Yield.** The objection is that documents do not tell you who works with whom. True of a file
-  store, false here: meeting notes are a person's own account of a conversation, and they routinely
-  name the people, the decision and the open question in one paragraph.
+It is a local, single-user app: one person's own note store on their own machine, and their own account of who said what.
 
 **Do not use this as precedent to re-open the connector list.** Drive, Notion, SharePoint, Dropbox
 and Confluence are still out, for the reasons written in `SEED-WIKI.md`.
@@ -34,14 +17,8 @@ and Confluence are still out, for the reasons written in `SEED-WIKI.md`.
 
 ## 🔴 The gate, and why it has two stages
 
-**Folder names do not predict folder contents. This was measured, not assumed.**
-
-The first real test of the puller pointed at a folder whose name sounded entirely work-adjacent.
-It returned private personal content: a diary-style entry, and notes on personal life goals.
-Nothing in the folder name predicted either one, and the person who picked that folder would not
-have predicted it either.
-
-So folder opt-in alone is not enough. The flow is three steps and **you may not collapse them**:
+**Folder names do not predict folder contents**: a folder that sounded entirely like work held a diary.
+The flow is three steps and **you may not collapse them**:
 
 ### Step 1 — show them their own folders
 

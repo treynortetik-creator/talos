@@ -1,4 +1,4 @@
-// A proposal as the core sends it (docs/API.md 6.6, 11.2 to 11.4) and the other answers of the suggestion and review screens, checked by hand like every answer
+// A proposal as the core sends it and the other answers of the suggestion and review screens, checked by hand like every answer
 // of the core. A wrong shape is a ShapeError, never a half-drawn screen. Each parser rebuilds the object from known fields only.
 import { isInstant } from '../dates.ts';
 import { bad, day, id, int, list, nullable, oneOf, pagePerson, parsePage, placeOf, readReview, rec, str } from './validate.ts';

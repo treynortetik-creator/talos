@@ -20,7 +20,7 @@ A full build takes a few minutes on an M-series Mac.
 | `talos_clips.py` | the clip library: one pose function per clip (pure Python, no Blender) |
 | `talos.blend` | the saved scene: model, armature, one action per clip (fake-user), camera |
 | `tools/finish.py` | composes the cream contours, downsamples, packs sprite sheets, animated WebP, WebM, previews and the contact sheet |
-| `tools/score.py`, `tools/refmask.py`, `tools/critic_sheet.py`, `tools/round.sh` | the match-the-icon loop: silhouette IoU and part measurements against the brand icons, plus side-by-side boards for a critic |
+| `tools/round.sh <dir>` | renders the three stills in the icon poses, scores them against the brand icons and writes side-by-side boards |
 
 ## Method
 
@@ -32,34 +32,8 @@ The pipeline is a 3D-to-sprite pipeline: a rigged model, one fixed camera, flat 
   ichor `#FFB15C`, and emissive eyes, core and gear.
 - **Cream part edges come from an ID pass.** Every part renders a second time in a unique flat colour.
   `finish.py` draws a cream line wherever two parts or the background meet, at that part's line width.
-  That one mechanism gives the silhouette line, the bead separations, the eye rings and the rivet rings.
-  An inverted-hull outline was tried first and dropped, because a hull only shows against things behind the part.
-- **Incised panel lines are material lines.** Helmet chevron, ridge band, face seam, jaw, waist band and crest plates are
-  plane-distance masks in each part's own object coordinates. The parts are rigid and bone-parented, so the lines ride the body through every pose ("lines hold").
-- **Face features are drawn in icon pixels.** Eyes, smile, ^^ eyes, blush, brows, worried mouth, sweat drop and rivets
-  are traced in the icon's pixel coordinates and projected onto the 3D surface through the render camera.
-  From the render view they land where the icon has them.
-- **Rig.** FK for the body plus analytic 2-bone IK for the arms and legs. Every frame is keyed into one action per clip.
-  `eye_glow` and `core_glow` are custom properties on the armature that drive the emissive materials.
-  Expressions switch with toggle bones (`face_n`, `face_h`, `face_w`, `sweat`, `hammer`).
-- **Matched to the icon by iteration** (the photo-to-3d loop):
-  1. Render three stills in the icon poses (pleased, beaming, worried).
-  2. Measure silhouette IoU and the eye and core positions against the icons.
-  3. A fresh critic that never saw the build compares side-by-side boards.
-  4. Revise.
 
-## Clips (24 fps)
-
-| clip | frames | plays | notes |
-|---|---|---|---|
-| idle | 72 | loop | breathe and bob, one blink, core pulse |
-| working | 48 | loop | hammer taps (3 per loop), gear spins fast, eye glow flickers |
-| talking | 48 | loop | eye glow and head bob ride an amplitude curve (in the JSON as `amplitude`); `talking-glow` is the eye + core glow layer alone, for live amplitude in voice mode |
-| thinking | 72 | loop | head tilt, clamp to the jaw, eyes up |
-| beaming | 36 | once, hold last | squash, hop, ^^ eyes and blush |
-| worried | 48 | once, hold last | clamp scratches the helmet, sweat drop |
-| wave | 48 | once, hold last | hello, back to the idle pose |
-| rounds | 32 | loop | walking in place (his patrol of Crete) |
+The clips, their frames and whether they loop are the `CLIPS` table in `talos_clips.py`.
 
 ## Outputs
 
@@ -73,82 +47,50 @@ The pipeline is a 3D-to-sprite pipeline: a rigged model, one fixed camera, flat 
 - `../preview/talos-<clip>-preview.mp4`: each clip on terracotta, labelled.
 - `../contact-sheet.png`: every clip, six frames each.
 
-Web note: VP9-alpha WebM plays with transparency in Chrome, Edge and Firefox. Safari needs the HEVC `.mov` (VideoToolbox, so the `.mov` step needs macOS).
+## Desktop companion atlases
 
-## How close it is to the icon
-
-Six build rounds. Each round was judged by a fresh critic agent that never saw the build, comparing renders to the three icons side by side.
-- **Silhouette IoU against the icons:** 0.77 (round 1) to 0.85-0.87 (final).
-- **Eye and core centres:** within about 1% of figure height.
-- **Critic verdicts:** "same character: no" in round 1, "yes" from round 2 on; "ship as-is: yes" in rounds 4 and 5.
-
-The icon stills used for the loop are `ref-pleased`, `ref-beaming` and `ref-worried` in `talos_clips.py`. `bash tools/round.sh <dir>` renders them, scores them and writes the boards.
-
-## Desktop companion atlases (C-ART, DESKTOP-COMPANION-SPEC section 9)
-
-The same Talos, animated for the Mac desktop companion. No redesign: the model, rig, materials and proportions are untouched; the
-new poses are new pose functions (`c_blink`, `c_walk_*`, `c_waiting`, `c_hammer`, `c_statue`, `c_landed`, `c_review`, `c_bust`) and
-the `d_*` entries in `talos_clips.py`. The 8 web clips and 3 reference stills are not edited, and `assets/mascot/web` does not change.
+The same Talos, animated for the Mac desktop companion: the `d_*` entries in `talos_clips.py`.
 
 ```bash
 python3 assets/mascot/3d/tools/atlas.py measure   # largest even 2x cell every pose fits (sets CELL2_RENDER)
 python3 assets/mascot/3d/tools/atlas.py build     # renders, finishes and packs apps/desktop/Resources/companion/ (about a minute)
-python3 assets/mascot/3d/tools/check_atlas.py     # spec 11.1 acceptance 1 and 3; exit 0 = pass
+python3 assets/mascot/3d/tools/check_atlas.py     # exit 0 = pass; its header lists every check
 python3 assets/mascot/3d/tools/atlas.py build --season christmas   # the Christmas set (hat on, crest hidden) into Resources/companion/christmas, same layout
 python3 assets/mascot/3d/tools/check_atlas.py apps/desktop/Resources/companion/christmas     # its checks: the hat's felt red joins the palette
 python3 assets/mascot/3d/tools/atlas_proof.py sheet <dir> <out.png> <photo.jpg>   # every state at 1:1 on white, black and a photo
-python3 assets/mascot/3d/tools/atlas_proof.py real <dir> <out_dir> <photo.jpg>    # REAL-SIZE sheets (see below)
+python3 assets/mascot/3d/tools/atlas_proof.py real <dir> <out_dir> <photo.jpg>    # real size: open in Preview at "Actual Size"
 python3 -m unittest discover -s assets/mascot/3d/tools -p 'test_atlas.py'         # the unit tests; each one goes red on the art it guards
 ```
 
-Python deps for the checks and tests: `pip install -r assets/mascot/3d/requirements.txt` (Pillow, numpy, scipy). The vitest wrapper
-(`scripts/companion-art.test.ts`) runs them when the art changed or the deps are installed, and skips with a notice otherwise.
-
-Needs the same tools as the web build (Blender 5.x, numpy, Pillow, scipy). `TALOS_DESKTOP=1` makes `talos_clips.CLIPS` include the
-`d_*` clips; `atlas.py` sets it, and so does `build.sh` for the saved `talos.blend` (which carries every `d_*` action). A plain
-`build.sh` still renders and packs only the 8 web clips; a partial `CLIPS=...` build leaves `talos.blend` alone.
+Python deps for the checks and tests: `pip install -r assets/mascot/3d/requirements.txt` (Pillow, numpy, scipy). Run
+`check_atlas.py` and the unit tests by hand after a change to the art; `CompanionRealArtTests.swift` reads the bundled art on every Swift run.
 
 | file | grid | cell | holds |
 |---|---|---|---|
 | `talos-2x.png`, `talos-1x.png` | 8x9 | 192x208, 96x104 | `idle`, `running-right`, `running-left`, `waving`, `jumping`, `failed`, `waiting`, `running`, `review` |
 | `talos-ext-2x.png`, `-1x` | 8x3 | same | `talking`, `statue`, `landed` |
-| `talos-acts-a-2x.png`, `-1x` | 32x3 | same | the acts, first half (see below): the doze, the gear, the scroll. In both sets |
+| `talos-life-2x.png`, `-1x` | 8x6 | same | the idle antics |
+| `talos-loops-2x.png`, `-1x` | 20x6 | same | the idle life loops and the sleeping loop |
+| `talos-acts-a-2x.png`, `-1x` | 32x3 | same | the acts, first half: the doze, the gear, the scroll. In both sets |
 | `talos-acts-b-2x.png`, `-1x` | 24x4 | same | the acts, second half: the watering can, cheer, facepalm, peek. In both sets |
 | `talos-tree-2x.png`, `-1x` | 60x2 | same | **the Christmas set only** (`christmas/`): the tree beat and the eye twinkle |
-| `ember-2x.png`, `-1x` | 11x1 | same | eye and core glow alone, for the stepped opacity layer: one cell per clip that can hold still, cut from that clip's `still` pose (see below). **Amends the 1x1 row of spec 9.1** |
+| `ember-2x.png`, `-1x` | 11x1 | same | eye and core glow alone, for the stepped opacity layer: one cell per clip that can hold still, cut from that clip's `still` pose. |
 | `mini-2x.png`, `-1x` | 4x1 | 88, 44 | tondo busts: pleased, worried, waiting, statue (gear hidden, part lines 2.4x heavier, clipped to a circle with a cream ring) |
-| `mini-ember-2x.png`, `-1x` | 4x1 | 88, 44 | the bust's eye and core glow, in the column of its state (`pleased`, `worried`, `waiting`; the statue's column is empty). **Amends the 1x1 row of spec 9.1** |
+| `mini-ember-2x.png`, `-1x` | 4x1 | 88, 44 | the bust's eye and core glow, in the column of its state (`pleased`, `worried`, `waiting`; the statue's column is empty). |
 | `companion.json` | | | the manifest: per clip `atlas`, `row`, `frames` as `[column, ms]`, `loop`, `still` (the Reduce Motion column) |
 
-Ember (spec 3.2), what a controller needs to know:
-- Each clip that can hold still has `"ember": {"cell": k, "cols": [still]}` in `companion.json`. The layer is exact on the body only while the
-  displayed column is in `cols`; show it only then (Idle: column 0, so it is off for the two blink frames; settled Working: column 7; Needs you:
-  column 0, which `waiting` ends on; every Reduce Motion still). Statue has no ember: asleep, eyes dim.
-- The layer is the glow drawn about 2x brighter than the glow baked into the body, so stepping its opacity from 0 to 1 moves the masked pixels
-  by about 20/255 on average (eye colour goes orange to pale yellow). The first cut used the baked glow itself, which moved them by 2.5/255.
-  Whether the steps read on a real panel at the chosen opacities is for C-PANEL to prove.
-- `check_atlas.py` fails when a cell is more than 3% off the body's glow in its column, or steps by less than 15/255.
-- `waiting` holds (loop false, ends on column 0): spec 2.2 says Needs you holds with ember, and ember runs only while no clip plays.
-
-Real size: `atlas_proof.py real` writes `real-2x-<white|black|photo>.png` tagged 144 dpi (and `real-1x-*` at 72 dpi), each about 1200 px
-wide, with the ember layer on and Mini at 44 pt. Open one in Preview at "Actual Size" on the Retina panel and one image point is one screen point.
-
-Cell border at 1x: the spec says nothing opaque within 3 px of a cell edge. At 1x the anchor row is 100 of 104 and the stroke is 1 px, so a
-planted sole ends 3 px from the bottom edge and `check_atlas.py` holds both scales to 3 px (the 2 px waiver of the old 2 px stroke is gone).
+Each clip that can hold still has `"ember": {"cell": k, "cols": [still]}` in `companion.json`. Show the layer only while the displayed
+column is in `cols`.
 
 Facts a reader needs:
 - `anchor` `[96, 200]` is in 2x pixels: the cell's horizontal centre and the row of the sole. The 1x anchor is half of it. Every frame
   except the two airborne hop frames (`jumping` columns 1-2; column 3 has landed, so Poke's four-frame hop ends on the ground) has its lowest foot on that row; the window is one fixed crop of the
   render for every clip, so a clip can be swapped for another in place.
-- The cream outer line is a separate stroke at final size: 1.5 px at 2x, 1 px at 1x (0.75 pt and 1 pt), half of the first version. The render's
-  own outer line (a part against the background) is halved too (`OUTER_K` in `atlas.py`); the part lines between parts are untouched.
-- 1x is its own render at half the cell (`CELL2_RENDER / 2`), supersampled 4x. It is never a runtime scale of the 2x sheet.
+- 1x is its own render at half the cell. It is never a runtime scale of the 2x sheet.
 - `running-right` and `running-left` are two renders with the figure turned each way. Nothing is mirrored (his arms differ).
 - The `idle` row is three poses (open, half, closed) on a still body; its `frames` list holds the eyes open for 12 s between blinks. The
   breath and core pulse belong to the ember layer, not the body.
-- `running` (one strike per 2 s) has no snap, head jerk, gear spin or eye flicker (the hammer takes 220 ms from the top pose to the strike); its last column is the settled pose and is its `still`.
-- The Mini busts hide the gear and the rivets (the `hide` list of the `d_bust` clips, matched by object-name prefix; the build fails if it matches nothing).
-- The Mini tondo is framed by `BUST_CENTER_Z` and `BUST_RADIUS_BU` in `tools/atlas.py` (3.45 and 2.25 BU; 3.30 and 1.86 cut the crest). `build_mini` measures the crest (`crest` and `crest_holder`, plus its part line) in the ID pass of every bust and fails the build when it reaches the inner ring, at 1x and 2x; `core_reach` does the same for the orange `core` (the outer bezel, `port_ring`, may still lose a pixel or two to the ring). The ring, corner and glow checks of `check_atlas.py` pass clipped art, so this guard is what protects the crest.
+- The Mini tondo is framed by `BUST_CENTER_Z` and `BUST_RADIUS_BU` in `tools/atlas.py`; the build fails when the crest reaches the ring.
 - Everything in `frames` is a hold table: ms is the time on that column, and a column may repeat.
 - The palette is black `#141110`, cream `#F3E6CF` and the ember family (`#FFB15C` and the core and gear golds the model already uses).
 
@@ -156,94 +98,21 @@ Facts a reader needs:
 
 `tools/atlas.py build` writes every PNG through `zopfli.png.optimize` (a lossless pass: the same pixels, about 15-25% fewer bytes, the same bytes every
 run) when the Python module is installed: `pip install --user zopfli` (on a system Python that refuses, add `--break-system-packages`). Without it
-the files are plain `optimize=True` PNGs and the plain set goes over the limits (4 MB for the whole folder in `check_atlas.py` and `test_atlas.py`,
+the files are plain `optimize=True` PNGs and a set can go over the limits (6 MB for the whole folder in `check_atlas.py` and `test_atlas.py`,
 1.9 MB for the loop sheets), which `check_atlas.py` reports as "install zopfli". So build with zopfli present and commit what the build wrote.
 
-### Walk and sleeping loop
+## The clips on each sheet
 
-`running-right` / `running-left`: 8 art cells (one leg cycle) played twice, 16 frames of 83 ms, the window moving 48 pt/s, so a planted foot slides back
-8 px per cell at 2x (`talos_clips.c_walk`). Both walks keep the shared window (`AIRBORNE` in `atlas.py` and `check_atlas.py`). `sleep-loop` (loops sheet,
-row 5): 20 cells of 360 ms, two breaths, Z's on three props; cell 0 is the settle's last cell. `tools/preview_walk_sleep.py` makes before/after GIFs.
+What each clip does is said in `talos_clips.py`; its row, frames and times are in `companion.json`. Every idle antic starts and ends on the
+idle stance, so it cuts to Idle with no pop. Props are rigid parts in `talos_build.py`: add a new one after every older part, so no older part's ID
+changes, and hide it unless a pose shows it. The tree sheet and its two clips exist only in `christmas/`.
 
-## Acts (the `talos-acts-a` and `talos-acts-b` sheets) and December's tree (the `talos-tree` sheet)
+`tools/atlas.py build --only life` (or `loops`, `acts`, `tree`) renders just that sheet and writes no manifest; `tools/life_sheet.py` makes labelled
+contact sheets.
 
-Ported from the batch-1 art (commit 0596a206b, 2026-12-01, never landed) onto the planted-foot walk and the folder-per-season layout. The cells are not
-doubled and the walks, the border and the look are main's. The new clips are pose functions in `talos_clips.py` and the props are new rigid parts in
-`talos_build.py` (added after every older part, so no older part's ID changes; each is hidden unless a pose shows it).
-
-| clip | cells | plays | what he does |
-|---|---|---|---|
-| `doze` (sheet a, row 0) | 32 | 5.4 s | one row, both halves: he yawns, nods off standing up (head down, eyes shut and dim, Z's), then wakes with a start, a hop and a head shake |
-| `fall-asleep`, `wake-up` | cells 0-15, 15-31 of the doze row | 1.65 s + 0.4 s hold, 2.7 s | the two halves on their own: the wake starts on the cell the fall ends on |
-| `tinker-gear` (a, row 1) | 20 | 2.2 s | takes a brass gear out in his left clamp, spins it, taps it twice, nods, puts it away |
-| `read-scroll` (a, row 2) | 20 | 2.6 s | unrolls a scroll in front of his chest, reads (the eyes scan), nods, rolls it up |
-| `water-plant` (b, row 0) | 24 | 2.64 s | a potted plant by his right foot; he tips a watering can over it and the plant perks up |
-| `cheer` (b, row 1) | 16 | 1.28 s | both clamps up, two hops, the beaming face |
-| `facepalm` (b, row 2) | 16 | 1.76 s | his right clamp over his eyes, a slow head shake, a sweat drop |
-| `peek` (b, row 3) | 16 | 1.76 s | leans in from the screen-left edge of his cell (the rest of him out of sight), looks at you, blinks, smiles, leans out |
-| `xmas-tree` (Christmas set, `talos-tree` row 0) | 60 | 5.93 s | pulls a little tree from behind his back, plants it, walks round it with both claws held in, steps up behind it and puts the star on, walks home |
-| `xmas-eyes` (Christmas set, `talos-tree` row 1) | 12 | 1.39 s | the idle stance, the eyes twinkle amber, red, green, red, green, amber |
-
-The Christmas set has the hat on every one of them (`santa()`, the crest hidden), the same as every other clip there. The tree sheet exists only in
-`christmas/` and its two clips only in that folder's `companion.json`; the plain manifest does not name them.
-
-```bash
-python3 assets/mascot/3d/tools/atlas.py build --only acts            # writes talos-acts-{a,b}-{1x,2x}.png (no manifest) in about 3 min on a GPU
-python3 assets/mascot/3d/tools/atlas.py build --only acts --season christmas --out apps/desktop/Resources/companion
-python3 assets/mascot/3d/tools/atlas.py build --only tree --season christmas --out apps/desktop/Resources/companion
-```
-
-Windows: `BLENDER` may point at a small wrapper that runs `blender.exe` and turns `/home/...` arguments into `\\wsl$\...` paths (and lists the
-`TALOS_*` switches in `WSLENV`); nothing else in the tools is platform-specific. The rendered bytes can differ from a Mac's by GPU noise, so a
-sheet is committed from one machine and compared with `same_art`, never byte for byte across machines.
-
-`peek` and the tree keep the one shared window in every cell (`ACTS_FIXED` in `talos_clips.py`): peek leaves its cell on
-purpose and the tree walks in depth, so neither has a sole on the anchor row. The cheer's hops and the doze's wake-up start are airborne cells
-(`ACTS_AIR`), like the jump's. `check_atlas.py` carries the same waivers: peek may cross its cell's left edge, and the tree is out of the feet
-and keyline checks, never the border one. One acts sheet would be 34 MiB decoded at 2x, over the 19 MiB cap every sheet is held to, so the clips are on two: sheet a (32 wide, the doze row is both
-halves) and sheet b (24 wide) are 14.6 MiB each at 2x. The cells are the same ones, only laid out in two grids.
-
-## Idle antics (the desktop companion's `talos-life` sheet)
-
-While he is idle and awake the desktop companion plays a gentle little thing every 1 to 3 minutes, so he never stands frozen.
-All of it is pose and animation on the same model; the only new parts are two flat black Z letters (`zzz_a`, `zzz_b`, same cream contour
-as every other part), hidden unless a pose shows them (a pose that does not name a Z has none, so every older clip renders as before).
-
-| clip | cells | plays | what he does |
-|---|---|---|---|
-| `sit` | 7 | 7.0 s | sits down, legs out to the sides, swings his feet, glances aside, gets up |
-| `nap` | 8 | 15.6 s | lies on his side with his arms tucked in, eyes shut and dim, core glow breathing slowly, Z's bob up and down, gets up |
-| `stretch` | 7 | 3.9 s | arms up and out, head back, eyes squeezed shut in a wide grin (the beaming face), shakes it off |
-| `scratch` | 7 | 4.4 s | looks left, looks right, scratches his head with his right clamp |
-| `stumble` | 8 | 2.2 s | toe catches, windmills, catches himself, shakes his head |
-| `tinker` | 8 | 4.2 s | takes out the hammer, holds it up and turns it over, gives it two light taps, puts it away |
-| `sleep`, `wake`, `wake-low` | the nap's cells | 1.9 s, 1.5 s, 0.6 s | going to sleep is the lying-down half of the nap, waking is the getting-up (same row, a different hold table); `wake-low` gets up from the seated cell, for a wake that cuts the nap while he is still going down |
-
-Every antic starts and ends on the idle stance (`tools/check_atlas.py` measures the silhouette overlap), so a clip cuts to Idle with no pop.
-`talos-life-{1x,2x}.png` is 8 x 6 cells of the same size as the other sheets; the manifest's `atlases` block states the grid and the loader
-reads it. The antics carry their own glow in the body, so they have no ember cell. `python3 tools/atlas.py build --only life --out DIR` renders
-just this sheet (about 15 s) for looking at; the full build writes everything. `tools/life_sheet.py` makes the labelled contact sheets from frames
-the real sprite view drew (`CompanionAnticGuiTests` with `TALOS_RENDER_OUT`).
-
-## Idle life loops (the `talos-loops` sheet)
-
-What the desktop companion shows all day instead of a frozen pose. These are posed through the rig (chest, shoulders, hips, arms,
-head, eyes), never by sliding the picture: the root only moves a little over feet that stay planted (`stand` counter-offsets the
-ankles, and `atlas.py` lifts each frame so the lowest foot sits on the anchor row).
-
-| clip | plays | what he does |
-|---|---|---|
-| `idle-loop` | 4.0 s, loops (the Idle base) | breath in the chest and shoulders, a slow weight shift with the hips following, the arms hanging and swaying, the head drifting and tilting, one blink |
-| `idle-look` | 5.0 s, once | the eyes lead, the head turns to screen left, holds, turns to screen right, holds, comes back; the body turns a few degrees |
-| `needs-loop` | 4.0 s, loops (the Needs-you base) | rocks gently heel to toe, glances away and back to you, his free clamp drifts, one blink |
-| `needs-beckon` | 3.0 s, once | looks right at you, nods, the free clamp curls toward himself twice |
-| `needs-tap` | 3.0 s, once | glances down at his foot, a light toe tap, looks back up, one blink |
-
-All five are authored at 24 fps and sampled to cells by `loop_cells` in `talos_clips.py`: a pose is held while the true motion stays within
-`LOOP_TOL` (about a pixel at the shown size), never past a third of a second, so fast moments (a blink, a head turn) get many cells and slow
-ones few. The sheet is one row per clip, `LOOP_COLS` wide; its grid is in `companion.json` like the others. The loops carry their own glow in
-the body, so none has an ember cell. `python3 tools/atlas.py build --only loops --out DIR` renders just this sheet (about a minute).
-`companion.json` is written in the committed layout (`dump_manifest`), so a rebuild changes only what changed.
+The rendered bytes differ a little between machines, so a sheet is committed from one machine and compared with `same_art`, never byte for
+byte. Every sheet is held to 19 MiB decoded, which is why the acts are on two. `peek` and the tree keep one shared window in every cell
+(`ACTS_FIXED`), and the cheer's hops and the doze's wake-up start are airborne cells (`ACTS_AIR`); `check_atlas.py` allows for both.
 
 ### Web head angles
 
@@ -262,6 +131,6 @@ The Christmas idle has its own gaze sheet, `talos-christmas-head-angles.webp`: t
 
 ## Seasonal web clips
 
-Titan can preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe`, `get_up`, `idle_glance`, `idle_nod`, and `idle_stretch`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
+Preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe`, `get_up`, `idle_glance`, `idle_nod`, and `idle_stretch`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
 
-The web picker in `apps/web/src/ui/mascotClips.ts` plays a pose or a seasonal look only if its stem is listed in `mascotArt`; otherwise it plays the ordinary pose, never another pose's clip. A test keeps `mascotArt` equal to the posters under `apps/web/public/brand/mascot`. To publish approved art, add its PNG poster and alpha MOV/WebM files there as `talos-<stem>.*` (and the same WebM, MOV and WebP under `assets/mascot/web`, with a row in `sizes.json`), then add the stem to `mascotArt`. To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.
+The web picker in `apps/web/src/ui/mascotClips.ts` plays a pose or a seasonal look only if its stem is listed in `mascotArt`; otherwise it plays the ordinary pose, never another pose's clip. Keep `mascotArt` equal to the posters under `apps/web/public/brand/mascot`. To publish approved art, add its PNG poster and alpha MOV/WebM files there as `talos-<stem>.*` (and the same WebM, MOV and WebP under `assets/mascot/web`, with a row in `sizes.json`), then add the stem to `mascotArt`. To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.

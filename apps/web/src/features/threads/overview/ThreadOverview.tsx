@@ -1,7 +1,7 @@
 // A thread's Overview page (`/t/:thread/overview`, owner's layout B): a header with the thread's icon, name and one summary
 // line, then tabs. It is also where an existing thread's settings live (the Settings tab; the "..." menu and the thread
 // rows open it). Everything shown comes from data the app already holds.
-import type { ThreadT } from '@talos-app/protocol'
+import { projectOf, type ThreadT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTalos } from '../../../lib/client.ts'
@@ -11,7 +11,10 @@ import { Link } from '../../../ui/link.tsx'
 import { Meander } from '../../../ui/Meander.tsx'
 import { ScrollRegion } from '../../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
+import { ProjectSettings } from '../../projects/ProjectSettings.tsx'
+import { AgentMark } from '../../thread-sessions/AgentMark.tsx'
 import { useInstructionsDraft } from '../../thread-sessions/Instructions.tsx'
+import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { useThreadForm } from '../manage/useThreadForm.ts'
 import { ActivityTab, InstructionsTab, MemoryTab, SchedulesTab, ToolsTab } from './OtherTabs.tsx'
 import { OverviewTab } from './OverviewTab.tsx'
@@ -57,7 +60,16 @@ export function ThreadOverviewScreen() {
         )}
       </p>
     )
-  return <ThreadOverviewPage key={thread.id} thread={thread} settingsAsked={wanted?.n ?? 0} />
+  const all = params.get('all') === '1'
+  if (projectOf(thread) && !all) return <ProjectSettings key={thread.id} thread={thread} />
+  return (
+    <ThreadOverviewPage
+      key={thread.id}
+      thread={thread}
+      settingsAsked={wanted?.n ?? 0}
+      {...(all ? { tab: 'settings' } : {})}
+    />
+  )
 }
 
 export function ThreadOverviewPage({
@@ -72,6 +84,14 @@ export function ThreadOverviewPage({
 }) {
   const nav = useNavigate()
   const summary = useSummary(thread)
+  const other = useThreadAgent(thread.id)
+  // the tools are Claude's and its plugins', the jobs are Claude's too
+  const tabs = OVERVIEW_TABS.filter(
+    ([v]) =>
+      (!other || (v === 'tools' ? other.commands : v !== 'schedules' || other.jobs)) &&
+      // what a project may look up is in its own settings
+      (v !== 'memory' || !projectOf(thread)),
+  )
   // one draft for the tabs that edit the thread's own fields (Instructions' topic, Settings): Save in either sends what changed
   const form = useThreadForm(thread)
   // held here because another tab unmounts the editor
@@ -94,6 +114,7 @@ export function ThreadOverviewPage({
             <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={56} framed />
             <div className="min-w-0 flex-1 basis-48">
               <h1 className="m-0 truncate font-display text-2xl font-semibold sm:text-3xl">{thread.name}</h1>
+              <AgentMark thread={thread} className="pt-1 text-sm" />
               <p className="m-0 pt-1 text-sm text-text-2" data-testid="overview-summary">
                 {summary.join(' · ')}
               </p>
@@ -104,7 +125,7 @@ export function ThreadOverviewPage({
             className="flex w-full max-w-full gap-0 overflow-x-auto overflow-y-hidden px-2"
             aria-label="Thread overview sections"
           >
-            {OVERVIEW_TABS.map(([v, label]) => (
+            {tabs.map(([v, label]) => (
               <TabsTrigger key={v} value={v} className="mb-0 shrink-0 whitespace-nowrap px-4">
                 {label}
               </TabsTrigger>

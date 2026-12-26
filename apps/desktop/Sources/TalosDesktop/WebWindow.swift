@@ -13,7 +13,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var signedIn = false {
     didSet {
       if signedIn { refreshDevicePinned() }
-      if !signedIn { companionGone(); PdfWindow.closeAll() }
+      if !signedIn { companionGone(); PdfWindow.closeAll(); macSettings.pageGone() }
       applyTerminal()
       applyShellPane()
     }
@@ -34,7 +34,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         terminalRect = nil; modalRect = nil; modalIsComposer = false; controlRects = []; applyModal()
         terminal.close()
         stopTerminalSessions()
-        forgetShellPaneSlot()
+        forgetShellPaneSlot(); macSettings.pageGone(); agentNowTold = nil
       }
     }
   }
@@ -86,6 +86,11 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   let shellPane = OwnerShellPane()
   /// The one road for a pane Run into that shell (ShellRunChannel.swift, made in WebWindowShellPane.swift).
   private(set) lazy var runChannel = makeRunChannel()
+  private(set) lazy var macSettings = makeMacSettingsDesk()  // one Settings: what the page asks of this Mac (MacSettingsBridge.swift)
+  var agentNowHeight: Int? { didSet { if agentNowHeight != oldValue { tellAgentNow() } } }  // what "My agent now" needs in the page
+  var agentNowTold: NativeToWeb?  // the last `mac_agent_now` this page got
+  private(set) var offersMacSettings = false  // `WebPolicy.macSettings` is in the user agent of the page that is up
+  let macPanel = MacSettingsPanel()  // the part of Settings this app draws over the page (MacSettingsPanel.swift)
   var shellPaneSlot: (thread: String, rect: TerminalViewRect)?
   /// Set while this Mac is signing out or being forgotten, until the next document loads: the page that is on its way out is
   /// still alive and may say it is signed in and ask for a pane, and no shell may start for it.
@@ -110,6 +115,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   var terminalSessionsTimerRunningForTest: Bool { sessionsTimer != nil }
 
   var window: NSWindow?
+  var lookWatch: [NSKeyValueObservation] = []  // the page's colour and the Mac's look, for the title bar (WebWindowLook.swift)
   private(set) var webView: WKWebView?
   private var bridge: NativeBridge?
   private var activity: NSObjectProtocol?
@@ -118,7 +124,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// The last load failed (relay down at launch, network not up yet, web process gone): the window sits hidden for days,
   /// so it retries by itself and `show()` reloads at once.
   @Published private(set) var loadFailed = false {
-    didSet { if loadFailed != oldValue { updateFailureOverlay() } }
+    didSet { if loadFailed != oldValue { updateFailureOverlay(); applyMacSettings() } }
   }
   private var failureOverlay: NSView?
   private var retryAttempt = 0
@@ -179,7 +185,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     guard r != relay else { return }
     let reveal = localChat?.window?.isVisible == true
     localChat?.close()
-    PdfWindow.closeAll()
+    PdfWindow.closeAll(); macSettings.pageGone()
     relay = r
     devicePinned = nil
     if r == nil { window?.orderOut(nil) }
@@ -269,7 +275,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let cfg = WKWebViewConfiguration()
     cfg.websiteDataStore = .default()
     cfg.preferences.inactiveSchedulingPolicy = .none  // keep the socket and notifications alive while hidden
-    cfg.applicationNameForUserAgent = WebPolicy.userAgentApplicationName(version: Self.version)
+    offersMacSettings = MacSettingsBridge.agentRunsHere()
+    cfg.applicationNameForUserAgent = WebPolicy.userAgentApplicationName(version: Self.version, agentRunsHere: offersMacSettings)
     let bridge = NativeBridge(relay: relay)
     bridge.delegate = self
     self.bridge = bridge
@@ -289,6 +296,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     w.delegate = self
     w.intercept = { [weak self] e in self?.interceptKey(e) ?? false }
     wireInputStamps(w)
+    w.tabbed = { [weak self] e in self?.macPanel.tab(e) == true }
+    macPanel.onLeave = { [weak self] e in self?.leaveMacPart(e) }
     w.center()
     w.setFrameAutosaveName("TalosWebWindow")
     w.contentMinSize = NSSize(width: 380, height: 400)  // the phone layout fits
@@ -337,13 +346,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
     wv.setValue(false, forKey: "drawsBackground")
+    followLook(of: wv)
     return wv
   }
 
   /// A web process that stopped answering can't be reloaded in place (OBSERVED: the load never starts), so the view is
   /// replaced: a new view on the same configuration and data store gets a fresh web process, and the old view is retired
   /// (#1868: a released view's process can linger for good, holding hundreds of MB beside the new one).
-  private func replaceWebView() {
+  private func replaceWebView(at address: URL? = nil) {
     guard let relay, let w = window else { return }
     let fresh = makeWebView()
     w.contentView = fresh
@@ -353,7 +363,15 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     replaced = true
     failureOverlay = nil
     if loadFailed { updateFailureOverlay() }
-    fresh.load(URLRequest(url: relay.url))
+    fresh.load(URLRequest(url: address ?? relay.url))
+  }
+
+  /// A new view whose user agent offers the settings of this Mac, or no longer does (`followAgentPlace`).
+  func offerMacSettings(_ on: Bool) {
+    guard let config, window != nil else { return }
+    offersMacSettings = on
+    config.applicationNameForUserAgent = WebPolicy.userAgentApplicationName(version: Self.version, agentRunsHere: on)
+    replaceWebView(at: webView?.url.flatMap { u in relay.flatMap { WebPolicy.decide(u, relay: $0) == .allow ? u : nil } })
   }
 
   /// Ends a replaced view: its page, its delegates and its web process. Tests swap it for a recorder.
@@ -422,7 +440,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// not signed in, or what is left of the room inside the window is too small.
   func applyTerminal() {
     if !signedIn { stopTerminalSessions() }
-    guard let wv = webView,
+    guard !macPanel.isShown, let wv = webView,
       let frame = TerminalViewRect.placement(
         asked: terminalRect, pageReady: pageReady, signedIn: signedIn,
         windowVisible: windowVisibleForTest ?? (window?.isVisible == true), in: wv.bounds.size, flipped: wv.isFlipped,
@@ -533,11 +551,15 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       pageReady = true
       if replaced { replaced = false; onPageReplaced?() }
       setSignedIn(signedIn)  // also lays the terminal out: `signedIn` is set on every ready
+      if followAgentPlace(atStart: true) { break }  // what waits for the page waits for the new one
       if terminalRect != nil { startTerminalSessions() }
       let pending = queued
       queued = []
       for q in pending { deliver(q) }
       pushNotifyPermission()
+      agentNowTold = nil
+      tellAgentNow()
+      applyLook()
       if companionReplies { deliver(.companionReplies(on: true, shown: [], epoch: companionRepliesEpoch)) }  // a reloaded page starts at off: tell it again
     case .badge(let n): needsYou = n
     case .threads(let t): threads = t
@@ -571,7 +593,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .terminalResume, .pickFolder, .droppedFolder, .captureAck, .newPairCode, .controlsView: routeShellMessage(m)
+    case .terminalResume, .pickFolder, .droppedFolder, .captureAck, .newPairCode, .controlsView, .macSettingsGet, .macSettingsSet, .macSettingsOpen: routeShellMessage(m)
     }
   }
 
@@ -951,7 +973,7 @@ extension WebController {
     return RevokeOutcome(
       kind: .failed,
       note: "Disconnected \(revoked) of \(found) devices; \(failed) couldn't be disconnected. This window may be one of the disconnected, "
-        + "so its sign-in and saved key were deleted. Choose Disconnect this Mac in Mac Permissions & Startup, Phone & Mac, to disconnect the rest.",
+        + "so its sign-in and saved key were deleted. Choose Disconnect this Mac in \(MacSettingsText.accountsPath) to disconnect the rest.",
       revokedSome: true)
   }
 }

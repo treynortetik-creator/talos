@@ -1,4 +1,4 @@
-// Text attachment contents in the `files` column (docs/V2-FEATURES.md V3.1, P1). The LIVE bridge only, 20 files per tick
+// Text attachment contents in the `files` column. The LIVE bridge only, 20 files per tick
 // (every 5 s, sooner while a backlog moves), never on the inbound queue. Only files in the bridge's own media folder are
 // read: the sidecar `<media_id>.json` names a path, and a path that resolves outside that folder (an agent upload from
 // elsewhere on the Mac) is skipped.

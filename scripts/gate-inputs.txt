@@ -1,4 +1,4 @@
-# The gate's own inputs: the ONE list (scripts/gate-inputs.test.ts checks it), of every file the gate sources, runs, or reads its
+# The gate's own inputs: the ONE list, of every file the gate sources, runs, or reads its
 # verdict from. Read in three places, always from main's copy and never from the change being judged:
 #   - gate-push.sh's rebase-clean pass (the gate passed, main moved, the rebase was clean, and no new main commit touches a file
 #     of this change) pushes after the cheap checks only when no new main commit touches a GATE-WIDE input: the part of this list

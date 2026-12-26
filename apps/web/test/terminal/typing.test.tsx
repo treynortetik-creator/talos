@@ -318,8 +318,7 @@ describe('term keys', () => {
 })
 
 // The phone's typing (remote/PhoneTyping.tsx): the hidden input the phone's own keyboard types into, the key strip above the
-// keyboard, the more-keys panel, sticky and locked Ctrl, Hide typing, paste, and that nothing typed is kept. The real thing in a
-// browser, with the real xterm, is test/terminal/phone-tap-to-type.spec.ts.
+// keyboard, the more-keys panel, sticky and locked Ctrl, Hide typing, paste, and that nothing typed is kept.
 describe('phone typing', () => {
   afterEach(() => {
     cleanup()
@@ -605,7 +604,7 @@ describe('phone typing', () => {
 
 // What a phone in a type or shell view needs of its screen (remote/usePhoneScreen.ts): the tab bar steps aside while the view is open
 // and comes back when it ends (Close and Watch only both end it; so does leaving the screen), the screen follows the keyboard, and a
-// tap on the terminal raises the keyboard. The page with the real tab bar is test/terminal/phone-tap-to-type.spec.ts.
+// tap on the terminal raises the keyboard.
 describe('phone screen', () => {
   afterEach(() => {
     cleanup()

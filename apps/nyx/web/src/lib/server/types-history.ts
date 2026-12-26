@@ -1,4 +1,4 @@
-// What the core sends for History (routes proposed in the History slice; docs/FOLLOWUPS.md), as the app reads it: parsed in validate-history.ts, from known fields only.
+// What the core sends for History (apps/nyx/docs/FOLLOWUPS.md, "History"), as the app reads it: parsed in validate-history.ts, from known fields only.
 import type { Day, Instant, PagePerson } from './types.ts';
 import type { FieldChange } from './types-reviews.ts';
 

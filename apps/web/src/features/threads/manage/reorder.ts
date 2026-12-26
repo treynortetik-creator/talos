@@ -1,4 +1,4 @@
-// Pure reorder maths for ReorderList (unit-tested in test/threads/manage.test.ts).
+// Pure reorder maths for ReorderList.
 
 /** `list` with the item at `from` moved to `to`. Never mutates. */
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {

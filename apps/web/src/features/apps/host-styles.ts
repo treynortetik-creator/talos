@@ -1,5 +1,5 @@
 // M2.5: Talos tokens -> the MCP Apps style variables, resolved for the current theme and resent when it changes.
-// The keys are exactly the spec's literal union (test/apps/host.test.ts checks each against the SDK's schema).
+// The keys are exactly the spec's literal union in the SDK's schema.
 
 export type Theme = 'light' | 'dark'
 

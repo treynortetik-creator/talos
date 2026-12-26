@@ -4,6 +4,8 @@
 // to its first PREAMBLE_MAX characters, counted as Swift counts them (grapheme clusters, not UTF-16 units or bytes).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { ProjectSettings } from '@talos-app/protocol'
+import { projectOpening } from './project-start.ts'
 import { stateHome } from './thread-state-seed.ts'
 
 /** Swift's `String.prefix(8000)`: characters, as a reader sees them. */
@@ -49,6 +51,10 @@ export function workerPreamble(
   sharedOk = true,
   fence?: string | null,
   memory = true,
+  /** The thread is a project: its own opening text (project-start.ts), and the thread's WORKER.md after it. */
+  project?: ProjectSettings,
+  /** Its commands run in the lock (project-lock.ts). */
+  locked = false,
 ): string {
   let text: string | null = null
   try {
@@ -58,7 +64,12 @@ export function workerPreamble(
   } catch {
     text = null
   }
-  if (text !== null && !BLANK.test(text)) return firstCharacters(text, PREAMBLE_MAX)
+  const own = text !== null && !BLANK.test(text) ? firstCharacters(text, PREAMBLE_MAX) : null
+  if (project) {
+    const state = stateHome(folder, agentDir, id, sharedOk, fence).file
+    return [projectOpening(id, state, agentDir, project, locked), own].filter((x) => x !== null).join('\n\n')
+  }
+  if (own !== null) return own
   if (!memory) return `You are the session for the Talos thread "${id}".\nNo git commands in the agent folder.`
   return defaultPreamble(id, folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence).file)
 }

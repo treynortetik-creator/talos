@@ -3,16 +3,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { START_CHOICES, START_QUESTION } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import {
-  greeting,
-  HELLO_CHOICES,
-  HELLO_FILE,
-  HELLO_KV,
-  onboardingText,
-  pollOnboardingHello,
-  readRequest,
-} from '../src/onboarding-hello.ts'
+import { HELLO_FILE, HELLO_KV, onboardingText, pollOnboardingHello, readRequest } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(15_000)) // a harness start (8 s) and one wait (4 s)
@@ -40,7 +33,7 @@ const rows = (x: Harness) =>
   x.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'reply')
     .map((r) => r.raw as { message: { text: string; author: string; thread_id: string; choices?: string[] } })
-    .filter((m) => m.message.text === greeting('Talos'))
+    .filter((m) => m.message.text === START_QUESTION)
 
 describe('the setup hello', () => {
   test('exactly once: a second request, and two polls at once, add nothing', async () => {
@@ -136,13 +129,13 @@ describe('the setup hello', () => {
     expect(readRequest(v2, now).ok).toBe(false)
   })
 
-  test('the greeting is there with its buttons, no owner bubble is, and the agent sees system/onboarding', async () => {
+  test('the first question is there with its buttons, no owner bubble is, and the agent sees system/onboarding', async () => {
     h = await startHarness()
     ask(h)
     await h.bridge.poll()
     await waitFor(() => hellos(h as Harness).length === 1, 4000, 'the note')
     const said = rows(h)[0]?.message
-    expect(said).toMatchObject({ author: 'agent', thread_id: 'general', choices: HELLO_CHOICES })
+    expect(said).toMatchObject({ author: 'agent', thread_id: 'general', choices: START_CHOICES })
     expect(h.bridge.ctx.store.ownerRowsSince(new Date(0).toISOString(), 10)).toHaveLength(0)
     const n = hellos(h)[0]
     expect(n?.meta).toMatchObject({ trust: 'system', kind: 'onboarding' })

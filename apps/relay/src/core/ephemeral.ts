@@ -1,4 +1,4 @@
-// The ONE request router for ephemeral app -> bridge reads (docs/V2-FEATURES.md V1.3, review finding 8). A signed read
+// The ONE request router for ephemeral app -> bridge reads. A signed read
 // goes to the live bridge WITHOUT appendEvent; its answer goes back to the asking socket only, by request_id, within
 // 30 s. Nothing here is ever stored: no event, no outbox row, no seen id. With the Mac offline the app gets
 // `error{ref, mac_offline}` at once.

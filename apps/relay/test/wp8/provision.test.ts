@@ -64,7 +64,7 @@ describe('one-time webhook provisioning', () => {
       fields: { api_key: `lin_api_${'a'.repeat(24)}`, team_id: 'team-1' },
     })
     expect(await res.json()).toMatchObject({ ok: true })
-    // the webhook, and one question: whose key it is (hooks/linear-assigned.test.ts)
+    // the webhook, and one question: whose key it is
     expect(v.calls).toHaveLength(2)
     expect(v.calls[1]?.body).toContain('viewer')
     const sent = JSON.parse(v.calls[0]?.body ?? '{}') as { variables: { input: Record<string, string> } }

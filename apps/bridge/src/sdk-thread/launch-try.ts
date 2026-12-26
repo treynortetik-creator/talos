@@ -3,6 +3,8 @@
 // alone); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
 import type { WorkerThread } from '@talos-app/protocol'
 import { launchOffOf } from '../mcp-off-list.ts'
+import type { AgentDriver } from '../other-agents/agent.ts'
+import { launchAgent } from '../other-agents/launch.ts'
 import { askCallbacks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
@@ -43,7 +45,13 @@ export type TryHost = {
  * The try, and when a resume's init waited on an MCP server that never connected, one more with talos-app alone (mcp-stall.ts).
  * `dropped`: the servers this start found hanging.
  */
-export async function launchPastStall(h: TryHost, rec: Rec, thread: WorkerThread, s: Parameters<typeof launchTry>[3]) {
+export async function launchPastStall(
+  h: TryHost,
+  rec: Rec,
+  thread: WorkerThread,
+  s: Parameters<typeof launchTry>[3] & { driver: AgentDriver | null },
+) {
+  if (s.driver) return { out: await launchAgent(h, rec, thread, s, s.driver), dropped: [] as string[] }
   const first = await launchTry(h, rec, thread, s, 'a')
   if (!('stalled' in first)) return { out: first, dropped: [] as string[] }
   const skip = () => ({ at: h.p.clock.now(), key: first.key, names: first.stalled })

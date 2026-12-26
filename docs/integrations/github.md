@@ -14,4 +14,4 @@ only ever sent to `api.github.com`.
 - **Failures:** when GitHub refuses the token (an expired one is the usual cause), ten failed polls in a row pause the
   connection and leave "GitHub polling paused: GitHub answered 401. Re-paste the token." in your main thread. After any
   other failure (GitHub is down, too many requests) you get one note, and the relay keeps trying about once an hour.
-- **Webhooks** (build alerts per repository) are not part of v1; they are planned for v1.1. Setup asks for the token only.
+- **Webhooks** per repository are not available; GitHub works through this token only.

@@ -2,7 +2,7 @@ import Foundation
 import TalosDesktopCore
 
 extension Supervisor {
-  /// Takes what the bridge left in `desktop-session-handoff.json` (docs/desktop-session-handoff.md) and applies it on the supervisor's queue, so it
+  /// Takes what the bridge left in `desktop-session-handoff.json` (docs/desktop-settings-handoff.md) and applies it on the supervisor's queue, so it
   /// never overlaps a save of desktop.json: Main's new id on the SDK reaches the one config the app writes, and a later save of any setting
   /// carries it. Not with an unreadable desktop.json: the file waits where it is. `then` runs on the queue when the look is done, with whether a file was taken (applied or discarded).
   ///

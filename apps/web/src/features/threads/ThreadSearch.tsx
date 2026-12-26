@@ -13,6 +13,8 @@ import { type ListSearchRun, type ParkedListSearch, useParkListSearch } from '..
 import { MIN_CHARS, segments } from '../search/logic.ts'
 import { ThreadNames, useThreadsNamed } from '../search/ThreadNames.tsx'
 import { useSearchHits } from '../search/useSearchHits.ts'
+import { useWorkersStatus } from '../thread-sessions/store.ts'
+import { threadAgentOf } from '../thread-sessions/threadAgent.ts'
 import { NewThread } from './ThreadSettings.tsx'
 import { useAgentName } from './useThreads.ts'
 
@@ -173,6 +175,7 @@ export function ThreadSearchResults({
   const nav = useNavigate()
   const agent = useAgentName()
   const names = useTalos((s) => s.threads)
+  const workers = useWorkersStatus()
   const who = (h: SearchHitT) =>
     h.heartbeat
       ? 'Heartbeat'
@@ -181,7 +184,10 @@ export function ThreadSearchResults({
         : h.author === 'owner'
           ? 'You'
           : h.author === 'agent'
-            ? agent
+            ? (threadAgentOf(
+                names.find((t) => t.id === h.thread_id),
+                workers,
+              )?.name ?? agent)
             : 'Talos'
   const note = (text: string, role: 'status' | 'alert' = 'status') => (
     <p role={role} className="m-0 px-2 py-2 text-xs text-on-chrome-2 [overflow-wrap:anywhere]">

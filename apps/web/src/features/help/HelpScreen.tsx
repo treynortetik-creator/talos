@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
+import { olderMacApp } from '../../lib/macPlace.ts'
 import { textMatches } from '../../lib/textMatches.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
@@ -94,6 +95,13 @@ export function HelpScreen() {
                 : ''}
             </p>
           </div>
+
+          {olderMacApp() && (
+            <p className="m-0 text-sm text-text-2">
+              Your Mac has an older Talos app. What this page calls Settings → This Mac is there in a window named Mac
+              Permissions & Startup: click the Talos icon at the top of the screen. An update brings the new place.
+            </p>
+          )}
 
           {!searching && (
             <nav aria-label="Help contents" data-testid="help-contents">

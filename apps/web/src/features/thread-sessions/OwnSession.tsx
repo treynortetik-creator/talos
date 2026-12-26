@@ -8,6 +8,7 @@ import {
   DEFAULT_IDLE_PARK_MIN,
   effectiveSessionOpts,
   parentThread,
+  projectOf,
   type ThreadSessionActionT,
   type ThreadT,
 } from '@talos-app/protocol'
@@ -29,6 +30,7 @@ import {
   useThreadSessionView,
   workerLine,
 } from './store.ts'
+import { useThreadAgent } from './threadAgent.ts'
 
 export function costNote(idleMin: number): string {
   return `Its own memory and context. Uses your plan limits on each start; parks after ${idleMin} min idle.`
@@ -40,6 +42,8 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
   const { macOnline, err, busy: saving, apply } = useThreadPatch()
   const view = useThreadSessionView(thread.id)
   const unwritten = useTalos((s) => s.config != null && s.config.dedicated === undefined)
+  const other = useThreadAgent(thread.id)
+  const always = other !== undefined || projectOf(thread) !== undefined // it has a session of its own whatever is set: no switch
   const ctl = useThreadSessionsController()
   const [outcome, setOutcome] = useState<ControlOutcome | null>(null)
   const [busy, setBusy] = useState(false)
@@ -74,24 +78,30 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
   const live = w?.state === 'live' || w?.state === 'busy'
   return (
     <div className="mt-2 border-t border-line px-2 pt-2" data-testid="own-session">
-      <div className="flex min-h-11 items-center justify-between gap-2">
-        <label htmlFor={`own-${thread.id}`} className="text-sm font-medium">
-          Its own agent
-        </label>
-        <Switch
-          id={`own-${thread.id}`}
-          checked={on}
-          disabled={!macOnline || saving || (!view.offered && !on)}
-          onCheckedChange={(v) => void toggle(v)}
-          data-testid="own-session-switch"
-        />
-      </div>
-      <p className="m-0 text-xs text-text-2">{costNote(idle)}</p>
+      {!always && (
+        <>
+          <div className="flex min-h-11 items-center justify-between gap-2">
+            <label htmlFor={`own-${thread.id}`} className="text-sm font-medium">
+              Its own agent
+            </label>
+            <Switch
+              id={`own-${thread.id}`}
+              checked={on}
+              disabled={!macOnline || saving || (!view.offered && !on)}
+              onCheckedChange={(v) => void toggle(v)}
+              data-testid="own-session-switch"
+            />
+          </div>
+          <p className="m-0 text-xs text-text-2">{costNote(idle)}</p>
+        </>
+      )}
       {view.dedicated && (
         <>
           <p className="m-0 pt-1 text-xs" data-testid="own-session-state">
             {view.unsupported
-              ? `${placeWords("Your Mac isn't running thread agents right now, so", host)} ${agent} answers.`
+              ? other
+                ? placeWords(`${other.name} can’t answer right now. Your messages wait here.`, host)
+                : `${placeWords("Your Mac isn't running thread agents right now, so", host)} ${agent} answers.`
               : workerLine(w, host, agent)}
           </p>
           {!view.unsupported && missingFolder(w) && (
@@ -196,13 +206,16 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
           </ShowDetails>
         </div>
       )}
-      <FolderField
-        id={ids.cwd}
-        cwd={cwd}
-        locked={locked}
-        save={(v) => (v === null ? save({}, 'cwd') : save({ cwd: v }))}
-        problem={setLocal}
-      />
+      {/* a project's folder is in its own settings, and is never the agent's */}
+      {!projectOf(thread) && (
+        <FolderField
+          id={ids.cwd}
+          cwd={cwd}
+          locked={locked}
+          save={(v) => (v === null ? save({}, 'cwd') : save({ cwd: v }))}
+          problem={setLocal}
+        />
+      )}
       <div className={field}>
         <label htmlFor={ids.idle}>Park after idle (minutes)</label>
         <Input

@@ -1,4 +1,4 @@
-// The search index schema (docs/V2-FEATURES.md V3.1). `CREATE ... IF NOT EXISTS`, run by EVERY process that opens the
+// The search index schema. `CREATE ... IF NOT EXISTS`, run by EVERY process that opens the
 // store, inside the indexer's own try: a process that opens history.sqlite after the table was dropped recreates it.
 import type { Database } from 'bun:sqlite'
 

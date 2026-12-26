@@ -4,7 +4,7 @@
 // session through the normal park after its turn: a new folder starts a fresh conversation there, the rest resume the same one.
 // Pure but for the folder's realpath; workers.ts acts on what this decides.
 import { realpathSync } from 'node:fs'
-import { AbsolutePath, WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
+import { AbsolutePath, projectKey, WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
 import { subThreadCheck, subThreadFence, subThreadTarget } from '../supervisor/worker-policy.ts'
 import type { UnreadOpt, WorkerRuntime, WorkerThread } from './worker-types.ts'
 
@@ -22,6 +22,8 @@ export type LaunchSig = {
   plugins?: string[] | null
   /** The thread's shared memory switch (absent: on). */
   memory?: boolean
+  /** `projectKey` for a project; null or absent: an agent's thread. */
+  project?: string | null
 }
 
 export type LaunchChange =
@@ -29,7 +31,7 @@ export type LaunchChange =
   | {
       kind: 'restart'
       wanted: LaunchSig
-      changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory'>
+      changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory' | 'project'>
     }
   | { kind: 'fresh'; wanted: LaunchSig }
 
@@ -66,6 +68,7 @@ export function wantedLaunch(t: WorkerThread, real: (cwd: string) => string | nu
     compactWindow: t.compactWindow ?? null,
     plugins: t.plugins === undefined ? null : sorted(t.plugins),
     memory: t.memory !== false,
+    project: t.project ? projectKey(t.project) : null,
   }
 }
 
@@ -74,14 +77,20 @@ export function wantedLaunch(t: WorkerThread, real: (cwd: string) => string | nu
  * cannot be read (the folder, the model, the effort, or all of them) is its default, not the owner's setting, and restarts
  * nothing; the MCP list is always compared (one that cannot be read is the empty list: a narrowing is never put off).
  */
+/** Was the session started as the other kind of thread (a project, an agent's thread)? With no record it was an agent's thread. */
+export const kindMoved = (launched: WorkerLaunchedT | undefined, project: string | null): boolean =>
+  (launched?.project === undefined) !== (project === null)
+
 export function compareLaunch(
   launched: WorkerLaunchedT | undefined,
   wanted: LaunchSig,
   t: Pick<WorkerThread, 'optsUnread'> = {},
 ): LaunchChange {
+  // a project never goes on with a conversation held as an agent's thread, nor the other way round
+  if (kindMoved(launched, wanted.project ?? null)) return { kind: 'fresh', wanted }
   if (!launched) return { kind: 'none' }
   if (wanted.cwd !== null && launched.cwd !== wanted.cwd) return { kind: 'fresh', wanted }
-  const changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory'> = []
+  const changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory' | 'project'> = []
   if (!unread(t, 'model') && launched.model !== wanted.model) changed.push('model')
   if (!unread(t, 'effort') && (launched.effort ?? null) !== wanted.effort) changed.push('effort')
   if (!sameList(sorted(launched.mcp_allow), wanted.mcpAllow)) changed.push('mcp_allow')
@@ -92,6 +101,7 @@ export function compareLaunch(
     changed.push('plugins')
   // memory is on unless recorded off, on both sides, so an older record (no field) is on
   if ((launched.memory ?? true) !== (wanted.memory ?? true)) changed.push('memory')
+  if ((launched.project ?? null) !== (wanted.project ?? null)) changed.push('project')
   return changed.length === 0 ? { kind: 'none' } : { kind: 'restart', wanted, changed }
 }
 
@@ -134,6 +144,7 @@ export function launchedRecord(
     ...(t.compactWindow !== undefined ? { compact_window: t.compactWindow } : {}),
     ...(t.plugins !== undefined ? { plugins: [...t.plugins] } : {}),
     ...(t.memory === false ? { memory: false } : {}),
+    ...(t.project ? { project: projectKey(t.project) } : {}),
     // the launch's spec hash, for restart-on-update (launch-spec.ts); none when the plan gave none
     ...(hashes.specHash !== undefined ? { spec_hash: hashes.specHash } : {}),
     ...(hashes.instructionsHash !== undefined ? { instructions_hash: hashes.instructionsHash } : {}),

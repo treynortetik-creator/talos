@@ -96,8 +96,7 @@ describe('docs/SCHEDULES.md (committed copy of the design spec)', () => {
 describe('docs/CLAUDE-CODE.md (committed copy of the Claude Code design spec)', () => {
   const doc = readFileSync(join(here, '..', 'docs', 'CLAUDE-CODE.md'), 'utf8')
   // With the design spec named (CHECK_PRIVATE_DOCS, as the architect runs check:personal before every push), no line of
-  // its private appendix may appear in the copy. CI has no private doc, so there this case is skipped and the generic
-  // checks above and in schedules-doc.test.ts carry the load.
+  // its private appendix may appear in the copy. CI has no private doc, so there this case is skipped.
   const named = (process.env.CHECK_PRIVATE_DOCS ?? '').split(':').filter((d) => d && existsSync(d))
   it.skipIf(named.length === 0)('contains no line of a named private appendix', () => {
     for (const d of named) {

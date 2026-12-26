@@ -266,10 +266,9 @@ describe('leftover edge cases', () => {
       await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'lost words')
       await userEvent.click(screen.getByRole('button', { name: 'Send' }))
       first.unmount() // switched to another thread while the send was in flight
-      await act(async () => {
-        fail(storageRefused())
-        await new Promise((r) => setTimeout(r, 30))
-      })
+      await act(async () => fail(storageRefused()))
+      // stored too: the app may be closed before the owner returns
+      await waitFor(async () => expect(await storage.get('drafts', 'general')).toBe('lost words'))
       render(ui) // back on the thread
       const box = (await screen.findByRole('textbox', { name: 'Message' })) as HTMLTextAreaElement
       await waitFor(() => expect(box.value).toBe('lost words'))

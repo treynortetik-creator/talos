@@ -10,16 +10,27 @@ export const MAIN_POINTER = 'Talos: new message for the main session. Call read_
 /** What stands before the owner's message when the supervisor starts the turn with it (supervisor/main-first-request.ts). */
 export const MAIN_FIRST_LINE =
   'Talos: new message for the main session, already read for you: this is what read_inbound gave. Answer it; do not call read_inbound for it.'
+/** The same for a thread's own session (sdk-thread/first-turn.ts). */
+export const THREAD_FIRST_LINE =
+  'Talos: new message in this thread, already read for you: this is what read_inbound gave. Answer it; do not call read_inbound for it.'
+export const FIRST_LINES = [MAIN_FIRST_LINE, THREAD_FIRST_LINE]
 /**
  * The whole first message: that line, then the result as `read_inbound` writes it, so nothing in the owner's words can pose as a field.
  * An `@` is written as JSON writes any character: Claude Code would otherwise open what `@name` names, which it does not do in a tool's result.
  */
-export const firstRequestText = (result: string) => `${MAIN_FIRST_LINE}\n${result.replaceAll('@', '\\u0040')}`
+export const firstRequestText = (result: string, line = MAIN_FIRST_LINE) =>
+  `${line}\n${result.replaceAll('@', '\\u0040')}`
+/** The result in such a message, or undefined for any other text. */
+export function firstRequestResult(text: string): string | undefined {
+  const line = FIRST_LINES.find((l) => text.startsWith(`${l}\n`))
+  return line === undefined ? undefined : text.slice(line.length + 1)
+}
 /** The owner's own words in such a message, or undefined for any other text. */
 export function firstRequestWords(text: string): string | undefined {
-  if (!text.startsWith(`${MAIN_FIRST_LINE}\n`)) return undefined
+  const result = firstRequestResult(text)
+  if (result === undefined) return undefined
   try {
-    const { messages } = JSON.parse(text.slice(MAIN_FIRST_LINE.length + 1)) as { messages: Array<{ content: string }> }
+    const { messages } = JSON.parse(result) as { messages: Array<{ content: string }> }
     return messages.map((m) => m.content).join('\n\n')
   } catch {
     return undefined

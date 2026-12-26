@@ -18,7 +18,7 @@ type Shot = { name: string; type: string; bytes: ArrayBuffer }
 type Outcome =
   | { kind: 'idle' }
   | { kind: 'sending' }
-  | { kind: 'sent' }
+  | { kind: 'sent'; pictureLeftOff: boolean }
   | { kind: 'saved'; why: 'offline' | 'rate' | 'auth' | 'server' }
   | { kind: 'failed'; text: string }
 
@@ -136,11 +136,18 @@ export function ReportProblem({
       return setOutcome({ kind: 'failed', text: 'The server refused this report, so it was not kept.' })
     // Sent or saved, the report now lives in the queue under its id. The form starts over with a new id, so a later report
     // is a new report and cannot replay or overwrite this one.
-    setOutcome(r.stopped ? { kind: 'saved', why: r.stopped } : { kind: 'sent' })
+    setOutcome(
+      r.stopped
+        ? { kind: 'saved', why: r.stopped }
+        : { kind: 'sent', pictureLeftOff: r.pictureLeftOffIds.includes(report.id) },
+    )
     setReportId(newUlid())
     setSteps('')
     setShot(null)
   }
+
+  const sentText = (o: Extract<Outcome, { kind: 'sent' }>) =>
+    o.pictureLeftOff ? 'Thanks. Your report was sent, but your picture was left off.' : 'Thanks. Your report was sent.'
 
   const savedText = (o: Extract<Outcome, { kind: 'saved' }>) =>
     o.why === 'offline'
@@ -183,7 +190,7 @@ export function ReportProblem({
         </div>
         {outcome.kind === 'sent' && (
           <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-sent">
-            Thanks. Your report was sent.
+            {sentText(outcome)}
           </p>
         )}
         {note}
@@ -274,7 +281,7 @@ export function ReportProblem({
       )}
       {outcome.kind === 'sent' && (
         <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-sent">
-          Thanks. Your report was sent.
+          {sentText(outcome)}
         </p>
       )}
       {note}

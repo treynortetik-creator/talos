@@ -16,4 +16,12 @@ public enum QuitStopMemory {
   public static func liftsOnLaunch(marker: Data?, startOnOpen: Bool, relaunch: Bool, onSdk: Bool) -> Bool {
     onSdk && startOnOpen && !relaunch && isQuitMarker(marker)
   }
+
+  /// Whether a Stop the helper still has on file is over because the agent runs in its window: the change to a window waited when the person quit
+  /// with "Quit and stop" (or stopped it), and this launch started or found the agent there. Left on file, that Stop would turn the agent off at
+  /// the next change to "without a window", also when that change is made already and waits for the agent to finish: the helper starts nothing
+  /// while the window is there. Not after the SDK gave up: there the helper's start would start a second agent.
+  public static func isOverInWindow(marker: Data?, windowUp: Bool, fellBack: Bool) -> Bool {
+    windowUp && !fellBack && SdkMainStop.ownerStopMarker(marker)
+  }
 }

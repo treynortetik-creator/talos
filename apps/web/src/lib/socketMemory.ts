@@ -1,10 +1,10 @@
 /* biome-ignore-all lint/suspicious/noExplicitAny: frames are untyped JSON */
-// The socket MemoryClient (docs/V2-FEATURES.md V5). Every call is one signed owner frame; the answer is a frame routed
+// The socket MemoryClient. Every call is one signed owner frame; the answer is a frame routed
 // back to this socket by `request_id`, and a refusal is an `error{ref}` that rejects with `TalosClientError`
 // (`memory_off`, `memory_not_found`, `mac_offline`, `rate_limited`). Reads are not queued: they need the Mac now.
 import { MemoryGraphResultFrame, newUlid } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
-import type { MemoryClient } from './v2Client.ts'
+import type { MemoryClient, MemoryGraph } from './v2Client.ts'
 
 type Answer = 'memory.listing' | 'memory.file' | 'memory.results' | 'memory.graph_result'
 
@@ -45,18 +45,30 @@ export function createSocketMemory(d: SocketMemoryDeps): MemoryClient {
       return { hits: f.hits ?? [], nextCursor: f.next_cursor ?? null, index: f.index }
     },
     async graph() {
-      const f = await d.ask({ type: 'memory.graph', request_id: newUlid() }, 'memory.graph_result')
-      // the relay carries it: a garbled answer (a link to no note, a note in no folder) is refused, never drawn
-      const ok = MemoryGraphResultFrame.safeParse(f)
-      if (!ok.success) throw new TalosClientError('bad_frame', "The graph your Mac sent couldn't be read.")
-      const g = ok.data
-      return {
-        roots: g.roots,
-        nodes: g.nodes.map((n) => ({ root: n.r, path: n.p, title: n.t })),
-        edges: g.edges.map(([a, b]) => [a, b] as [number, number]),
-        total: g.total_nodes,
-        truncated: g.truncated,
+      const all: MemoryGraph = { roots: [], nodes: [], edges: [], total: 0, truncated: false }
+      let cursor: string | null = null
+      // many notes come in several answers; one that begins at 0 again says the notes changed meanwhile
+      for (let turn = 0; turn < 60; turn++) {
+        const f = await d.ask(
+          { type: 'memory.graph', request_id: newUlid(), ...(cursor ? { cursor } : {}) },
+          'memory.graph_result',
+        )
+        // the relay carries it: a garbled answer (a link to no note, a note in no folder) is refused, never drawn
+        const ok = MemoryGraphResultFrame.safeParse(f)
+        const from = ok.data?.from ?? 0
+        if (!ok.success || (from !== 0 && from !== all.nodes.length))
+          throw new TalosClientError('bad_frame', "The notes your Mac sent couldn't be read.")
+        const g = ok.data
+        if (from === 0) Object.assign(all, { nodes: [], edges: [], groups: g.groups && [], changed: g.changed && [] })
+        Object.assign(all, { roots: g.roots, total: g.total_nodes, truncated: g.truncated })
+        for (const n of g.nodes) all.nodes.push({ root: n.r, path: n.p, title: n.t })
+        for (const [a, b] of g.edges) all.edges.push([a, b])
+        all.groups?.push(...(g.groups ?? []))
+        all.changed?.push(...(g.changed ?? []))
+        cursor = g.next_cursor ?? null
+        if (!cursor) return all
       }
+      throw new TalosClientError('bad_frame', "The notes your Mac sent couldn't be read.")
     },
   }
 }

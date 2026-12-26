@@ -11,7 +11,7 @@
       "ignoreDependencies": ["claude-code"],
       // System tools that the root tests call; not npm packages.
       "ignoreBinaries": [
-        "realpath", // scripts/ci-local-runner.test.ts
+        "realpath", // scripts/live-fence.test.ts
         "jq", // scripts/ci-runner.test.ts
         "mkfifo" // scripts/kit-identity.test.ts, scripts/kit-onboarding.test.ts
       ],
@@ -23,7 +23,7 @@
       "entry": ["src/server.ts", "src/worker/*.ts", "scripts/*.ts", "test/**/*.ts", "test-contract/**/*.ts"],
       "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "test-contract/**/*.ts"],
       // System tools: `shortcuts` (macOS Shortcuts CLI) in src/share/shortcut.ts; `openssl` in test/apps/guarded-fetch-tls.test.ts;
-      // `mkfifo` in test/review-memory-recheck.test.ts.
+      // `mkfifo` in test/files-service.test.ts.
       "ignoreBinaries": ["shortcuts", "openssl", "mkfifo"]
     },
     "apps/relay": {

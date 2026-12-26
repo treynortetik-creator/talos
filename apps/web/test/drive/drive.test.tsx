@@ -333,7 +333,7 @@ describe('controller', () => {
   })
 })
 
-// WP-V3: the driving toggle (V4.1): one signed config.patch, one retry on config_conflict, then a plain message.
+// WP-V3: the driving toggle: one signed config.patch, one retry on config_conflict, then a plain message.
 describe('driving', () => {
   const NOW = Date.parse('2026-10-28T16:00:00.000Z')
 
@@ -522,7 +522,7 @@ describe('exit offline', () => {
   })
 })
 
-// WP-V3: the voice-reply FIFO behind /drive (docs/V2-FEATURES.md V4.1): one audio element, saved speed, holds.
+// WP-V3: the voice-reply FIFO behind /drive: one audio element, saved speed, holds.
 describe('queue', () => {
   class FakeAudio extends EventTarget {
     src = ''

@@ -6,6 +6,7 @@ import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { useHost } from '../../lib/hostWords.ts'
+import { macPlace, olderMacApp } from '../../lib/macPlace.ts'
 import { getShell, shellFeatures } from '../../lib/native/shell.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
@@ -75,7 +76,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
 }
 
 /**
- * A Mac has the field in Mac Permissions & Startup and never a command; any other or unknown computer is told no command (it could be a Mac). The Mac
+ * A Mac has the field in its own settings and never a command; any other or unknown computer is told no command (it could be a Mac). The Mac
  * app's own window says in its user agent whether it has the field; a phone or a browser hears it from the Mac (useMacAppHas), and until it
  * has (undefined) the words are true either way.
  */
@@ -83,9 +84,9 @@ function setupWords(host: ReturnType<typeof useHost>, macAppHas: boolean | undef
   if (host !== 'mac') return 'Set it up on the computer your agent runs on.'
   const inMacApp = getShell()?.kind === 'desktop'
   if (inMacApp && shellFeatures().includes(SHELL_FEATURE_SLACK_BOT_TOKEN))
-    return 'Set it up in Mac Permissions & Startup on this Mac.'
-  if (macAppHas) return 'Set it up in Mac Permissions & Startup on your Mac.'
+    return `Set it up in ${macPlace('setup', olderMacApp(shellFeatures()))} on this Mac.`
+  if (macAppHas) return `Set it up in ${macPlace('setup')} on your Mac.`
   if (inMacApp) return 'Saving a bot token from this Mac comes with the next app update.'
   if (macAppHas === false) return 'Saving a bot token on your Mac comes with the next app update.'
-  return 'Set it up on your Mac, in Mac Permissions & Startup. If it is not there, update the Mac app.'
+  return `Set it up on your Mac, in ${macPlace('setup')}. If it is not there, update the Mac app.`
 }

@@ -1,4 +1,4 @@
-// WP-V0 acceptance, relay part (docs/V2-FEATURES.md V1, V1.3, V8): the shared request router against the REAL relay
+// WP-V0 acceptance, relay part: the shared request router against the REAL relay
 // (FakeApp in front, FakeBridge behind), relay features with the bridge offline, last-known bridge features, the
 // history.request id keys, health.beat kept, and the message frame additions.
 import { createDeviceKey, FEATURES_MAX_V1, newUlid, signOwnerFrame, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'

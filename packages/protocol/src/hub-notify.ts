@@ -31,3 +31,22 @@ export const HubTurnEnd = z.looseObject({
   pid: z.number().int().positive(),
   nonce: z.string().min(16).max(64),
 })
+
+/**
+ * supervisor → hub: an SDK thread's session rests and a message waits, so what waits is asked for, to start the turn `turn` with it
+ * (apps/bridge/src/sdk-thread/first-turn.ts). Proof is the one an SDK `perm` line gives. After `until` (ms) nothing is handed out any more.
+ */
+export const HubFirstRead = z.looseObject({
+  t: z.literal('first_read'),
+  id: z.string().min(1).max(64),
+  thread_id: ThreadId,
+  nonce: z.string().min(16).max(64),
+  turn: z.uuid(),
+  until: z.number().int().positive(),
+})
+/** hub → supervisor: what `read_inbound` would have given, or '' when the session has to read it itself. */
+export const HubFirstReadResult = z.looseObject({
+  t: z.literal('first_read_result'),
+  id: z.string().max(64),
+  text: z.string(),
+})

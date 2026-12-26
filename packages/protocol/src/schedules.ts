@@ -85,7 +85,7 @@ const TimesDaysRead = z.union([
 const TimesDaysEditable = z.union([z.literal('daily'), z.literal('weekdays'), z.array(Weekday).min(1).max(7)])
 /**
  * The limits on a job's fire times are Chronos's own, no stricter and no looser (chronoslib.py `TIMES_MIN_GAP_MIN` and
- * `TIMES_MAX`; packages/protocol/test/chronos-times.test.ts reads that file and fails if either number moves).
+ * `TIMES_MAX`): change both together.
  */
 export const TIMES_MIN_GAP_MIN = 15
 export const TIMES_MAX_EDITABLE = 24

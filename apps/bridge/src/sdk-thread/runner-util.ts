@@ -99,6 +99,7 @@ export function storedOf(rec: Rec): StoredSdk {
   const background = rec.lostWork.length > 0 ? rec.lostWork : runningWork(rec)
   return {
     entry: publishedEntry(rec),
+    ...(rec.agent === null ? {} : { agent: rec.agent }),
     ...(rec.warm ? { warm: true as const } : {}),
     ...(rec.mcpSkip ? { mcpSkip: rec.mcpSkip } : {}),
     ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),

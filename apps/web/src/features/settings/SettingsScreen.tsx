@@ -1,5 +1,7 @@
-import { type ComponentType, lazy, Suspense, useMemo } from 'react'
+import type { MacSettingsTabId } from '@talos-app/protocol'
+import { type ComponentType, lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
+import { TEXT_SIZE_PERCENT, useTextSize } from '../../lib/theme.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconBack, IconChevron } from '../../ui/icons.tsx'
@@ -16,15 +18,17 @@ import { settingsSections as external } from '../registry.ts'
 import { Banners } from '../threads/Banners.tsx'
 import { BugReportsSection, ReportProblem } from './BugReportsSection.tsx'
 import { DeveloperSection } from './DeveloperSection.tsx'
-import { groupTitle, SECTION_TITLES, SETTINGS_GROUPS, type SectionId } from './groups.ts'
+import { groupTask, groupTitle, SECTION_TITLES, SETTINGS_GROUPS, type SectionId, settingsGroups } from './groups.ts'
 import { MediaRetentionSection } from './MediaRetentionSection.tsx'
 import { MemoryFoldersSection } from './MemoryFoldersSection.tsx'
 import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
+import { OtherAgentsSection } from './OtherAgentsSection.tsx'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 import { ReadOnlyLine } from './ReadOnlyLine.tsx'
 import { SettingsSearch } from './SettingsSearch.tsx'
 import { ShortcutsSection } from './ShortcutsSection.tsx'
 import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
+import { ThisMac } from './thismac/ThisMac.tsx'
 import { useFocusAnchor } from './useFocusAnchor.ts'
 import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 import { useSettingsHere } from './useSettingsHere.ts'
@@ -54,6 +58,7 @@ const groupedPanels: Record<string, ComponentType<SettingsSectionProps>> = {
   names: (p) => <AgentForm {...p} page="names" />,
   agent: (p) => <AgentForm {...p} page="agent" />,
   'thread-sessions': Workers,
+  'other-agents': OtherAgentsSection,
   integrations: Integrations,
   health: () => <Health />,
   approvals: () => (
@@ -118,6 +123,26 @@ export function useSections(): Def[] {
   )
 }
 
+/** The list (w-64) and beside it a page of 20 rem, the least that breaks no words. */
+const TWO_COLUMNS_REM = 36
+
+/** Whether the list stands beside the page, on a computer. Large text or a small window leaves room for one of them, as on a phone.
+ *  null: not measured yet. */
+function useTwoColumns(root: HTMLElement | null): boolean | null {
+  const [width, setWidth] = useState<number | null>(null)
+  const rem = (16 * TEXT_SIZE_PERCENT[useTextSize()]) / 100
+  useLayoutEffect(() => {
+    if (!root) return
+    const measure = () => setWidth(root.getBoundingClientRect().width)
+    measure()
+    const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    sizes?.observe(root)
+    return () => sizes?.disconnect()
+  }, [root])
+  // 0: a page that is not laid out (a test)
+  return width === null ? null : width === 0 || width >= TWO_COLUMNS_REM * rem
+}
+
 const has = (ids: readonly string[], id: string | undefined) => id !== undefined && ids.includes(id)
 
 export function SettingsScreen() {
@@ -125,13 +150,19 @@ export function SettingsScreen() {
   const nav = useNavigate()
   const wide = useMediaQuery('(min-width: 768px)')
   const phone = useMediaQuery(PHONE_QUERY)
+  const [root, setRoot] = useState<HTMLElement | null>(null)
+  const room = useTwoColumns(root)
+  const folded = wide && room === false
+  const beside = wide && !folded
   // Shortcuts are for a keyboard: the phone does not list them.
   const sections = useSections().filter((s) => s.id !== 'shortcuts' || wide)
   const block = useWriteBlock()
   const agentUnsaved = useAgentUnsaved()
   const { search, hash, key } = useLocation()
   const params = new URLSearchParams(search)
-  const group = SETTINGS_GROUPS.find((g) => g.id === section)
+  const { available, thisMac } = useSettingsHere()
+  const groups = settingsGroups(thisMac)
+  const group = groups.find((g) => g.id === section)
   useFocusAnchor(hash, `${key}/${section}/${params.get('section')}`)
   const oldSection = section === 'connection' ? 'health' : section
   const oldGroup = SETTINGS_GROUPS.find((g) => has(g.sections, oldSection))
@@ -140,7 +171,13 @@ export function SettingsScreen() {
   const Component = groupedPanels[activeId ?? ''] ?? active?.Component
   const synced =
     WRITES_SYNCED_CONFIG.includes(activeId ?? '') || ['names', 'limits', 'work-wording'].includes(activeId ?? '')
-  const { available } = useSettingsHere()
+
+  // a row of tabs that is longer than the page: the one that is open is in sight
+  const tabs = useRef<HTMLElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another tab, or another width
+  useLayoutEffect(() => {
+    tabs.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeId, folded])
 
   if (!group && section) {
     if (section === 'help') return <Navigate to={HELP_PATH} replace />
@@ -153,7 +190,7 @@ export function SettingsScreen() {
   if (group && (!has(group.sections, activeId) || (activeId === 'shortcuts' && !wide)))
     return <Navigate to={`/settings/${group.id}`} replace />
   if (activeId === 'help') return <Navigate to={HELP_PATH} replace />
-  if (wide && !section) return <Navigate to="/settings/account-devices" replace />
+  if (beside && room !== null && !section) return <Navigate to="/settings/account-devices" replace />
 
   const titleOf = (g: (typeof SETTINGS_GROUPS)[number]) => groupTitle(g, phone)
   const nameOf = (id: string | undefined) => SECTION_TITLES[id as SectionId]
@@ -166,7 +203,7 @@ export function SettingsScreen() {
       aria-label="Settings sections"
       className={cn(
         'flex flex-col',
-        wide
+        beside
           ? 'min-h-0 w-64 shrink-0 overflow-y-auto gap-0.5 border-r border-line p-2'
           : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-4',
       )}
@@ -175,10 +212,10 @@ export function SettingsScreen() {
         <div
           className={cn(
             'flex flex-col',
-            !wide && 'incised shrink-0 divide-y divide-line overflow-hidden rounded-card bg-surface p-1',
+            !beside && 'incised shrink-0 divide-y divide-line overflow-hidden rounded-card bg-surface p-1',
           )}
         >
-          {SETTINGS_GROUPS.map((s) => {
+          {groups.map((s) => {
             const Icon = s.icon
             return (
               <Link
@@ -191,13 +228,13 @@ export function SettingsScreen() {
                 aria-current={s.id === group?.id ? 'page' : undefined}
                 className={cn(
                   'flex min-h-14 items-center gap-3 px-4 text-base transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 md:min-h-11 md:rounded-button md:px-3 md:text-sm',
-                  s.id === group?.id && wide ? 'bg-surface-2 font-semibold' : '',
+                  s.id === group?.id && beside ? 'bg-surface-2 font-semibold' : '',
                 )}
               >
                 <Icon width={20} height={20} className="shrink-0 text-text-2" />
                 <span className="min-w-0 flex-1">
                   {titleOf(s)}
-                  <span className="block text-xs font-normal text-text-2">{s.task}</span>
+                  <span className="block text-xs font-normal text-text-2">{groupTask(s, thisMac)}</span>
                 </span>
                 {(s.id === 'agent-threads' && agentUnsaved.agent) ||
                 (s.id === 'account-devices' && agentUnsaved.names) ? (
@@ -210,13 +247,9 @@ export function SettingsScreen() {
             )
           })}
         </div>
-        {/* a phone's menu is short: these two live here */}
+        {/* a phone's menu is short: this one lives here */}
         {!wide && (
           <div className="incised mt-4 flex shrink-0 flex-col divide-y divide-line overflow-hidden rounded-card bg-surface p-1">
-            <Link to="/memory" className="flex min-h-14 items-center gap-3 px-4 text-base">
-              <GreekIcon name="nyx" />
-              Nyx
-            </Link>
             <button
               type="button"
               data-testid="settings-row-report-bug"
@@ -232,32 +265,42 @@ export function SettingsScreen() {
     </nav>
   )
 
+  const head = group && (
+    <>
+      {!folded && (showLinks || titleOf(group) !== nameOf(activeId)) && (
+        <h2 className={cn('m-0 font-display text-xl font-semibold', !showLinks && 'mb-3')}>{titleOf(group)}</h2>
+      )}
+      {showLinks && (
+        <nav
+          ref={tabs}
+          aria-label={titleOf(group)}
+          className={cn(
+            'my-3 flex gap-2 border-b border-line pb-3',
+            // the Mac's part needs the height, so its tabs stay in one row (the padding is for the focus ring)
+            group.id === 'this-mac' ? '-mx-1 overflow-x-auto px-1 pt-1' : 'flex-wrap',
+          )}
+        >
+          {links.map((id) => (
+            <Link
+              key={id}
+              aria-current={activeId === id ? 'page' : undefined}
+              className={cn(
+                'inline-flex min-h-11 shrink-0 items-center rounded-button px-3 text-sm',
+                activeId === id ? 'bg-surface-2 font-semibold' : 'text-accent-text underline',
+              )}
+              to={id === 'help' ? HELP_PATH : `/settings/${group.id}?section=${id}`}
+            >
+              {nameOf(id)}
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
+  )
+
   const body = (
     <div className="mx-auto w-full max-w-2xl p-4" data-testid="settings-body">
-      {group && (
-        <>
-          {(showLinks || titleOf(group) !== nameOf(activeId)) && (
-            <h2 className={cn('m-0 font-display text-xl font-semibold', !showLinks && 'mb-3')}>{titleOf(group)}</h2>
-          )}
-          {showLinks && (
-            <nav aria-label={titleOf(group)} className="my-3 flex flex-wrap gap-2 border-b border-line pb-3">
-              {links.map((id) => (
-                <Link
-                  key={id}
-                  aria-current={activeId === id ? 'page' : undefined}
-                  className={cn(
-                    'inline-flex min-h-11 items-center rounded-button px-3 text-sm',
-                    activeId === id ? 'bg-surface-2 font-semibold' : 'text-accent-text underline',
-                  )}
-                  to={id === 'help' ? HELP_PATH : `/settings/${group.id}?section=${id}`}
-                >
-                  {nameOf(id)}
-                </Link>
-              ))}
-            </nav>
-          )}
-        </>
-      )}
+      {head}
       {Component && (
         <Suspense fallback={<p className="text-text-2">Loading…</p>}>
           {synced && block === 'link' ? (
@@ -282,32 +325,41 @@ export function SettingsScreen() {
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={setRoot} className="flex h-full min-h-0 flex-col">
       <div className="top-band">
         <header className="flex items-center gap-1 px-2 pt-[env(safe-area-inset-top)]">
           {section && (
             <button
               type="button"
               aria-label="Back to settings"
-              onClick={() => nav(wide ? '/' : '/settings')}
-              className="grid size-11 place-items-center md:hidden"
+              onClick={() => nav(beside ? '/' : '/settings')}
+              className={cn('grid size-11 place-items-center', beside && 'md:hidden')}
             >
               <IconBack />
             </button>
           )}
-          <h1 className="m-0 flex-1 py-3.5 pl-2 font-display text-2xl font-semibold">Settings</h1>
+          <h1 className="m-0 flex-1 py-3.5 pl-2 font-display text-2xl font-semibold">
+            {folded && group ? titleOf(group) : 'Settings'}
+          </h1>
           <BugHeaderButton />
         </header>
         <Meander />
       </div>
       <Banners />
       <div className="flex min-h-0 flex-1">
-        {wide || !section ? list : null}
-        {(wide || section) && (
+        {beside || !section ? list : null}
+        {group?.id === 'this-mac' ? (
+          <ThisMac
+            tab={activeId?.slice('mac-'.length) as MacSettingsTabId}
+            head={head}
+            row={hash.slice('#mac-'.length) || undefined}
+            visit={key}
+          />
+        ) : beside || section ? (
           <ScrollRegion label="Settings content" className="min-h-0 flex-1 overflow-y-auto">
             {body}
           </ScrollRegion>
-        )}
+        ) : null}
       </div>
     </div>
   )

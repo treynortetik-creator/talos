@@ -9,7 +9,9 @@ import { useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useHostWords } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from '../settings/offline.ts'
+import { macSettingsHere } from '../settings/thismac/available.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { recoverOfflineText, useAgentRestart } from './agentRestart.ts'
 
@@ -30,10 +32,14 @@ export function AgentRecover() {
   const [asking, setAsking] = useState(false)
 
   const macAway = block === 'mac' && !restartable
+  // the Mac app's window has these in This Mac, where the app draws them: here only the way there
+  const onThisMac = macSettingsHere()
   return (
     <div className="space-y-3" data-testid="agent-recover">
       <p className="text-sm text-text-2">
-        If the agent stops answering, this asks {words.computer} to restart it. It doesn’t go through the agent.
+        {onThisMac
+          ? 'If the agent stops answering, restart it in This Mac.'
+          : `If the agent stops answering, this asks ${words.computer} to restart it. It doesn’t go through the agent.`}
       </p>
       {restartable && block !== 'link' && !restarting ? (
         <p data-testid="agent-recover-disconnected" className="m-0 text-sm text-text-2">
@@ -41,7 +47,15 @@ export function AgentRecover() {
         </p>
       ) : null}
       <div className="flex flex-col gap-2">
-        {asking && !pending ? (
+        {onThisMac ? (
+          <Link
+            id="agent-restart"
+            to="/settings/this-mac?section=mac-agent"
+            className="inline-flex min-h-11 items-center font-medium text-accent-text underline"
+          >
+            Restart, stop or start it in This Mac, Agent
+          </Link>
+        ) : asking && !pending ? (
           <>
             <p role="status" className="m-0 text-sm">
               The agent is working on a task. Restarting now stops it.
@@ -71,7 +85,8 @@ export function AgentRecover() {
             Restart agent
           </Button>
         )}
-        {mainControl &&
+        {!onThisMac &&
+          mainControl &&
           block !== 'mac' &&
           !restarting &&
           (['stop', 'start'] as const).map((action) => (

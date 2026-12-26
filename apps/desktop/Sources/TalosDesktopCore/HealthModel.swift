@@ -10,7 +10,7 @@ public struct HealthSummary: Equatable, Sendable {
   /// The one line the Your agent tab shows under its heading, and whether it is good news.
   public var headline: Headline = Headline(text: "", ok: false)
   /// The same word the menu's "Your Mac:" line ends with (connected / not connected / checking): whether Talos on this Mac is
-  /// carrying the agent's messages to the Talos server. The Phone & Mac tab reads it, so the two never disagree.
+  /// carrying the agent's messages to the Talos server. The Accounts tab reads it, so the two never disagree.
   public var macConnection: String = ""
 
   public struct Headline: Equatable, Sendable {
@@ -88,7 +88,7 @@ public enum HealthModel {
   }
 
   /// The menu's first lines, in the shared words (web and iPhone say the same): "your agent", "Talos server", "your Mac". The
-  /// engineer words (session, bridge, relay, tmux) live in Advanced only (`MacWords`).
+  /// engineer words (session, bridge, relay, tmux) live in Setup only (`MacWords`).
   static func lines(_ i: Inputs) -> [String] {
     var out: [String] = []
     out.append(MacWords.agentLine(agentWord(i.session)))

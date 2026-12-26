@@ -89,6 +89,8 @@ export interface SocketClient extends TalosClient {
    */
   ensureDevice(opts?: { replace?: boolean }): Promise<DeviceKey>
   deviceKey(): Promise<DeviceKey | null>
+  /** Keeps the Mac's key as the setup link named it (its fingerprint), for what the Mac signs. */
+  knowMac(fp: string): Promise<void>
   /** Calls `fn` whenever the queue is wiped (a sign-out that keeps nothing, or a replaced key): what a screen keeps in
    * memory for the same session must go too. Returns the way to stop listening. */
   onQueueWiped(fn: () => void): () => void

@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { NONCE_IN_FILE, readNonce } from './worker/nonce.ts'
 
 export type BridgeEnv = {
   mainSdk?: boolean
@@ -204,7 +205,10 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
       : undefined,
     mainBypassAllowed: flag('TALOS_APP_MAIN_BYPASS_ALLOWED', [processEnv]),
     workerThread: processEnv.TALOS_APP_WORKER_THREAD || undefined,
-    workerNonce: processEnv.TALOS_APP_WORKER_NONCE || undefined,
+    workerNonce:
+      processEnv.TALOS_APP_WORKER_NONCE === NONCE_IN_FILE
+        ? readNonce(home, processEnv.TALOS_APP_WORKER_THREAD ?? '')
+        : processEnv.TALOS_APP_WORKER_NONCE || undefined,
     alertNtfyUrl: merged.TALOS_APP_ALERT_NTFY_URL?.trim() || undefined,
     explainer: merged.TALOS_EXPLAINER?.trim() || undefined,
     apps: flag('TALOS_APP_APPS', [merged]),

@@ -4,7 +4,7 @@
 # workflow) refuses only on a file this change shares with it, which the pass checks first, and then it stands (CI runs every suite
 # after the push). Read from the main the gate passed on, never from the change or the new commits, and fail closed: a list that
 # is missing, empty or unreadable refuses the pass. The handoff checks and handoff_belt do NOT read this list: they use the whole
-# of scripts/gate-inputs.txt (scripts/gate-inputs.test.ts checks that every line here is also a gate input).
+# of scripts/gate-inputs.txt (every line here is also a gate input).
 # One extended regex per line, matched against the whole repository path; lines starting with # are comments. Paths are matched
 # folded as a Mac's disk compares them (scripts/path-fold.sh), and every line is case-blind.
 # the gate itself: what runs every step, and the two lists that decide what is judged against what

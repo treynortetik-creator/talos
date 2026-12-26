@@ -1,4 +1,4 @@
-// "Crossed out is what goes away. Underlined is what's new." Turns two texts, or the core's unified diff (docs/API.md 11.4), into the rows two panels draw:
+// "Crossed out is what goes away. Underlined is what's new." Turns two texts, or the core's unified diff, into the rows two panels draw:
 // the left one has what is only in the old text (crossed out), the right one what is only in the new (underlined). Text only, never HTML.
 // A change is never told by colour alone: the rows carry the marks, and the screen draws a line through, an underline and a word for a screen reader.
 

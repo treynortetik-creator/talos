@@ -3,6 +3,7 @@
 // not in the bridge so the fake port in packages/testkit can build on them: testkit never imports the bridge.
 
 import type { JwkP256T } from './models.ts'
+import type { ProjectSettings } from './projects.ts'
 import type { DialogKeyKind, PtyDialogKey, PtyExit, PtyLaunch, PtySendResult } from './supervisor.ts'
 import type { PointerHoldReasonT, WorkerEntryT, WorkerFailureT } from './thread-sessions.ts'
 
@@ -69,6 +70,8 @@ export type WorkerThread = {
   parentCwd: string | null
   /** What runs the thread: `cli` (a pane; absent too) or `sdk` (the SDK runner, apps/bridge/src/sdk-thread/): the pane engine skips an sdk thread. */
   runtime?: 'cli' | 'sdk'
+  /** The agent saved with the thread, when it is not Claude (thread-agent.ts). */
+  agent?: string
   /** The thread's name in config.json, for its notices (its id when it has none). */
   name?: string | null
   /** Minutes of no activity before the session is parked. */
@@ -76,6 +79,8 @@ export type WorkerThread = {
   /** session_opts.compact_window: tokens to compact at; absent = the same as the owner's other sessions. */
   compactWindow?: number
   memory?: boolean
+  /** A project and what it may open (projects.ts); absent: an agent's thread. */
+  project?: ProjectSettings
   /** session_opts.mcp_allow: absent = no list; a list, even empty = strict. */
   mcpAllow?: string[]
   /** session_opts.fleet_lead is on: the thread's session is pre-allowed `fleet_send` (nothing else is). Absent: not the fleet lead. */
@@ -94,6 +99,8 @@ export type WorkerThread = {
     refusal: string | null
     unreadable: Record<string, string>
   }
+  /** config.json gives this thread a pane, but another agent than Claude answers in it: the SDK runner keeps it and starts nothing. */
+  inPane?: true
 }
 
 /** The launch of one start, or why it may not start. */
@@ -108,6 +115,8 @@ export type WorkerPlan =
       lockNote?: string
       /** The folder's own settings files, which the session does not load: told once per launch. */
       settingsIgnored?: string
+      /** The thread is a project: the folders closed to it (none: it may open the agent's folder). */
+      project?: { closed: string[] }
       /** This launch's spec hash, kept for restart-on-update. */
       specHash?: string
       /** The digest of the instructions handed to a session outside the agent folder. */
@@ -167,6 +176,8 @@ export type WorkerStartRefusal = {
   mainRestricted?: string
   hookMissing?: string
   hookAbsent?: true
+  /** Nobody knows whether Claude answers in this thread: the line that says so. */
+  notClaude?: string
 }
 
 /**

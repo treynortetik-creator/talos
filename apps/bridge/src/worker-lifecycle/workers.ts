@@ -8,6 +8,7 @@
 
 import type { PtyExit, WakeFileT } from '@talos-app/protocol'
 import {
+  projectKey,
   WORKER_TIMING,
   WORKERS_UNREADABLE_NOTICE,
   type WorkerEntryT,
@@ -36,6 +37,7 @@ import { activeNow, NEW_BUSY_WATCH, noteScreen } from './worker-idle.ts'
 import {
   folderMoved,
   folderOf,
+  kindMoved,
   lastFolder,
   launchedRecord,
   stuck,
@@ -499,7 +501,9 @@ export class WorkerManager {
     if (!baseEnv) return this.d.audit('worker_start_held', { thread: threadId, why: 'no login environment yet' })
     // a conversation is resumed only in the folder it was in: a folder changed since its launch starts a fresh one (worker-launch.ts)
     const last = lastFolder(w.entry)
-    const moved = folderMoved(last, folderOf(t, this.d.realFolder))
+    const moved =
+      folderMoved(last, folderOf(t, this.d.realFolder)) ||
+      (last !== null && kindMoved(w.entry.launched, t.project ? projectKey(t.project) : null))
     // a folder setting that cannot be read starts nothing, and the conversation is kept (worker-launch.ts)
     const unknown = unreadFolder(t, last, moved)
     if (unknown) return this.fail(w, 'start_failed', unknown)

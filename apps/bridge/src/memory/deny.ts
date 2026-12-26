@@ -1,4 +1,4 @@
-// The memory browser's hard denylist (docs/V2-FEATURES.md V5.1). Config cannot override it. A path is denied when ANY of
+// The memory browser's hard denylist. Config cannot override it. A path is denied when ANY of
 // its segments is denied, case-insensitively, so a folder called `venv` hides everything under it.
 
 /** Files over this are never exposed, whatever `max_file_kb` says. */

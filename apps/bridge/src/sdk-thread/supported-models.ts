@@ -8,6 +8,7 @@ type ReportedModel = {
   value?: unknown
   resolvedModel?: unknown
   displayName?: unknown
+  description?: unknown
   supportedEffortLevels?: unknown
 }
 
@@ -33,10 +34,12 @@ export function supportedModelsFrom(reported: readonly unknown[]): SupportedMode
     if (ids.some((id) => known.has(id))) continue
     for (const id of ids) known.add(id)
     const levels = Array.isArray(info.supportedEffortLevels) ? info.supportedEffortLevels : []
+    const line = text(info.description)
     models.push({
       value: slug,
       label: (text(info.displayName) || slug).slice(0, 60),
       efforts: levels.filter((e): e is string => typeof e === 'string' && e.length > 0 && e.length <= 16).slice(0, 8),
+      ...(line && line.length <= 120 ? { line } : {}),
     })
   }
   return models

@@ -1,4 +1,4 @@
-// The socket SearchClient (docs/V2-FEATURES.md V3). `search.query` is a signed owner frame the relay forwards to the Mac;
+// The socket SearchClient. `search.query` is a signed owner frame the relay forwards to the Mac;
 // the answer is a `search.results` frame routed back by request_id, or `error{ref}` (mac_offline, bad_query,
 // search_unavailable, rate_limited, sig_invalid). The relay sends no ack for these reads, so a call resolves on the answer
 // frame and rejects on the error (the pending entry that `sendAndWait` leaves behind times out on its own).

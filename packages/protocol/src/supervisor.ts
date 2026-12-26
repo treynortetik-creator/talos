@@ -433,6 +433,8 @@ export interface SupervisorCapabilities {
   subthreads_shared_folder: boolean
   /** A dedicated sub-thread under a parent with no folder may have one of its own, judged against the agent folder. */
   subthreads_folderless_parent: boolean
+  /** It starts a project as one. */
+  projects: boolean
 }
 /** Reads one capability the way the bridge must: only a literal `true` counts. */
 export const capabilityOn = (supervisor: unknown, name: keyof SupervisorCapabilities): boolean =>

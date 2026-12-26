@@ -40,7 +40,7 @@ async function rig(o: Parameters<typeof fakeSdkQuery>[0] = {}, withHub = false) 
     const sockDir = realpathSync(mkdtempSync(join(tmpdir(), 'tk-rw-sock-')))
     dirs.push(sockDir)
     hubSock = join(sockDir, 'hub.sock')
-    const server = createServer((c) => c.on('error', () => undefined))
+    const server = createServer((c) => c.on('error', () => {}).on('data', (d) => d.includes('first_read') && c.end()))
     servers.push(server)
     await new Promise<void>((r) => server.listen(hubSock, r))
   }

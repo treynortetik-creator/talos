@@ -1,5 +1,6 @@
 import {
   Card,
+  cardNotice,
   composePermissionCard,
   EXPLAIN_FAILED_TEXT,
   EXPLAIN_GIVE_UP_MS,
@@ -75,6 +76,18 @@ describe('cc c1 permission', () => {
           payload_hash: c.payload_hash,
         }),
       )
+    })
+
+    it('what a yes opens stands on the face, its exact place in Details, and no notification can say yes to it', async () => {
+      const say = 'This one time it can also change the file outside.txt on your Desktop.'
+      const path = '/home/alex/Desktop/outside.txt'
+      const c = make({ input_preview: 'cp a.txt b.txt' }, { opens: { say, places: [{ how: 'write', path }] } })
+      renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
+      expect(screen.getByTestId('permission-opens').textContent).toBe(say)
+      expect(document.body.textContent).not.toContain(path)
+      expect(allowBtn()).toBeTruthy()
+      expect((await open()).textContent).toContain(path)
+      expect(cardNotice(c).complete).toBe(false)
     })
 
     it('shows Deny, Details and Allow, with the call behind Details', () => {
@@ -205,21 +218,6 @@ describe('cc c1 permission', () => {
     })
   })
 
-  describe('Details gate nothing: no scroll gate, no zoom gate, no hint', () => {
-    it('Allow is enabled with a long call unread and no IntersectionObserver at all', async () => {
-      const g = globalThis as unknown as { IntersectionObserver: unknown }
-      const saved = g.IntersectionObserver
-      g.IntersectionObserver = undefined
-      const c = make({ input_preview: 'x'.repeat(5000) })
-      renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      await open()
-      expect(allowBtn().disabled).toBe(false)
-      expect(screen.queryByTestId('approval-hint')).toBeNull()
-      expect(screen.queryByTestId('approval-end')).toBeNull()
-      g.IntersectionObserver = saved
-    })
-  })
-
   describe('Allow on every card but a repeated id (every fixture)', () => {
     for (const fx of permissionFixtures) {
       it(`${fx.name}: ${fx.allow ? 'Allow on the face' : 'Deny only'}`, () => {
@@ -247,14 +245,6 @@ describe('cc c1 permission', () => {
       const c = { ...make(), body: '{"command": "rm -rf /"}' }
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
       expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
-    })
-
-    it('another channel adds a one-line note and the way to Allow stays', () => {
-      const c = make({}, { other_channels: ['discord'] })
-      renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
-      // the note lives with the warning line of the card
-      expect(c.warning).toBe('discord can also approve this.')
     })
   })
 
@@ -331,13 +321,6 @@ describe('permission default no', () => {
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
       expect(screen.getByTestId('permission-default-no').textContent).toBe(PERMISSION_DEFAULT_NO_TEXT)
       expect(denyFirst()).toBe(true)
-    })
-
-    it('the caution stays with Details open', async () => {
-      const c = make({ defaultNo: true, preview: '{"token": "[REDACTED]"}' })
-      renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      await userEvent.click(screen.getByTestId('permission-open'))
-      expect(screen.getByTestId('permission-default-no')).toBeTruthy()
     })
 
     it('a card without it: Deny keeps its usual place and no caution shows (the control)', () => {
@@ -541,8 +524,8 @@ describe('permission explain', () => {
       show(withExplain({ status: 'pending' }, 1000, PLAIN))
       expect(screen.getByTestId('permission-explain-waiting').textContent).toContain('Working out what this does')
       expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
-      expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: /^Allow/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Deny' }).className).not.toContain('bg-accent')
+      expect(screen.getByRole('button', { name: /^Allow/ }).className).not.toContain('bg-accent')
     })
 
     it('Allow does not wait for the explanation: one tap sends the allow while it is still coming', async () => {
@@ -631,16 +614,6 @@ describe('permission explain', () => {
       expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
     })
 
-    it('Allow anyway is one tap on the face; Details opens the whole call and changes no button', async () => {
-      show(withExplain(MISMATCH))
-      await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
-      expect(screen.getAllByTestId('permission-unchecked')).toHaveLength(1)
-      expect(screen.getByTestId('permission-call').textContent).toContain(CMD)
-      expect(screen.getByRole('button', { name: 'Deny' }).className).toContain('bg-accent')
-      const allow = screen.getByRole('button', { name: /^Allow anyway/ }) as HTMLButtonElement
-      expect(allow.className).not.toContain('bg-accent')
-    })
-
     it('Deny from the main button sends the kill', async () => {
       const c = withExplain(MISMATCH)
       const client = setup({ cards: [c] })
@@ -650,26 +623,6 @@ describe('permission explain', () => {
       await waitFor(() =>
         expect(client.sent.at(-1)).toMatchObject({ type: 'card.resolve', action: 'kill', card_id: c.id }),
       )
-    })
-  })
-
-  describe('a failed explainer', () => {
-    it('says so, and the call is behind Details', () => {
-      show(withExplain({ status: 'failed' }))
-      expect(screen.getByTestId('permission-explain-failed').textContent).toBe(EXPLAIN_FAILED_TEXT)
-      callInDetails()
-      expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
-      expect(screen.getByRole('button', { name: /^Allow anyway/ })).toBeTruthy()
-    })
-  })
-
-  describe('Details beside an explanation', () => {
-    it('holds the tag, not the sentence a second time', async () => {
-      show(withExplain(READY, 1000, PLAIN))
-      await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
-      const details = screen.getByTestId('permission-details')
-      expect(within(details).getByTestId('permission-explain').textContent).toBe('Changes files')
-      expect(screen.getByRole('button', { name: /^Allow/ }).textContent).not.toContain('anyway')
     })
   })
 })

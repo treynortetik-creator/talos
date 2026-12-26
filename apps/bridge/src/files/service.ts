@@ -1,4 +1,4 @@
-// The Files pane's side on the Mac (docs/SECURITY.md "Files pane"): a read-only look at ONE thread's folder, the thread's own
+// The Files pane's side on the Mac (docs/internal/SECURITY-DETAILS.md): a read-only look at ONE thread's folder, the thread's own
 // `session_opts.cwd` or the agent folder (the wiring's `rootFor` decides; the app only names the thread).
 //
 // The fence, for every list and read:

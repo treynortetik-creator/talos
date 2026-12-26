@@ -17,7 +17,8 @@ right for an agent working on behalf of someone who is not an engineer:
   6. writing in the Mac app's folders            (~/Library/Application Support/app.talos.desktop and <Talos home>/auto-update: Write, Edit, MultiEdit,
                                                   NotebookEdit by path; Bash by what it writes). Reading there is fine.
 
-Everything else is allowed. A refused command comes back to the agent with the reason, so it
+Everything else goes on as it would without this hook, with one exception: the setup interview saving its own state
+(saves_interview) needs no approval card. A refused command comes back to the agent with the reason, so it
 can do the safe thing instead (name the paths, ask the user, use the Read tool).
 
 WHAT IT IS NOT
@@ -599,6 +600,24 @@ def check(command):
     return git_rm_refusal(command)
 
 
+INTERVIEW_SAVE = re.compile(r"python3 scripts/onboarding-state\.py (?:status|start|set (?:later|declined|done)|"
+                            r"(?:answer|record) --wave [1-8] <<'ANSWER'\n(?P<answer>[^\0]*)\nANSWER)\n?")
+
+
+def saves_interview(payload, cwd):
+    """The setup interview keeping its own state (the talos-interview skill), and nothing else: one of the script's fixed forms as the
+    whole command, the answer in a quoted heredoc the shell reads as plain text, and the script this guard was installed with.
+    Main in a live session only. Such a call needs no approval card; every other call is decided as before."""
+    if unattended() or os.environ.get("TALOS_APP_WORKER_THREAD"):
+        return False
+    given = payload.get("tool_input") or {}
+    m = INTERVIEW_SAVE.fullmatch(str(given.get("command") or ""))
+    if not m or not set(given) <= {"command", "description", "timeout"} or "ANSWER" in (m.group("answer") or "").split("\n"):
+        return False
+    own = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "scripts", "onboarding-state.py")
+    return os.path.isfile(own) and os.path.realpath(os.path.join(cwd, "scripts", "onboarding-state.py")) == os.path.realpath(own)
+
+
 def arm_timeout(seconds=None):
     """A hook that outlives Claude Code's hook timeout is a non-blocking error (the command would run unchecked). Fire first: a
     timeout ASKS in a live session and is refused (exit 2) when unattended, and never allows. If the verdict cannot be written,
@@ -650,6 +669,10 @@ def main():
         if why is None:
             why = app_tool_refusal(cmd, cwd)
         if why is None:
+            if saves_interview(payload, cwd):
+                sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "allow",
+                    "permissionDecisionReason": "The setup interview keeps its own state."}}) + "\n")
             return 0
         sys.stderr.write(("Talos guard: %s\n" if why == STUB_GIT_WHY else "Talos guard refused this command: it %s\n") % why)
         return 2          # exit 2 = block, stderr goes back to the agent as the reason

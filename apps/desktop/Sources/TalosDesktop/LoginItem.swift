@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ServiceManagement
 import TalosDesktopCore
@@ -31,6 +32,8 @@ final class LoginItemController: ObservableObject {
   static let shared = LoginItemController()
   @Published private(set) var isOn = false
   @Published private(set) var message = ""
+  /// Switched on, and macOS still has to allow it.
+  private(set) var isPending = false
 
   private var manager: LoginItemManager {
     LoginItemManager(
@@ -44,15 +47,28 @@ final class LoginItemController: ObservableObject {
   func refresh() {
     let m = manager
     isOn = m.isOn
-    if m.isPendingApproval {
+    isPending = m.isPendingApproval
+    if isPending {
       message = MacSettingsText.loginPending
     } else if message == MacSettingsText.loginPending {
       message = ""
     }
   }
 
-  /// Only ever called from the owner's switch in Settings.
-  func set(_ on: Bool) {
+  private var activeObserver: NSObjectProtocol?
+
+  /// Called once at launch: reads the answer now, and again whenever Talos comes to the front (it can be changed in System Settings).
+  func follow() {
+    refresh()
+    guard activeObserver == nil else { return }
+    activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.refresh() }
+    }
+  }
+
+  /// Only ever called from the owner's switch in Settings. True when it is as asked now (also while macOS still has to approve it).
+  @discardableResult
+  func set(_ on: Bool) -> Bool {
     let m = manager
     if on {
       switch m.turnOn() {
@@ -72,5 +88,6 @@ final class LoginItemController: ObservableObject {
       }
     }
     refresh()
+    return isOn == on
   }
 }

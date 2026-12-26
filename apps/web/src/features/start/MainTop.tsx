@@ -4,10 +4,16 @@ import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
 import { SetupCard } from '../home/SetupCard.tsx'
+import { FirstStart } from './FirstStart.tsx'
 
 export function MainTop({ threadId }: { threadId: string }) {
   const main = useTalos((s) => s.config?.default_thread ?? 'general')
-  return threadId === main ? <Top /> : null
+  return threadId === main ? (
+    <>
+      <FirstStart threadId={main} />
+      <Top />
+    </>
+  ) : null
 }
 
 function Top() {

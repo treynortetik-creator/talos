@@ -13,7 +13,7 @@ extension WorkerManager {
 
   /// A session that was already running when Main became narrowed (the owner turned a mode on and restarted Main) is as wide as it
   /// was: it is parked after its turn, with no stop limit and nothing queued behind it, and its thread is told. Its next start is
-  /// refused (`refuseUnderNarrowedMain`), so its messages go to the main session.
+  /// refused (`refuseUnderNarrowedMain`), so its messages wait in the thread for the owner.
   func parkUnderNarrowedMain() {
     guard let mode = mainNarrowedMode() else { return }
     for id in rt.keys.sorted() {

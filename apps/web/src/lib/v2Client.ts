@@ -1,4 +1,4 @@
-// v2 feature seams for the UI (docs/V2-FEATURES.md V1, V3, V5; WP-V0). FROZEN after WP-V0 (V2/V5 may extend, not change).
+// v2 feature seams for the UI. FROZEN after WP-V0 (V2/V5 may extend, not change).
 //   `lib/fakeV2.ts` implements both clients in memory and is wired into fakeClient. WP-V2 / WP-V5 add the socket
 //   versions and make `TalosClient.search` / `.memory` required.
 // Every call sends one signed owner frame and rejects with `TalosClientError` on `error{code}`
@@ -42,7 +42,7 @@ export interface SearchClient {
     cursor: string | null
     limit: number
   }): Promise<{ hits: SearchHitT[]; nextCursor: string | null; totalEstimate: number; index: SearchIndexStateT }>
-  /** `history.request` with `around_id` / `before_id` / `after_id` (V3.2): the past-conversation view. */
+  /** `history.request` with `around_id` / `before_id` / `after_id`: the past-conversation view. */
   context(
     threadId: string,
     args: { aroundId?: string; beforeId?: string; afterId?: string },
@@ -77,17 +77,20 @@ export interface MemoryClient {
     cursor: string | null,
     limit: number,
   ): Promise<{ hits: MemoryHitT[]; nextCursor: string | null; index: SearchIndexStateT }>
-  /** `memory.graph`: every visible note and the links between them, for the 3D view. Checked against the frame schema. */
+  /** `memory.graph`: every visible note and the links between them, for Memory's list and graph. Checked against the frame schema. */
   graph?(): Promise<MemoryGraph>
 }
 
-/** The graph as the 3D view draws it: notes by index, links as index pairs; `total` counts every visible note. */
+/** Every note Memory shows: notes by index, links as index pairs; `total` counts every visible note. */
 export type MemoryGraph = {
   roots: Array<{ id: string; label: string }>
   nodes: Array<{ root: number; path: string; title: string }>
   edges: Array<[number, number]>
   total: number
   truncated: boolean
+  /** One for each note: its place in MEMORY_NOTE_GROUPS, and when it changed (seconds). Absent from an older Mac. */
+  groups?: number[]
+  changed?: number[]
 }
 
 /** What the Mac answered to one `speak.request`. `working` means ask again; an unknown state from a newer Mac reads as `working`. */
@@ -302,6 +305,29 @@ export interface MemoryFoldersClient {
   list(): Promise<MemoryFolders>
   /** Notes shows exactly these (names from the last list); none turns Notes off. Rejects `mac_offline` when not saved. */
   set(names: readonly string[]): Promise<MemoryFolders>
+}
+
+/** What the Mac answered to one `agent.signin` (Settings, Other agents). A phase of a newer Mac is shown as nothing more than its buttons. */
+export type AgentSignInStatus = {
+  phase: string
+  /** What the Mac still has to fetch, and how much of it is there. */
+  fetchMb?: number
+  doneMb?: number
+  url?: string
+  code?: string
+  /** There was a link or a code, but this device knows the Mac's key and the Mac did not sign it: neither is here. */
+  unproven?: true
+  message?: string
+}
+export interface AgentSignInClient {
+  /** `agent.signin` -> `agent.signin_result`. All reject with `TalosClientError` (`mac_offline`, `bad_frame`, ...). */
+  status(agent: string): Promise<AgentSignInStatus>
+  /** Answers at once; ask `status` for the rest. `here`: the page opens in the browser of the Mac itself. */
+  start(agent: string, here: boolean): Promise<AgentSignInStatus>
+  /** The code the agent's page gave the owner to bring back. */
+  code(agent: string, code: string): Promise<AgentSignInStatus>
+  cancel(agent: string): Promise<AgentSignInStatus>
+  signOut(agent: string): Promise<AgentSignInStatus>
 }
 
 /** What the Mac says about Nyx (`nyx.read` -> `nyx.read_result`, frames-nyx-read.ts). The Mac holds the sign-in; this only asks. */

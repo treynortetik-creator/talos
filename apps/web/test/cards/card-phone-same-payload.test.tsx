@@ -153,7 +153,7 @@ describe('card phone payloads', () => {
 
   type Case = [string, () => CardT, Press]
   const cases: Case[] = [
-    // `secret` has one card of its own on both, with a field instead of these buttons: secret-card.test.tsx
+    // `secret` has one card of its own on both, with a field instead of these buttons
     ...CARD_KINDS.filter((k) => k !== 'permission' && k !== 'dialog' && k !== 'secret').flatMap((kind): Case[] => {
       const make = () => makeCard({ id: ID, kind })
       const both: Case[] = [

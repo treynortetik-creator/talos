@@ -344,11 +344,16 @@ export function stripSpecialTokens(text: string): string {
   return replaceFolded(text, SPECIAL_TOKEN_PATTERN, SPECIAL_TOKEN_REPLACEMENT)
 }
 
-/** Look-alikes of the double quote (fullwidth, curly, modifier letter, ditto mark) that forge a quoted field. */
-export const QUOTE_FORGERY_CHARS = '\uff02\u201c\u201d\u02ba\u02dd\u3003'
+/**
+ * Every sign that reads as a double quote and could forge a quoted field, for a `u` regex class: curly, low and reversed quotes,
+ * double primes and accents, ditto, ornaments, fullwidth. Not in it, because everyday text needs them: apostrophes and single
+ * quotes, « » and the CJK corner brackets (which look different), and the Hebrew gershayim (part of words).
+ */
+export const QUOTE_FORGERY_CHARS =
+  '\\u02ba\\u02dd\\u02ee\\u02f5\\u02f6\\u201c-\\u201f\\u2033\\u2034\\u2036\\u2037\\u2057\\u275d\\u275e\\u2760\\u2e42\\u3003\\u301d-\\u301f\\uff02\\u{1f676}-\\u{1f678}'
 
 /** Meta values: `<>"\r\n;`, their fullwidth forms, `=` look-alikes and the quote and angle look-alikes become `_`. */
-const META_UNSAFE_RE = new RegExp(`[<>"\\r\\n;\\uff1c\\uff1e\\uff1b\\uff1d\\u2039\\u203a${QUOTE_FORGERY_CHARS}]`, 'g')
+const META_UNSAFE_RE = new RegExp(`[<>"\\r\\n;\\uff1c\\uff1e\\uff1b\\uff1d\\u2039\\u203a${QUOTE_FORGERY_CHARS}]`, 'gu')
 export function sanitizeMetaValue(v: string): string {
   return v.replace(META_UNSAFE_RE, '_')
 }
@@ -361,7 +366,7 @@ export type WrapExternalOptions = {
   link?: string
   /** Test hook. Production leaves it unset: 16 hex chars from the CSPRNG, new per call. */
   markerId?: string
-  /** Body cap (default MAX_EXTERNAL_CHARS). Shares carry up to 32k of text plus a 4k note (docs/V2-FEATURES.md V4.3). */
+  /** Body cap (default MAX_EXTERNAL_CHARS). Shares carry up to 32k of text plus a 4k note. */
   maxChars?: number
   /**
    * One line of our own about the body, such as "message cut at ...". It goes after the body, inside the wrapper, and is

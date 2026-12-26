@@ -28,17 +28,6 @@ shows one in a thread, what you approve first, what the view may do, and what it
   - Interactive state in the view is not saved across reloads.
   - Claude Code 2.1.296 or newer is required, and the scan must run on the same Claude Code version as the live session.
 
-## How it fits together
-
-1. You run `talos-app apps scan` at the Mac. It reads each connector's app and tool list, and you approve or decline
-   each app.
-2. The scan writes a catalog (the approvals), keeps a copy of the exact HTML you approved, and installs three Claude
-   Code hooks for the approved servers.
-3. In a live session the agent calls a connector's tool for you. A hook records the result. If it is worth seeing, the
-   agent calls `app_show` and the app appears in the thread.
-4. The app's buttons send requests to your Mac, signed by your phone. The Mac decides whether each one runs at once,
-   needs a card, or is refused.
-
 ## Turning it on
 
 ```bash
@@ -217,16 +206,7 @@ no-tap call is authorised once, then waits up to 120 seconds for the agent to ma
 inside that window, the agent's call still goes through on the labels checked earlier. The next request from the app
 catches the change and blocks repeats of the earlier call. The direct path re-checks the switch, the view and the approval after its second tool list and right before the server call, with nothing awaited in between, so a revoke that lands during that list stops the call. That list is bounded by the same 10 second timeout as the first.
 
-Two smaller limits stay: the gate stops matching a request 10 minutes after it expires, or once you decline the server, so a
-very late agent call passes as the agent's own.
-
 ### Two paths
-
-| Tool visibility on the server | Agent                               | App via Talos                                                                               |
-| ----------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| Both agent and app (default)  | Can call it                         | Through the agent: no tap if read-only, otherwise a card                                    |
-| Agent only                    | Can call it                         | Refused (`not_app_visible`)                                                                 |
-| App only                      | Claude Code hides it from the agent | Through the bridge's own connection (remote servers only); otherwise `app_only_unsupported` |
 
 **Agent path.** The Mac writes a pending request and tells the agent, in a note that is marked untrusted, to call the
 named tool once with exactly the arguments shown. The result goes to the app only. The agent sees a one-line handle in
@@ -245,16 +225,6 @@ connection. It makes one only for remote servers (http or sse). It connects when
 closes it after 5 idle minutes, and holds at most 3 at once. It advertises the same capabilities Claude Code does, so the
 server shows it the same tools. Calls time out after 60 seconds. The server is told to cancel a call that timed out, and the call is never sent again, even if a sign-in refresh or a redirect it was waiting for ends later. Other calls on the connection go on. It starts no child process.
 
-Where the server settings come from, and where they live:
-
-- **http or sse with static headers:** Claude Code reports the URL and headers (placeholders already expanded). Talos
-  stores them in your login Keychain (service `talos-app.direct`) and reuses them. If you rotate a key in Claude Code,
-  Talos's copy is stale: the buttons fail with `direct_auth` until you scan again.
-- **OAuth servers:** Talos cannot use Claude Code's stored sign-ins, so run `talos-app apps login <server>`.
-- **stdio:** Claude Code does not report the server's environment, so a copy might be a different program. Talos never
-  starts one. App-only buttons on such servers answer `app_only_unsupported`.
-- **In-process servers and claude.ai connectors:** not supported for app-only buttons.
-
 ### `talos-app apps login <server>`
 
 Run it at the Mac only. It runs the standard OAuth flow (discovery, dynamic client registration, authorization code
@@ -269,20 +239,9 @@ with PKCE) for the bridge's own sign-in. It prints, in this order:
 bridge listens for the answer on `127.0.0.1` only, a random port, the `/callback` path only, for 5 minutes, once, and
 checks the `state` value.
 
-Every request in the flow goes through a guard: https only, no embedded user name or password, URLs up to 4,096
-characters, at most 3 redirects (each re-checked), responses up to 1 MiB and JSON only, and the authorization server's
-`issuer` must match the address its metadata came from. The host is resolved before each request and refused if any
-answer is a loopback, private, link-local, shared-address, unique-local or multicast address (including IPv4-mapped
-forms), and the connection itself is opened only to an address that passed the same check, so a name that changes its
-answer between the check and the connection is refused. The one exception is the approved server's own address when you
-approved a local server (`localhost` or a loopback address such as `127.0.0.1` or `::1`; never a name, never a LAN address).
-The MCP traffic itself is not sent through this guard, so there is no address check on the MCP connection itself. If it stops, it prints the exact reason and host and nothing to open.
-
 Tokens and the client registration go to the Keychain. A server without dynamic client registration cannot be used for app-only buttons. `apps logout <server>` deletes the server's Keychain items. A running bridge closes its connection to that server within seconds, or when a call already sent ends. Afterward its app-only buttons fail with `direct_auth` and its no-tap calls become cards until the
-next scan, and no token refresh brings the sign-in back. If the Keychain fails while a token refresh is being saved, Talos keeps the new tokens in memory and uses them only after it has read that you are still signed in. If the bridge stops before it could save them, you may have to sign in again. If the server no longer accepts the stored sign-in, `apps login` offers the sign-in page again. The
+next scan, and no token refresh brings the sign-in back. If the server no longer accepts the stored sign-in, `apps login` offers the sign-in page again. The
 old sign-in stays in the Keychain until the new one succeeds.
-On a Mac, a value over about 2,200 characters is stored as several Keychain items; saves are read back, and logout removes every piece, leftovers too.
-
 ## The three hooks
 
 The scan (and `install.sh`) writes three Claude Code hook entries per approved server into
@@ -302,11 +261,6 @@ The scan (and `install.sh`) writes three Claude Code hook entries per approved s
 The gate blocks only the approved servers' tools. If it is broken it also blocks them in scheduled jobs, so `doctor`
 checks that it runs. A call the agent makes for you, with its own arguments, is never blocked by an app. A request that
 collides with exactly the same arguments is the only overlap, and the handle text then says to make the call again.
-
-Very large results: Claude Code replaces a result over its size limit with an error string and saves the full result to a
-file under the session's `tool-results/` folder. The hook reads that file only if it passes strict checks (a regular file
-in this session's own folder, name starting `mcp-` and containing the server and tool names, changed in the last 120
-seconds, 8 MiB or less). Otherwise the capture is marked too large and `app_show` says so.
 
 ## Limits and budgets
 
@@ -343,8 +297,6 @@ What it can do:
 What it cannot do: use cookies or storage, read your session, call the Talos API, open windows, submit forms, download
 files, use the camera, microphone, location or clipboard, navigate away from its frame (a second load tears the view
 down), or approve anything. An app's own "Approve" button does nothing: approvals exist only as cards outside the frame.
-
-The frame runs in your browser, so a script in it can read what any web page can read without access to the Talos page, such as the browser's time zone and language. Talos adds the theme, size, locale and platform to the host context it sends the view.
 
 Everything an app sends the agent is marked untrusted. The agent acts on an app request only when the notification kind
 says it is an app tool call, never because text somewhere claims to be one.
@@ -391,57 +343,3 @@ Other things you may see:
 - **Nothing is found at scan.** The server may offer apps only to clients that announce MCP Apps support.
 - **A polling app-only tool that is not marked read-only** asks for a card on every poll and stops at
   `too_many_pending`. That is the run rule working as designed.
-
-## Differences from the original design
-
-These are places where what shipped differs from the first written design, stated as engineering notes.
-
-1. The media route `GET /media/:id/app` was added with the relay work, not with the protocol work.
-2. `AppView` lives in `models.ts`. "A message has an app view if and only if its kind is app" is checked by
-   `appMessageProblem()` when the bridge mints the message, not by a schema refinement. A broken view reads as absent, so
-   one bad row cannot drop a whole frame.
-3. `McpCallToolResult` and `AppView` are not strict: older and newer peers ignore fields they do not know. `AppCsp`,
-   `AppPendingRequest` and the signed frames are strict.
-4. The script hash pattern requires exact base64 lengths. The policy entry check also rejects IPv4 literals, ports
-   outside 1 to 65535, and pinned URLs with `.` or `..` segments. The policy header is capped at 8,000 encoded
-   characters. A request timestamp more than 60 seconds in the future is refused as well as one older than 2 minutes.
-5. The bridge needed changes beyond `apps/bridge/src/apps`: the inbound pipeline, `bridge.ts`, the context object, card
-   expiry, config, the media cache, the relay HTTP client (upload with the policy header, and rehydrate) and the frame
-   sender.
-6. The catalog server entry has an `ask_each_time` list, outside the approval key, for tools where Claude Code's view
-   and the server's own answer disagree on whether they are safe to run without a tap.
-7. The bridge's view table stores the app address (`resource_uri`).
-8. With no redirect address, the MCP SDK takes its non-interactive path and never refreshes tokens, so the runtime OAuth
-   provider carries a placeholder redirect address. The SDK sends MCP traffic through the transport's own fetch, so the
-   login guard wraps only the non-MCP URLs of the flow.
-9. A hook finds its server by the `mcp_server` field when present (only the post-tool hook documents it), otherwise by
-   the unique tool-name prefix.
-10. "Receipts" (marking a request seen when the agent calls the requested tool) are not implemented: app notifications
-    carry request ids, not a message id.
-11. Three dropped connections in five minutes close a server for an hour, and three failures in ten minutes post a note.
-    A third failed call therefore also pauses the connection, and the next no-card call becomes a card ("couldn't
-    check").
-12. An upload over 8 MiB is HTTP 413 (`too_large`), not 400.
-13. The relay does not verify the `app.request` signature. It forwards the raw bytes, and the bridge verifies. A request
-    the relay invented is rejected by the bridge as `sig_invalid`.
-14. The relay's `app.request` rate limit is checked before the offline check.
-15. An older bridge's generic error for an `app.request` reaches the asker as a failed `app.response` and is never
-    stored.
-16. A re-upload without the policy header clears the stored policy. The `/app` route then answers 404 (fails closed).
-    `GET /media/:id/page` answers 404 for an app page.
-17. The host accepts view messages from the frame's window at any time (a view starts talking while its page is still
-    parsing, before `load`), and tears the view down on a second `load`. A rule of "loaded exactly once" cannot work.
-18. Request ids are `ar_` followed by a ULID (the id helpers have no `ar` prefix yet).
-19. `user_gesture` is not just "activation is live". The browser's transient activation is page-wide (a tap on Talos
-    chrome sets it for 5 seconds), so the host also requires that focus moved into the view's frame after the last tap
-    outside it, and spends one gesture per request. It is only a rate-budget hint now: nothing that sends or changes
-    anything rests on it. A message and a fullscreen request wait for a tap on a Talos sheet, and an app's write always
-    draws a card.
-20. The row header "{label} sent to {agent}:" is drawn by Talos, so the bridge mints only the bare message text.
-21. `tool-cancelled` is sent to a view only when its stored result cannot be loaded, because the view row carries no
-    failure flag.
-22. The test relay in the testkit answers `bad_frame` to `app.request` (it predates the relay work), and the web shows
-    that as `tool_failed`.
-23. When apps are off, requests are answered `view_closed` with the text "Apps are turned off on this Mac.", and the
-    Keychain deny rules are written only when an approved server is remote (http or sse), the only case where the
-    Keychain holds anything.

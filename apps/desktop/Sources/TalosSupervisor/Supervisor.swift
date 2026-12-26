@@ -194,7 +194,7 @@ public final class Supervisor: @unchecked Sendable {
         self.publish()
         return
       }
-      if allowColdStart { self.startColdLocked() } else { _ = self.mainRuntimeBlocksPane() }
+      if allowColdStart { self.startColdLocked() } else if !self.mainRuntimeBlocksPane() { self.mainRuntime.notStarted = true }
     }
   }
 
@@ -211,8 +211,17 @@ public final class Supervisor: @unchecked Sendable {
     }
   }
 
-  /// Stop (4.3 step 8): SIGTERM the group, SIGKILL after the grace, then (tmux) kill-session.
-  public func stop() { q.async { self.beginStop(reason: .user, closeHost: true) } }
+  /// Stop (4.3 step 8): SIGTERM the group, SIGKILL after the grace, then (tmux) kill-session. It is the last word: a restart or a move to the SDK
+  /// whose own stop is already under way does not go on to its start. `toQuit`: the stop of "Quit and stop" (`helperHoldsStop`).
+  public func stop(toQuit: Bool = false) {
+    q.async {
+      self.afterStop = nil
+      self.mainRuntime.switching = false
+      self.mainRuntime.stopToQuit = toQuit
+      self.mainRuntime.lastReadAt = -.infinity  // a change of runtime saved a moment ago is known before the tick looks at this stop
+      self.beginStop(reason: .user, closeHost: true)
+    }
+  }
 
   /// Restart from the menu = a cold start (D2). `before` runs on the queue after the stop has finished, just before the start.
   public func restartCold(before: (@Sendable () -> Void)? = nil) {
@@ -309,15 +318,24 @@ public final class Supervisor: @unchecked Sendable {
   /// anything the supervisor itself changed meanwhile (the conversation id, the confirmation). A read, edit and `updateConfig`
   /// from outside can lose such a change; this cannot. Two callers editing different fields both keep their edit.
   /// `then` runs on the supervisor's queue once the edit is in `currentConfig()` (or was refused): a caller on the main thread
-  /// hops back from it instead of waiting on the queue, which a tick can hold through its tmux calls.
+  /// hops back from it instead of waiting on the queue, which a tick can hold through its tmux calls. It gets whether the edit was kept:
+  /// false when `desktop.json` cannot be read, and when it could not be written. `undoIfNotSaved`: an edit that could not be written is
+  /// taken back too, so nothing shows a setting that would be gone at the next launch. Before setup there is no file, and a kept edit is one
+  /// that is held in memory.
   public func mutateConfig(
-    createFile: Bool = false, _ edit: @escaping @Sendable (inout DesktopConfig) -> Void, then: (@Sendable () -> Void)? = nil
+    createFile: Bool = false, _ edit: @escaping @Sendable (inout DesktopConfig) -> Void, undoIfNotSaved: Bool = false,
+    then: (@Sendable (_ kept: Bool) -> Void)? = nil
   ) {
     q.async {
-      var c = self.config
+      let before = self.config
+      var c = before
       edit(&c)
-      self.applyConfigLocked(c, createFile: createFile)
-      then?()
+      let kept = self.applyConfigLocked(c, createFile: createFile)
+      if !kept, undoIfNotSaved, self.config != before {
+        self.config = before
+        self.publish()
+      }
+      then?(kept)
     }
   }
 
@@ -335,8 +353,10 @@ public final class Supervisor: @unchecked Sendable {
     return true
   }
 
-  func applyConfigLocked(_ new: DesktopConfig, createFile: Bool) {
-    guard !refusesForUnreadableConfig("settings", isStart: false) else { return }
+  /// False when it was refused, or `desktop.json` could not be written.
+  @discardableResult
+  func applyConfigLocked(_ new: DesktopConfig, createFile: Bool) -> Bool {
+    guard !refusesForUnreadableConfig("settings", isStart: false) else { return false }
     var c = new
     // A session id and a first-start confirmation belong to one folder (Claude Code keys sessions by project folder). A different
     // folder starts clean, unless the caller sets the session itself (Import or Adopt of a running session).
@@ -361,8 +381,9 @@ public final class Supervisor: @unchecked Sendable {
       if programChanged { resolvedClaude = nil }
     }
     config = c
-    if createFile || FileManager.default.fileExists(atPath: options.configPath) { saveConfig() }
+    let saved = createFile || FileManager.default.fileExists(atPath: options.configPath) ? saveConfig() : true
     publish()
+    return saved
   }
 
   /// The config as of its last change. A lock read, never the queue: the tick holds the queue through its tmux calls (10 s each),
@@ -435,6 +456,8 @@ public final class Supervisor: @unchecked Sendable {
     default: break
     }
     guard !refusesForUnreadableConfig("start") else { return }
+    mainRuntime.notStarted = false
+    mainRuntime.stopToQuit = false
     if mainRuntimeBlocksPane() { return }  // Main runs on the SDK (or its runtime is unreadable): no pane
     guard tryLock() else { return fail(.startFailed(SupervisorNotice.anotherInstanceDetail)) }
     if holdsForUnansweredAttach() { return }

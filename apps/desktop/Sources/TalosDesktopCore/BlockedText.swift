@@ -5,7 +5,7 @@ import Foundation
 /// (first real Mac run, 2026-11-01).
 public enum BlockedText {
   /// The button that starts Adopt, worded exactly as the screen shows it.
-  public static let adoptButton = "Take over an agent that's already running"
+  public static let adoptButton = MacSettingsNativeRow.takeOver.title
 
   /// Settings' line while nothing is set up yet; the button beside it opens setup.
   public static let notSetUpLine = "Talos isn\u{2019}t set up yet."

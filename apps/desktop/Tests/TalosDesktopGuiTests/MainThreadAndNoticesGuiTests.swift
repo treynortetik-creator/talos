@@ -100,6 +100,26 @@ struct MainThreadAndNoticesGuiTests {
     #expect(c.keepAwakeOnAC && c.notifyThread == "daily" && c.args == MainChannelFlag.ensured(["--one"]))
   }
 
+  /// One Settings: a change that cannot be written is said and taken back, so no list shows what would be gone at the next launch.
+  @Test func aChangeThatCannotBeSavedIsTakenBackBeforeItIsSaid() async throws {
+    let w = try World()
+    defer { w.close() }
+    #expect(w.model.importCommand("claude --one") == nil)
+    let was = w.model.configNow.autoUpdate
+    var said: [Bool] = []
+    let folder = SupervisorController.supportDir
+    chmod(folder, 0o500)
+    defer { chmod(folder, 0o700) }
+    w.model.setSwitch(.autoUpdate, !was) { kept in said += [kept, w.model.configNow.autoUpdate] }
+    #expect(w.model.configNow.autoUpdate != was, "shown at once")
+    await w.settle { !said.isEmpty }
+    #expect(said == [false, was])
+    chmod(folder, 0o700)
+    w.model.setSwitch(.autoUpdate, !was) { said.append($0) }
+    await w.settle { said.count == 3 }
+    #expect(said.last == true && w.model.configNow.autoUpdate != was)
+  }
+
   @Test func aHotkeyRebindDoesNotWriteOverASettingStillOnItsWay() async throws {
     let w = try World()
     defer { w.close() }

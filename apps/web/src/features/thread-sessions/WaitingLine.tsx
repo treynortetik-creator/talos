@@ -9,6 +9,7 @@ import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { type ControlOutcome, useThreadSessionsController, useWorkersStatus } from './store.ts'
+import { useThreadAgent } from './threadAgent.ts'
 import { UNTYPEABLE } from './words.ts'
 
 export const waitingWords = (count: number): string => `${count} ${count === 1 ? 'message' : 'messages'} waiting`
@@ -25,8 +26,9 @@ export function WaitingLine({ threadId }: { threadId: string }) {
   // the status the owner took from: once the Mac accepted the take, the button stays off until a NEWER status arrives (it drops the line, or
   // shows the list as it is now), so a second tap never goes out with the hash of a list that is already being taken
   const [spentOn, setSpentOn] = useState<unknown>(null)
+  const other = useThreadAgent(threadId) // Main is Claude: another agent's messages are never its to take
   const waiting = status?.threads.find((t) => t.thread_id === threadId)?.waiting
-  if (!listed || !waiting) return null
+  if (!listed || !waiting || other) return null
 
   const take = async () => {
     setBusy(true)

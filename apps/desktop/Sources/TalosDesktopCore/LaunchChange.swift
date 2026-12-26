@@ -20,7 +20,10 @@ public enum LaunchChange: Equatable, Sendable {
     public var compactWindow: Int?
     /// The thread's shared memory switch (on unless the thread turns it off).
     public var memory: Bool
-    public init(cwd: String?, model: String, effort: String?, mcpAllow: [String]?, compactWindow: Int? = nil, memory: Bool = true) {
+    /// `ProjectStart.Settings.key` for a project; nil: an agent's thread.
+    public var project: String?
+    public init(cwd: String?, model: String, effort: String?, mcpAllow: [String]?, compactWindow: Int? = nil, memory: Bool = true, project: String? = nil) {
+      self.project = project
       self.compactWindow = compactWindow
       self.memory = memory
       self.cwd = cwd
@@ -39,6 +42,8 @@ public enum LaunchChange: Equatable, Sendable {
     launched: WorkersFile.Launched?, wanted: Signature, unread: [String] = [], entryCwd: String? = nil
   ) -> LaunchChange {
     func isUnread(_ f: String) -> Bool { unread.contains("session_opts") || unread.contains(f) }
+    // a project never goes on with a conversation held as an agent's thread, nor the other way round
+    if kindMoved(launched, project: wanted.project) { return .fresh(wanted: wanted) }
     guard let l = launched else {
       if let was = entryCwd, let w = wanted.cwd, !isUnread("cwd"), was != w { return .fresh(wanted: wanted) }
       return .none
@@ -50,8 +55,12 @@ public enum LaunchChange: Equatable, Sendable {
     if l.mcp_allow?.sorted() != wanted.mcpAllow { changed.append("mcp_allow") }
     if l.compact_window != wanted.compactWindow { changed.append("compact_window") }
     if (l.memory ?? true) != wanted.memory { changed.append("memory") }
+    if l.project != wanted.project { changed.append("project") }
     return changed.isEmpty ? .none : .restart(wanted: wanted, changed: changed)
   }
+
+  /// Was the session started as the other kind of thread (a project, an agent's thread)? With no record it was an agent's thread.
+  public static func kindMoved(_ launched: WorkersFile.Launched?, project: String?) -> Bool { (launched?.project == nil) != (project == nil) }
 
   /// A change is acted on once it has stood, unchanged, for `settle` seconds. A different change starts the wait again; no change forgets it.
   public struct Debounce: Sendable {
@@ -91,6 +100,6 @@ public enum LaunchChange: Equatable, Sendable {
   }
 
   public static func ceilingLine(_ d: PrivilegeCeiling.Denial) -> String {
-    "This thread's own session did not start: it would have more access than the main session (\(d.detail)). Messages go to the main session until its settings are narrower."
+    "This thread's own session did not start: it would have more access than the main session (\(d.detail)). Until its settings are narrower, messages wait in this thread; a card there lets you give them to the main session."
   }
 }

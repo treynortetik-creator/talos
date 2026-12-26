@@ -42,6 +42,7 @@ import { shareCommandsOf } from './command-share.ts'
 import { SdkContextRecorder } from './context-meter.ts'
 import { carryOutControl } from './control-notice.ts'
 import { workerRuntime } from './default-runtime.ts'
+import { firstTurnPort } from './first-turn.ts'
 import { ThreadLiveReplies } from './live-reply.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
@@ -56,6 +57,8 @@ export type SdkWiringPieces = {
   home: string
   /** Every dedicated thread in config.json, `runtime` included (null: config.json cannot be read; the last list is kept). */
   threads: () => WorkerThread[] | null
+  /** Who the owner says answers in a thread (default: Claude in every one). */
+  agentOf?: SdkThreadPort['agentOf']
   plan: WorkerPort['launch']['plan']
   loginEnv: SdkThreadPort['loginEnv']
   /** The installed claude's file, when the host knows it (default: unknown, the plan's program is used). */
@@ -144,6 +147,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     queryFn: p.queryFn ?? (sdkQuery as unknown as SdkQueryFn),
     threads: mine,
     runtime: (id) => workerRuntime(all().find((t) => t.id === id)),
+    ...(p.agentOf ? { agentOf: p.agentOf } : {}),
     plan: p.plan,
     loginEnv: p.loginEnv,
     claudePath: p.claudePath ?? (() => null),
@@ -204,6 +208,17 @@ export function createSdkRunner(p: SdkWiringPieces) {
       ...(p.onUsage ? { emit: p.onUsage } : {}),
     }),
     ...(ownerCard ? { toolAsks: ownerCard } : {}),
+    ...(p.hubSock
+      ? {
+          first: firstTurnPort({
+            home: p.home,
+            sockPath: p.hubSock,
+            clock: p.clock,
+            nonce: (t) => readNonce(p.home, t) ?? null,
+            loginEnv: p.loginEnv,
+          }),
+        }
+      : {}),
     ...(p.onEvent ? { onEvent: p.onEvent } : {}),
     ...(p.options ? { options: p.options } : {}),
     ...(p.proc ? { proc: p.proc } : {}),

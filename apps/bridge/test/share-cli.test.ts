@@ -1,4 +1,4 @@
-// P1 (docs/V2-FEATURES.md V4.3): `talos-app share revoke <id>` and `talos-app share shortcut`, against a throwaway HTTP
+// P1: `talos-app share revoke <id>` and `talos-app share shortcut`, against a throwaway HTTP
 // relay that records what the CLI sent. Shortcut shares stay untrusted Inbox data: there is no way to ask for more.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'

@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The Mac's own signed system row is the bridge's: `Fixtures/bridge-system-post.json` is made by the protocol's own signing code
-/// (and `packages/protocol/test/bridge-system-post-fixture.test.ts` checks it still is), with RFC 8032's published test key.
+/// The Mac's own signed system row is the bridge's: `Fixtures/bridge-system-post.json` is made by the protocol's own signing code,
+/// with RFC 8032's published test key.
 @Suite struct SystemPostTests {
   struct Fixture: Decodable {
     struct KeyFile: Decodable {

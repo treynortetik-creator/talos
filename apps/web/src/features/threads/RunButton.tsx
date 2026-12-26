@@ -1,5 +1,5 @@
 // The Run button under a shell code block in an agent message. A tap sends the owner's own signed message (`intent: 'run'`
-// and the script in one fence) and the Mac decides whether it counts (docs/SECURITY.md, "Run button"). Here:
+// and the script in one fence) and the Mac decides whether it counts (docs/internal/SECURITY-DETAILS.md, "Run button"). Here:
 //   - no button on a Mac that does not list `run/1`, on a block with hidden characters, one that never closes, one that is
 //     not drawn as its source, or one over the length limit;
 //   - one tap for a script of printable ASCII, any length up to the cap; a script with look-alike or other non-ASCII

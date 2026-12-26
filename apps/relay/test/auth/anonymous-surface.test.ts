@@ -1,7 +1,7 @@
 // What an anonymous caller gets from the REAL relay (the production auth module: NODE_ENV is not "test", so a test-auth hook
 // would be refused at boot). Ports the cases of the old browser spec "09-security-surface" that needed no browser:
 // the test-auth headers do nothing, and the websocket upgrade refuses a missing cookie, a forged cookie and a foreign Origin.
-// The route-by-route default-deny is in enroll-session.test.ts and wp8/route-table.test.ts; POST /bridge/join is in join.test.ts.
+// The route-by-route default-deny is in enroll-session.test.ts; POST /bridge/join is in join.test.ts.
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'

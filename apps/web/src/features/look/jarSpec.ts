@@ -1,4 +1,4 @@
-// Where each of the 12 panels sits on the jar: a typed, trimmed copy of slots.json (the jar's own numbers: height of the
+// Where each of the 12 panels sits on the jar: a typed, trimmed copy of the art set's list (the jar's own numbers: height of the
 // panel centre, panel size, surface radius there, the band's height). Metres, glTF Y-up; a point at angle a, height y and
 // radius r is [r cos a, y, -r sin a]. `tilt` (how far the jar leans so the surface at the panel faces the camera) comes from the
 // outline's slope at that height. The main bundle needs this at once, to know the panel's rectangle before the 3D chunk loads.
@@ -21,7 +21,7 @@ export interface SlotSpec {
   tilt: number
 }
 
-// band: z centre, panel w, panel h, radius, band height (slots.json)
+// band: z centre, panel w, panel h, radius, band height
 const BANDS = [
   { z: 0.51, w: 0.3129, h: 0.176, r: 0.5187, bandH: 0.22 }, // lower
   { z: 0.92, w: 0.5689, h: 0.32, r: 0.7327, bandH: 0.4 }, // main

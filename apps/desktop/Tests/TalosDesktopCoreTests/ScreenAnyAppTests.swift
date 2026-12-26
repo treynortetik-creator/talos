@@ -29,10 +29,10 @@ struct ScreenAnyAppTests {
 
   // MARK: the setting
 
-  @Test func theSettingIsOnByDefaultAndOnlyAnExplicitFalseTurnsItOff() throws {
+  @Test func theSettingIsOnByDefaultAndADamagedValueIsOff() throws {
     #expect(DesktopConfig.defaults.screenAnyApp)
     #expect(try DesktopConfig.decode(Data(#"{"v":1,"agent_dir":"~/a"}"#.utf8)).screenAnyApp, "a file from before the setting reads as on")
-    #expect(try DesktopConfig.decode(Data(#"{"v":1,"agent_dir":"~/a","screen_any_app":"no"}"#.utf8)).screenAnyApp, "a bad value costs only this setting")
+    #expect(!(try DesktopConfig.decode(Data(#"{"v":1,"agent_dir":"~/a","screen_any_app":"no"}"#.utf8)).screenAnyApp), "a bad value costs only this setting")
     var c = DesktopConfig.defaults
     c.screenAnyApp = false
     #expect(!(try DesktopConfig.decode(try c.encoded())).screenAnyApp)
@@ -294,21 +294,34 @@ struct ScreenAnyAppTests {
     #expect(o["shown_apps"] as? [String] == ["com.example.notes"], "the stored list applies again, read for each request")
   }
 
-  @Test func theSettingIsReadFromDesktopJsonForEachRequestAndAnUnreadableFileMeansOn() throws {
-    let dir = NSTemporaryDirectory() + "talos-screen-any-app-\(UUID().uuidString)"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let path = dir + "/desktop.json"
-    #expect(ScreenAllowListWithSetting.anyAppSetting(configPath: path), "no file: the default")
-    var c = DesktopConfig.defaults
-    c.screenAnyApp = false
-    try ConfigFile.save(c, to: path)
-    #expect(!ScreenAllowListWithSetting.anyAppSetting(configPath: path))
-    c.screenAnyApp = true
-    try ConfigFile.save(c, to: path)
-    #expect(ScreenAllowListWithSetting.anyAppSetting(configPath: path))
+  @Test func onStaysOnADamagedFileIsOffAndOnlyTheOwnersSwitchUndoesOff() throws {
+    let h = TempHome()
+    defer { h.cleanup() }
+    let path = h.dir + "/desktop.json"
+    let now = { (s: ScreenAllowStore) in ScreenAllowListWithSetting.anyAppNow(configPath: path, store: s) }
+    let start = { () -> ScreenAllowStore in
+      let s = h.store()
+      ScreenAllowListWithSetting.keepOff(configPath: path, store: s)
+      return s
+    }
+    #expect(now(start()), "no file: the default")
+    var on = DesktopConfig.defaults
+    on.screenAnyApp = true
+    try ConfigFile.save(on, to: path)
+    #expect(now(start()), "on before the update stays on")
     try Data("not json".utf8).write(to: URL(fileURLWithPath: path))
-    #expect(ScreenAllowListWithSetting.anyAppSetting(configPath: path))
+    #expect(!now(start()), "a damaged file is off")
+    try FileManager.default.removeItem(atPath: path)
+    try ConfigFile.save(on, to: path)
+    #expect(now(start()), "and on again once it is repaired")
+    var off = on
+    off.screenAnyApp = false
+    try ConfigFile.save(off, to: path)
+    #expect(!now(start()))
+    try ConfigFile.save(on, to: path)
+    let s = start()
+    #expect(!now(s), "a file changed outside Talos does not undo the owner's off")
+    #expect(s.setAnyAppOff(false) == nil && now(s) && now(start()), "the owner's switch does")
     let app = ScreenAllowedApp(bundleID: "com.example.notes")
     let w = ScreenAllowListWithSetting(base: FixedAllowList(apps: [app]), anyApp: { false })
     #expect(w.allowedApps() == [app] && !w.anyAppAllowed())

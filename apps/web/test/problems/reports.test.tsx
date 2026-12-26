@@ -560,7 +560,7 @@ describe('queue', () => {
             throw error
           },
         })
-        expect(r).toMatchObject({ sent: 2, kept: 0, rejected: 0 })
+        expect(r).toMatchObject({ sent: 2, kept: 0, rejected: 0, pictureLeftOffIds: [posted[0]?.id] })
         expect(r.stopped).toBeUndefined()
         expect(posted[0]).toMatchObject({ steps: 'the words', truncated: true })
         expect(posted[0]?.screenshot).toBeUndefined()
@@ -707,7 +707,13 @@ describe('report', () => {
 
     it('this report refused reads as refused, even when an older one went in the same run', async () => {
       const { ui, ctl } = world(async () => ({ ok: true }))
-      vi.spyOn(ctl, 'submit').mockImplementation(async (p) => ({ sent: 1, kept: 0, rejected: 1, rejectedIds: [p.id] }))
+      vi.spyOn(ctl, 'submit').mockImplementation(async (p) => ({
+        sent: 1,
+        kept: 0,
+        rejected: 1,
+        rejectedIds: [p.id],
+        pictureLeftOffIds: [],
+      }))
       render(ui(<ReportProblem startOpen />))
       await userEvent.click(screen.getByRole('button', { name: 'Send report' }))
       await waitFor(() => expect(screen.getByTestId('report-failed').textContent).toMatch(/refused/))

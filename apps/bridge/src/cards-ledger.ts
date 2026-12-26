@@ -172,8 +172,8 @@ export class CardLedger {
   }
 
   /**
-   * A `kind:'card'` history row for the card, so search finds it by its title and summary (the `card` column,
-   * docs/V2-FEATURES.md V3.1). Only what the card shows as its heading: never fields, body, payload or attachments.
+   * A `kind:'card'` history row for the card, so search finds it by its title and summary (the `card`
+   * column). Only what the card shows as its heading: never fields, body, payload or attachments.
    * Permission cards are skipped: their text is Claude Code's tool input (MCP-Apps M4.8). Best effort: a history write
    * that fails must not fail the card.
    */

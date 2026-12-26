@@ -1,4 +1,4 @@
-// The installers' bug-hunt findings of 2026-11-10 (docs/audits/2026-11-10-bughunt-triage.md, package P-C1): ./install.sh and
+// The installers' bug-hunt findings of 2026-11-10 (package P-C1): ./install.sh and
 // kit/install.sh. Each test states the correct behaviour. Harness: root-install-harness.ts.
 // mac-list: it drives the installers as a Mac (TALOS_INSTALL_OS=Darwin), so CI's Macs run it too.
 // gate-reads: install.sh kit/* scripts/install-*.sh

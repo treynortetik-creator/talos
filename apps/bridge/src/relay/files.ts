@@ -210,7 +210,7 @@ export const PINNED_LINE = 'relay: recorded the relay address for the app-made c
  *  "skipped": the file changed while the pin was being made (a connect landed), so nothing was replaced and the next run tries again.
  *  The new copy is written to a temp file first; only then is the file read again and its raw bytes compared with the first read,
  *  immediately before the rename. That narrows the window in which a connect landing at the same moment could be overwritten to the
- *  gap between that compare and the rename; closing it needs one lock taken by both (docs/FOLLOWUPS.md).
+ *  gap between that compare and the rename; closing it needs one lock taken by both (docs/FOLLOWUPS.md, "Relay pin").
  *  `afterTemp` is a test seam: it runs once the temp file is written, before the compare. */
 export function pinAppRelayHost(
   home: string,

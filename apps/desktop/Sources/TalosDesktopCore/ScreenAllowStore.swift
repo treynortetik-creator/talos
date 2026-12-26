@@ -153,7 +153,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
       case .proof(.removed): return "The owner removed or replaced that approval since; it is not used again."
       case .proof(.time): return "The approval came too late to use. Use the app again to ask the owner."
       case .proof(let s): return "The approval did not check out on this Mac (\(s.rawValue)), so nothing was allowed."
-      case .full: return "This Mac's allowed list is full (\(ScreenAllowStore.maxApps) apps). Remove some in \(MacWords.macWindow) first."
+      case .full: return "This Mac's allowed list is full (\(ScreenAllowStore.maxApps) apps). Remove some in \(MacSettingsText.permissionsPath) first."
       case .write(let d): return "The allowed list could not be saved (\(d)), so nothing was allowed."
       }
     }
@@ -168,6 +168,8 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
   private let lock = NSLock()
   /// Every approval this process removed or replaced: kept even when the file is replaced by a new list.
   private var removedHere: [String] = []
+  /// `anyAppOff` once this process has read or set it (Talos is the record's only writer); nil: not read yet.
+  private var knownAnyAppOff: Bool?
 
   /// When the list is unreadable because of a signer change, its only record of what was removed is out of reach, so the tap that
   /// starts the new list must be one signed just now. Five minutes: the card round trip (tap, relay, bridge, Mac) takes seconds, so a
@@ -209,7 +211,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     lock.withLock {
       var f = read()
       let startsNew = f.unreadable && f.signerChanged
-      if f.unreadable && !startsNew { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacWords.macWindow)")) }
+      if f.unreadable && !startsNew { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacSettingsText.permissionsPath)")) }
       // everything about the tap is checked BEFORE a new list is started: a refused tap leaves the file, the record and the notice alone
       if f.removed.contains(proof.key) || removedHere.contains(proof.key) { return .failure(.proof(.removed)) }
       let id: ScreenCodeIdentity
@@ -227,7 +229,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
         // tap's own, so it passes and every older one is refused; then add it
         if let e = startNewListLocked(since: signedMs) { return .failure(.write(e)) }
         f = read()
-        if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacWords.macWindow)")) }
+        if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacSettingsText.permissionsPath)")) }
         notice = Self.signerChangedLine
       }
       let replaced = f.entries.filter { ($0["bundle_id"] as? String) == id.bundleID }.compactMap { ScreenAllowProof.parse($0["proof"])?.key }
@@ -284,6 +286,37 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
       if case .failure(let m) = keys.makeOwnRecord(account: account) { return "the record that seals it can't be made: \(m.why)" }
     }
     return commit(File(entries: [], removed: [], unreadable: false), removing: found, newKey: true, onlyRoomLeft: true, since: since)
+  }
+
+  // MARK: "Let my agent use any app"
+
+  /// Whether the owner switched the setting off. A record that can't be read says nothing: desktop.json then decides alone.
+  public var anyAppOff: Bool {
+    lock.withLock {
+      if let known = knownAnyAppOff { return known }
+      guard case .success(let st) = keys.load(account: account) else { return false }
+      knownAnyAppOff = st.anyAppOff
+      return st.anyAppOff
+    }
+  }
+
+  /// Keeps the owner's switch in the sealed record. nil when saved; the reason when not. Off counts in this process either way; on
+  /// only once it is saved.
+  @discardableResult
+  public func setAnyAppOff(_ off: Bool) -> String? {
+    lock.withLock {
+      if off { knownAnyAppOff = true }
+      switch keys.load(account: account) {
+      case .failure(let e): return e.why
+      case .success(var st):
+        if st.anyAppOff != off {
+          st.anyAppOff = off
+          if case .failure(let e) = keys.save(st, account: account) { return e.why }
+        }
+        knownAnyAppOff = off
+        return nil
+      }
+    }
   }
 
   // MARK: file
@@ -381,6 +414,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     case .success(let v): st = v
     }
     st.generation += 1
+    if knownAnyAppOff == true { st.anyAppOff = true }  // a record made anew for this build keeps the owner's off
     if newKey {
       st.key = SymmetricKey(size: .bits256)
       st.since = since ?? nowMs()

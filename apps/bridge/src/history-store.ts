@@ -94,7 +94,7 @@ CREATE INDEX IF NOT EXISTS app_requests_view ON app_requests(view_id);
 `
 
 /**
- * What a message write did, told to `onWrite` listeners after its statement ran (docs/V2-FEATURES.md V3.1). A write on its own
+ * What a message write did, told to `onWrite` listeners after its statement ran. A write on its own
  * has committed by then. One made inside a caller's transaction (a post and its outbox row, transport.ts) has not: the listener
  * runs inside that transaction, and what it writes to this database is kept or rolled back with the message. The search index
  * listens; a listener can never fail or roll back the write. `setSeq` is not forwarded: seq isn't indexed.
@@ -167,7 +167,7 @@ export class HistoryStore {
     this.db.close()
   }
 
-  // ---- write listeners (docs/V2-FEATURES.md V3.1) -------------------------------------------------------------
+  // ---- write listeners -------------------------------------------------------------
 
   /** Registers a write listener (see `HistoryWrite` for when it runs); returns its remover. `openHistory()` installs the search index. */
   onWrite(fn: HistoryListener): () => void {
@@ -188,7 +188,7 @@ export class HistoryStore {
       try {
         fn(ev)
       } catch {
-        // The index keeps its own dirty flag; nothing here may surface to the writer (V3.1 isolation rule).
+        // The index keeps its own dirty flag; nothing here may surface to the writer.
       }
     }
   }
@@ -660,7 +660,7 @@ export class HistoryStore {
 }
 
 /**
- * The ONE way to open history.sqlite (docs/V2-FEATURES.md V3.1): the live bridge, headless processes and the CLI all
+ * The ONE way to open history.sqlite: the live bridge, headless processes and the CLI all
  * call it, so no opener can forget the search index. `install` is a test seam.
  */
 export function openHistory(path: string, install: (s: HistoryStore) => void = installSearchIndex): HistoryStore {

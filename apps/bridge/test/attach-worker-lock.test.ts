@@ -10,7 +10,10 @@ import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { attach, uploadAll } from '../src/tools/send.ts'
 
 const made: string[] = []
+const agentDir = process.env.TALOS_AGENT_DIR
 afterEach(() => {
+  if (agentDir === undefined) delete process.env.TALOS_AGENT_DIR
+  else process.env.TALOS_AGENT_DIR = agentDir
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 function setup() {
@@ -28,33 +31,39 @@ function setup() {
   writeFileSync(own, 'mine')
   return { base, p, media, puts, other, own }
 }
-const call = (s: ReturnType<typeof setup>, path: string, worker: boolean) =>
+const call = (s: ReturnType<typeof setup>, path: string, worker: boolean, threads: object[] = []) =>
   attach.handler(
     {
       media: s.media,
       ...(worker ? { worker: { thread: 'trip' } } : {}),
       mode: 'live',
-      config: { thread: () => ({ id: 'trip' }), threadIds: () => ['trip'], config: { threads: [] } },
+      config: {
+        thread: () => ({ id: 'trip' }),
+        threadIds: () => ['trip'],
+        anotherAgents: () => false,
+        config: { threads },
+      },
+      env: { userHome: s.base },
       seen: { take: () => [], unansweredIds: () => new Set<string>() },
     } as never,
     { path, thread_id: 'trip' },
   )
 
 describe('attach from a lead', () => {
-  test("another thread's media file is refused and never uploaded", async () => {
+  test("another thread's media file is refused and never uploaded, also through a symlink", async () => {
     const s = setup()
-    const r = await call(s, s.other, true)
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).toMatch(/Talos|protected|not allowed/i)
+    symlinkSync(s.other, join(s.base, 'lead', 'innocent.png'))
+    for (const path of [s.other, join(s.base, 'lead', 'innocent.png')])
+      expect(JSON.stringify(await call(s, path, true))).toMatch(/(Talos|protected|not allowed).*isError/i)
     expect(s.puts).toEqual([])
   })
-  test('the same file through a symlink is refused too', async () => {
+  test('a project sends no file from a folder that is closed to it, until the owner opens that', async () => {
     const s = setup()
-    const { symlinkSync } = await import('node:fs')
-    const link = join(s.base, 'lead', 'innocent.png')
-    symlinkSync(s.other, link)
-    expect((await call(s, link, true)).isError).toBe(true)
-    expect(s.puts).toEqual([])
+    process.env.TALOS_AGENT_DIR = join(s.base, 'lead')
+    const sent = async (opts: object) =>
+      JSON.stringify(await call(s, s.own, true, [{ id: 'trip', session_opts: { project: true, ...opts } }]))
+    expect(await sent({})).toContain('closed to this project')
+    expect(await sent({ agent_folder: true })).not.toContain('closed to this project')
   })
   test('a link re-pointed after the check is judged again when the file is read, by the same rules', async () => {
     const s = setup()
@@ -124,18 +133,12 @@ describe('attach from a lead: the protected roots in its marker', () => {
       )
     return { ...s, agent, folder, marker, callIn, secret: join(agent, 'memory', 'STATE.md') }
   }
-  test('a file under a protected root is refused and never uploaded', async () => {
-    const l = lead()
-    const r = await l.callIn(l.secret)
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).toMatch(/protected|lead/i)
-    expect(l.puts).toEqual([])
-  })
-  test('the same file through a symlink in the lead folder is refused', async () => {
+  test('a file under a protected root is refused and never uploaded, also through a symlink in the lead folder', async () => {
     const l = lead()
     const link = join(l.folder, 'notes.md')
     symlinkSync(l.secret, link)
-    expect((await l.callIn(link)).isError).toBe(true)
+    for (const path of [l.secret, link])
+      expect(JSON.stringify(await l.callIn(path))).toMatch(/(protected|lead).*isError/i)
     expect(l.puts).toEqual([])
   })
   test('letter case and the /private spelling of a root make no difference', async () => {
@@ -209,9 +212,7 @@ describe('attach from a lead: the protected roots in its marker', () => {
   })
   test("a file in the lead's own folder is allowed", () => {
     const l = lead()
-    const mine = join(l.folder, 'report.txt')
-    writeFileSync(mine, 'mine')
-    expect(() => l.media.checkUploadable(mine, { worker: true, leadCwd: l.folder })).not.toThrow()
+    expect(() => l.media.checkUploadable(l.own, { worker: true, leadCwd: l.folder })).not.toThrow()
     expect(() => l.media.checkUploadable(l.secret, { worker: true, leadCwd: l.folder })).toThrow(/protected|lead/i)
   })
   test('a marker that exists but cannot be parsed refuses everything (fail closed)', async () => {
@@ -281,12 +282,9 @@ describe('attach from a lead: the thread inbox', () => {
       other: join(root, 'garden', 'md_a.png'),
     }
   }
-  test("a session may attach a file from its own thread's inbox", () => {
+  test("a session may attach a file from its own thread's inbox, not another thread's, and nothing of that is uploaded", async () => {
     const s = inboxes()
     expect(() => s.media.checkUploadable(s.own, { worker: true, thread: 'trip' })).not.toThrow()
-  })
-  test("it may not attach another thread's inbox file, and nothing is uploaded", async () => {
-    const s = inboxes()
     expect(() => s.media.checkUploadable(s.other, { worker: true, thread: 'trip' })).toThrow(/another thread|inbox/i)
     const r = await s.callIn(s.other)
     expect(r.isError).toBe(true)

@@ -14,7 +14,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { SentFiles, SentMatches } from '../files/SentFiles.tsx'
 import { DATE_LABEL, type KeptFilters, KIND_CHIPS, keptWords, NOTHING_KEPT, TYPE_CHIPS } from '../files/sentLogic.ts'
 import { threadFilesPath, useThreadFilesOn } from '../files/threadFilesLink.ts'
-import { useAgentName } from '../threads/useThreads.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { HitRow } from './HitRow.tsx'
 import { MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
 import { Marked } from './Marked.tsx'
@@ -310,7 +310,7 @@ export function ThreadSearchPanel({
   onFind?: (words: string, messageId: string) => boolean
 }) {
   const nav = useNavigate()
-  const agent = useAgentName()
+  const agent = useAnswererName(threadId)
   const threads = useTalos((s) => s.threads)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const location = useLocation()

@@ -253,6 +253,15 @@ class ControlRoomShowsNoCredentials(unittest.TestCase):
         self.assertEqual(sorted(m["target"] for m in mcp), ["mcp.example.test", "mcp2.example.test"])
         self.assertNotIn("s3cr3t", json.dumps(CR.collect(self.e.cfg)))
 
+    def test_a_hook_is_named_without_its_arguments(self):
+        cmds = ["python3 hooks/guard.py --key s3cr3t", "KEY=s3cr3t notify s3cr3t", "say 's3cr3t"]
+        d = os.path.join(self.e.cfg["workspace"], ".claude")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "settings.json"), "w") as fh:
+            json.dump({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c} for c in cmds]}]}}, fh)
+        hooks = CR.list_hooks(self.e.cfg["workspace"], "/nowhere", self.e.cfg["claude_home"])
+        self.assertEqual([h["command"] for h in hooks if h["scope"] == "project"], ["guard.py", "notify", "(unreadable)"])
+
 
 class ExcludeGlobsIgnoreCase(unittest.TestCase):
     """A-10: macOS folders are case-insensitive, the exclude globs were not: `"agent_files_exclude": ["private"]` did not hide Private/."""

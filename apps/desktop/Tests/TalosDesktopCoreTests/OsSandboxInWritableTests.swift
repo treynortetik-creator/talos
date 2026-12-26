@@ -3,7 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The Mac twin of apps/bridge/test/os-sandbox-in-writable.test.ts. Every "is this path inside a folder a session can write" check compares the real path
+/// Every "is this path inside a folder a session can write" check compares the real path
 /// with case and Unicode form ignored (`OsSandboxFolder.inWritable`), because a name that is not on the disk yet is the same place as its other spelling once a
 /// session makes it: a missing writable folder `Work/New` and a program at `Work/new/evil` are one place. One group of tests per kind of site, so a site that
 /// goes back to a plain prefix test fails here. Every test builds a tree of its own under the test temp folder and removes only that tree.

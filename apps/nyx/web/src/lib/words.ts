@@ -1,5 +1,5 @@
-// Every string a person sees lives here, so wording changes in one place. Quoted from docs/UI-SPEC.md section 5 and the boards.
-// Words that are on no board and not in section 5 are marked "NOT DRAWN" so they can be listed and checked with the owner.
+// Every string a person sees lives here, so wording changes in one place.
+// Words that are on no board are marked "NOT DRAWN" so they can be listed and checked with the owner.
 import { formatTimeHM } from './dates.ts';
 import type { ReviewLabel } from './review.ts';
 import type { Place, SourceKind } from './server/types.ts';
@@ -45,7 +45,7 @@ export const W = {
   // Routes that are only a title in this slice
   titles: { team: 'My team', company: 'Company', search: 'Search', explore: EXPLORE_WORDS.name, reviews: 'Reviews', settings: 'Settings' },
 
-  // Search (UI-SPEC section 5, "Search."; the boards Search-1280, SearchNone-1280 and the two phone boards). Words marked NOT DRAWN are on no board.
+  // Search (the boards Search-1280, SearchNone-1280 and the two phone boards). Words marked NOT DRAWN are on no board.
   search: {
     field: 'What are you looking for?',
     /** NOT DRAWN: what a screen reader calls the group of place filters. */
@@ -355,7 +355,7 @@ export const W = {
   disagreeSources: (sourceDate: string, checked: string): string => `Source dated ${sourceDate}, checked ${checked}`,
   disagreeOwner: (name: string): string => `Owner: ${name}`,
   openOther: (title: string): string => `Open ${title}`,
-  /** The Editor and its Discard and Conflict screens (UI-SPEC section 5, "Editor."). Words marked NOT DRAWN are on no board. */
+  /** The Editor and its Discard and Conflict screens. Words marked NOT DRAWN are on no board. */
   edit: {
     title: 'Edit this page',
     sub: 'Mine, only you can see this. Your Claude reads the new version as soon as you save.',

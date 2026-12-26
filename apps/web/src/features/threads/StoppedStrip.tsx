@@ -5,6 +5,7 @@
 // with the turn, and an error that lands as the turn ends must outlive it. A separate strip from the inbox's UndoStrip (that
 // one is inbox items).
 // The strip goes on its own, when the owner sends anything else, when they leave the thread, and after one Undo.
+
 import { type AttachmentRefT, ownValue } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { create } from 'zustand'
@@ -19,8 +20,8 @@ import {
 } from '../../lib/announceText.ts'
 import { type TalosClient, useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/index.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { answerIsOut, type UndoTarget, undoTarget } from './stopUndo.ts'
-import { useAgentName } from './useThreads.ts'
 
 export const STOPPED_MS = 8000
 export const ERROR_MS = 10_000
@@ -88,7 +89,7 @@ type Mark = { id: string | undefined; count: number }
 
 export function StoppedStrip({ threadId }: { threadId: string }) {
   const client = useTalosClient()
-  const agent = useAgentName()
+  const agent = useAnswererName(threadId)
   const offer = useStopped((s) => (s.offer?.threadId === threadId ? s.offer : null))
   const messages = useTalos((s) => ownValue(s.messages, threadId))
   const owners = messages?.filter((m) => m.author === 'owner') ?? []

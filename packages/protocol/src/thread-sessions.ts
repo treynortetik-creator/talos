@@ -10,9 +10,11 @@ import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-
 import { CardId, IsoTs, ThreadId } from './ids.ts'
 import { MacAppFeatures } from './mac-app-features.ts'
 import { ThreadPluginList } from './plugin-name.ts'
+import { projectOf } from './projects.ts'
 import { SpecHash } from './spec-hash.ts'
 import { StatusWaiting } from './status-waiting.ts'
 import { StepJobs } from './step-jobs.ts'
+import { OfferedAgents, otherAgent } from './thread-agent.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
 import { WorkerLimitWait } from './worker-limit-wait.ts'
@@ -77,6 +79,10 @@ export const ThreadSessionOptsStrict = z.object({
   effort: WorkerEffort.optional(),
   idle_park_min: z.number().int().min(5).max(720).default(DEFAULT_IDLE_PARK_MIN),
   memory: z.boolean().optional(),
+  /** The mark of a project and its two settings (projects.ts). */
+  project: z.boolean().optional(),
+  memory_lookup: z.boolean().optional(),
+  agent_folder: z.boolean().optional(),
   compact_window: CompactWindowStrict,
   mcp_allow: McpAllowList.optional(),
   /** Mac-only (`THREAD_SESSION_OPT_ROWS`): the thread's session may run `errors list` and `errors show`. */
@@ -95,6 +101,10 @@ export const ThreadSessionOpts = z.object({
   effort: WorkerEffort.optional().catch(undefined),
   idle_park_min: z.number().int().min(5).max(720).default(DEFAULT_IDLE_PARK_MIN).catch(DEFAULT_IDLE_PARK_MIN),
   memory: z.boolean().optional().catch(undefined),
+  /** Read closed, as `projectOf` reads the file: a mark this build cannot read is a project, a setting it cannot read is off. */
+  project: z.boolean().optional().catch(true),
+  memory_lookup: z.boolean().optional().catch(false),
+  agent_folder: z.boolean().optional().catch(false),
   compact_window: CompactWindowRead,
   mcp_allow: McpAllowRead,
   /** A value this build cannot read is absent (off), never on. */
@@ -228,6 +238,8 @@ type ThreadLike = {
   id: string
   kind: string
   archived?: boolean
+  agent?: string | undefined
+  parent_id?: string | undefined
   session?: ThreadSessionModeT | undefined
   session_opts?: Partial<ThreadSessionOptsT> | undefined
 }
@@ -247,8 +259,12 @@ export function canBeDedicated(config: ConfigLike, threadId: string): boolean {
  * the hub's question (OPTION-C 3.2), not this one.
  */
 export function threadSessionMode(config: ConfigLike, threadId: string): ThreadSessionModeT {
-  if (!dedicatedSettings(config).enabled) return 'shared'
   const t = config.threads.find((x) => x.id === threadId)
+  // another agent's thread is never the main session's, which is Claude: not with the switch off, nor when its own setting was lost
+  if (otherAgent(t) !== undefined && !t?.archived) return 'dedicated'
+  // nor is a project: with thread sessions off its messages wait
+  if (projectOf(t) && canBeDedicated(config, threadId)) return 'dedicated'
+  if (!dedicatedSettings(config).enabled) return 'shared'
   if (t?.session !== 'dedicated') return 'shared'
   return canBeDedicated(config, threadId) ? 'dedicated' : 'shared'
 }
@@ -263,7 +279,7 @@ export function threadSessionMode(config: ConfigLike, threadId: string): ThreadS
  */
 export function dedicatedPatchIssue(before: ConfigLike, after: ConfigLike): string | null {
   for (const t of after.threads) {
-    if (t.session !== 'dedicated' || canBeDedicated(after, t.id)) continue
+    if (t.session !== 'dedicated' || canBeDedicated(after, t.id) || (t.archived && projectOf(t))) continue
     const was = before.threads.find((x) => x.id === t.id)
     const touched = was?.session !== 'dedicated' || canBeDedicated(before, t.id)
     if (touched)
@@ -272,13 +288,14 @@ export function dedicatedPatchIssue(before: ConfigLike, after: ConfigLike): stri
   return null
 }
 
-/** Archived threads are always shared: drop `session` from them (their `session_opts` stay for a restore). */
+/** Archived threads are always shared: drop `session` from them (their `session_opts` stay for a restore). A project keeps it (projects.ts). */
 export function clearArchivedSessions<C extends { threads: readonly ThreadLike[] }>(config: C): C {
-  if (!config.threads.some((t) => t.archived && t.session !== undefined)) return config
+  const kept = (t: ThreadLike) => !t.archived || t.session === undefined || projectOf(t) !== undefined
+  if (config.threads.every(kept)) return config
   return {
     ...config,
     threads: config.threads.map((t) => {
-      if (!t.archived || t.session === undefined) return t
+      if (kept(t)) return t
       const { session: _s, ...rest } = t
       return rest
     }),
@@ -416,6 +433,8 @@ export const WorkerLaunched = z.object({
   plugins: z.array(z.string().max(120)).max(200).optional().catch(undefined),
   /** Present as false when the thread's shared memory was off at this launch; absent: on (also an older supervisor's record). */
   memory: z.boolean().optional().catch(undefined),
+  /** `projectKey` of a session started as a project; absent: started as an agent's thread (also an older supervisor's record). */
+  project: z.string().max(32).optional().catch(undefined),
 })
 export type WorkerLaunchedT = z.infer<typeof WorkerLaunched>
 
@@ -505,6 +524,8 @@ export const WorkersFile = z.object({
     subthreads_shared_folder: z.boolean().default(false).catch(false),
     /** This supervisor also starts a dedicated sub-thread with a folder of its own under a parent with none (judged against the agent folder, the parent's rules carried over); without it that is refused. */
     subthreads_folderless_parent: z.boolean().default(false).catch(false),
+    /** This supervisor starts a project as one (projects.ts); without it no thread becomes a project. */
+    projects: z.boolean().default(false).catch(false),
     /**
      * This supervisor's reader takes `workers/<id>/control` (WORKER_FILES.control) before `wake`. The bridge writes an owner's tap
      * there only when this is true; absent (an older supervisor) or false, it writes the tap into `wake` as it always did, so no
@@ -830,6 +851,8 @@ export const HubPermResult = z.looseObject({
   answers: z.record(z.string().max(1000), z.string().max(4000)).optional().catch(undefined),
   /** With `answers`: the option's index where the owner tapped one; the asker returns its own label. No `catch`: a line with an unreadable one is refused. */
   choices: z.record(z.string().max(20), z.number().int().min(0).max(100)).optional(),
+  /** With an `allow` only: the card showed what the yes opens. An older hub does not know that part, and then the asker takes no yes. */
+  opens: z.literal(true).optional().catch(undefined),
   /** With `none` when the owner did not answer in time: the card that ran out. It only names the call for the agent; it allows nothing. */
   card_id: CardId.optional().catch(undefined),
 })
@@ -925,6 +948,10 @@ export const WorkersStatus = z.object({
   folder_drop: z.literal(true).optional().catch(undefined),
   /** This bridge takes `thread.warm` (THREAD_WARM_FEATURE is the relay's half). Here for the same reason as `rewind`. */
   warm: z.literal(true).optional().catch(undefined),
+  /** Who can answer a new thread on this Mac, Claude included (thread-agent.ts). Absent: Claude alone, and nothing is asked. */
+  agents: OfferedAgents,
+  /** This Mac can sign in to another agent (`agent.signin`): Settings has Other agents. Here for the same reason as `rewind`. */
+  agent_signin: z.literal(true).optional().catch(undefined),
 })
 export type WorkersStatusT = z.infer<typeof WorkersStatus>
 

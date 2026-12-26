@@ -26,12 +26,18 @@ import { settleWarm, type Warm } from './warm.ts'
 export type Conversation = Pick<WorkerEntryT, 'previous_ids' | 'cwd' | 'launched'> & {
   session_id: string
   folderUnknown: boolean
+  /** Whose conversation it is, when not Claude's. */
+  agent?: string
 }
 
 export type Rec = {
   id: string
   state: SdkState
   entry: WorkerEntryT
+  /** The agent whose process and conversation `entry` names; null: Claude (other-agents/agents.ts). */
+  agent: string | null
+  /** The turn's last words were posted, as the agent did not answer through `reply`: nothing is owed for it. */
+  textPosted: boolean
   rewindResult: RewindResult | undefined
   /** The entry's conversation ran in a folder nobody wrote down (a hand-over without one): its `cwd` does not say where. */
   folderUnknown: boolean
@@ -98,6 +104,10 @@ export type Rec = {
   pointerTurn: boolean
   /** The uuid of the message that opened the turn, while it still waits in the CLI's queue (null: Claude has taken it, or began the turn by itself): a job's result does not end the turn then (steer.ts `jobResult`). */
   sentUuid: string | null
+  /** The hub is being asked for the message that starts the next turn; `more`: another one came meanwhile (first-turn.ts). */
+  asking: { more: boolean } | null
+  /** The turn that was started with the message itself, until that is settled (its message's uuid). */
+  firstTurn: string | null
   /** The plan limit a rejected event named, kept past the turn (the CLI sends it once; later results still need its reset): unclaimed.ts. */
   lastLimit?: UsageLimitHit
   /** The turn the owner stopped (its `turn_started_at`): its result is not judged as a lost message (owner-stop.ts). */
@@ -123,9 +133,11 @@ export type Rec = {
 }
 
 /** The conversation the entry holds, for a start that may have to give it back (session-launch.ts `prepareSession`); null: it has none. */
-export function conversationOf(rec: Pick<Rec, 'entry' | 'folderUnknown'>): Conversation | null {
+export function conversationOf(rec: Pick<Rec, 'entry' | 'folderUnknown' | 'agent'>): Conversation | null {
   const { session_id, previous_ids, cwd, launched } = rec.entry
-  return session_id === null ? null : { session_id, previous_ids, cwd, launched, folderUnknown: rec.folderUnknown }
+  if (session_id === null) return null
+  const was = { session_id, previous_ids, cwd, launched, folderUnknown: rec.folderUnknown }
+  return rec.agent === null ? was : { ...was, agent: rec.agent }
 }
 
 /**
@@ -135,8 +147,9 @@ export function conversationOf(rec: Pick<Rec, 'entry' | 'folderUnknown'>): Conve
 function settleMove(rec: Rec, to: SdkState): void {
   if (to === 'failed' || to === 'parked' || to === 'off') {
     if (rec.movedFrom) {
-      const { folderUnknown, ...was } = rec.movedFrom
+      const { folderUnknown, agent, ...was } = rec.movedFrom
       rec.entry = { ...rec.entry, ...was }
+      rec.agent = agent ?? null
       rec.folderUnknown = folderUnknown // with the conversation it belongs to
     }
   } else if (to !== 'running') return
@@ -160,6 +173,8 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     id,
     state,
     entry,
+    agent: null,
+    textPosted: false,
     rewindResult: undefined,
     folderUnknown: false,
     q: null,
@@ -201,6 +216,8 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     seen: { tools: [] },
     pointerTurn: false,
     sentUuid: null,
+    asking: null,
+    firstTurn: null,
     initCommands: [],
     asks,
     reply: new SlashReply(undefined, () => rec.q),
@@ -404,6 +421,7 @@ export function stampHold(rec: Rec, now: number, paneHeld: boolean): boolean {
 
 export function restoreRec(rec: Rec, s: StoredSdk): void {
   // the bridge went away before a turn in the new folder; settled here, on every path, as its session is never taken up again
+  rec.agent = s.agent ?? null
   rec.folderUnknown = s.folderUnknown === true // first: a conversation given back brings its own word on the folder
   rec.movedFrom = s.movedFrom ?? null
   rec.mcpSkip = s.mcpSkip ?? null

@@ -1,4 +1,4 @@
-// $TALOS_APP_HOME/memory.json (docs/V2-FEATURES.md V5.1): written on the Mac by `talos-app memory init`, never by the app.
+// $TALOS_APP_HOME/memory.json: written on the Mac by `talos-app memory init`, never by the app.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -20,6 +20,8 @@ export type MemoryConfig = {
   agent_dir: string
   roots: MemoryRootCfg[]
   max_file_kb: number
+  /** False: only the Memory screen reads these folders, no message brings up a note from them (shareNotesOnce in cli.ts). Absent: both. */
+  pointers?: boolean
 }
 
 export const DEFAULT_INCLUDE = ['**/*.md', '**/*.txt']
@@ -112,7 +114,8 @@ export function parseMemoryConfig(raw: unknown, home: string, replacing?: RootMa
   const kb = o.max_file_kb === undefined ? DEFAULT_MAX_FILE_KB : o.max_file_kb
   if (typeof kb !== 'number' || !Number.isInteger(kb) || kb < 1 || kb > 5120)
     return bad('memory.json: max_file_kb is 1-5120')
-  return { ok: true, config: { version: 1, enabled: o.enabled, agent_dir: agentReal, roots, max_file_kb: kb } }
+  const only = o.pointers === false ? { pointers: false } : {}
+  return { ok: true, config: { version: 1, enabled: o.enabled, agent_dir: agentReal, roots, max_file_kb: kb, ...only } }
 }
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names

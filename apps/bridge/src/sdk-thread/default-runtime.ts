@@ -1,10 +1,10 @@
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
-import { threadSessionMode } from '@talos-app/protocol'
+import { otherAgent, threadSessionMode } from '@talos-app/protocol'
 import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 
 export type Runtime = 'cli' | 'sdk'
-type Thread = { runtime?: unknown; session_opts?: unknown }
+type Thread = { runtime?: unknown; session_opts?: unknown; agent?: unknown }
 
 /**
  * The Mac app's desktop.json, where the owner's `sdk_default` lives, for the bridge home `appHome` only when that home is the app's own
@@ -25,6 +25,7 @@ export function readSdkDefault(config: unknown, desktop?: string): boolean {
 }
 
 export function effectiveRuntime(config: unknown, thread: Thread, sdkDefault = readSdkDefault(config)): Runtime {
+  if (otherAgent(thread) !== undefined) return 'sdk' // a pane is Claude's
   if (thread.runtime === 'sdk' || thread.runtime === 'cli') return thread.runtime
   if ((thread.session_opts as { fleet_lead?: unknown } | null)?.fleet_lead === true) return 'cli'
   return sdkDefault ? 'sdk' : 'cli'

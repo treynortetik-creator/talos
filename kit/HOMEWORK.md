@@ -9,10 +9,9 @@ agent, with a written playbook, used in production at least once.**
 
 ## Week 1 — feed it
 
-**Day 1 · Finish the interview.** Waves 5-8 of `SETUP-INTERVIEW.md` — setup already
-did waves 1-4, and your agent is told never to re-ask a wave you completed. Wave 5
-(your people) and wave 7 (how you work, and how you want output) matter most: they are the three fields
-your config is currently carrying a placeholder for.
+**Day 1 · Finish the interview.** Say "go on" to your agent. It goes on after the five questions from
+setup and never asks again what you already answered. Your people, and how you work and want your
+answers, matter most: your agent has nothing about them yet.
 
 **Day 2 · The continuity test.** Ask `Where did we leave off?` at the start, and
 `Update the handoff before I go` at the end. Do this every day this week until it
@@ -36,25 +35,17 @@ being asked to**, tell you which notes it created or updated, and tell you what 
 deliberately skipped. If it summarizes the thing back at you and files nothing,
 that is the bug: say so, and check the correction lands in `.learnings/`.
 
-> This is the habit the whole thing lives or dies on. Notes you write on purpose
-> run out in week one. **Notes that accumulate from work you were doing anyway are
-> the only kind that keep coming.** An agent that only knows what you sat down and
-> told it is a notebook with extra steps.
-
 **Day 4 · Prep for something real.** Not a quiz — a real stake. Before your next
 actual meeting, ask it to prep you from the wiki: who is in the room, what is open
 with them, what changed recently. Watch whether it hops between notes, cites which
 ones, and tells you plainly what it does not know. Then go to the meeting.
 
 Afterwards, tell it everything the prep missed or got wrong, and watch the
-corrections get filed. **A synthetic question tells you it can retrieve. A real
-meeting tells you what it does not know**, which is the more useful of the two and
-the only one you would have found out the hard way anyway.
+corrections get filed.
 
 **Day 5 · Correct it on purpose.** Find something it does in a way you dislike.
 Tell it. Then check `.learnings/LEARNINGS.md` and confirm it wrote the entry with
-a strike count. **If it did not, that is the bug to fix this week** — the learning
-loop is what makes month three better than month one.
+a strike count. **If it did not, that is the bug to fix this week.**
 
 **The habit to start now and keep forever: audit it on purpose.**
 
@@ -62,16 +53,11 @@ Once a week, ask it two things you already know the answer to — one about your
 world, one about its own files ("what does the note on X say about Y"). Check the
 answer against the truth. Every miss goes into `.learnings/` before you move on.
 
-> This is not a trick, and it is not paranoia. It is calibration, and it is the
-> single habit that separates a five-month agent from a five-day one. An agent that
-> is never checked does not become trustworthy; it becomes **unfalsifiable**, which
-> feels identical right up until it costs you something.
-
 ---
 
 ## Week 2 — make it work
 
-**Day 6-7 · Pick the workflow.** Use the candidate from interview wave 6, or pick
+**Day 6-7 · Pick the workflow.** Use the candidate you found when you said "go on", or pick
 the thing you do most often that is rules rather than judgment.
 
 **Day 8-9 · Write the playbook.** In `wiki/playbooks/`. Steps in order, and for
@@ -103,16 +89,8 @@ strike count), and a row in `.learnings/GRADUATION_LOG.md`. Re-run this every co
 
 > **Insist on the shape of the rule.** A promoted rule is ONE line that starts with when
 > it fires: *"Before any date reference: run `date`."* Not a paragraph about the time it
-> went wrong. The story goes in `memory/rules-ledger.md` under the same key. In a reference agent
-> audited after five months, every rule written as a paragraph recurred; the only ones that held were
-> written as a trigger, a number, or a check a script could run. Config files grow by paragraphs and
-> shrink by discipline, so set the discipline on day 13, not day 130. `bash scripts/claude-md-lint.sh`
+> went wrong. The story goes in `memory/rules-ledger.md` under the same key. `bash scripts/claude-md-lint.sh`
 > is the ceiling.
-
-> **This is the loop that actually compounds, and it is the one everybody skips.**
-> The wiki is what your agent *knows*. The promoted-rules section of `CLAUDE.md` is
-> what it has *learned* — and learned rules are what stop the same mistake arriving
-> a fourth time. Every rule in a mature agent's config is a scar. You want scars.
 
 **Day 14 · Grade yourself.**
 

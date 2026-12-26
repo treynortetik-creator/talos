@@ -1,5 +1,6 @@
 // The app shell: sidebar + center + optional detail panel on tablet/desktop, content + bottom bar on phones.
 
+import { projectOf } from '@talos-app/protocol'
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router'
 import { BugReporter } from './features/bugreport/BugReporter.tsx'
@@ -25,12 +26,12 @@ import { usePhonePanel } from './features/phone/phoneStore.ts'
 import { UpdateReady } from './features/pwa/UpdateReady.tsx'
 import { toggleSessionDock, useSessionDockOpen } from './features/session/dockPref.ts'
 import { SessionDock } from './features/session/SessionDock.tsx'
-import { SessionTrigger, useSessionSupported } from './features/session/SessionTrigger.tsx'
+import { SessionTrigger, useAgentPanel } from './features/session/SessionTrigger.tsx'
 import { useMediaQuery } from './features/settings/useMedia.ts'
 import { BellArrival } from './features/start/BellArrival.tsx'
 import { DetailPanelContext } from './features/threads/DetailPanel.tsx'
 import { BottomBar, Sidebar, useNeedsYouCount } from './features/threads/Nav.tsx'
-import { NEW_THREAD_PATH } from './features/threads/newThread.ts'
+import { NEW_PROJECT_PATH, NEW_THREAD_PATH } from './features/threads/newThread.ts'
 import { toggleSidebar, useSidebarCollapsed } from './features/threads/sidebarPref.ts'
 import { ThreadBanner } from './features/threads/ThreadBanner.tsx'
 import { useAgentName, useVisibleThreads } from './features/threads/useThreads.ts'
@@ -58,7 +59,7 @@ export function Shell() {
   const phone = useMediaQuery(PHONE_QUERY)
   // the thread on screen (ThreadView publishes it): the Session chip and panel follow it, on /t/:id and /card/:id alike
   const sessionThread = usePhonePanel((s) => s.thread)
-  const sessionSupported = useSessionSupported()
+  const sessionSupported = useAgentPanel(sessionThread ?? undefined)
   const dockOpen = useSessionDockOpen()
   const terminalOver = useTerminalOver() !== null && !desktop
   const approving = useApprovalOpen() // the approval sheet owns the screen: no toast viewport over it
@@ -66,12 +67,27 @@ export function Shell() {
   const onThread = useMatch('/t/:thread')
   const onCard = useMatch('/card/:id')
   const onTerminal = useMatch('/terminal') !== null
+  const onMemory = useMatch('/memory') !== null
   const inThread = onThread !== null || onCard !== null
   // Home, the thread list and a thread show the agent's chats: with the Mac never connected they are empty, so say why instead.
   // Settings and Help stay reachable.
   const neverConnected = useNeverConnected()
   const onNew = loc.pathname === NEW_THREAD_PATH
-  const showsAgent = loc.pathname === '/' || loc.pathname === '/threads' || onNew || loc.pathname.startsWith('/t/')
+  // a project's screens hold one form each: no bar under them
+  const settingsOf = useMatch('/t/:thread/overview')?.params.thread
+  const onProject =
+    useTalos(
+      (s) =>
+        settingsOf !== undefined &&
+        !loc.search.includes('all=1') &&
+        !!projectOf(s.threads.find((t) => t.id === settingsOf)),
+    ) || /^\/(new|t\/[^/]+)\/project$/.test(loc.pathname)
+  const showsAgent =
+    loc.pathname === '/' ||
+    loc.pathname === '/threads' ||
+    onNew ||
+    loc.pathname === NEW_PROJECT_PATH ||
+    loc.pathname.startsWith('/t/')
   const launch = useLaunchCover(loc.pathname, !neverConnected)
   const [detail, setDetail] = useState<{ node: ReactNode; title?: string } | null>(null)
 
@@ -199,8 +215,12 @@ export function Shell() {
             <main
               className={cn(
                 'mx-auto min-h-0 w-full flex-1 overscroll-contain',
-                // the terminal wants the whole width; every other screen reads best in a column
-                onTerminal ? 'max-w-none' : inThread ? 'max-w-[var(--chat-w,760px)]' : 'max-w-[760px] lg:max-w-[760px]',
+                // the terminal and Memory (a list beside a note, the graph) want the whole width; every other screen reads best in a column
+                onTerminal || onMemory
+                  ? 'max-w-none'
+                  : inThread
+                    ? 'max-w-[var(--chat-w,760px)]'
+                    : 'max-w-[760px] lg:max-w-[760px]',
                 'overflow-y-auto',
               )}
               id="main"
@@ -219,7 +239,8 @@ export function Shell() {
               </Suspense>
             </main>
             {/* a new thread has no bar either, so the message box stays put when its first message makes it a thread */}
-            {!inThread && !(onNew && !neverConnected) && <BottomBar />}
+            {/* Memory has the menu button at its top, as a thread has */}
+            {!inThread && !onMemory && !((onNew || onProject) && !neverConnected) && <BottomBar />}
             {sessionThread && !desktop && <TerminalOver threadId={sessionThread} />}
           </div>
           {/* the thread's stacked panes (Files, Terminal, Pages), beside the reading column on a desktop (features/panes) */}

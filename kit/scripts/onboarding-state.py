@@ -4,14 +4,16 @@
     python3 scripts/onboarding-state.py status
     python3 scripts/onboarding-state.py start                     # owner said yes (or tapped "Set up my agent"): resume or begin
     python3 scripts/onboarding-state.py set later|declined|done   # keeps the saved wave
-    python3 scripts/onboarding-state.py record --wave N < answers # write wave N's confirmed answers, then move on to wave N+1
+    python3 scripts/onboarding-state.py answer --wave N < answer  # keep one answer of wave N at once; the wave stays the one to ask
+    python3 scripts/onboarding-state.py record --wave N < answers # write wave N's answers, then move on to wave N+1
 
 States: not_offered, later, declined, in_progress, done. `wave` is the wave to ask next (1 to 8). `offers` counts the offers
 the session-start hook made (it makes two at most): `set` keeps it, so "not now" never buys another offer; a yes (`start`,
 `record`) drops it, so an owner who then stops after a wave is offered the rest once more. Every write goes to a
 temp file in the same folder, is flushed to disk, then renamed over the real one, so a kill leaves either the old file or
 the new one. `record` writes the answers into wiki/_onboarding-progress.md first and moves the wave second; it does nothing
-to answers already recorded for that wave, so running it again changes nothing."""
+to answers already recorded for that wave, so running it again changes nothing.
+`answer` adds a line of its own each time, never over an earlier one: the newest answer to a question is the one that counts."""
 import datetime
 import json
 import os
@@ -120,13 +122,34 @@ def mark_row(text, wave):
     return pat.sub(lambda m: "%s done | %s |" % (m.group(1), datetime.date.today().isoformat()), text, count=1)
 
 
-def cmd_record(wave, answers):
-    d = need_state()
+def progress_text():
     ensure_progress()
     raw = read_bytes(PROGRESS, 1 << 20)
     if raw is None:
         sys.exit("the progress file is unreadable or larger than 1 MiB; nothing recorded and the wave is unchanged. Trim %s and record again" % PROGRESS)
-    text = raw.decode("utf-8")
+    return raw.decode("utf-8")
+
+
+def add_block(text, block):
+    if "*(nothing captured yet)*" in text:
+        text = text.replace("*(nothing captured yet)*\n", "", 1)
+    atomic_write(PROGRESS, "%s\n\n%s\n" % (text.rstrip("\n"), block))
+
+
+def cmd_answer(wave, answer):
+    d = need_state()
+    text = progress_text()
+    if not answer.strip():
+        sys.exit("no answer on stdin; nothing saved")
+    add_block(text, "### Wave %d — answer %s\n%s" % (wave, datetime.date.today().isoformat(), answer.strip()))
+    if d["state"] == "not_offered":
+        save("in_progress", d["wave"])
+    print("saved an answer of wave %d" % wave)
+
+
+def cmd_record(wave, answers):
+    d = need_state()
+    text = progress_text()
     header = "### Wave %d — done" % wave
     live = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # the template's example answers sit in a comment
     replayed = bool(re.search(r"^%s\b" % re.escape(header), live, re.M))
@@ -135,10 +158,7 @@ def cmd_record(wave, answers):
     else:
         if not answers.strip():
             sys.exit("no answers on stdin; nothing recorded")
-        if "*(nothing captured yet)*" in text:
-            text = text.replace("*(nothing captured yet)*\n", "", 1)
-        text = mark_row(text, wave).rstrip("\n") + "\n\n%s %s\n%s\n" % (header, datetime.date.today().isoformat(), answers.strip())
-        atomic_write(PROGRESS, text)
+        add_block(mark_row(text, wave), "%s %s\n%s" % (header, datetime.date.today().isoformat(), answers.strip()))
     if replayed and d["state"] == "done":
         print("setup is already done; wave %d was already recorded" % wave)
         return
@@ -170,11 +190,11 @@ def main(argv):
         d = need_state()
         save(argv[2], d["wave"], **({"offers": d["offers"]} if "offers" in d else {}))
         print(argv[2])
-    elif cmd == "record" and len(argv) > 3 and argv[2] == "--wave" and argv[3].isdigit() and 1 <= int(argv[3]) <= LAST_WAVE:
+    elif cmd in ("answer", "record") and len(argv) > 3 and argv[2] == "--wave" and argv[3].isdigit() and 1 <= int(argv[3]) <= LAST_WAVE:
         answers = sys.stdin.read(MAX_BYTES + 1)
         if len(answers) > MAX_BYTES:
             sys.exit("answers are longer than %d characters; nothing recorded. Shorten them and record again" % MAX_BYTES)
-        cmd_record(int(argv[3]), answers)
+        (cmd_answer if cmd == "answer" else cmd_record)(int(argv[3]), answers)
     else:
         sys.exit(__doc__)
 

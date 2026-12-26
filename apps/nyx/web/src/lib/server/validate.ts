@@ -231,7 +231,7 @@ export const placeOf = (v: unknown, path: string): { kind: Place; name: string }
   return { kind: oneOf(o.kind, PLACES, `${path}.kind`), name: str(o.name, `${path}.name`, 500) };
 };
 
-/** GET /api/pages/:id (docs/API.md 6.3), as a page. Its `links` are the server's own work: which page links in the text open a page (the browser never looks a title up). */
+/** GET /api/pages/:id, as a page. Its `links` are the server's own work: which page links in the text open a page (the browser never looks a title up). */
 export function parsePage(v: unknown): Page {
   cut = false;
   return readPage(v, 'page');
@@ -296,7 +296,7 @@ function readPage(v: unknown, path: string): Page {
         checked: day(d.checked_date, `${p}.checked_date`),
       };
     }, 50),
-    // a rule page is read-only over REST (docs/API.md 8.4), whatever it says
+    // a rule page is read-only over REST, whatever it says
     can: { edit: o.kind !== 'rule' && bool(can.edit, `${path}.can.edit`), propose: bool(can.propose, `${path}.can.propose`), decide: bool(can.decide, `${path}.can.decide`), check: bool(can.check, `${path}.can.check`) },
     truncated: cut,
   };

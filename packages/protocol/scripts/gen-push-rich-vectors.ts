@@ -1,6 +1,6 @@
 // Captures one sealed push and one signed action as fixed bytes, so the Swift code on the phone (TalosPushCore RichPush) is
 // checked against what the TypeScript side really produces, byte for byte. Run: `node scripts/gen-push-rich-vectors.ts`.
-// The output is committed; vectors.test.ts opens it again so a change to the seal or the signing input goes red.
+// The output is committed and the iPhone app's Swift tests read it.
 import { writeFileSync } from 'node:fs'
 import {
   cardNotice,

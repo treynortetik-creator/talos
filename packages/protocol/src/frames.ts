@@ -14,6 +14,7 @@ import {
   type V2_READ_OWNER_FRAME_TYPES,
   type V2_READ_RESPONSE_FRAME_TYPES,
 } from './frame-table.ts'
+import { AgentSignInFrame, AgentSignInResultFrame } from './frames-agent-signin.ts'
 import { AgentsMdFileFrame, AgentsMdReadFrame, AgentsMdWriteFrame } from './frames-agents-md.ts'
 import {
   BrowserAckFrame,
@@ -350,9 +351,9 @@ export const MessageFrame = ownerFrame('message', {
   run_where: z.enum(['pane']).optional(),
   /** When the words were first written, on a frame signed again because it waited too long (`original-ts/1`). */
   original_ts: IsoTs.optional(),
-  /** Memory notes for [Ask {agent}] (docs/V2-FEATURES.md V5.3); only when the bridge advertises `memory/1`. */
+  /** Memory notes for [Ask {agent}]; only when the bridge advertises `memory/1`. */
   refs: z.array(MessageRef).max(5).optional(),
-  /** The shared material from the signed `/share` page (V4.3). `text` is then the typed note ONLY. */
+  /** The shared material from the signed `/share` page. `text` is then the typed note ONLY. */
   share_content: ShareContent.optional(),
 })
 
@@ -566,7 +567,7 @@ export const HistoryRequestFrame = frame('history.request', {
   thread_id: ThreadId,
   before_seq: z.number().int().optional(),
   before_ts: IsoTs.optional(),
-  // The search context view (docs/V2-FEATURES.md V3.2): at most one of these; the bridge pages on `ord`. Any of them
+  // The search context view: at most one of these; the bridge pages on `ord`. Any of them
   // sends the request to the Mac (an `around_id` inside the relay's buffer may be served from it while the Mac is off).
   before_id: MsgId.optional(),
   after_id: MsgId.optional(),
@@ -592,7 +593,7 @@ export const HistoryPageFrame = frame('history.page', {
   messages: tolerantArray(Message),
   has_more: z.boolean(),
   unavailable: z.literal('mac_offline').optional(),
-  /** Context view paging (V3.2): newer messages remain after this page. */
+  /** Context view paging: newer messages remain after this page. */
   has_newer: z.boolean().optional(),
   /** The `around_id` echoed. */
   anchor_id: MsgId.optional(),
@@ -928,7 +929,7 @@ export const AgentRequestFile = z
   })
   .transform(({ asked_by: _legacy, ...rest }) => rest)
 
-// ---- v2 features (docs/V2-FEATURES.md V1.3) -------------------------------------------------------------------------
+// ---- v2 features -------------------------------------------------------------------------
 // Search and memory frames follow the Schedules rules (SCHEDULES S2.2): not durable, not consumable, never stored by
 // the relay, routed by request_id to the asking socket only (core/ephemeral.ts, 30 s), `mac_offline` at once with the Mac
 // offline. Reads are signed: it costs nothing and stops a relay from reading files through the bridge.
@@ -942,7 +943,7 @@ const SearchQ = z
     message: `at most ${MAX_QUERY_TERMS} terms`,
   })
 
-/** bridge -> relay, every 60 s and on any change; the relay keeps the last one. No content (V2.2). */
+/** bridge -> relay, every 60 s and on any change; the relay keeps the last one. No content. */
 export const HealthBeatFrame = frame('health.beat', { beat: HealthBeat })
 
 export const SearchQueryFrame = ownerFrame('search.query', {
@@ -1145,7 +1146,7 @@ export const MemoryResultsFrame = frame('memory.results', {
 })
 
 /**
- * relay -> bridge, durable and CONSUMABLE: a share from a Shortcut token (V4.3). The relay built `message` (author
+ * relay -> bridge, durable and CONSUMABLE: a share from a Shortcut token. The relay built `message` (author
  * owner, via share, thread inbox, `text` = the note or empty, `share_content`, attachments) and already stored it; the
  * bridge writes it to history.sqlite, files it, and notifies it as `trust=external`.
  */
@@ -1261,6 +1262,7 @@ export const V2_READ_RESPONSE_FOR = {
   'memory.folders': 'memory.folders_result',
   'memory.roots_set': 'memory.folders_result',
   'nyx.read': 'nyx.read_result',
+  'agent.signin': 'agent.signin_result',
   'mcp_added.request': 'mcp_added.result',
   'waiting.request': 'waiting.result',
   'secret.give': 'secret.result',
@@ -1392,6 +1394,8 @@ export const frameSchemas = {
   'nyx.callback': NyxCallbackFrame,
   'nyx.read': NyxReadFrame,
   'nyx.read_result': NyxReadResultFrame,
+  'agent.signin': AgentSignInFrame,
+  'agent.signin_result': AgentSignInResultFrame,
   'memory.folders': MemoryFoldersFrame,
   'memory.roots_set': MemoryRootsSetFrame,
   'memory.folders_result': MemoryFoldersResultFrame,

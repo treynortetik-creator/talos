@@ -51,6 +51,8 @@ export type BridgeOptions = {
   speak?: SpeakOptions
   /** Tests: stand in for a computer that is not a Mac (no macOS voice to fall back on), or point at another renderer. */
   voice?: import('./voice/install.ts').VoiceOptions
+  /** Signing in to another agent (src/other-agents/signin.ts): tests give a program of their own and a page that opens nowhere. */
+  agentSignIn?: Partial<import('./other-agents/signin.ts').AgentSignInDeps>
   /** Tests: the folders the picker may list (a temp home). Production passes nothing: the owner's real home. */
   folders?: Partial<import('./folders/service.ts').FolderDeps>
   /** The tests' stand-ins for the Files pane's folder rule, refused roots and limits. */

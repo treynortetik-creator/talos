@@ -97,7 +97,8 @@ struct BeforeSetupPicturesGuiTests {
     let saved = ScreenHelperHost.notServingReason
     ScreenHelperHost.notServingReason = "/home/alex/.config/talos/app/run is not a private folder of this user"
     defer { ScreenHelperHost.notServingReason = saved }
-    try await Stage.save(Stage.host(PermissionsView(model: m), Stage.settingsSize), "5-6-privacy")
+    SettingsNavigator.shared.selected = .permissions
+    try await Stage.save(Stage.host(SettingsView(model: m), Stage.settingsSize), "5-6-privacy")
   }
 
   @Test func settings() async throws {

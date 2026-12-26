@@ -1,4 +1,4 @@
-// The words of the My team and Company lists and of the new shared page (UI-SPEC section 5, "My team and Company", the Editor's "New shared page" and
+// The words of the My team and Company lists and of the new shared page (the Editor's "New shared page" and
 // "Missing", and the boards TeamList*, CompanyList*, PageNew*). Used through W.team and W.newPage in words.ts. Words marked NOT DRAWN are on no board and
 // not in section 5: the plainest short words, to be checked with the owner.
 type Kind = 'team' | 'company';

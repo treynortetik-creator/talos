@@ -46,22 +46,13 @@ release manifest: they are sealed in the new app's Info.plist (`TalosSourceSHA25
 after the zip's sha256 (from the signed manifest), its signature and its team passed (install.sh `--check-only --print-info`, the
 app's own copy of install.sh), and the commit must be the manifest's `git_sha`. First setup trusts the same value and downloads from
 the same address. DIR.next and DIR.previous are beside DIR (the same folder, so the renames are atomic) and are never followed when
-they are links (a link there is refused, why "checkout"). Notes of this route live beside --result: code-files/<commit> (the sha256 of
-every file of an unpacked release; first setup from the tarball writes one too), previous-folder (which DIR.previous the updater itself
-made; written beside, forced out and renamed before the folder moves), made-folders (the DIR.trash, .discard and .failed folders it
-made, by inode: only those are ever removed, and none that holds a file or a setting of a person's own) and apply.lock. With an empty
-or broken previous-folder nothing is removed; only when there is no DIR at all is the release at DIR.previous renamed back.
+they are links (a link there is refused, why "checkout").
 
 Changes of its own, as in the git route: a released file edited or removed, or a file added that is not one Talos, a build or macOS
 writes (node_modules, dist, __pycache__, .env files, databases, keys, Claude Code's types folder and the like), refuses the update
 (why "dirty") at the check and again right before the first rename. What a person keeps there (.env, keys, databases, a local relay's
 built pages) is copied into the new folder. A folder with no list (set up before this route) can not be compared: it updates, and the
 old folder is kept as DIR.before-update-<time> instead of being deleted.
-
-The guard is the same one as the git swap's (`--swap --archive ... --resume`, armed right before the swap). A cut can leave no DIR at
-all, between two renames: the guard first makes one whole folder that fits the app that is in place, before it looks at any record.
-With the old app that is DIR.previous; with the new app it is the prepared DIR.next. Then its usual rules apply. The app does the same
-at its next start (it restores from DIR.previous while the folder is not on the version it was).
 
   auto-update-apply.sh --preflight --archive --checkout DIR --result FILE
       the folder is a download with no changes of its own, or why "checkout" or "dirty". Exit 0 ok, 20 refused.
@@ -86,8 +77,7 @@ at its next start (it restores from DIR.previous while the folder is not on the 
       better-sqlite3 and esbuild, dependencies of workspace members; a test keeps the lists equal). Without pnpm: bun install
       --frozen-lockfile --ignore-scripts, which runs NO script at all (so no native build of better-sqlite3, which only the relay
       uses, and not esbuild's postinstall, which only checks its binary). A packages failure removes DIR.next, why "deps". DIR is
-      never touched. The result carries the digest of the tree (every file's sha256 and mode, every folder, every link,
-      fifo and the like, the stamp and node_modules included, taken after the packages are installed): {"v":1,"ok":true,"step":"prepare-archive","tree_sha256":"HEX"}.
+      never touched.
       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
       deps, checkout (DIR.next is a link, DIR is a git checkout, or the private folder or DIR.next could not be made), stopped (another run
       holds apply.lock), no_space. Exit 0 ok; 20 refused (nothing
@@ -113,8 +103,6 @@ swap stopped while it waits: install.sh --rollback puts the kept previous app ba
 "unhealthy", and the previous app is opened. This runs in the swap's own session, so it happens whether or not the new app ever
 started. If the rollback itself fails, the checkout stays with the app that is installed, the kept copy (.Talos.app.previous)
 is left where it is, and the result says "rollback_failed".
-The relay is not waited for: a newer bridge talks to an older relay through the features each side lists (features-cap.ts), and
-the relay updates on its own.
 The outcome goes to --result (JSON, 0600) before Talos is opened again: {"v":1,"ok":true,"step":"prepared|swapped|restored"} or
 {"v":1,"ok":false,"step":"...","why":"<AutoUpdate.Failure>","restored":true|false} ("restored" only when the checkout had moved).
 Exit codes: 0 done; 20 refused or failed with nothing moved; 21 failed after the checkout moved (put back, or "restored": false);
@@ -125,9 +113,7 @@ full path in the TOOL_DIRS folders (/usr/bin /bin /usr/sbin /sbin: ONE assignmen
 variable consulted), and PATH itself, for the children they start, is exactly those folders. pnpm and bun
 are taken by ABSOLUTE path from --pnpm FILE and --bun FILE (each an executable regular file, else exit 64; the git modes ignore them):
 the runtime is bun when TALOS_JS_RUNTIME=bun or there is no --pnpm, else pnpm; with neither given, prepare-archive refuses, why "deps".
-pnpm runs with PATH=<the TOOL_DIRS folders>:<its own folder> (it needs node, found after the system folders). The new tree is trusted once its sha256
-checked out, and some of its code does run before the swap: pnpm reads its .npmrc, bun its bunfig.toml, and the allowlisted packages'
-own install scripts (esbuild's postinstall, better-sqlite3's) run in it; no other script of the tree does (--ignore-scripts, no pnpmfile).
+pnpm runs with PATH=<the TOOL_DIRS folders>:<its own folder> (it needs node, found after the system folders).
 The checkout is a folder an agent can write to (its .git/config, hooks and refs), so every git call here runs hardened (g below): no
 fsmonitor program and no hook runs, no GIT_* variable from the caller steers it, no system or user git config is read, no prompt,
 stdin from /dev/null. Moving to a commit also needs HEAD (and a --restore REF, and the swap's way back to REF) to be in the release's
@@ -138,13 +124,5 @@ any other git call preflight() refuses a checkout that is not a plain clone (why
 its own config on a short list, none of those control files, --show-toplevel the checkout itself. The clean check also sees files hidden
 by .git/info/exclude, a planted .gitignore, and assume-unchanged / skip-worktree entries (what the tracked .gitignore files ignore is
 left alone: `clean`). The release's commit is fetched only from --repo-url (an https address the app
-gives), never from the checkout's own remote. This is a TRIPWIRE for the git path: the main protection is the write guard on the
-checkout's folder (kit/hooks/pre-tool-guard.py, apps/bridge/src/guards/rules.ts); the real fix is the sha256-pinned release tarball
-(the archive checkout, which has no .git at all).
-The archive modes start over with a CLEAN environment: the script runs itself again through `/usr/bin/env -i` with only the variables below,
-so nothing the caller exported reaches any child of the archive path (pnpm, bun, the new tree's install.sh, open, osascript, tar, ...):
-not exported functions (BASH_FUNC_x%%, which bash -p ignores for THIS shell but which stay in the environment for every child bash),
-not SHELLOPTS, TAR_OPTIONS, GZIP, NODE_OPTIONS, npm_config_*, PERL5OPT, PERL5LIB, TMPDIR, PS4, CDPATH, GLOBIGNORE, ... What is passed:
-PATH=<the TOOL_DIRS folders>, LC_ALL=C, LANG=C, and (when set) HOME, USER, LOGNAME, TALOS_JS_RUNTIME, TALOS_PYTHON, TALOS_APP_HOME, the two TALOS_APPLY_MAX_* caps, and the proxy
-variables the packages' download may need. install.sh needs nothing else (it reads TMPDIR, defaulting to /tmp). The second run is told by its first argument, --env-cleaned, which only the app (whoever builds the argument list) could add.
+gives), never from the checkout's own remote.
 ```

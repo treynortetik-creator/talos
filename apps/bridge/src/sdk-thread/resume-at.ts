@@ -5,6 +5,7 @@ import { type FileHandle, open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { forkSession, getSessionMessages, type Options, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
 import { writeFileAtomic } from '../fsutil.ts'
+import { firstRequestResult } from '../main-wake.ts'
 import { findTranscript } from '../session-transcript.ts'
 import { newNonce } from '../worker-lifecycle/index.ts'
 import { childConfigDir } from './checks.ts'
@@ -150,13 +151,36 @@ export async function savedResumeBoundary(
 // A rewind reads more of a long history than a resume does.
 const CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES = 32 * 1024 * 1024
 
+/** Is this inbox result's last message that one? */
+function endsWith(result: string, thread: string, messageId: string): boolean {
+  let batch: unknown
+  try {
+    batch = JSON.parse(result)
+  } catch {
+    return false
+  }
+  if (!isRecord(batch) || !Array.isArray(batch.messages)) return false
+  const last = batch.messages.at(-1)
+  return isRecord(last) && isRecord(last.meta) && last.meta.thread_id === thread && last.meta.message_id === messageId
+}
+
 // The inbox tool saves the original Talos message IDs in Claude's transcript. A batch is
 // one native message, so only its last item has a point that keeps no later inbox item.
 function ownerMessageBoundary(history: readonly unknown[], thread: string, messageId: string): string | undefined {
   const inboxCalls = new Set<string>()
   for (const row of history) {
-    if (!isClaudeTranscriptConversationLine(row) || !Array.isArray(row.message.content)) continue
+    if (!isClaudeTranscriptConversationLine(row)) continue
+    if (typeof row.message.content === 'string') {
+      const first = firstRequestResult(row.message.content) // a turn that began with the message itself (first-turn.ts)
+      if (first !== undefined && endsWith(first, thread, messageId)) return row.uuid
+      continue
+    }
+    if (!Array.isArray(row.message.content)) continue
     for (const block of row.message.content) {
+      if (isRecord(block) && block.type === 'text' && row.type === 'user') {
+        const first = typeof block.text === 'string' ? firstRequestResult(block.text) : undefined
+        if (first !== undefined && endsWith(first, thread, messageId)) return row.uuid
+      }
       if (!isRecord(block)) continue
       if (block.type === 'tool_use' && block.name === 'mcp__talos-app__read_inbound' && typeof block.id === 'string')
         inboxCalls.add(block.id)
@@ -164,17 +188,7 @@ function ownerMessageBoundary(history: readonly unknown[], thread: string, messa
         continue
       const content = block.content
       const text = Array.isArray(content) && content.length === 1 && isRecord(content[0]) ? content[0].text : content
-      if (typeof text !== 'string') continue
-      let batch: unknown
-      try {
-        batch = JSON.parse(text)
-      } catch {
-        continue
-      }
-      if (!isRecord(batch) || !Array.isArray(batch.messages)) continue
-      const last = batch.messages.at(-1)
-      if (isRecord(last) && isRecord(last.meta) && last.meta.thread_id === thread && last.meta.message_id === messageId)
-        return row.uuid
+      if (typeof text === 'string' && endsWith(text, thread, messageId)) return row.uuid
     }
   }
 }
@@ -266,7 +280,7 @@ export async function rewindStoredThread(
   }
   const source = rec.entry.session_id
   const env = port.loginEnv()
-  if (!source || !env || !isUuid(source) || launchChanged(rec, thread)) {
+  if (!source || !env || !isUuid(source) || launchChanged(rec, thread, port)) {
     finish('This message has no saved point to go back to.')
     return
   }

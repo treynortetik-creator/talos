@@ -1,6 +1,6 @@
 import Foundation
 
-/// Writes the V4.3 multipart body (`text`, `url`, `title`, `note`, then up to 4 `file` parts) to a file, so a 20 MB
+/// Writes the share's multipart body (`text`, `url`, `title`, `note`, then up to 4 `file` parts) to a file, so a 20 MB
 /// video is copied in 64 KiB pieces and never held in memory. The caller uploads that file with `uploadTask(fromFile:)`.
 public struct MultipartWriter: Sendable {
     public let boundary: String

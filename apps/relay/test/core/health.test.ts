@@ -1,4 +1,4 @@
-// WP-V1 acceptance, relay part (docs/V2-FEATURES.md V2.6, minus the dropped hourly external check): the REAL relay over
+// WP-V1 acceptance, relay part (minus the dropped hourly external check): the REAL relay over
 // HTTP and WebSocket, a FakeApp in front, a FakeBridge behind, a recording push transport, a local ntfy sink, an injected
 // clock. Every row of "Bridge down", "Mod", "Health status" and "ntfy".
 import { createServer, type Server } from 'node:http'
@@ -229,7 +229,7 @@ describe('V2.3 status', () => {
 })
 
 describe('V2.3 ntfy and the test button', () => {
-  it('POST /api/health/test: 200 with what happened; needs a session (the csrf rule is swept in auth/csrf-routes.test.ts); it sends one test alert down every path, ignoring the rules', async () => {
+  it('POST /api/health/test: 200 with what happened; needs a session; it sends one test alert down every path, ignoring the rules', async () => {
     const { r } = await world({
       visible: true,
       ntfy: true,

@@ -1,7 +1,7 @@
 // `handoff` (docs/OPTION-C.md "Hand-offs"): the main session gives a thread's lead a TASK; a lead answers main with a
 // RESULT or BLOCK (or asks for something outside its lane with a TASK). One target per call, short text, a daily budget.
 // The words land in the lead's thread as a labelled row and reach the other session with trust=agent.
-import { leadThreadFor, newId, newUlid, threadSessionMode } from '@talos-app/protocol'
+import { leadThreadFor, newId, newUlid, otherAgent, threadSessionMode } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import {
   cleanHandoffText,
@@ -34,6 +34,7 @@ async function handoffToThread(ctx: BridgeContext, sourceId: string, targetId: s
   if (!source || source.archived || source.handoff_to !== targetId || sourceId === targetId)
     return fail('Link these threads in the sending thread’s settings first.')
   if (!target || target.archived) return fail('The linked thread is unavailable. Restore it or choose another thread.')
+  if (otherAgent(target) !== undefined) return fail('That thread takes no tasks from other threads.')
   if (leadThreadFor(config, sourceId) !== ctx.worker?.thread || (!ctx.worker && ctx.mode !== 'live'))
     return fail('Send from the thread this session answers.')
 
@@ -110,6 +111,7 @@ export const handoffTool: ToolRecord = {
       if (!ctx.config.thread(thread))
         return fail(`Unknown thread "${thread}". Valid thread ids: ${ctx.config.threadIds().join(', ')}`)
       if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return fail('That thread has no lead.')
+      if (otherAgent(ctx.config.thread(thread)) !== undefined) return fail('That thread takes no tasks from Main.')
       if (type !== 'TASK')
         return fail('The main session hands a lead a TASK only; a lead answers with RESULT or BLOCK.')
       const away = ctx.leads?.unreachable(thread)

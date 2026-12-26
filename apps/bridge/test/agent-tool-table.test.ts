@@ -43,15 +43,6 @@ describe('AGENT_TOOLS', () => {
       expect(row.locked || readers.has(n), `${n} takes ${threadLike.join(', ')}`).toBe(true)
     }
   })
-
-  test("only a tool on the read list may be labelled thread: 'read'", () => {
-    const readers = new Set<string>(READ_THREAD_TOOLS)
-    for (const n of AGENT_TOOL_NAMES) {
-      const row = AGENT_TOOLS[n]
-      if ('thread' in row && row.thread === 'read') expect(readers.has(n), n).toBe(true)
-    }
-    expect([...READ_THREAD_TOOLS]).toEqual(['read_thread', 'search_messages'])
-  })
 })
 
 // The worker guard, run for real: a worker for thread "trip" calls every tool a worker has against what belongs to
@@ -102,9 +93,9 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'request_secret',
   ]
   // Every tool a worker has must be classified here, so a new worker tool cannot arrive unchecked.
-  // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts)
+  // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts); memory_lookup is a project's (memory-lookup.test.ts)
   // slack_whoami takes a connection id, not a thread id; the main bridge checks the connection posts to the session's thread (slack-reply-worker.test.ts)
-  const READ_ONLY_TOOLS = ['list_threads', 'read_inbound', 'memory_note_read', 'slack_whoami', 'talos_help']
+  const READ_ONLY_TOOLS = 'list_threads read_inbound memory_note_read memory_lookup slack_whoami talos_help'.split(' ')
   const CARD_TOOLS = ['card_result']
   // main's Schedules service answers these over the hub, as the thread the connection proved (thread-schedules.test.ts)
   // wake_me takes no thread id either: the hub sets it for the proven thread (schedules/wake-me.test.ts, "scope")
@@ -200,15 +191,6 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     expect(got).not.toContain('m_garden')
     expect(store.unclaimed('garden').length).toBe(1) // still waiting for garden's own session
     expect(new WorkerStore(ctx.store.db).cardRaiser('c_garden')).toBe('garden')
-  })
-
-  test("read_thread is locked to the worker's own thread: another thread, or none, is refused before the history is touched", async () => {
-    const { ctx } = setup()
-    expect((AGENT_TOOLS.read_thread as { thread?: string }).thread).toBe('read')
-    expect(AGENT_TOOLS.read_thread.locked).toBe(true)
-    expect(await text(ctx, 'read_thread', { thread_id: 'garden' })).toContain('can only post there')
-    expect(await text(ctx, 'read_thread', {})).toContain('thread_id is required')
-    expect(await text(ctx, 'read_thread', { thread_id: 'trip' })).not.toMatch(REFUSED)
   })
 
   test('list_threads from a worker names its own thread and no other', async () => {

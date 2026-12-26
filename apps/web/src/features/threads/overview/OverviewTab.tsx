@@ -11,6 +11,7 @@ import { useSession } from '../../session/store.ts'
 import { useThreadContext } from '../../session/threadContext.ts'
 import { SessionDetails, SessionLine, useSessionDetails } from '../../thread-sessions/SessionStatus.tsx'
 import { useThreadSessionView } from '../../thread-sessions/store.ts'
+import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { rowShowsSession, useSessionWords } from '../../thread-sessions/useSessionWords.ts'
 import { StatusWord } from '../StatusPill.tsx'
 import { ActivityList } from './ActivityList.tsx'
@@ -20,6 +21,7 @@ import { MainTrace } from './MainTrace.tsx'
 import { useThreadJobs, useThreadMessages } from './useOverview.ts'
 
 export function OverviewTab({ thread }: { thread: ThreadT }) {
+  const other = useThreadAgent(thread.id)
   return (
     <div data-testid="overview-columns" className="grid grid-cols-1 gap-4 md:grid-cols-[2fr_1fr]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -28,8 +30,9 @@ export function OverviewTab({ thread }: { thread: ThreadT }) {
         <Recent thread={thread} />
       </div>
       <div className="flex min-w-0 flex-col gap-4">
-        <Now thread={thread} />
-        <Next thread={thread} />
+        {/* the readings and the jobs are Claude's: another agent shows only what the Mac says it has */}
+        {(!other || other.limits) && <Now thread={thread} />}
+        {(!other || other.jobs) && <Next thread={thread} />}
       </div>
     </div>
   )

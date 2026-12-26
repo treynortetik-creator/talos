@@ -1,4 +1,4 @@
-// Zero-tap filing of token shares (docs/V2-FEATURES.md V4.3; review rev 2 note A). The BRIDGE, not the agent, appends
+// Zero-tap filing of token shares. The BRIDGE, not the agent, appends
 // every Shortcut share to a day file under `$TALOS_APP_HOME/shared-inbox/`, still inside its wrapExternal markers. No
 // agent judgment is involved, so a share has nothing to inject into, and the owner never has to tap "save".
 import { existsSync, readdirSync, readFileSync } from 'node:fs'

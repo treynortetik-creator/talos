@@ -399,7 +399,7 @@ export type BridgeContext = {
   permissionModeConsent?: import('./permission-mode.ts').PermissionModeConsent
   /** The kit's "ask first" rules as cards (action-rule-asks.ts): live main bridge only. */
   actionRuleAsks?: import('./action-rule-asks.ts').ActionRuleAsks
-  /** v2 features (docs/V2-FEATURES.md V8): set by WP-V2, WP-V5 and WP-V1; absent = the read answers a fixed error. */
+  /** v2 features: set by WP-V2, WP-V5 and WP-V1; absent = the read answers a fixed error. */
   search?: SearchService
   memory?: MemoryService
   /** The SDK thread's trace, for the signed `thread.trace.request` read. */
@@ -409,6 +409,8 @@ export type BridgeContext = {
   speak?: SpeakServiceSeam
   /** Settings, Voice on this Mac (src/voice/**): set by a live main bridge on a Mac; absent = `voice.local` answers a fixed error. */
   voiceLocal?: import('./v2-seams.ts').VoiceLocalSeam
+  /** Settings, Other agents (src/other-agents/signin.ts): set by a live main bridge on a Mac; absent = `agent.signin` answers a fixed error. */
+  agentSignIn?: import('./other-agents/signin.ts').AgentSignIn
   /** Whether the Mac app's run channel is connected (`run-pane/1`; pane-run.ts): live main bridge only. */
   paneRun?: import('./pane-run.ts').PaneChannel
   /** The folder picker's lister (live main bridge only); absent = `fs.list` answers a fixed error. */

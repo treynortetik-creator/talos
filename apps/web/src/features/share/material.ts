@@ -1,4 +1,4 @@
-// What a share is on the signed /share page (docs/V2-FEATURES.md V4.3, V4.7). Pure functions, no DOM.
+// What a share is on the signed /share page. Pure functions, no DOM.
 // The shared title, text and URL are DATA: they travel in `share_content` and never enter the message `text`, which is
 // only what the owner typed. The bridge wraps the content as untrusted on the way to the agent.
 import { type AttachmentRefT, clipUnits, HttpsUrl, OwnerAttachmentRef, type ShareContentT } from '@talos-app/protocol'

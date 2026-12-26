@@ -16,6 +16,7 @@ import { type FindRequest, type OlderPage, ThreadFind } from '../find/ThreadFind
 import { type ReadingPlace, useReadingPlace } from '../find/useReadingPlace.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
 import { shownChoicesIds } from './ChoiceButtons.tsx'
 import { FoldedCards, freePlace, useCardsFold, useFoldOpener } from './cardsFold.tsx'
@@ -52,7 +53,7 @@ import { oldestStoredKey, rewoundMessages } from './timelineRows.ts'
 import { carryOn } from './timelineScroll.tsx'
 import { useImageViewer } from './useImageViewer.ts'
 import { useReplySound } from './useReplySound.ts'
-import { useAgentName, useThreadName } from './useThreads.ts'
+import { useThreadName } from './useThreads.ts'
 import { asSeen, useTimelineRows } from './useTimelineRows.ts'
 import { answeredCards, answeredLast, showNext } from './waitingCards.ts'
 import { backToPlace, type Places, placesInView } from './windowCut.ts'
@@ -106,7 +107,7 @@ export function Timeline({
 }) {
   const client = useTalosClient()
   useReplySound(threadId)
-  const agent = useAgentName()
+  const agent = useAnswererName(threadId)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const inbox = useTalos((s) => s.inbox)
   const threadName = useThreadName(threadId)
@@ -1045,6 +1046,7 @@ export function Timeline({
                           onOpenItem={openItem}
                           choicesOpen={!grey && choicesIds.includes(message.id)}
                           repeat={r.repeat}
+                          answerer={agent}
                           onRewind={canRewind ? rewind.start : undefined}
                         />
                       ) : r.card ? (

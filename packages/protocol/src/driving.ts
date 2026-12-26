@@ -1,4 +1,4 @@
-// Driving mode (docs/V2-FEATURES.md V4.1). Pure: the bridge's reply path and the app both call it.
+// Driving mode. Pure: the bridge's reply path and the app both call it.
 //   - On: `config.patch {voice_notes:{driving_until: now + 2 h}}` (the bridge clamps it to now + 12 h).
 //   - Every agent reply goes out as text at once; a spoken version follows as its own (silent) message.
 import type { AgentConfigT } from './config.ts'

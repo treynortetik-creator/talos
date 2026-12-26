@@ -4,16 +4,20 @@
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
-import { hostSteps, PAIR_WAYS, PHONE_LINK_STEP, placeWords, useHost, useHostWords } from '../../lib/hostWords.ts'
+import { hostSteps, PAIR_WAYS, phoneLinkStep, placeWords, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
 import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { Button } from '../../ui/index.ts'
 import {
   AGENT_AWAY_CAUSE,
+  AGENT_STOPPED_CAUSE,
   AgentAwayNext,
+  agentStoppedNext,
   RestartLink,
+  StartHereLink,
   useAgentAway,
+  useAgentStoppedHere,
   useNetworkBlocked,
   useRestartNote,
 } from '../health/agentAway.tsx'
@@ -61,6 +65,7 @@ export function Banners() {
     keyRefused: health?.kind === 'key_refused',
     saidGone: health?.kind === 'bridge_offline',
   })
+  const stoppedHere = useAgentStoppedHere()
   const blocked = useNetworkBlocked()
   // the Mac app's own window: the owner is sitting at the Mac, so the words are about this Mac
   const ownMac = getShell() !== null
@@ -112,7 +117,7 @@ export function Banners() {
       detail:
         host === 'mac' ? (
           <>
-            If your Mac isn't asking: {PHONE_LINK_STEP} to start again, open the new link here, and confirm the four
+            If your Mac isn't asking: {phoneLinkStep()} to start again, open the new link here, and confirm the four
             words on your Mac. Your Mac needs to be on.
           </>
         ) : (
@@ -129,7 +134,16 @@ export function Banners() {
       : null
   const { bufferDays } = useRelayLimits(macState !== null) // fetched only once the Mac banner has something to say
   // the agent is away but its computer answers: never "your Mac is offline", and the restart is one tap away
-  if (agentAway) {
+  if (stoppedHere) {
+    entries.push({
+      key: 'stopped',
+      testId: 'stopped-banner',
+      icon: 'clock',
+      cause: AGENT_STOPPED_CAUSE,
+      detail: agentStoppedNext(),
+      action: <StartHereLink />,
+    })
+  } else if (agentAway) {
     entries.push({
       key: 'mac',
       testId: 'mac-banner',
@@ -166,7 +180,7 @@ export function Banners() {
     })
   }
   // never beside a sentence that says otherwise: the computer is on, or nothing current is known about it
-  if (health && !((agentAway || blocked) && health.kind === 'bridge_offline')) {
+  if (health && !((stoppedHere || agentAway || blocked) && health.kind === 'bridge_offline')) {
     entries.push({
       key: 'health',
       testId: 'health-banner',

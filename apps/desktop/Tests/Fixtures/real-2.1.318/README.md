@@ -15,9 +15,6 @@ user line and one reply. No prompt was ever submitted.
   It is NOT a Select: the normal screen with an empty input box and the footer status `Not logged in · Run /login`.
   The "login expired" API-error text of a running session was not captured (it needs a real request, which is never sent).
 
-The three newer files were captured the same way (temporary config dir seeded with onboarding done and the folder trusted,
-private `-L talos-test-*` server, 120x40, `capture-pane -p -J`, server killed, nothing submitted, neutral path `/private/tmp/tsw/rc`).
-
 ## Prompts nobody named (captured 2026-11-04, Claude Code CLI 2.1.318)
 
 Used by `PromptDetector` ("terminal prompts must relay to Talos"). Captured by hand in a private tmux server (`-L` a throwaway socket,
@@ -52,9 +49,6 @@ Not prompts:
   amend` in the transcript, with the real idle box below it. Ordinary output with the same words.
 - `onboarding-security-notes.txt` (02): `Press Enter to continue…`. A wait for Enter, not a Select, and not detected.
 
-The computer-use permission dialog was captured later, from Claude Code 2.1.322: `../real-2.1.322/computer-use-permissions*.txt`
-(see that folder's README). It is a known dialog of its own (`DialogMatcher.computerUseBlock`), not a prompt nobody named.
-
 Tests use these files as they are. Do not edit them; capture again the same way when Claude Code changes.
 
 ## The input box with its colours (captured 2026-11-05, CLI 2.1.318)
@@ -84,9 +78,6 @@ with one scripted harmless tool call (a `touch` in the sandbox). Nothing was sen
   ("Dangerous rm operation on critical path") and NEVER sends a permission_request. The warning row counts down (`block this
   request in 1:54` ... `1:45`, three seconds between t0..t3) and the CLI blocks the call itself when it runs out.
 - `perm-askuserquestion.txt`: the agent's own AskUserQuestion Select. Not a permission prompt; never relayed.
-
-Tried and never prompted in bypass mode: Write to `.claude/settings.json`, `.git/config`, `.mcp.json`, `.claude/commands`, a path
-outside the working folder, `~/.claude/CLAUDE.md`, `~/.ssh/config`, `~/.bashrc`; Bash with `$(...)` or `cd` out of the folder.
 
 ## The input row in every theme (`input-e-theme-*`, `capture-pane -e`)
 

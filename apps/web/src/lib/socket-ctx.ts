@@ -381,6 +381,7 @@ export type SocketCtx = {
       | 'files.sent_list'
       | 'memory.folders_result'
       | 'nyx.read_result'
+      | 'agent.signin_result'
       | 'voice.local_result'
       | 'mcp_added.result'
       | 'waiting.result'

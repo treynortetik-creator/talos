@@ -1,4 +1,4 @@
-// What goes in each FTS column for one message (docs/V2-FEATURES.md V3.1 table).
+// What goes in each FTS column for one message.
 import { type MessageT, wellFormed } from '@talos-app/protocol'
 
 export const SENTINEL_OPEN = ''

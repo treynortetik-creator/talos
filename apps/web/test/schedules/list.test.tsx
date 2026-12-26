@@ -155,6 +155,12 @@ describe('held rows', () => {
       expect(text('detail-status')).toContain('On hold')
       expect(text('schedule-detail')).not.toMatch(/Running|Next:/)
     })
+
+    it('one that is off, untested and not held can be turned on anyway, with the warning', async () => {
+      await open({ enabled: false, changed_outside: false }, health())
+      expect(await note()).toContain('have not passed a test. Run a test first, or turn it on anyway.')
+      expect(screen.getByRole('button', { name: 'Turn on anyway' })).toHaveProperty('disabled', false)
+    })
   })
 
   /** Every kind of job that can be held, as the scheduler reports it on a day the job is not due. */

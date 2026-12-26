@@ -14,9 +14,8 @@ and `claude_home` (default `~/.claude`).
 
 Plugins and MCP servers show names, transport and host only, never arguments, environment or headers.
 Chronos **never runs `claude mcp list`**: its health check starts every configured server, and a channel
-plugin among them starts a second Telegram poller, which Telegram answers with HTTP 409 and which knocks
-your live channel offline. Account-level connectors (the ones you add in claude.ai) are not in files, so
-they are not listed.
+plugin among them would knock your live channel offline (the README, "The HTTP 409 story"). Account-level connectors (the ones
+you add in claude.ai) are not in files, so they are not listed.
 
 ## Hook kill switches
 

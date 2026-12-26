@@ -125,7 +125,6 @@ describe('card reopened after restart', () => {
   // Bug hunt 2026-11-10, relay #10: a card whose decision was on its way to the Mac across a relay restart had no expiry
   // timer (timers are armed at boot only for cards pending then). When the Mac then refused the decision the card went back
   // to `pending` and stayed there: no `card.update{expired}` was stored or sent, and the sweep keeps every pending card.
-  // The first half of the old file (a `stale` refusal reopens the card) is in stale-resolve-reopens.test.ts.
   vi.setConfig({ testTimeout: t(40_000) })
   const relays: TestRelay[] = []
   afterEach(async () => {

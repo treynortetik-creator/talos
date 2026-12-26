@@ -66,6 +66,8 @@ export type HookRequest = {
   default_no?: true
   /** With `sdk`: a normal tool call of the thread's own agent, the one kind that can be made again after its card ran out. */
   ask_again?: true
+  /** With `sdk`: what a yes opens for this one call, shown on the card's face (protocol permission-opens.ts). No card when it cannot be shown. */
+  opens?: unknown
   /** With `sdk`: settles once the runner says whether the ask took an allow (`perm_ack`); false: no longer waiting. */
   ack?: () => Promise<boolean>
 }

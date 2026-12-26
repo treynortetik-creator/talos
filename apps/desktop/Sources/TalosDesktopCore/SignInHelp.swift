@@ -61,6 +61,6 @@ public enum SignInHelp {
   public static let startingTitle = "Talos is still starting"
   public static let startingBody = "Wait a moment, then try again. Nothing was shown or sent."
 
-  /// No code came, whatever the reason. The command to run by hand stays in Advanced, and what the program said is behind Show details.
+  /// No code came, whatever the reason. The command to run by hand stays in Setup, and what the program said is behind Show details.
   public static let noCode = "Talos couldn\u{2019}t make a code. Press Make a new code."
 }

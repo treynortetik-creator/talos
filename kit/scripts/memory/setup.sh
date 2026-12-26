@@ -20,8 +20,8 @@
 #      cache is under the system temp dir, which macOS purges)
 #   4. runs the first full index into <agent>/.index/memory.db (git-ignored; per agent)
 #   5. if Chronos is installed (0.2.1+), enables the talos-memory-index job: a plain daily command that runs
-#      scripts/memory/refresh-index.sh, no Claude involved, so it spends no plan usage. Session start and the
-#      morning brief also refresh the index. --no-job skips this.
+#      scripts/memory/refresh-index.sh, no Claude involved, so it spends no plan usage. The morning
+#      brief also refreshes the index. --no-job skips this.
 #
 #   --embed-model auto   (default) small when this computer has less than 15 GiB of memory, base otherwise. Measured on
 #                        a WSL distro: indexing peaks at about 1.5 GB with small and 2.6 GB with base, and the indexer

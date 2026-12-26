@@ -1,4 +1,4 @@
-// /page/:id/history: every version of a page, newest first, one chosen against the page now, and "Bring this version back" (UI-SPEC section 5, "History.").
+// /page/:id/history: every version of a page, newest first, one chosen against the page now, and "Bring this version back".
 // Off unless NYX_HISTORY is "on": then the screen is not there (404 inside the shell). A page of mine, and a shared page for its owner or a curator, bring a version back
 // through the core's own route; everyone else is sent to Suggest, which starts with that version's words.
 // Every send names the version the person was shown, spends the form's one-use token (a form is sent once), and never says "brought back" unless the core did.

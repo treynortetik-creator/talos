@@ -57,7 +57,7 @@ only a unit test covers is NOT exercised here (say which test). The landing note
 ## Themes (any visual change)
 
 The theme list is read from code, not remembered: `STOCK_THEME_IDS` in `packages/protocol/src/theme.ts`. `capture.mjs` runs every route under
-EVERY id in that list (today `talos` = default, `paper`, `hearth`; new ones are picked up with no edit). `--themes talos,paper` narrows it
+EVERY id in that list (today `talos` = default, `paper`, `hearth`, `iris`, `harbor`; new ones are picked up with no edit). `--themes talos,paper` narrows it
 (a change that is not visual may use `--themes talos`; say so in the route list). Themes change COLOURS ONLY. For each theme the script:
 
 1. **Sets it the way the owner does**: Settings > Appearance > Colour theme, then opens the route in the same page. (A stored value does not
@@ -65,7 +65,6 @@ EVERY id in that list (today `talos` = default, `paper`, `hearth`; new ones are 
    is set for a non-default theme, empty for the default; otherwise the capture fails with "the theme did not apply".)
 2. **Fonts are identical across themes.** It reads the computed `font-family` and weight of the body, the wordmark, the first heading and
    any monospace text, and compares across all themes. Any difference fails, naming the element and each theme's value.
-   (Until the themes' fonts are removed from the app, an `after` run fails here: that is the finding, not a script fault.)
 3. **Contrast is measured.** For body, wordmark, heading and secondary text it takes the computed text colour and the page colours under it
    (backgrounds composited from the page down, through a canvas so oklch and the like become sRGB), then WCAG 2.x: ratio = (L1+0.05)/(L2+0.05).
    Body text needs 4.5:1; large text (24 px, or 18.66 px bold) needs 3:1. A colour the check cannot read is a fail, never a pass.
@@ -109,7 +108,7 @@ the route list and the lead runs it.
 
 Pairing a NEW device is on the owner's ask list: do not. Fake mode needs no pairing, no relay and no account: `VITE_FAKE=1` builds the app with
 the in-memory client (`apps/web/src/lib/fakeClient.ts`, chosen in `apps/web/src/main.tsx`; `apps/web/src/App.tsx` skips sign-in). Seed threads:
-`/t/general`, `/t/inbox`. Query switches: `?fake_mod=offline|absent`, `?fake_agents=demo|empty`, `?fake_host=windows|linux|none`, `?fake_offline=1`.
+`/t/general`, `/t/inbox`. Query switches: `?fake_mod=offline|absent`, `?fake_agents=demo|empty`, `?fake_host=none`, `?fake_offline=1`, `?fake_ready=1`, `?fake_voice=pieces`.
 
 **Headless, no MCP (what `capture.mjs` does):** builds `apps/web` with `VITE_FAKE=1 pnpm exec vite build --outDir <temp>`, serves the folder from
 the script itself on a free 127.0.0.1 port (nothing to stop; the server closes when the script ends), drives each route in Playwright
@@ -120,10 +119,10 @@ and saves one screenshot per route x theme at 2x.
 node scripts/verify/capture.mjs web --worktree . --label after --sha <short-sha> \
   --routes wordmark,home --route-list "$TMPDIR/routes.md"
 # options: --viewport desktop|phone (1280x800 | 390x844)  --engine chromium|webkit  --scheme light|dark
-#          --themes talos,paper  --path /memory --route-name nyx (an ad hoc route)  --font-targets body,wordmark
+#          --themes talos,paper  --path /memory/nyx --route-name nyx (an ad hoc route)  --font-targets body,wordmark
 ```
 
-- Routes known by name live in `scripts/verify/routes.mjs` (`home`, `wordmark`, `settings-appearance`, `nyx`).
+- Routes known by name live in `scripts/verify/routes.mjs` (`home`, `wordmark`, `settings-appearance`, `memory`).
   A change on a screen no route covers: add a route there (`path`, `ready`, optional `act`, `expect`) in the same commit; or use `--path`.
 - A route's `ready` waits for the screen to really draw, never a bare sleep. `act` is what the owner does (a real mouse click at the
   note's screen position). `expect` is the claim; for a `before` run a failing claim is the proof the bug existed.
@@ -211,7 +210,6 @@ Verified: none - docs only
 - Exit 1 in an `after` run: read `index.md`, fix the code, run again. A third failed round: stop and report (the review cap).
 - A `before` run that shows no bug means your test of the bug is wrong, or the bug is not on this route. Find out which before going on.
 - Every process you start is stopped by pid before you report; the scripts leave none (they say so if they cannot).
-- Measured on the Mac that wrote this: a web capture of 3 themes takes 3 to 8 s including the build; the bridge route about 3 s; a simulator capture 7 to 17 s once the device is booted. Phone-width wordmark captures show the page, not the wordmark (the phone header shows the thread name).
 
 ## Changelog
 

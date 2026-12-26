@@ -1,4 +1,4 @@
-// WP-V2 acceptance, bridge part (docs/V2-FEATURES.md V3.4): the FTS5 index in history.sqlite behind the signed
+// WP-V2 acceptance, bridge part: the FTS5 index in history.sqlite behind the signed
 // `search.query`, its isolation from message writes, ranking, filters, query safety, context paging, the probe, signatures.
 // Real stores and a real bridge with FakeRelay/FakeApp; 5,000 generated messages for the volume cases.
 import { afterEach, describe, expect, test } from 'bun:test'

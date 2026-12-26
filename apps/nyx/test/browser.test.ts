@@ -42,7 +42,7 @@ import { CADDY, EDGE_DIR } from './edge-helpers.ts';
 import net from 'node:net';
 async function startCaddyOn(port: number, env: Record<string, string>): Promise<Edge> {
   const dir = mkdtempSync(join(tmpdir(), 'nyx-edge-')); const log = join(dir, 'access.log');
-  const child = spawn(CADDY, ['run', '--config', join(EDGE_DIR, 'Caddyfile.dev'), '--adapter', 'caddyfile'], { env: { ...process.env, NYX_EDGE_LOG: `file ${log}`, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, NYX_EDGE_PORT: String(port), ...env }, stdio: 'ignore' });
+  const child = spawn(CADDY, ['run', '--config', join(EDGE_DIR, 'Caddyfile.dev'), '--adapter', 'caddyfile'], { env: { ...process.env, NYX_EDGE_LOG: `file "${log}"`, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, NYX_EDGE_PORT: String(port), ...env }, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) {
     if (await new Promise<boolean>((r) => { const s = net.connect(port, '127.0.0.1'); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); })) return { port, log, stop: () => new Promise((r) => { child.on('exit', () => r()); child.kill('SIGTERM'); }) };
     if (child.exitCode !== null) throw new Error('caddy exited');

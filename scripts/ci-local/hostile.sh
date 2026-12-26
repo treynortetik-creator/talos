@@ -1,21 +1,23 @@
 # The hostile nightly's conditions (docs/CI-MACHINES.md, "The hostile nightly"), sourced by ci-local.sh only when CI_HOSTILE=1.
 # shellcheck shell=bash
 # The run tests main under conditions the normal runs never see, to find time bombs and environment assumptions before users
-# do: the clock about 30 days ahead, a far time zone, a temp folder reached through a symlink with a space in its path, and CPU load. Every condition is
+# do: the clock about 30 days ahead, a far time zone, a temp folder reached through a symlink with a space in its path, and CPU load. One more
+# condition changes from night to night (CI_HOSTILE_EXTRA), one at a time, so a red names its cause. Every condition is
 # said in the run's log and written to <cache>/hostile/<sha7>.conditions, which the alert step copies into the report.
 #
 #   ci_hostile_setup <cache> <sha7> [<logs dir>]  before the slot's temp folder is made: picks the conditions, sets CI_TMP_BASE, says
 #                                    them; a copy of the file goes beside the job logs too (<logs dir>/<sha7>-hostile.conditions), which
 #                                    the report falls back on: the one in <cache>/hostile/ was missing from the report of ba70855 (the
 #                                    run's .load beside it was there), and the job logs are what the report already reads for the rest
-#   ci_hostile_env                   in each job's shell: exports the clock shift and the time zone to everything the job runs
+#   ci_hostile_env                   in each job's shell: exports the clock shift and the time zone to everything the job runs, and makes
+#                                    the night's extra condition
 #   ci_hostile_noclock               in a subshell, for the nyx job's commands: takes the clock shift back out (the zone stays), because
 #                                    Postgres's now() is not shifted and every JS-date-against-DB-date test would be 30 days off
 #   ci_hostile_with_load <locks> <cmd...>  ci_mutex's suites hold: <cmd> with a CPU burner beside it (scripts/cpu-burn.sh, half
 #                                    the cores, at most 600 s, under the group time limit), stopped and checked when <cmd> ends
 CI_HOSTILE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CI_HOSTILE_CLOCK_MS=2592000000 # 30 days
-CI_HOSTILE_FILE="" CI_HOSTILE_TZ=""
+CI_HOSTILE_FILE="" CI_HOSTILE_TZ="" CI_HOSTILE_EXTRA=""
 
 ci_hostile_setup() {
   local cache="$1" short="$2" logs="${3:-}" shim="$CI_HOSTILE_DIR/hostile-clock.cjs" cores
@@ -24,6 +26,8 @@ ci_hostile_setup() {
   : > "$CI_HOSTILE_FILE.load" || return 1
   # far from UTC on both sides, a different one on alternate days of the month: UTC+14 on odd days, UTC-11 on even ones
   case "$(date -u +%d)" in *[13579]) CI_HOSTILE_TZ=Pacific/Kiritimati ;; *) CI_HOSTILE_TZ=Pacific/Pago_Pago ;; esac
+  # one extra a night, in turn (three nights against the zone's two, so each extra meets both zones)
+  case $(($(date +%s) / 86400 % 3)) in 0) CI_HOSTILE_EXTRA=session ;; 1) CI_HOSTILE_EXTRA=push-path ;; *) CI_HOSTILE_EXTRA=none ;; esac
   # a temp base with a space in its path, under the cache (not /tmp, not /var/folders), that is a LINK to a real folder next to it:
   # a Mac's default temp folder (/var/folders/...) is behind a link too, so a test that compares a path as written with the real
   # one (process.cwd, realpath) fails there and nowhere else (#2055). The slot's temp folder inside it is emptied first, by its own
@@ -47,13 +51,18 @@ ci_hostile_setup() {
   CI_HOSTILE_CORES="$cores"
   {
     if [ "$CI_HOSTILE_CLOCK_MS" != 0 ]; then
-      echo "clock: +30 days for JavaScript (Date.now and new Date, through NODE_OPTIONS=--require and BUN_OPTIONS=--preload of scripts/ci-local/hostile-clock.cjs); not shifted: timers, performance.now, Swift, the shell's date, file times, bun's worker threads"
+      echo "clock: +30 days for JavaScript (Date.now and new Date, through NODE_OPTIONS=--require and BUN_OPTIONS=--preload of scripts/ci-local/hostile-clock.cjs); file times as fs reports them move with it (the disk is not changed); not shifted: timers, performance.now, Swift, the shell's date, python, HTTP Date headers, vm contexts, children with a clean environment, bun's worker threads"
       echo "clock exception: the nyx job runs WITHOUT the clock shift (its tests compare JavaScript dates with Postgres's now(), which is not shifted: 30 days off, issue #1570); its time zone is still changed"
     else
       echo "clock: NOT shifted (the preload's path has a space: $shim)"
     fi
     echo "time zone: TZ=$CI_HOSTILE_TZ ($(TZ=$CI_HOSTILE_TZ date +%z)), for every process the jobs start"
     echo "temp folder: TMPDIR under '$CI_TMP_BASE' (a link to '$real', and a space in the path, emptied first)"
+    case "$CI_HOSTILE_EXTRA" in
+      session) echo "extra tonight: no session variables (CLAUDE*, TALOS_APP_* and the like; set here before: $(ci_hostile_session_vars | tr '\n' ' ' | sed 's/^$/none/; s/ $//'))" ;;
+      push-path) echo "extra tonight: git's own folder first on PATH, as in a push hook ($(git --exec-path))" ;;
+      *) echo "extra tonight: none (compare with the two nights before: no session variables, and git's folder first on PATH)" ;;
+    esac
     echo "load: $cores CPU burner(s) (half the cores, scripts/cpu-burn.sh) while this run holds the heavy lock, at most 600 s per hold"
   } > "$CI_HOSTILE_FILE.conditions" || return 1
   # a failed copy loses nothing the run needs: the file above is the record, this is its spare
@@ -62,8 +71,19 @@ ci_hostile_setup() {
   sed 's/^/ci-local: hostile: /' "$CI_HOSTILE_FILE.conditions"
 }
 
+# A Claude or Talos session's own variables, by name; never the TALOS_* ones CI sets for its locks, slots and limits.
+ci_hostile_session_vars() {
+  compgen -e | grep -E '^(CLAUDE|TALOS_APP_|TALOS_THREAD|TALOS_SESSION_ROLE$|TALOS_AGENT_DIR$|TALOS_HOME$)'
+  return 0
+}
+
 ci_hostile_env() {
+  local v
   export TZ="$CI_HOSTILE_TZ"
+  case "$CI_HOSTILE_EXTRA" in
+    session) for v in $(ci_hostile_session_vars); do unset "$v"; done ;;
+    push-path) PATH="$(git --exec-path):$PATH"; export PATH ;;
+  esac
   [ "$CI_HOSTILE_CLOCK_MS" != 0 ] || return 0
   local shim="$CI_HOSTILE_DIR/hostile-clock.cjs"
   export TALOS_HOSTILE_CLOCK_MS="$CI_HOSTILE_CLOCK_MS"

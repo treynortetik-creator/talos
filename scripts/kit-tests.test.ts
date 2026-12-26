@@ -82,7 +82,7 @@ describe('kit test scripts', () => {
   }
 
   afterAll(() => {
-    // The scripts must not leave files in kit/ (that would also break the tree check in kit-source.test.ts).
+    // The scripts must not leave files in kit/.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
     const status = execFileSync('git', ['status', '--porcelain', '--', 'kit'], { cwd: ROOT, encoding: 'utf8', env })
     expect(status).toBe('')

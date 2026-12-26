@@ -32,7 +32,10 @@ export function tellGone(rec: Rec, gone: boolean, p: Pick<SdkThreadPort, 'audit'
 
 /** The entry when a turn has ended. A turn that left no transcript (after /clear) marks nothing: '' keeps its time from counting. */
 export function turnEnded(rec: Rec, at: string, p: Pick<SdkThreadPort, 'loginEnv' | 'sessionSaved'>): Rec['entry'] {
-  const { entry } = markSaved(rec, p)
+  // another agent keeps its own conversations: one that had a turn is there to go on with
+  const { entry } = rec.agent
+    ? { entry: { ...rec.entry, turn_session: rec.entry.session_id ?? '' } }
+    : markSaved(rec, p)
   const turn_session = entry.turn_session ?? ''
   return { ...entry, turn_session, last_turn_at: at, last_active_at: at, turn_started_at: null }
 }

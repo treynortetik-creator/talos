@@ -1,4 +1,4 @@
-// Health alarms, relay side (docs/V2-FEATURES.md V2.3; the hourly external check of V2.4 is dropped, owner 2026-10-29).
+// Health alarms, relay side (there is no hourly check from outside: dropped by the owner, 2026-10-29).
 // The watchdog owns every Mac-side alert: `session_stopped` after 5 minutes without a bridge (once per outage, and not
 // within MAC_ALERT_MIN_GAP_MIN of the previous one), `mac_back` only if a down push went out in that outage, `mod_quiet`
 // once per outage. A Mac-side alert inside the quiet window is held; at the window's end the condition is re-checked and
@@ -114,7 +114,7 @@ export class HealthWatch {
       if (!this.beatLive || this.lastBeatAt === null || at - this.lastBeatAt > BEAT_GAP_MS) this.beatLiveAt = at
       this.lastBeatAt = at
       this.beatLive = true
-      // the hub keeps the beat itself (V2.3 rule 1); this keeps a copy that is always parsed
+      // the hub keeps the beat itself; this keeps a copy that is always parsed
       this.d.store.setState(BEAT_KEY, JSON.stringify(frame.beat))
     })
     this.arm()

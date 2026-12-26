@@ -73,7 +73,7 @@ export const DEFAULT_KEYMAP: readonly KeyEntry[] = [
   e('topCard', 'Open top waiting card', 'Go to', null, { kind: 'ui', name: 'topCard' }),
   e('searchMessages', 'Search messages', 'Go to', null, { kind: 'nav', to: '/search' }),
   e('schedules', 'Schedules', 'Go to', null, { kind: 'nav', to: '/schedules' }),
-  e('memory', 'Nyx', 'Go to', null, { kind: 'nav', to: '/memory' }),
+  e('memory', 'Memory', 'Go to', null, { kind: 'nav', to: '/memory' }),
   e('settings', 'Settings', 'Go to', null, { kind: 'nav', to: '/settings' }),
   e('shortcuts', 'Keyboard shortcuts', 'Go to', { code: 'Slash' }, { kind: 'nav', to: '/settings/shortcuts' }),
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(thread),

@@ -14,7 +14,7 @@ export type SaveResult =
   | { kind: 'failed' };
 
 /**
- * PUT /api/pages/:id (docs/API.md 8.2) with the browser's own Origin. Everything the core can answer becomes one of the kinds above;
+ * PUT /api/pages/:id with the browser's own Origin. Everything the core can answer becomes one of the kinds above;
  * only "signed out" is thrown, for the caller to end the whole answer. Whatever the core says in words is never kept.
  */
 export async function savePage(core: { send: (method: 'PUT', path: string, body: unknown, origin: string | null) => Promise<unknown> }, id: string, body: Record<string, unknown>, origin: string | null): Promise<SaveResult> {
@@ -129,7 +129,7 @@ export type CreateResult =
   | { kind: 'failed' };
 
 /**
- * POST /api/pages (docs/API.md 8.2.1) with the browser's own Origin: "Start a page in Mine". The words the person searched for are the title and
+ * POST /api/pages with the browser's own Origin: "Start a page in Mine". The words the person searched for are the title and
  * the one line, and the page starts as those words and a new line, so there is something to write under. Only "signed out" is thrown.
  */
 export async function createPage(core: { send: (method: 'POST', path: string, body: unknown, origin: string | null) => Promise<unknown> }, words: string, origin: string | null): Promise<CreateResult> {

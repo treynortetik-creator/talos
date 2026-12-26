@@ -260,7 +260,7 @@ export function collectRules(home: string, now = Date.now()): void {
   else if (JSON.stringify(since) !== JSON.stringify(next)) writeDurable(statePath, text)
 }
 
-/** What install-guards and the refresh say about a hook whose pinned bun is gone (measured; docs/SECURITY.md "The hook pins"). */
+/** What install-guards and the refresh say about a hook whose pinned bun is gone (measured; docs/internal/SECURITY-DETAILS.md "The hook pins"). */
 export const PINNED_BUN_NOTE =
   "The hook is pinned to this bun binary. If that file goes (a bun upgrade such as brew upgrade bun removes the old version's folder), the hook cannot start, and it then blocks every guarded tool call until the session restarts (it fails closed). The Mac app re-pins it at each start of Main (talos-app guards refresh) and restarts the sessions still pinned to the old bun; without the Mac app, run talos-app install-guards again after upgrading bun, then restart the agent."
 

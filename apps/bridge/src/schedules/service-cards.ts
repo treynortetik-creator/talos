@@ -12,6 +12,7 @@ import {
   fromChronosChange,
   isWakeJobId,
   newUlid,
+  otherAgent,
   payloadHash,
   runsInSession,
   type ScheduleApproved,
@@ -95,6 +96,17 @@ export async function prepareCard(
       code: 'schedule_invalid',
       fields: [{ path: 'draft.thread_id', message: `unknown thread ${change.draft.thread_id}` }],
     }
+  // a job's result is Claude's: it has no place in another agent's thread
+  const into =
+    change.op === 'create'
+      ? (change.draft.thread_id ?? o.threadId)
+      : change.op === 'update'
+        ? change.set.thread_id
+        : null
+  if (into && otherAgent(this.ctx.config.thread(into)) !== undefined) {
+    const error = 'Jobs can’t post in this thread yet. Choose another one.'
+    return { ok: false, error, code: 'schedule_invalid', fields: [{ path: 'draft.thread_id', message: error }] }
+  }
   let base: ScheduleCardBase | null = null
   let nextRuns: string[] = []
   let approved: ScheduleApproved | null = null
@@ -286,10 +298,12 @@ export function onCardResolved(
   const payload = ScheduleCardPayload.safeParse(approved.payload)
   const byAgent = payload.success && payload.data.proposed_by === 'agent'
   if (action !== 'primary') {
-    this.forgetCard(cardId) // declined or sent back: nothing will read who proposed it
-    if (byAgent) {
+    // declined or sent back: once the agent's note is on its way (the router reads who proposed the card), nothing reads it
+    const forget = () => this.forgetCard(cardId)
+    if (!byAgent) forget()
+    else {
       // KILL and REVISE reach the agent like any card, with the owner's note: REVISE is how they steer a proposal (S8.2)
-      void this.ctx.emit(
+      const sent = this.ctx.emit(
         cardActionNotification({
           thread: threadRef(this.ctx, row.thread_id),
           card: {
@@ -304,6 +318,7 @@ export function onCardResolved(
           clock: localClock(this.ctx, this.iso()),
         }),
       )
+      void sent.finally(forget)
     }
     return
   }

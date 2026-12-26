@@ -1,4 +1,4 @@
-// Bug hunt 2026-11-10 (docs/audits/2026-11-10-bughunt-cli-docs.md), package P-C3: each test states the behaviour the CLI should
+// Bug hunt 2026-11-10, package P-C3: each test states the behaviour the CLI should
 // have. The finding id is the report's CLI one (C2-C4, C6, C7, C9 are routed to other packages). Nothing here reaches a real relay: the relay URL is a
 // closed local port, so a call that should never have been made fails fast.
 import { describe, expect, test } from 'bun:test'

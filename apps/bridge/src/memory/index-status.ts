@@ -14,10 +14,10 @@ export type IndexStatus = {
 
 const HELP = 'The bridge builds it when Talos starts and at the first message; if this stays, restart Talos.'
 
-/** The index state for the memory.json under `home`, or null when memory is off or has no folders (nothing is expected then). */
+/** The index state for the memory.json under `home`, or null when memory is off, only for the screen, or has no folders (nothing is expected then). */
 export function indexStatus(home: string, env: Record<string, string | undefined> = process.env): IndexStatus | null {
   const r = loadMemoryConfig(home)
-  if (!r.ok || !r.config.enabled || r.config.roots.length === 0) return null
+  if (!r.ok || !r.config.enabled || r.config.pointers === false || r.config.roots.length === 0) return null
   const path = gazetteerPath(r.config.agent_dir, env)
   let raw: string
   try {

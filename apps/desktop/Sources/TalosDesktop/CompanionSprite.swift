@@ -85,7 +85,6 @@ final class CompanionSpriteView: NSView {
   var spriteContentsRect: CGRect { spriteLayer.contentsRect }
   var isShowingFallback: Bool { !fallbackLayer.isHidden }
   var emberOpacity: Float { emberLayer.opacity }
-  var emberIsHidden: Bool { emberLayer.isHidden }
   var dotIsShowing: Bool { !dotLayer.isHidden }
   var dotLayerForTest: CALayer { dotLayer }
   var emberAnimationSignature: String? {
@@ -93,7 +92,6 @@ final class CompanionSpriteView: NSView {
     return "\(a.duration)|\(a.values?.count ?? 0)"
   }
   var spriteLayerForTest: CALayer { spriteLayer }
-  var emberLayerForTest: CALayer { emberLayer }
 
   /// The period of the ember's steps now running, 0 when it does not step: the idle bob uses it so the two change on the same frames.
   private var emberPeriod: Double = 0

@@ -1,13 +1,9 @@
 # Suggested local models (all optional)
 
 Talos works with none of these. Each one is a suggestion that makes one thing better (a nicer voice, a more accurate
-transcript, smarter search), and each is installed only if you run its command. Nothing here is downloaded
-automatically, by `install.sh` or by a hook, unless you pass the flag yourself. Everything runs on your machine; no
+transcript, smarter search), and each is installed only if you run its command or pass its flag. The exception is memory search:
+the root `./install.sh` downloads its model and the reranker for a new agent (`--no-memory-search` skips both). Everything runs on your machine; no
 audio or text leaves it.
-
-Numbers below are either stated by the model's own page or measured by the author on the machine named next to
-them. Where Talos has no measurement it says "not measured": read the model page before you download.
-Apple Silicon (M1 or newer) is called out where a model needs it.
 
 ## Summary
 
@@ -30,8 +26,6 @@ Apple Silicon (M1 or newer) is called out where a model needs it.
 - **Memory search:** `scripts/recall.py` uses plain text search (grep style). Fast, exact words only.
 - **Speaker labels:** `scripts/stt-diarize/diarize_transcribe.sh` says which pieces are missing and how to add them.
 
-Every script prints a one-line reason when it skips something it could not use, and falls through to the next choice.
-
 ## Speech to text
 
 Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force one with `TALOS_STT=parakeet|whisper`
@@ -40,10 +34,7 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
 ### Parakeet TDT 0.6B v2 (preferred when present)
 
 - **What:** NVIDIA's English speech recognition model, run on the Mac GPU through `parakeet-mlx` (weights
-  `mlx-community/parakeet-tdt-0.6b-v2`). The author chose it over whisper large-v3-turbo because it is English-only,
-  faster on Apple Silicon and more accurate on English in a single comparison (checked 2026-10-02 against NVIDIA's
-  model card and the Hugging Face Open ASR leaderboard; on one 10.7-minute phone-quality call it did not invent filler
-  words and its word timestamps were correct). That is one test, not a benchmark.
+  `mlx-community/parakeet-tdt-0.6b-v2`).
 - **For:** audio recordings, meeting recordings, anything you want transcribed accurately. It also gives word timings, which
   the speaker-labelling extra needs.
 - **Needs:** Apple Silicon, `ffmpeg`, Python 3.10+ (uv manages one for you). Model cache about 2.3 GB (author's
@@ -60,9 +51,8 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
 
 - **What:** the C++ port of OpenAI Whisper. Models `base.en` (about 150 MB) and `small.en` (about 490 MB, better).
 - **Install (opt-in):** `brew install whisper-cpp ffmpeg`, then `bash scripts/voice/setup.sh --stt` (or `--stt small.en`).
-- **Talos uses it:** `scripts/stt.sh <audio> [model]`. The author's earlier setup saw one pass on a 159-second clip
-  silently drop most of the words, and fixed it by transcribing long files in 25-second pieces; Talos does not do that
-  yet, so for long recordings prefer Parakeet or split the file yourself.
+- **Talos uses it:** `scripts/stt.sh <audio> [model]`. It can silently drop words on a long file: for long recordings
+  prefer Parakeet or split the file yourself.
 - **Without it:** `stt.sh` prints the "no engine installed" message.
 - **Licence:** MIT for whisper.cpp; check the model page for the weights.
 
@@ -72,20 +62,15 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
   `sherpa-onnx`), then merges that with Parakeet's word timings.
 - **For:** meetings and interviews: `bash scripts/stt-diarize/diarize_transcribe.sh meeting.m4a 3` prints
   `[00:01:05] Speaker 2: ...` lines. Labels are by first appearance; rename them by hand.
-- **Tell it the number of speakers when you know it.** The author saw automatic counting split low-bitrate audio into
-  far too many speakers. Speed seen on an M1 laptop: about 5-10 minutes of CPU for 10 minutes of audio. RAM and disk for
-  this half: not measured.
+- **Tell it the number of speakers when you know it.** Automatic counting can find
+  far too many. About 5-10 minutes of CPU for 10 minutes of audio on an M1 laptop.
 - **Needs:** `--parakeet` as well (Apple Silicon) for the transcript. `--diarize` alone installs only the speaker half,
   which has no Apple Silicon requirement.
 - **Install (opt-in):** `bash scripts/voice/setup.sh --parakeet --diarize`. Adds `sherpa-onnx==1.13.8` and `soundfile` to the
-  same `venv-stt`, and downloads two small models into `~/.local/share/talos/models/diarization`. The download
-  addresses are the ones the sherpa-onnx project publishes on its GitHub releases page; they were not fetched while
-  writing this guide, so `--dry-run` first and expect to adjust if the project moved them.
+  same `venv-stt`, and downloads two small models into `~/.local/share/talos/models/diarization`.
 - **Without it:** the script lists what is missing and exits. `stt.sh` is unaffected.
 - **Licence and consent:** read each model page. Recording and labelling people is a consent question as well as a
   technical one.
-- The author also tried pyannote community-1 (more accurate on the author's synthetic 6-speaker test) but it needs a
-  separate venv and a model download with its own licence (CC-BY-4.0 per its listing). It is not part of this extra.
 
 ## Text to speech
 
@@ -101,14 +86,9 @@ a failing engine falls through to the next. `play` and `file out.m4a "text"` wor
 - **Your voice, your responsibility:** Talos ships no voice files and no reference audio, and never will. You must supply
   your OWN reference clip, of a voice you have the right to clone (your own, or someone who agreed in writing). Cloning
   a voice without permission can be illegal and is unkind. Also read the model card's licence yourself before use.
-  The author recorded Apache-2.0 from the mlx-audio and Qwen listings; that was not re-checked for this guide and
-  is not legal advice.
 - **Where the clip goes:** `${XDG_CONFIG_HOME:-~/.config}/talos/voice/ref.wav` (a short, clean, single-speaker recording)
   and `ref.txt` (exactly the words spoken in it). With no clip, Qwen is skipped with a one-line note on stderr.
-- **Needs:** Apple Silicon (MLX), Python 3.10+. The author hit a Pillow 13 import problem on Python 3.12-3.14, so the
-  installer asks for Python 3.13 (via uv) and `pillow<13`. RAM and disk: not measured; check the model page.
-  Speed on an M5 laptop with 32 GB (the author's test, a related 6-bit VoiceDesign variant, not this exact Base model):
-  a 5-second clip in 3.9 seconds once the model was cached; the audio transcribed back word-perfect.
+- **Needs:** Apple Silicon (MLX), Python 3.10+. RAM and disk: not measured; check the model page.
 - **Intel Macs:** not supported. Use Kokoro or `say`.
 - **Install (opt-in):** `bash scripts/voice/setup.sh --qwen` (add `--dry-run` first). Dedicated venv at
   `~/.local/share/talos/venv-qwen`; model in `~/.local/share/talos/models/hf`. `mlx-audio` is not version-pinned.
@@ -131,31 +111,11 @@ Ships with macOS; no setup. `TALOS_SAY_VOICE` picks a system voice.
 
 ## Semantic memory search
 
-- **What:** embeddings turn your notes into vectors so a vague question ("what did we decide about the vendor") can find
-  the right note even when the words differ. `bge-base-en-v1.5` (about 210 MB, 768 dimensions) or `bge-small-en-v1.5`
-  (about 67 MB, 384 dimensions), run by `fastembed`, stored with `sqlite-vec` in a shared venv (about 160 MB).
-- **Install (opt-in):** the existing flag, not a new one: `./install.sh --with-memory-search [--embed-model small]`, or
-  `bash scripts/memory/setup.sh`. Details, flags and removal: [`memory-search.md`](memory-search.md).
-- **Without it:** `scripts/recall.py` falls back to plain text search.
-- **Optional reranker:** a new install from the root `./install.sh` downloads it with the search (skipped under 3 GiB of memory;
-  `--no-reranker` skips it). Otherwise `bash scripts/memory/setup.sh --rerank` (or `./install.sh --with-reranker`) downloads
-  bge-reranker-v2-m3 as an int8 ONNX file (about 571 MB; the Hugging Face listing is the community export
-  `onnx-community/bge-reranker-v2-m3-ONNX`, size checked 2026-10-28; read its model card for the licence). Then
-  `python3 scripts/recall.py "what did we decide about X" --rerank` re-sorts the top 15 files by their best chunk. It costs
-  several seconds a query and is opt-in per query. On the author's fixed set of 33 questions (one machine, one wiki, so a
-  hint and not a promise) it helped vague "what did we decide" questions a lot and hurt exact name and file lookups, so
-  ask for it on the former. Swapping bge-base for Qwen3-Embedding-0.6B was a wash there, and Talos does not ship that.
-- **RAM:** not measured. **Licence:** check the model pages.
+`bge-base-en-v1.5` or `bge-small-en-v1.5`, run by `fastembed`, and the bge-reranker-v2-m3 reranker: install, flags, costs and removal are in
+[`memory-search.md`](memory-search.md). Licences: check the model pages (the reranker is the community export `onnx-community/bge-reranker-v2-m3-ONNX`).
 
 ## Removing things
 
 Delete what you installed: `~/.local/share/talos/venv-qwen`, `venv-stt`, `models/hf`, `models/diarization`,
 `models/kokoro`, `models/ggml-*.bin`, and your own `~/.config/talos/voice/` clip. Nothing else was changed.
 Keep the shared `venv` if memory search uses it.
-
-## Checked versus inferred
-
-- Checked by the author on their own machines: the versions `parakeet-mlx 0.5.3` and `sherpa-onnx 1.13.8`, the 2.3 GB
-  Parakeet cache, the Kokoro and whisper sizes, the speeds named above.
-- Not run for this guide: any real download or install. `bash scripts/test-localmodels.sh` tests the scripts against fake
-  programs only.

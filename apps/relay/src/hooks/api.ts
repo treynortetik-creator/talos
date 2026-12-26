@@ -400,20 +400,25 @@ export function apiRoutes(): Hono<AppEnv> {
     if (!mod.poll) return c.json({ ok: true })
     pollSoon(r, conn.id, conn.integration === 'rss' && latest.feed_url !== previous?.feed_url)
     const out = await pollAndCount(r, getConn(r, conn.id) as ConnRow)
-    // A replacement the vendor refuses (401/403) must not displace a credential that was working: put the prior
-    // credentials and schedule back, unless another save landed meanwhile.
-    if (
-      !out.ok &&
-      /\b40[13]\b/.test(out.error) &&
-      Object.keys(priorCreds).length > 0 &&
-      JSON.stringify(credsFor(r, conn.id)) === JSON.stringify(creds)
-    ) {
-      saveCreds(r, conn.id, priorCreds)
-      saveState(r, conn.id, priorState, null)
-    }
-    return c.json(
-      out.ok ? { ok: true, detail: `Connected. ${out.count} new item(s).` } : { ok: false, detail: out.error },
-    )
+    if (out.ok) return c.json({ ok: true, detail: `Connected. ${out.count} new item(s).` })
+    const stored = Object.keys(creds).length > 0 && JSON.stringify(credsFor(r, conn.id)) === JSON.stringify(creds)
+    const replaced =
+      stored && Object.keys(priorCreds).length > 0 && JSON.stringify(priorCreds) !== JSON.stringify(creds)
+    // Any failure but a refusal passes by itself, so a replacement stays. A first key (or the same one again) stays only
+    // when the vendor is busy: another error may be about what was typed beside it, a wrong Jira site. It must be ok:
+    // true, or the wizard takes the connection for an unsaved draft and deletes it when it is left.
+    const busy = /too many requests|answered (429|5\d\d)\b/.test(out.error)
+    if (stored && !out.refused && (replaced || busy))
+      return c.json({
+        ok: true,
+        detail: `Your key is saved but not checked yet (${out.error}). Talos tries again by itself. If the key is refused later, paste a key again.`,
+      })
+    if (!replaced) return c.json({ ok: false, detail: out.error })
+    // A replacement the vendor refuses must not displace a credential that was working: put the prior credentials and
+    // schedule back, unless another save landed meanwhile.
+    saveCreds(r, conn.id, priorCreds)
+    saveState(r, conn.id, priorState, null)
+    return c.json({ ok: false, detail: `${out.error}. Talos uses your old key again.` })
   })
 
   app.post(routes.connectionTest.path, async (c) => {

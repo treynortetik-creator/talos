@@ -340,7 +340,7 @@ describe('turn outline', () => {
 
 // The thread header (#2350) stays on one row (CH02), the phone's keeps the thread name at the largest
 // text (CH04), and neither says Idle while the Mac is away (CH08). jsdom has no layout, so widths are given by hand.
-// The phone header (features/phone/PhoneHeader.tsx) folds nothing: its buttons have a fixed size (test/phone/header-rows).
+// The phone header (features/phone/PhoneHeader.tsx) folds nothing: its buttons have a fixed size.
 describe('header one row', () => {
   const row = (seq: number, author: MessageT['author'], text: string): MessageT => ({
     id: `msg_${seq}`,

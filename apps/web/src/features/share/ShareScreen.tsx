@@ -1,8 +1,8 @@
-// The signed /share page (docs/V2-FEATURES.md V4.3, V4.4). It opens from the Android/Chromium share sheet (through the
+// The signed /share page. It opens from the Android/Chromium share sheet (through the
 // service worker), from the bookmarklet, or from a `?url=&title=&text=` link. The shared material sits read-only in a
 // "Shared content" box; the owner types a note ("What should {agent} do?") and picks a thread. [Send] signs a `message`
 // whose `text` is the note ONLY and whose `share_content` is the material, so the shared words can never pass as the
-// owner's instruction (V4.7).
+// owner's instruction.
 import { newId, SHARE_FEATURE, type ShareContentT } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'

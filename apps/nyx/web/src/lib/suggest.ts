@@ -1,5 +1,5 @@
 // A suggested change to a shared page: the fields as text, what both the browser and the server need of them (the form a browser posts, the checks made before
-// anything is sent, and the body of POST /api/proposals, docs/API.md 11.9). A shared page's change needs a reason, a source and the day of it (UI-SPEC rule 4).
+// anything is sent, and the body of POST /api/proposals). A shared page's change needs a reason, a source and the day of it (web/README rule 4).
 import { isDay } from './dates.ts';
 import { linkCode, reviewByCode } from './proposalfields.ts';
 
@@ -22,7 +22,7 @@ export const emptySuggest = (body = '', today = ''): SuggestValues => ({ body, r
 export type SuggestKey = (typeof SUGGEST_KEYS)[number] | 'other' | 'changes' | 'reviewer';
 export type SuggestCode = 'required' | 'too_long' | 'bad_format';
 export type SuggestErrors = Partial<Record<SuggestKey, SuggestCode>>;
-/** The core's limits (docs/API.md 3 and the proposal's own: a reason of 2,000). */
+/** The core's limits (a reason of 2,000 is the proposal's own). */
 export const SUGGEST_MAX = { body: 200_000, reason: 2_000, sourceText: 500 } as const;
 
 const text = (fd: FormData, name: string): string => {
@@ -74,7 +74,7 @@ export function checkSuggest(v: SuggestValues, pageBody: string): { errors: Sugg
 }
 
 /**
- * The body of POST /api/proposals for a change to a page (docs/API.md 11.9): the version the person started from, the words only when they differ, and the
+ * The body of POST /api/proposals for a change to a page: the version the person started from, the words only when they differ, and the
  * reason and source. "Approve it now" is `approve_now: true`. `brought_back_from` only when the words started as an older version's (History). "Send" names nobody: the core asks the page's owner (or the person, when they own it).
  */
 export function suggestBody(v: SuggestValues, pageId: string, baseVersion: number, approveNow: boolean, broughtBackFrom: number | null = null): Record<string, unknown> {

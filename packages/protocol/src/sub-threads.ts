@@ -3,6 +3,7 @@
 // the parent's, which the Mac re-checks on disk at every start. Instructions need no field: a sub-thread's folder is
 // inside its parent's, so Claude Code reads the parent's AGENTS.md as well, and an AGENTS.md in the sub-folder adds to
 // or overrides it. Nothing here writes or starts anything; the bridge and the app call these on a config.
+import { projectOf, standsAlone } from './projects.ts'
 import {
   canBeDedicated,
   type ThreadSessionModeT,
@@ -21,6 +22,7 @@ type SubThreadLike = {
   id: string
   kind: string
   archived?: boolean
+  agent?: string | undefined
   parent_id?: string | undefined
   session?: ThreadSessionModeT | undefined
   session_opts?: Partial<ThreadSessionOptsT> | undefined
@@ -40,7 +42,7 @@ export function parentThread<T extends SubThreadLike>(
   threadId: string,
 ): T | undefined {
   const t = config.threads.find((x) => x.id === threadId)
-  if (!t?.parent_id || t.parent_id === threadId) return undefined
+  if (!t?.parent_id || t.parent_id === threadId || standsAlone(t)) return undefined
   const p = config.threads.find((x) => x.id === t.parent_id)
   return p && !p.archived && !p.parent_id ? p : undefined
 }
@@ -88,7 +90,7 @@ export function effectiveSessionOpts(config: SubConfigLike, threadId: string): E
     ;(out as Record<string, unknown>)[key] = from[key]
   }
   // fail closed: a list it would have inherited must not turn into "every server" because the parent went away
-  if (t?.parent_id && !p) {
+  if (t?.parent_id && !p && !standsAlone(t)) {
     out.orphaned = true
     if (t.parent_id === threadId) {
       // a loop: there is no telling what a parent would allow, so not even its own list stands (the Mac app does the same)
@@ -251,6 +253,7 @@ export function subThreadPatchIssue(
     if (!t.parent_id) continue
     const was = find(before, t.id)
     const parent = find(after, t.parent_id)
+    if (standsAlone(t)) continue // its parent is no thread (thread-agent.ts NO_CLAUDE_PARENT, projects.ts PROJECT_PARENT)
     if (t.archived) continue // an archived sub-thread never runs, so archiving one (alone or with its parent) is never refused
     const parentWas = find(before, t.parent_id)
     if (!touched(t, was, parentWas, parent)) continue
@@ -266,6 +269,7 @@ export function subThreadPatchIssue(
       return `${label}: the thread "${parent.id}" is archived; archive its sub-threads with it, or take them out first`
     if (parent.kind === 'system') return `${label}: the inbox can't have sub-threads`
     if (t.kind === 'system') return "the inbox can't be a sub-thread"
+    if (projectOf(parent)) return `${label}: "${parent.id}" is a project, and a project has no threads under it`
     if (parent.parent_id) return `${label}: "${parent.id}" is a sub-thread itself; sub-threads go one level deep`
     if (subThreadsOf(after, t.id).length > 0)
       return `${label} has sub-threads of its own, so it can't be a sub-thread; sub-threads go one level deep`

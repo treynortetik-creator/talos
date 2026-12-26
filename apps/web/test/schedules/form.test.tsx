@@ -454,7 +454,7 @@ describe('form tools edit', () => {
   })
 })
 
-// Three small schedules findings from the bug hunt (docs/audits/2026-11-10-bughunt-web.md, "smaller notes"): a heartbeat run
+// Three small schedules findings from the bug hunt of 2026-11-10: a heartbeat run
 // with a date-only key shown as a clock time, fix steps found in any number before a ". ", and a catch-up check that kept a
 // hand-written job from being renamed.
 describe('ride alongs', () => {

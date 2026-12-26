@@ -2,12 +2,13 @@
 // and in every permission mode, because the server itself refuses. Only the tools named here exist (not the one that runs any
 // program on this computer, nor one a newer version or a page adds), and a file the agent names is written in the page copies'
 // folder, never beside it. An upload reads only from the working folder or that folder (the package's rule), and never a file
-// known to hold keys (KEY_FILES) or Talos's own folder. No tab may show a file, the browser's own pages or its control port
+// known to hold keys (SIGN_IN_FILE) or Talos's own folder. No tab may show a file, the browser's own pages or its control port
 // (tool-sweep.ts).
 import { readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createConnection } from '@playwright/mcp'
+import { SIGN_IN_FILE } from '../guards/key-files.ts'
 import { sweep } from './tool-sweep.ts'
 
 export const BROWSER_TOOLS = new Set(
@@ -35,9 +36,7 @@ const refusal = (id: Message['id'], text: string): Message => ({
   result: { isError: true, content: [{ type: 'text', text }] },
 })
 
-/** Files that programs keep keys and sign-ins in, by name, and the folders that hold them. Not `.key`: Keynote saves that. */
-const KEY_FILES =
-  /^(?:.*\.env|\.env\..*|\.envrc|[._]netrc|\.npmrc|\.yarnrc\.yml|\.pypirc|\.pgpass|\.my\.cnf|\.git-credentials|\.dockercfg|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|p8|p12|pfx|ppk))$/i
+/** Folders that hold keys and sign-ins. */
 const KEY_FOLDERS = /[/\\]\.(?:ssh|aws|gnupg|kube|docker|git)[/\\]/i
 
 /**
@@ -55,7 +54,7 @@ function keptFromUpload(path: string, out: string): boolean {
   } catch {}
   return [resolve(path), real].some(
     (p) =>
-      KEY_FILES.test(basename(p)) ||
+      SIGN_IN_FILE.test(basename(p)) ||
       KEY_FOLDERS.test(p) ||
       (`${p}${sep}`.startsWith(`${talos}${sep}`) && !p.startsWith(`${out}${sep}`)),
   )

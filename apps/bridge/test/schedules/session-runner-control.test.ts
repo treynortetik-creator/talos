@@ -52,7 +52,7 @@ async function snap(x: SchedHarness) {
   return ScheduleSnapshot.parse(s.snapshot)
 }
 
-describe('no relay frame can produce a schedule notification (S8.4)', () => {
+describe('no relay frame can produce a schedule notification', () => {
   test(
     'every frame type, sent at the bridge with schedule-looking content, yields no schedule_run or schedule_held',
     async () => {

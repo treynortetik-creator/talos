@@ -15,6 +15,10 @@ final class CompanionController: NSObject, ObservableObject {
   nonisolated static let log = Logger(subsystem: "app.talos.desktop", category: "companion")
   @Published private(set) var artProblem: String?
   @Published private(set) var micLine: String?
+  /// The sheets that were loaded cannot be drawn from: he is on, and there is nothing to see.
+  private var drawingFailed = false
+  /// No art at all, so he cannot be shown (`character_art_problem`). Not a few rejected clips, nor a new size that failed while the old art stays.
+  var hasNoArt: Bool { artProblem != nil && (atlas == nil || drawingFailed) }
   @Published private(set) var snoozedUntil: Date?
   /// Bumps when the status list's rows change, so the menu bar submenu redraws. Not per frame.
   @Published private(set) var trayRevision = 0
@@ -465,6 +469,7 @@ final class CompanionController: NSObject, ObservableObject {
   /// The view met a sheet it can't draw from (loaded fine at enable, gone since): say which file and why.
   private func spriteArtFailed(_ e: LoadedAtlas.LoadError) {
     guard artProblem == nil else { return }
+    drawingFailed = true
     let line = "Character art can't be drawn: \(e)"
     artProblem = line
     Self.log.error("companion art: \(line, privacy: .public)")
@@ -473,6 +478,7 @@ final class CompanionController: NSObject, ObservableObject {
   private func loadAtlas(scale: Int) {
     atlas = nil
     artProblem = nil
+    drawingFailed = false
     reloadStatus = ArtReloadStatus()
     let wanted = locateArt(seasonal: seasonalOn)
     locatedDirectory = wanted

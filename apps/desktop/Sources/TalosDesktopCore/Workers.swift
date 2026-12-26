@@ -20,6 +20,8 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     /// This build also starts a dedicated sub-thread with a folder of its own under a parent with none, judged against the agent folder (where
     /// that parent runs). Written only when true.
     public var subthreads_folderless_parent: Bool
+    /// This build starts a project as one (`ProjectStart`). Written only when true; absent, the bridge makes no thread a project.
+    public var projects: Bool
     /// This build adds Talos's Nyx entry (and the allow and deny rules around it) to the agents the owner approved for Nyx. Written only when true;
     /// absent, or anything but a boolean, reads false, and the bridge then shows every row as unavailable.
     public var nyx_agents: Bool
@@ -32,14 +34,15 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var main_dialog: DialogOffer?
     enum CodingKeys: String, CodingKey {
       case pid, heartbeat_at, workers_supported, subthreads_supported, subthreads_own_folder, subthreads_shared_folder, subthreads_folderless_parent
-      case nyx_agents, app_features
+      case nyx_agents, app_features, projects
       case main_pane_pid, main_dialog
     }
     public init(
       pid: Int32, heartbeat_at: String, workers_supported: Bool, main_pane_pid: Int32, main_dialog: DialogOffer? = nil,
       subthreads_supported: Bool = false, subthreads_own_folder: Bool = false, subthreads_shared_folder: Bool = false,
-      subthreads_folderless_parent: Bool = false, nyx_agents: Bool = false, app_features: [String] = []
+      subthreads_folderless_parent: Bool = false, nyx_agents: Bool = false, app_features: [String] = [], projects: Bool = false
     ) {
+      self.projects = projects
       self.pid = pid
       self.heartbeat_at = heartbeat_at
       self.workers_supported = workers_supported
@@ -62,6 +65,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       subthreads_shared_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_shared_folder)) ?? nil) ?? false
       subthreads_folderless_parent = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_folderless_parent)) ?? nil) ?? false
       nyx_agents = ((try? c.decodeIfPresent(Bool.self, forKey: .nyx_agents)) ?? nil) ?? false
+      projects = ((try? c.decodeIfPresent(Bool.self, forKey: .projects)) ?? nil) ?? false
       app_features = ((try? c.decodeIfPresent([String].self, forKey: .app_features)) ?? nil) ?? []
       main_pane_pid = try c.decodeIfPresent(Int32.self, forKey: .main_pane_pid) ?? 0
       main_dialog = ((try? c.decodeIfPresent(DialogOffer.self, forKey: .main_dialog)) ?? nil).flatMap { $0.isValid ? $0 : nil }
@@ -77,6 +81,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       if subthreads_shared_folder { try c.encode(true, forKey: .subthreads_shared_folder) }
       if subthreads_folderless_parent { try c.encode(true, forKey: .subthreads_folderless_parent) }
       if nyx_agents { try c.encode(true, forKey: .nyx_agents) }
+      if projects { try c.encode(true, forKey: .projects) }
       if !app_features.isEmpty { try c.encode(app_features, forKey: .app_features) }
       try c.encode(main_pane_pid, forKey: .main_pane_pid)
       try c.encodeIfPresent(main_dialog, forKey: .main_dialog)
@@ -182,11 +187,14 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var compact_window: Int?
     /// Set to false when the thread's shared memory was off at this start; nil: on (an older build's record reads as on).
     public var memory: Bool?
+    /// `ProjectStart.Settings.key` of a session started as a project; nil: started as an agent's thread (an older build's record too).
+    public var project: String?
 
     public init(
       cwd: String, model: String, effort: String?, mcp_allow: [String]?, spec_hash: String? = nil, update_tried_hash: String? = nil,
-      instructions_hash: String? = nil, compact_window: Int? = nil, memory: Bool? = nil
+      instructions_hash: String? = nil, compact_window: Int? = nil, memory: Bool? = nil, project: String? = nil
     ) {
+      self.project = project
       self.memory = memory == false ? false : nil
       self.compact_window = compact_window.flatMap { WorkerSpec.compactWindowRange.contains($0) ? $0 : nil }
       self.cwd = cwd
@@ -198,7 +206,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       self.instructions_hash = instructions_hash.flatMap { SpecHash.isValid($0) ? $0 : nil }
     }
 
-    enum CodingKeys: String, CodingKey { case cwd, model, effort, mcp_allow, spec_hash, update_tried_hash, instructions_hash, compact_window, memory }
+    enum CodingKeys: String, CodingKey { case cwd, model, effort, mcp_allow, spec_hash, update_tried_hash, instructions_hash, compact_window, memory, project }
 
     public init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
@@ -219,6 +227,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       instructions_hash = hash(.instructions_hash)
       compact_window = ((try? c.decodeIfPresent(Int.self, forKey: .compact_window)) ?? nil).flatMap { WorkerSpec.compactWindowRange.contains($0) ? $0 : nil }
       memory = ((try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? nil) == false ? false : nil
+      project = (try? c.decodeIfPresent(String.self, forKey: .project)) ?? nil
     }
 
     public func encode(to e: Encoder) throws {
@@ -232,6 +241,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       try c.encodeIfPresent(instructions_hash, forKey: .instructions_hash)
       try c.encodeIfPresent(compact_window, forKey: .compact_window)
       try c.encodeIfPresent(memory, forKey: .memory)
+      try c.encodeIfPresent(project, forKey: .project)
     }
   }
 
@@ -486,6 +496,8 @@ public struct ThreadSessionSettings: Equatable, Sendable {
   public var optsUnread: [String] = []
   /// The thread's shared memory switch (`session_opts.memory`); on unless the owner turned it off.
   public var memory = true
+  /// The thread is a project, and what it may open (`ProjectStart`); nil: an agent's thread.
+  public var project: ProjectStart.Settings?
   /// `config.threads[].runtime` is `sdk`: the bridge runs this thread's session inside itself (the Agent SDK), not in a pane. Nothing here starts
   /// it; the app only hands the SDK host its facts for the thread's folder (SdkHostFacts).
   public var runtimeSdk = false
@@ -635,8 +647,10 @@ public struct DedicatedSettings: Equatable, Sendable {
     if let raw = root["dedicated"], !(raw is [String: Any]) { return nil }
     let d = root["dedicated"] as? [String: Any]
     if let raw = d?["enabled"], !(raw is Bool) { return nil }
-    guard d?["enabled"] as? Bool == true else { return .off }
-    if let raw = root["threads"], !(raw is [Any]) { return nil }
+    let on = d?["enabled"] as? Bool == true
+    if on, let raw = root["threads"], !(raw is [Any]) { return nil }
+    // Main never answers in a project: with thread sessions off a project still has its own (the protocol's `threadSessionMode`)
+    guard on || (root["threads"] as? [Any] ?? []).contains(where: { ($0 as? [String: Any]).flatMap(ProjectStart.settings) != nil }) else { return .off }
     let maxLive = min(6, max(1, (d?["max_live"] as? Int) ?? 3))
     let defaultThread = root["default_thread"] as? String
     var out: [String: ThreadSessionSettings] = [:]
@@ -646,7 +660,7 @@ public struct DedicatedSettings: Equatable, Sendable {
     let all = entries.compactMap { $0 as? [String: Any] }
     let dropped = entries.indices.filter { !Self.isThreadEntry(entries[$0]) }.map { $0 + 1 }
     for t in all where Self.isThreadEntry(t) {
-      guard let id = t["id"] as? String, WorkerSpec.isThreadId(id), t["session"] as? String == "dedicated",
+      guard let id = t["id"] as? String, WorkerSpec.isThreadId(id), (on && t["session"] as? String == "dedicated") || ProjectStart.settings(of: t) != nil,
         t["kind"] as? String != "system", t["archived"] as? Bool != true, id != defaultThread,
         !neverDedicated.contains(id)
       else { continue }
@@ -669,7 +683,9 @@ public struct DedicatedSettings: Equatable, Sendable {
         effort: sub == nil ? raw["effort"] as? String : eff.effort, idleParkMin: idle, mcpAllow: eff.mcpAllow, sub: sub,
         optsUnread: sub == nil ? ThreadSessionSettings.unreadOpts(t) : [], name: t["name"] as? String,
         compactWindow: SubThreads.compactWindow(t), runtimeSdk: isSdk)
-      made.memory = JSONValue.bool(raw["memory"]) ?? true
+      made.project = ProjectStart.settings(of: t)
+      // a project has switches of its own, and always its state file
+      made.memory = made.project != nil || (JSONValue.bool(raw["memory"]) ?? true)
       if isSdk { sdkOut[id] = made } else { out[id] = made }
     }
     var settings = DedicatedSettings(enabled: true, maxLive: maxLive, threads: out)

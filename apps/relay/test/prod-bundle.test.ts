@@ -2,7 +2,7 @@
 // What the relay ships. Bundles the relay entry in memory with the production build's own settings (apps/relay/scripts/build.mjs)
 // and checks the result: nothing test-only is in it, and every package it imports at run time is a declared dependency of the
 // relay. Ports "no test hook or fake client in the shipped bundles" and "every package the relay bundle imports ..." from the
-// old browser-lane spec 10-production-bundle (the boot-in-production and bad-environment cases are in env.test.ts and
+// old browser-lane spec 10-production-bundle (the boot-in-production cases are in
 // auth/anonymous-surface.test.ts). The web bundle is not scanned here: building it takes minutes.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

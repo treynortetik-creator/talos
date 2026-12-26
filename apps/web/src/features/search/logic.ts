@@ -1,4 +1,4 @@
-// Search UI logic that needs no React (docs/V2-FEATURES.md V3.3).
+// Search UI logic that needs no React.
 import {
   foldForSearch,
   hasWord,
@@ -107,7 +107,7 @@ const has = (w: Wanted, folded: string, raw: string): boolean =>
   w.word ? folded.includes(w.word) : w.emoji.every((e) => raw.includes(e))
 
 /**
- * The offline fallback (V3.2): a folded substring search over messages cached on this device. Every word must appear;
+ * The offline fallback: a folded substring search over messages cached on this device. Every word must appear;
  * the newest match first. Marks are computed on the folded text, which has the same length for the Latin text this
  * handles, and are dropped when folding changed the length.
  */

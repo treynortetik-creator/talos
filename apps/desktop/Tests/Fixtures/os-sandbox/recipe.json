@@ -5711,6 +5711,76 @@
         "PATH": "{ROOT}/Bin",
         "HOME": "{ROOT}/UserHome"
       }
+    },
+    {
+      "name": "mcp: folders with a space in their name are checked like any other",
+      "entries": [
+        {
+          "path": "Bin/get-token",
+          "text": "#!/bin/sh\n",
+          "executable": true
+        },
+        {
+          "path": "Agent/.mcp.json",
+          "text": "{\"mcpServers\": {\"talos-app\": {\"command\": \"{ROOT}/Bun/bin/bun\", \"args\": [\"--no-env-file\", \"--config={ROOT}/Clone/apps/bridge/bunfig.toml\", \"{ROOT}/Clone/apps/bridge/src/server.ts\"], \"env\": {\"TALOS_APP_HOME\": \"{ROOT}/TalosHome\", \"TALOS_AGENT_DIR\": \"{ROOT}/Agent\"}}}}"
+        },
+        {
+          "path": "Bin/runit",
+          "text": "#!/bin/sh\n",
+          "executable": true
+        },
+        {
+          "path": "Bin/r",
+          "text": "#!/bin/sh\n",
+          "executable": true
+        },
+        {
+          "path": "my link",
+          "link": "Agent"
+        },
+        {
+          "path": "my bin",
+          "link": "Bin"
+        },
+        {
+          "path": "UserHome/.claude.json",
+          "text": "{\"mcpServers\": {\"in-00-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"{ROOT}/my link/f\"]}, \"in-01-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x={ROOT}/my link/f\"]}, \"in-01-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x={ROOT}/my link\"]}, \"in-01-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x={ROOT}/my link then more\"]}, \"in-01-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x={ROOT}/my link,more\"]}, \"in-02-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x:{ROOT}/my link/f\"]}, \"in-02-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x:{ROOT}/my link\"]}, \"in-02-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x:{ROOT}/my link then more\"]}, \"in-02-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x:{ROOT}/my link,more\"]}, \"in-03-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x,{ROOT}/my link/f\"]}, \"in-03-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x,{ROOT}/my link\"]}, \"in-03-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x,{ROOT}/my link then more\"]}, \"in-03-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x,{ROOT}/my link,more\"]}, \"in-04-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x {ROOT}/my link/f\"]}, \"in-04-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x {ROOT}/my link\"]}, \"in-04-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x {ROOT}/my link then more\"]}, \"in-04-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x {ROOT}/my link,more\"]}, \"in-05-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: {ROOT}/my link/f\"]}, \"in-05-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: {ROOT}/my link\"]}, \"in-05-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: {ROOT}/my link then more\"]}, \"in-05-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: {ROOT}/my link,more\"]}, \"in-06-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a, {ROOT}/my link/f\"]}, \"in-06-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a, {ROOT}/my link\"]}, \"in-06-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a, {ROOT}/my link then more\"]}, \"in-06-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a, {ROOT}/my link,more\"]}, \"in-07-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a= {ROOT}/my link/f\"]}, \"in-07-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a= {ROOT}/my link\"]}, \"in-07-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a= {ROOT}/my link then more\"]}, \"in-07-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a= {ROOT}/my link,more\"]}, \"in-08-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--opt {ROOT}/my link/f\"]}, \"in-08-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--opt {ROOT}/my link\"]}, \"in-08-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--opt {ROOT}/my link then more\"]}, \"in-08-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--opt {ROOT}/my link,more\"]}, \"in-09-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a=b={ROOT}/my link/f\"]}, \"in-09-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a=b={ROOT}/my link\"]}, \"in-09-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a=b={ROOT}/my link then more\"]}, \"in-09-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a=b={ROOT}/my link,more\"]}, \"in-10-0\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"-o{ROOT}/my link/f\"]}, \"in-10-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"-o{ROOT}/my link\"]}, \"in-10-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"-o{ROOT}/my link then more\"]}, \"in-10-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"-o{ROOT}/my link,more\"]}, \"in-program\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: --tool={ROOT}/my bin/r\"]}, \"in-file-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"file://{ROOT}/my%20link/f\"]}, \"in-file-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--config=FILE:{ROOT}/Opt/a%41\"]}, \"kept-neighbours\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x: {ROOT}/my linkage/f\", \"a, {ROOT}/Agent2/f then more\", \"a=b={ROOT}/my bin/runit\", \"https://h.example/a%20b\"]}, \"kept-sentences\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"Answer in a short, plain way: yes and/or no, by 9:00.\", \"Read /usr/share/dict/words, then reply.\"]}, \"count-under\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x /o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\", \"/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\"]}, \"count-over\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x /o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\", \"/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\"]}, \"count-helper\": {\"type\": \"http\", \"url\": \"https://h.example/m\", \"headersHelper\": \"{ROOT}/Bin/get-token --x=a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\"}, \"kept-words\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"https://h.example/m?scope=profile:read%20x\", \"--s=profile:a%20b\"]}}}"
+        },
+        {
+          "path": "Agent2/f",
+          "text": ""
+        }
+      ],
+      "env": {
+        "PATH": "{ROOT}/Bin",
+        "HOME": "{ROOT}/UserHome"
+      }
+    },
+    {
+      "name": "mcp: the arguments of connected apps are read more exactly",
+      "entries": [
+        {
+          "path": "Agent/.mcp.json",
+          "text": "{\"mcpServers\": {\"talos-app\": {\"command\": \"{ROOT}/Bun/bin/bun\", \"args\": [\"--no-env-file\", \"--config={ROOT}/Clone/apps/bridge/bunfig.toml\", \"{ROOT}/Clone/apps/bridge/src/server.ts\"], \"env\": {\"TALOS_APP_HOME\": \"{ROOT}/TalosHome\", \"TALOS_AGENT_DIR\": \"{ROOT}/Agent\"}}}}"
+        },
+        {
+          "path": "Bin/runit",
+          "text": "#!/bin/sh\n",
+          "executable": true
+        },
+        {
+          "path": "my link",
+          "link": "Agent"
+        },
+        {
+          "path": "UserHome/.claude.json",
+          "text": "{\"mcpServers\": {\"at-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x@{ROOT}/Agent/f\"]}, \"at-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x@{ROOT}/my link/f\"]}, \"control-tab\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a\\tb\"]}, \"control-one\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a\\u0001b\"]}, \"control-del\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a\\u007fb\"]}, \"address-1\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x=file://localhost/x\"]}, \"address-2\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"a,FILE://h/x\"]}, \"address-3\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"--opt=a,file://h/x\"]}, \"count-under\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\", \"/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\"]}, \"count-over\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@x@/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\", \"/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o/o\"]}, \"kept-packages\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"@scope/pkg\", \"@scope/pkg@1.2.3\"]}, \"kept-addresses\": {\"command\": \"{ROOT}/Bin/runit\", \"args\": [\"file://localhost{ROOT}/Bin/runit\", \"--url=file://localhost{ROOT}/Bin/runit\", \"x=file://{ROOT}/Bin/runit\", \"profile://h/x\"]}}}"
+        }
+      ],
+      "env": {
+        "PATH": "{ROOT}/Bin",
+        "HOME": "{ROOT}/UserHome"
+      }
     }
   ],
   "mcpFoldCases": [

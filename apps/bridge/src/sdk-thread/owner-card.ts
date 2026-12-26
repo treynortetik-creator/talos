@@ -12,6 +12,7 @@ import {
   type SdkPermissionAskT,
 } from '@talos-app/protocol'
 import { NO_ANSWER_YET } from '../permission/question-words.ts'
+import { OPENS_NOT_SHOWN } from '../permission/sdk-ask.ts'
 import { approvalPresentation, approvalPrompt, describeSuggestions } from './ask-card.ts'
 import { otherLine } from './ask-line.ts'
 import { answersFromCard, anyAnswered } from './ask-questions.ts'
@@ -79,6 +80,9 @@ const asRequest = (a: ToolAsk): SdkPermissionAskT => ({
   suggestions: a.updates.slice(0, 20) as Record<string, unknown>[],
 })
 
+/** The whole refusal when the card could not show what a yes opens. */
+export const OPENS_TOO_OLD =
+  'A part of this Talos is too old to show the owner what a yes would open, so the answer is no. Work in your own folder.'
 const REASON_CAP = 400
 const HEAD_CAP = HUB_PERM_NOTE_MAX - REASON_CAP - 1
 const ONCE_ONLY = 'This can only be allowed once.'
@@ -229,6 +233,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
           tool_name: other !== null && !('problem' in other) ? other.tool_name : a.toolName,
           tool_input: other !== null && !('problem' in other) ? other.tool_input : a.toolInput,
           ...(note ? { note } : {}),
+          ...(a.opens ? { opens: a.opens } : {}),
           ...(session ? { suggest: { rules: offerOf(a) } } : {}),
         }
         sock.write(`${JSON.stringify(line)}\n`)
@@ -255,6 +260,9 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
             : finish('decline', NO_ANSWER_YET, 'no_answer')
         }
         // only the hub's `allow` (the owner's signed tap) accepts; "for the session" only on a card that offered it
+        // and what a yes opens was on the card: an older hub does not say so, and its card did not show it
+        if (r.reason === OPENS_NOT_SHOWN || (r.decision === 'allow' && a.opens && r.opens !== true))
+          return finish('decline', OPENS_TOO_OLD, OPENS_NOT_SHOWN, undefined, true)
         if (r.decision === 'allow') return finish(r.session === true && session ? 'acceptForSession' : 'accept')
         if (r.decision === 'deny')
           return finish('decline', r.note ?? (r.reason === 'owner' ? undefined : r.reason), r.reason ?? 'owner')

@@ -35,7 +35,7 @@ export function followMainMode(
       text: `Main could not keep its permission setting for the new conversation. ${after}`,
     })
   }
-  // an unreadable saved mode stops the next start too (restoredMainMode), so that line says to check it, not what happens
+  // the next start may read it again, or find it damaged and ask (restoredMainMode), so that line says to check it, not what happens
   const unread = () => failed('Check its permission setting after the next restart.')
   let state: { session?: unknown }
   try {
@@ -54,6 +54,13 @@ export function followMainMode(
   }
 }
 
+const DAMAGED_LINE =
+  'Main could not read its saved permission setting, so it now uses Ask me. You can change it again at any time.'
+
+/**
+ * The mode the owner set in the chat, for a start of the same conversation. One that is damaged never stops the start and never
+ * widens it: Main asks (or keeps its usual setting where that is narrower still), and the owner is told.
+ */
 export function restoredMainMode(
   home: string,
   session: string,
@@ -62,14 +69,31 @@ export function restoredMainMode(
 ): LiveMode | undefined {
   const raw = readSmallFile(file(home), 4096)
   if (raw.kind === 'absent') return
-  if (raw.kind !== 'data') throw Error('Main’s saved permission mode could not be read.')
-  const state = JSON.parse(raw.text)
-  if (state.session !== session) return
-  const mode = state.mode as LiveMode
-  if (!Object.hasOwn(mainModeLabels, mode)) throw Error('Main’s saved permission mode is invalid.')
+  let state: { session?: unknown; mode?: unknown } | null = null
+  try {
+    if (raw.kind === 'data') state = JSON.parse(raw.text)
+  } catch {}
+  // whose mode it was can be read, and it is another conversation's
+  if (typeof state?.session === 'string' && state.session !== session) return
+  const damaged =
+    state?.session !== session || typeof state.mode !== 'string' || !Object.hasOwn(mainModeLabels, state.mode)
+  const mode = damaged ? 'default' : (state?.mode as LiveMode)
   const initial = configured()
-  if (modeOf([], mode).rank <= modeOf([], initial).rank) return mode
-  unlinkSync(file(home))
+  if (modeOf([], mode).rank <= modeOf([], initial).rank) {
+    if (damaged) {
+      // saved again whole, so the line comes once; a save that fails only means it is said at the next start too
+      try {
+        rememberMainMode(home, session, mode)
+      } catch {}
+      tell?.({ kind: 'sdk_line', text: DAMAGED_LINE })
+    }
+    return mode
+  }
+  try {
+    unlinkSync(file(home))
+  } catch (e) {
+    if (!damaged) throw e
+  }
   tell?.({
     kind: 'sdk_line',
     text: `Main went back to ${mainModeLabels[initial as LiveMode] ?? initial} after it restarted.`,

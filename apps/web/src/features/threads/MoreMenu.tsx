@@ -1,5 +1,5 @@
 // The "..." beside Settings, at the foot of the phone's menu and of the computer's sidebar: a small menu with the other places
-// (Schedules, Terminal, ...). A dot on it says when Schedules need you. An item without `to` does something here instead.
+// (Memory, Schedules, ...). A dot on it says when Schedules need you. An item without `to` does something here instead.
 import { type ReactNode, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { cn } from '../../ui/cn.ts'

@@ -98,8 +98,9 @@ public enum WorkerMcp {
     var roots: [String]?
   }
 
-  /// Every server a session started in `cwd` could use, by name. Precedence is Claude Code's: local over user over project, so a
-  /// `.mcp.json` the folder ships (which anyone can write) never shadows a definition the owner made. Plugin servers are namespaced
+  /// Every server a session started in `cwd` could use, by name: local over user over project, so a `.mcp.json` the folder ships
+  /// (which anyone can write) never shadows a definition the owner made. That is Talos's own order, the same in worker-mcp.ts, for the
+  /// file it writes itself; Claude Code (2.1.358, checked) lets the project's one win over the user's. Plugin servers are namespaced
   /// (`plugin:<plugin>:<server>`) and cannot collide. Holds credentials: never log it.
   static func entries(cwd: String, home: String, claudeDir: String, configDirSet: Bool = false) -> [String: Entry] {
     var out: [String: Entry] = [:]

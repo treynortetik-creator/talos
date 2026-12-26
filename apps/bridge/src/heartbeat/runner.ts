@@ -178,7 +178,7 @@ export class HeartbeatRunner {
   private get secondMs() {
     return this.d.secondMs ?? 1000
   }
-  /** The owner's signed setting: `heartbeat` in config.work.enabled (changed only by a signed config.patch with a passkey step-up). */
+  /** The owner's signed setting: `heartbeat` in config.work.enabled (changed only by a config.patch signed on a paired device). */
   private workAllowed(): boolean {
     return this.d.workAllowed?.() ?? this.d.ctx.config.config.work.enabled.includes('heartbeat')
   }

@@ -102,7 +102,7 @@ export type RelayClientOptions = {
   /** Runs before every dial with that dial's key. When it rejects there is no dial: a 401 counts as a refused key, the rest as a failed dial. */
   beforeDial?: (key: KeyMaterial) => Promise<void>
   client: { name: string; version: string }
-  /** `hello.client.features` (docs/SCHEDULES.md S1.5); a function is read at each hello (docs/V2-FEATURES.md V1). */
+  /** `hello.client.features` (docs/SCHEDULES.md S1.5); a function is read at each hello. */
   features?: readonly string[] | (() => readonly string[])
   agentConfigRev: () => number
   clock: Clock

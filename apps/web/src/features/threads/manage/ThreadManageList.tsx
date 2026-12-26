@@ -11,6 +11,8 @@ import { IconSettings } from '../../../ui/icons.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
 import { withArchiveToggled } from '../archiveTree.ts'
 import { overviewPath } from '../overview/paths.ts'
+import { PROJECTS_WORD, ThreadKinds } from '../projectGroups.tsx'
+import { splitProjects } from '../splitProjects.ts'
 import { ReorderList } from './ReorderList.tsx'
 import { underBlocked, underChoices } from './UnderPicker.tsx'
 import { reorderThreads, sortThreads, useThreadPatch } from './useThreadPatch.ts'
@@ -39,63 +41,67 @@ export function ThreadManageList({
   // at a larger text size a name may take two lines, and the arrows and the gear drop below it; else it shrinks to a letter
   const bigText = TEXT_SIZE_PERCENT[useTextSize()] > 100
   const nameClass = cn('min-w-0 flex-1 text-sm', bigText ? 'line-clamp-2 break-words' : 'truncate')
-  const items = active.map((t) => ({ id: t.id, label: t.name, t }))
   const gear = cn(
     'grid size-11 shrink-0 place-items-center rounded-button',
     chrome ? 'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome' : 'text-text-2 hover:bg-surface-2',
   )
   return (
     <div data-testid="thread-manage" className="flex flex-col gap-1">
-      <ReorderList
-        label="Threads, in order"
-        testId="thread-order"
-        tone={tone}
-        moveButtons={moveButtons}
-        stacked={bigText && moveButtons}
-        disabled={!macOnline}
-        items={items}
-        onCommit={(ids) => apply((latest) => reorderThreads(latest, ids))}
-        // dropped ONTO another thread: it goes under it, the same parent_id patch as the Under picker (the Mac judges it again)
-        nest={
-          subthreads
-            ? {
-                allowed: (id, onto) => {
-                  const t = threads.find((x) => x.id === id)
-                  return (
-                    t !== undefined &&
-                    !t.archived &&
-                    t.kind !== 'system' &&
-                    underBlocked(threads, t) === null &&
-                    underChoices(threads, t).some((c) => c.id === onto)
-                  )
-                },
-                commit: (id, onto) =>
-                  apply((latest) => latest.map((x) => (x.id === id ? { ...x, parent_id: onto } : x))),
-                label: (held) => `Put ${held} under this`,
-              }
-            : undefined
-        }
-        renderRow={({ t }) => (
-          <>
-            <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={28} framed />
-            <span className={cn(nameClass, chrome ? 'text-on-chrome' : 'text-text')}>{t.name}</span>
-          </>
+      {/* two lists: a thread is dragged among its own kind only. The words start at the names: handle, picture and gaps. */}
+      <ThreadKinds {...splitProjects(active)} tone={tone} className="pl-[calc(3.5rem+28px)]">
+        {(shown, kind) => (
+          <ReorderList
+            label={kind ? `${kind}, in order` : 'Threads, in order'}
+            testId={kind === PROJECTS_WORD ? 'project-order' : 'thread-order'}
+            tone={tone}
+            moveButtons={moveButtons}
+            stacked={bigText && moveButtons}
+            disabled={!macOnline}
+            items={shown.map((t) => ({ id: t.id, label: t.name, t }))}
+            onCommit={(ids) => apply((latest) => reorderThreads(latest, ids))}
+            // dropped ONTO another thread: it goes under it, the same parent_id patch as the Under picker (the Mac judges it again)
+            nest={
+              subthreads
+                ? {
+                    allowed: (id, onto) => {
+                      const t = threads.find((x) => x.id === id)
+                      return (
+                        t !== undefined &&
+                        !t.archived &&
+                        t.kind !== 'system' &&
+                        underBlocked(threads, t) === null &&
+                        underChoices(threads, t).some((c) => c.id === onto)
+                      )
+                    },
+                    commit: (id, onto) =>
+                      apply((latest) => latest.map((x) => (x.id === id ? { ...x, parent_id: onto } : x))),
+                    label: (held) => `Put ${held} under this`,
+                  }
+                : undefined
+            }
+            renderRow={({ t }) => (
+              <>
+                <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={28} framed />
+                <span className={cn(nameClass, chrome ? 'text-on-chrome' : 'text-text')}>{t.name}</span>
+              </>
+            )}
+            renderEnd={({ t }) => (
+              <button
+                type="button"
+                aria-label={`Settings for ${t.name}`}
+                data-testid={`thread-edit-${t.id}`}
+                onClick={() => {
+                  onOpen?.()
+                  nav(overviewPath(t.id, true))
+                }}
+                className={gear}
+              >
+                <IconSettings width={18} height={18} />
+              </button>
+            )}
+          />
         )}
-        renderEnd={({ t }) => (
-          <button
-            type="button"
-            aria-label={`Settings for ${t.name}`}
-            data-testid={`thread-edit-${t.id}`}
-            onClick={() => {
-              onOpen?.()
-              nav(overviewPath(t.id, true))
-            }}
-            className={gear}
-          >
-            <IconSettings width={18} height={18} />
-          </button>
-        )}
-      />
+      </ThreadKinds>
       {!macOnline && (
         <p className={cn('m-0 px-2 text-xs', chrome ? 'text-on-chrome-2' : 'text-text-2')}>
           Changes need your Mac online.

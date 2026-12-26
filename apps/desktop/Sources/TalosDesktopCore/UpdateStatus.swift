@@ -173,7 +173,7 @@ public enum UpdateStatus: Equatable, Sendable {
     case .off:
       return Words(
         headline: "Automatic updates are off",
-        detail: "Turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)), then check again.")
+        detail: "Turn on \(MacSettingKey.autoUpdate.title) in \(MacWords.path(MacWords.tabGeneral)), then check again.")
     case .downloading(let v, let progress):
       let amount = progress.map { $0.line + " " } ?? ""
       return Words(headline: "Downloading Talos \(UpdateStatus.one(v))", detail: amount + "Talos checks the download is genuine before it uses it.")
@@ -236,7 +236,7 @@ public enum UpdateStatus: Equatable, Sendable {
       return Words(
         headline: "Talos \(UpdateStatus.one(v)) is available",
         detail:
-          "Automatic updates are off. Press \(UpdateStatus.installOnceButton) to install just this one, or turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)).")
+          "Automatic updates are off. Press \(UpdateStatus.installOnceButton) to install just this one, or turn on \(MacSettingKey.autoUpdate.title) in \(MacWords.path(MacWords.tabGeneral)).")
     case .finishUpdate(let v):
       return Words(
         headline: "Finish updating Talos",

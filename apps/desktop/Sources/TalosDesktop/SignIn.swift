@@ -74,7 +74,7 @@ struct SignInPanel: View {
   var beforeSignIn: () -> Void = {}
   /// What the disabled Sign in says while there is no server address.
   var needsServerLine = MacWords.needsServerAddress
-  /// Advanced keeps only the run-it-yourself command: signing in has one button, on Phone & Mac ("Connect this Mac\u{2026}").
+  /// Setup keeps only the run-it-yourself command: signing in has one button, in Accounts ("Connect this Mac").
   var showButton = true
   @ObservedObject private var web = WebController.shared
   @State private var command = SignInHelp.command(resolved: nil)
@@ -90,7 +90,7 @@ struct SignInPanel: View {
           case .needsRelay:
             HStack {
               Button("Sign in\u{2026}") {}.disabled(true)
-              Text(needsServerLine).font(.caption).foregroundStyle(.secondary)
+              Text(needsServerLine).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
             }
           case .signedIn: Text("This Mac is signed in.").foregroundStyle(.secondary)
           case .connecting: Text("Connecting to Talos\u{2026}").foregroundStyle(.secondary)
@@ -105,10 +105,10 @@ struct SignInPanel: View {
               SignInAction.start(model: model)
             }
             Text("Talos runs the sign-in for you. It shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window.")
-              .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              .settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
       }
-      Text("Or run it yourself in Terminal:").font(.caption).foregroundStyle(.secondary)
+      Text("Or run it yourself in Terminal:").settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
       HStack(alignment: .firstTextBaseline) {
         Text(command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
@@ -118,7 +118,7 @@ struct SignInPanel: View {
           copied = true
         }
       }
-      Text(SignInHelp.how).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Text(SignInHelp.how).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     .task {
       let cfg = model.supervisor.currentConfig()

@@ -3,8 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The Claude row's truth table. It mirrors `claudeRowState` in apps/web/src/features/agent-config/readiness.ts line for line: the first
-/// matching rule wins, in the same order. A change to one list must change the other.
+/// The Claude row's truth table. The first matching rule wins, in this order.
 @Suite struct ClaudeReadinessTests {
   private func facts(
     found: Bool = true, tooOld: Bool? = false, install: String? = nil, signedIn: Bool? = true, problem: String? = nil, account: Bool = true

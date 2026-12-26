@@ -53,8 +53,7 @@ reported) everything stays as strict as before.
 - **Enforced by:** partly. Gate check: the timing lint (`scripts/timing-lint.ts`; a skipped test needs `// skip: <why>`).
   Test: the leak guard (`packages/testkit/src/leak-guard.ts`) fails a test file that leaves cwd, env, the clock or timers
   changed.
-  Test: the test relay against the real hub, for every frame type (`apps/relay/test/core/frame-table-fake-vs-real.test.ts`);
-  both read their frame sets off `FRAME_TABLE`, and `packages/protocol/test/frame-lists.test.ts` fails a hand-kept set of frame types. Whether a test goes red when the code breaks: reviewer only.
+  Whether a test goes red when the code breaks: reviewer only.
 
 ### 5. Silent failure
 
@@ -74,8 +73,8 @@ reported) everything stays as strict as before.
 
 - **Rule:** put each rule where UI, API, socket, CLI and agent tools all pass through it.
 - **Check:** drive one refused case through every entry point.
-- **Enforced by:** partly, test: the relay's route table (`apps/relay/test/wp8/route-table.test.ts`; the relay refuses to
-  start with a route that is not in `packages/protocol/src/http.ts`). Every other guard: reviewer only.
+- **Enforced by:** partly: the relay refuses to start with a route that is not in `packages/protocol/src/http.ts`
+  (`apps/relay/src/route-table.ts`). Every other guard: reviewer only.
 
 ### 8. Off does not reach live things
 
@@ -136,8 +135,7 @@ reported) everything stays as strict as before.
   taken or ported from T3 Code (MIT, `github.com/pingdotgg/t3code`) keeps T3's wording. It starts with a one-line header naming
   the T3 file and commit (`// Ported from t3code <path>, commit <sha8> (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text:
   THIRD_PARTY_NOTICES.md).`; `Adapted from` and `Taken from` count the same) and has a row in the "Adapted code" table of
-  `THIRD_PARTY_NOTICES.md`. No T3 names in anything a user sees. Enforced by: test `scripts/third-party-notices.test.ts`
-  (header and row both ways) for the exception; reviewer only for the rest.
+  `THIRD_PARTY_NOTICES.md`. No T3 names in anything a user sees. Enforced by: reviewer only.
 
 ## When a class repeats
 

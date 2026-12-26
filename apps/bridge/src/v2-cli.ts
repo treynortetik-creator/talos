@@ -1,4 +1,4 @@
-// CLI entry points for the v2 features (docs/V2-FEATURES.md V8). WP-V0 STUBS: each owning work package replaces its
+// CLI entry points for the v2 features. WP-V0 STUBS: each owning work package replaces its
 // branch (WP-V2 `search`, WP-V5 `memory`) without touching cli.ts again. `share` is WP-V4 P1 (below).
 
 import { existsSync, rmSync } from 'node:fs'
@@ -58,7 +58,7 @@ export async function cmdV2(
   return 2
 }
 
-/** `talos-app search reindex` (docs/V2-FEATURES.md V3.1): everything again, in one transaction. */
+/** `talos-app search reindex`: everything again, in one transaction. */
 async function searchReindex(env: BridgeEnv, io: IO): Promise<number> {
   const p = pathsOf(env.home)
   if (!existsSync(p.historyDb)) {
@@ -94,7 +94,7 @@ async function searchReindex(env: BridgeEnv, io: IO): Promise<number> {
   }
 }
 
-// ---- share (docs/V2-FEATURES.md V4.3, P1) ---------------------------------------------------------------------------
+// ---- share ---------------------------------------------------------------------------
 
 const SHARE_USAGE = 'usage: talos-app share revoke <id> | share shortcut [--label <label>] [--files] [--device <id>]'
 

@@ -40,7 +40,7 @@ export async function startCaddy(file: 'Caddyfile.dev' | 'Caddyfile', env: Recor
   // What edge/Dockerfile writes into the image: the hash of the production config this Caddy loads.
   const hashFile = join(dir, 'routes.sha256');
   writeFileSync(hashFile, routesHash(EDGE_HASHED_FILES.map((f) => readFileSync(join(EDGE_DIR, f)))));
-  const full = { ...process.env, NYX_EDGE_LOG: `file ${log}`, NYX_EDGE_ERR_LOG: `file ${log}.err`, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, NYX_EDGE_ROUTES_HASH_FILE: hashFile, ...(file === 'Caddyfile' ? { PORT: String(port) } : { NYX_EDGE_PORT: String(port) }), ...env } as Record<string, string>;
+  const full = { ...process.env, NYX_EDGE_LOG: `file "${log}"`, NYX_EDGE_ERR_LOG: `file "${log}.err"`, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, NYX_EDGE_ROUTES_HASH_FILE: hashFile, ...(file === 'Caddyfile' ? { PORT: String(port) } : { NYX_EDGE_PORT: String(port) }), ...env } as Record<string, string>;
   const child: ChildProcess = spawn(CADDY, ['run', '--config', join(EDGE_DIR, file), '--adapter', 'caddyfile'], { env: full, stdio: ['ignore', 'pipe', 'pipe'] });
   let err = ''; child.stderr!.on('data', (c) => (err += c));
   for (let i = 0; i < 100; i++) {

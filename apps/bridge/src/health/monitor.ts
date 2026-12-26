@@ -1,4 +1,4 @@
-// The bridge's half of the health alarms (docs/V2-FEATURES.md V2.2). Every 60 s, and within 2 s of a change, the live
+// The bridge's half of the health alarms. Every 60 s, and within 2 s of a change, the live
 // bridge tells the relay what it is: version, whether the Talos mod is reporting, whether a TTS command is set, and
 // whether this Mac's SQLite has FTS5, and how many bytes are free on its disk. The relay watchdog decides what is worth a push; this side only reports.
 //

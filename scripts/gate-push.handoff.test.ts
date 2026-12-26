@@ -1,4 +1,4 @@
-// Part of what was gate-push.test.ts (helpers: gate-push-helpers.ts).
+// Helpers: gate-push-helpers.ts.
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

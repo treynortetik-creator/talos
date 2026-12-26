@@ -18,7 +18,12 @@ vi.mock('@simplewebauthn/browser', () => ({
   startRegistration: vi.fn(),
 }))
 
-import { proveDeviceInPlace, runEnrollment, signInWithPasskey } from '../../src/features/auth/passkeys.ts'
+import {
+  parseSetupLink,
+  proveDeviceInPlace,
+  runEnrollment,
+  signInWithPasskey,
+} from '../../src/features/auth/passkeys.ts'
 import { clearLocalData, pendingWipe, retryPendingWipe, useSession } from '../../src/features/auth/session.ts'
 import { AccountSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -217,12 +222,13 @@ describe('D9: a revoked browser makes a new key and enrolls again', () => {
       if (opts?.replace) i += 1
       return keys[i] as DeviceKey
     })
-    return { client: { ensureDevice } as unknown as SocketClient, ensureDevice }
+    const knowMac = vi.fn(async () => {})
+    return { client: { ensureDevice, knowMac } as unknown as SocketClient, ensureDevice, knowMac }
   }
 
-  it('replaces the key once and pins the new one', async () => {
+  it('replaces the key once and pins the new one; the Mac’s key in the link is kept', async () => {
     const [oldKey, newKey] = [await createExtractableDeviceKeyForTests(), await createExtractableDeviceKeyForTests()]
-    const { client, ensureDevice } = clientWith([oldKey, newKey])
+    const { client, ensureDevice, knowMac } = clientWith([oldKey, newKey])
     const sent: string[] = []
     stubNetwork({
       'GET /api/me': () => json(200, { device_pinned: false, has_passkey: true }),
@@ -232,7 +238,9 @@ describe('D9: a revoked browser makes a new key and enrolls again', () => {
         return id === oldKey.deviceId ? revoked() : json(202, { accepted: true })
       },
     })
-    const out = await runEnrollment(newEnrollCode(), client)
+    const fp = 'k'.repeat(43)
+    const out = await runEnrollment(parseSetupLink(`#${newEnrollCode()}&fp=${fp}`) ?? '', client)
+    expect(knowMac.mock.calls).toEqual([[fp]])
     expect(sent).toEqual([oldKey.deviceId, newKey.deviceId])
     expect(out.deviceId).toBe(newKey.deviceId)
     expect(ensureDevice).toHaveBeenCalledWith({ replace: true })

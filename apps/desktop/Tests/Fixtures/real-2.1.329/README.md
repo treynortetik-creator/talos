@@ -1,5 +1,4 @@
-Byte-for-byte `tmux capture-pane -p -J` output of the real Claude Code 2.1.329, captured 2026-11-20 by the coordinator in throwaway folders (the folder path, the plan name and an account banner are scrubbed)
-(the originals were named a-before, a-before-2, b-before, b-after-4, a-after-1 and b-after-2 in the probe's output folder). Nothing was approved that mattered.
+Byte-for-byte `tmux capture-pane -p -J` output of the real Claude Code 2.1.329, captured 2026-11-20 by the coordinator in throwaway folders (the folder path, the plan name and an account banner are scrubbed).
 
 MEASURED (what these captures and the probe showed, for `PaneSelect`):
 - A digit SELECTS AND SUBMITS on both the tool permission and the question Select, with no Enter.

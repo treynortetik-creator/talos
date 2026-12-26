@@ -1,4 +1,4 @@
--- Share-to-Talos tokens (docs/V2-FEATURES.md V4.3). A token can call ONE route (POST /api/share) and land ONE kind of row
+-- Share-to-Talos tokens. A token can call ONE route (POST /api/share) and land ONE kind of row
 -- (an Inbox message). Only sha256(secret) is stored; the secret is shown once at creation. A token belongs to the device
 -- that made it: lookup joins auth_devices, so a revoked or un-pinned device's tokens stop working with no extra step.
 create table core_share_tokens (

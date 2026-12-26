@@ -17,8 +17,7 @@ import type { EphemeralRouter } from './ephemeral.ts'
 import { errName, type HubTimers } from './hub-helpers.ts'
 import type { Store } from './store.ts'
 
-// A request_id is answerable for 30 s (S4.2), 100 in flight per socket: both kept by the shared router, core/ephemeral.ts
-// (docs/V2-FEATURES.md V1.3, which lifted this module's own map into it).
+// A request_id is answerable for 30 s (S4.2), 100 in flight per socket: both kept by the shared router, core/ephemeral.ts.
 const ALERT_REPEAT_MS = 24 * 3600_000
 const HOLD_POLL_MS = 60_000
 /** Templates a scheduler alert can hold; each is kept as a seen id (`sh:<template>`) so a restart does not lose it. */

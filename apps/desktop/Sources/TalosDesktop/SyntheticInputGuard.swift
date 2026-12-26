@@ -153,14 +153,19 @@ enum SyntheticInputGuard {
   #endif
 }
 
-/// What the page script tells the app: an answer for a token, or an event it cancelled (with the token of the stamp it held).
+/// What the page script tells the app: an answer for a token, an event it cancelled (with the token of the stamp it held), or a person's
+/// press on a marked row of one Settings, which goes to the window the page is in (a page that was replaced is in none).
 final class DropCounter: NSObject, WKScriptMessageHandler {
   private let flight: SyntheticInput.Flight
   init(flight: SyntheticInput.Flight) { self.flight = flight }
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
-    if body["ack"] != nil { flight.handled(int("ack")) } else if body["dropped"] != nil { flight.drop(int("token")) }
+    if let key = body["setting"] as? String {
+      if let k = MacSettingKey(rawValue: key), k.needsPress { (message.webView?.window as? WebNSWindow)?.settingPressed(k) }
+    } else if body["aimed"] != nil {
+      (message.webView?.window as? WebNSWindow)?.settingAimedAt()
+    } else if body["ack"] != nil { flight.handled(int("ack")) } else if body["dropped"] != nil { flight.drop(int("token")) }
   }
 }
 
@@ -221,11 +226,40 @@ final class WebNSWindow: NSWindow {
   /// earlier call has used it.
   func takeHumanActivation() -> Bool { activation.take(now: activationClock()) }
 
+  /// The press on a row of one Settings: a stamp of its own (`SettingsPress`), so neither it nor a Run's can stand in for the other.
+  private var settingsPress = SettingsPress()
+
+  /// From the page script only: a person's release or key is on a marked row. It is a settings press now, and vouches for no Run.
+  func settingAimedAt() { activation = HumanActivation() }
+
+  /// From the page script only: a person's press began and ended on the row of `key`.
+  func settingPressed(_ key: MacSettingKey) {
+    settingAimedAt()
+    settingsPress.pressed(key)
+  }
+
+  /// Spends the press: true when a person pressed the row of `key` no more than `PaneRun.clickSeconds` ago, in this window while it was
+  /// key (and it still is), and nothing has used that press yet.
+  func takeSettingPress(_ key: MacSettingKey) -> Bool {
+    let pressed = settingsPress.take(key, now: activationClock())
+    return pressed && isKeyForActivation()
+  }
+
   #if DEBUG
     private var keyOverride: (() -> Bool)?
     func setActivationClockForTest(_ c: @escaping () -> Double) { activationClock = c }
     func setActivationKeyForTest(_ k: @escaping () -> Bool) { keyOverride = k }
   #endif
+
+  /// Called for a key press on its way to a view; true: it was handled.
+  var tabbed: ((NSEvent) -> Bool)?
+  /// The person's last Tab in the page, for `mac_settings_open` with `enter`: spent by the first one, and gone after a second or another key.
+  private var lastTab: (event: NSEvent, at: Double)?
+  func takeTab() -> NSEvent? {
+    defer { lastTab = nil }
+    guard let tab = lastTab, isKeyForActivation(), activationClock() - tab.at <= 1 else { return nil }
+    return tab.event
+  }
 
   private func isKeyForActivation() -> Bool {
     #if DEBUG
@@ -236,10 +270,11 @@ final class WebNSWindow: NSWindow {
 
   /// Whether the event is aimed at the page: for a key, the first responder is the web view (or inside it); for a mouse event, the view
   /// under the pointer is. The native terminal pane and its tab strip are laid over the web view and do not count: Return in a shell is
-  /// not a person pressing Run.
+  /// not a person pressing Run. Nor does the part of Settings this app draws there.
   private func isAimedAtThePage(_ event: NSEvent) -> Bool {
+    if isAimedAtTheMacsPart(event) { return false }
     guard let content = contentView else { return false }
-    var v: NSView? = event.type == .keyDown ? firstResponder as? NSView : content.superview?.hitTest(event.locationInWindow)
+    var v: NSView? = [.keyDown, .keyUp].contains(event.type) ? firstResponder as? NSView : content.superview?.hitTest(event.locationInWindow)
     while let x = v {
       if x is TerminalView || x is WindowBackgroundView { return false }
       if x === content { return true }
@@ -248,7 +283,34 @@ final class WebNSWindow: NSWindow {
     return false
   }
 
+  /// Whether the event is for the part of Settings this app draws over the page (`MacSettingsPartView`): the key goes to something in it, or the
+  /// pointer is on it. The page gets nothing of such an event, neither a person's press nor the stamp that says who made it.
+  private func isAimedAtTheMacsPart(_ event: NSEvent) -> Bool {
+    var r: NSResponder?
+    switch event.type {
+    case .keyDown, .keyUp: r = firstResponder
+    default: r = contentView?.superview?.hitTest(event.locationInWindow)
+    }
+    return isInTheMacsPart(r)
+  }
+
+  private func isInTheMacsPart(_ responder: NSResponder?) -> Bool {
+    var r = responder
+    while let x = r, x !== self {
+      if x is MacSettingsPartView { return true }
+      r = (x as? NSView)?.superview ?? x.nextResponder
+    }
+    return false
+  }
+
+  private func recordActivation() {
+    activation.record(at: activationClock())
+    settingsPress.reached(at: activationClock())
+  }
+
   private func noteHumanActivation(_ event: NSEvent) {
+    if event.type == .leftMouseDown || (event.type == .keyDown && !event.isARepeat) { settingsPress.began() }
+    if event.type == .leftMouseDown || event.type == .keyDown { lastTab = nil }
     guard SyntheticInputGuard.origin(of: event) == .human, isAimedAtThePage(event) else {
       if event.type == .leftMouseDown || event.type == .leftMouseUp { pressBeganInKeyWindow = false }
       return
@@ -261,9 +323,12 @@ final class WebNSWindow: NSWindow {
     case .leftMouseUp:
       let counts = pressBeganInKeyWindow
       pressBeganInKeyWindow = false
-      if counts { activation.record(at: activationClock()) }
+      if counts { recordActivation() }
     case .keyDown:
-      if !event.isARepeat, Self.activationKeys.contains(event.keyCode), isKeyForActivation() { activation.record(at: activationClock()) }
+      if event.keyCode == MacSettingsPanel.tabKey { lastTab = (event, activationClock()) }
+      if !event.isARepeat, Self.activationKeys.contains(event.keyCode), isKeyForActivation() { recordActivation() }
+    case .keyUp:
+      if event.keyCode == 49, isKeyForActivation() { settingsPress.released(at: activationClock()) }
     default: break
     }
   }
@@ -274,12 +339,23 @@ final class WebNSWindow: NSWindow {
     if event.type == .keyDown, intercept?(event) == true { return }
     // The page learns who sent the event first; with no way to tell, the page is told "synthetic" (fail closed).
     let t = SyntheticInputGuard.token(of: event)
-    if let name = SyntheticInputGuard.stampName(event.type) {
+    if let name = SyntheticInputGuard.stampName(event.type), !isAimedAtTheMacsPart(event) {
       let code: UInt16 = (event.type == .keyDown || event.type == .keyUp) ? event.keyCode : 0
       stamp?(SyntheticInputGuard.origin(of: event), name, t, code)
     }
+    if event.type == .keyDown, tabbed?(event) == true { return }
     super.sendEvent(event)
     if t != 0, SyntheticInputGuard.isAnswerType(event.type) { answer?(t) }
+  }
+
+  // Past the page's last control, or back past its first, the page begins again: AppKit would go to the part over it, whose way in is the
+  // page's own stop there (MacSettingsTab.swift).
+  override func selectKeyView(following view: NSView) { keepingToThePage { super.selectKeyView(following: view) } }
+  override func selectKeyView(preceding view: NSView) { keepingToThePage { super.selectKeyView(preceding: view) } }
+  private func keepingToThePage(_ go: () -> Void) {
+    let wasInThePart = isInTheMacsPart(firstResponder)
+    go()
+    if !wasInThePart, isInTheMacsPart(firstResponder) { makeFirstResponder(contentView) }
   }
 }
 

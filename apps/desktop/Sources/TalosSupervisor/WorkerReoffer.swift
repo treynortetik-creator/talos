@@ -10,7 +10,7 @@ import TalosDesktopCore
 /// (an answered, changed or ended dialog is never offered again; a relaunch finds a new sighting; the same-screen checks stay).
 ///
 /// Main's own dialogs do not use this: they re-offer at the same point in `SupervisorPanePrompt` and `SupervisorDevCard`.
-/// Twin: `offerRanOut` in apps/bridge/src/supervisor/worker-dialogs.ts.
+/// Twin: `offerRanOut` in apps/bridge/src/worker-lifecycle/worker-dialogs.ts.
 enum WorkerReoffer {
   /// The offer's time has passed at `wallNow` (seconds, wall clock). A time that cannot be read counts as run out: such an offer can never be
   /// answered, so offering it anew is safe.

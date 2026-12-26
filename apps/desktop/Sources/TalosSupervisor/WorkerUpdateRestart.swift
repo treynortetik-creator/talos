@@ -1,7 +1,7 @@
 import Foundation
 import TalosDesktopCore
 
-/// Restart on update (the Mac's half; the Linux twin is apps/bridge/src/supervisor/update-restart.ts). Right after the app starts (once
+/// Restart on update (the Mac's half; the Linux twin is apps/bridge/src/worker-lifecycle/update-restart.ts). Right after the app starts (once
 /// the running sessions are adopted), and whenever the release the app sees (its own build, the bridge's commit and the guards' settings
 /// as Main's start refreshed them, `releaseId`) differs
 /// from the one recorded at the last check, each running thread session whose launch spec changed (the hash a dry plan gives now,

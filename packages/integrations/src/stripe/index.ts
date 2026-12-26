@@ -205,7 +205,7 @@ export const integration: IntegrationModule & ModuleExtras = {
 
 /**
  * Creates the endpoint through the v2 event destinations API with a restricted key (spec 7.5). `events_from: ["@self"]` and the `Stripe-Version` header follow Stripe's docs (2026-10-28); a snapshot
- * destination may also want `snapshot_api_version`, which must be checked against a real account (scripts/smoke/wp3b.md). Never throws.
+ * destination may also want `snapshot_api_version`, which must be checked against a real account. Never throws.
  */
 export async function createStripeDestination(args: {
   fetch: typeof fetch

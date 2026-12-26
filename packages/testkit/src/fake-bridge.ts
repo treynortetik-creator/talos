@@ -9,7 +9,7 @@
 //  - with a `scheduler` (FakeScheduler or any SchedulerAdapter), answers the signed schedule frames the way docs/SCHEDULES.md
 //    S2.2/S3.4 says the bridge does: ack{ref} (no seq) or error{ref, code, fields?}, snapshots and details to the asking
 //    request_id, schedule.patch -> a composeScheduleCard() card, PRIMARY on it -> apply + card.update + schedule.status.
-//  - answers the signed v2 reads (docs/V2-FEATURES.md V1.3) from `reads` (default: valid empty answers): search.results,
+//  - answers the signed v2 reads from `reads` (default: valid empty answers): search.results,
 //    memory.listing, memory.file, memory.results to the asking request_id, or error{ref, code}. No ack, nothing stored.
 import {
   type BridgeKeyPair,
@@ -120,6 +120,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),
   'mcp_added.request': () => ({ ok: true, servers: [] }),
   'nyx.read': () => ({ state: 'signed_out' }),
+  'agent.signin': (f) => ({ agent: f.agent, phase: 'out' }),
   'waiting.request': (f) => ({ thread_id: f.thread_id, items: [], ...(f.op === 'list' ? {} : { outcome: 'gone' }) }),
   'secret.keys': () => ({ ok: true, keys: [] }),
   'secret.give': (f) => ({ card_id: f.card_id, state: 'refused', text: 'Not saved.' }),
@@ -578,7 +579,7 @@ export class FakeBridge {
 
   // ---- inbound -------------------------------------------------------------------------------------------------
 
-  // ---- v2 reads (docs/V2-FEATURES.md V1.3) -----------------------------------------------------------------------
+  // ---- v2 reads -----------------------------------------------------------------------
 
   private readSeen = new Set<string>()
 

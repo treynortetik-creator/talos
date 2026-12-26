@@ -196,15 +196,25 @@ describe('integrations', () => {
       )
     })
 
-    it('shows relay-side credential errors', async () => {
+    it('shows what the relay says about a key; leaving after one was saved keeps the connection', async () => {
       const client = setup()
       withCatalog(client, [spec({ connect: [{ type: 'field', key: 'token', label: 'Token', secret: true }] })])
-      client.api.connections.credentials = async () => ({ ok: false, detail: 'Slack said invalid_auth' })
-      renderWith(<IntegrationWizard integrationId="generic" onDone={() => {}} />, client)
+      const del = vi.spyOn(client.api.connections, 'delete')
+      let answer = { ok: true, detail: 'Not checked yet.' }
+      client.api.connections.credentials = async () => answer
+      const view = renderWith(<IntegrationWizard integrationId="generic" onDone={() => {}} />, client)
       await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
       await userEvent.type(await screen.findByLabelText('Token'), 'abc')
       await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
+      expect((await screen.findByRole('status')).textContent).toBe('Saved. Not checked yet.')
+      expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy()
+      // another key is refused: the saved one is still there
+      answer = { ok: false, detail: 'Slack said invalid_auth' }
+      await userEvent.type(screen.getByLabelText('Token'), 'd')
+      await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
       expect((await screen.findByRole('alert')).textContent).toBe('Slack said invalid_auth')
+      view.unmount()
+      expect(del).not.toHaveBeenCalled()
     })
 
     it('drops a javascript: link and says it is unavailable; steps without data say "not available yet"', async () => {

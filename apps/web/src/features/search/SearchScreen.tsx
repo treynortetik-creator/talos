@@ -1,4 +1,4 @@
-// `/search` (docs/V2-FEATURES.md V3.3): a debounced box, filters, hits with a match badge, "Building the index" notice,
+// `/search`: a debounced box, filters, hits with a match badge, "Building the index" notice,
 // and, with the Mac offline, a substring search over the messages cached on this device.
 import type { SearchFiltersT, SearchHitT } from '@talos-app/protocol'
 import { MATCH_IN_LABEL } from '@talos-app/protocol'

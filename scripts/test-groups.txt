@@ -9,7 +9,6 @@
 tool broker-sandbox.test.ts
 tool check-relay-image*.test.ts
 tool ci-*.test.ts
-tool companion-art.test.ts
 tool desktop-ci-steps.test.ts
 tool gate*.test.ts
 tool heavy-*.test.ts
@@ -20,10 +19,8 @@ tool live-guard.test.ts
 tool nyx-mirror.test.ts
 tool pre-push*.test.ts
 tool publish-public.test.ts
-tool red-triage*.test.ts
 tool relay-image-*.test.ts
 tool release-*.test.ts
-tool silent-ci.test.ts
 tool test-*.test.ts
 tool testflight.test.ts
 tool tmp-sweep.test.ts

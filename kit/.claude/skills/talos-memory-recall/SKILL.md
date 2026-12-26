@@ -18,7 +18,7 @@ Two tools, one decision: **do you know the exact word, or only the idea?**
 
 `recall.py` always tells you what ran: `(semantic: live)`, or `NOT INSTALLED`, `NO INDEX`, `INDEX STALE`,
 `UNAVAILABLE`. Anything but `live` means the answer is keyword-only: a note that says the same thing in other
-words will be missed. Say so if it matters. Semantic search is optional (`bash scripts/memory/setup.sh`).
+words will be missed. Say so if it matters. A new agent has semantic search; an older one gets it with `bash scripts/memory/setup.sh`.
 
 ## Read the date and the confidence
 
@@ -61,8 +61,8 @@ briefly on a lock instead of failing.
 
 `wiki/`, `memory/` and `.learnings/`, minus the shipped `wiki/examples/`, the changelog, the graduation log,
 the agent log and `memory/briefs/`. Anything under a `personal/` folder is **never** indexed. A note you just
-wrote is in the lexical results immediately; it enters the semantic index at the next refresh (session start,
-the morning brief, or the `talos-memory-index` job).
+wrote is in the lexical results immediately; it enters the semantic index at the next refresh (session
+start, the `talos-memory-index` job, the morning brief or the weekly wiki check).
 
 ## After finding something
 

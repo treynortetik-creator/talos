@@ -1,5 +1,5 @@
-// Small hand-written markdown to readable plain text converter for spoken replies
-// (docs/V2-FEATURES.md V4.1). Not a full CommonMark parser: it covers what agent replies use (emphasis, lists, code,
+// Small hand-written markdown to readable plain text converter for spoken replies.
+// Not a full CommonMark parser: it covers what agent replies use (emphasis, lists, code,
 // links, images, headings, tables).
 
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/

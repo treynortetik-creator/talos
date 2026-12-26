@@ -1,4 +1,4 @@
--- Runs as nyx_owner. Page History (docs/API.md, the History routes): every version says how it came to be.
+-- Runs as nyx_owner. Page History (the History routes): every version says how it came to be.
 --
 -- A version now carries `kind` (create, edit, merge, bring_back, restore, import), `via` (web, claude, brief, proposal, import), the older version
 -- it brought back, and, for a version that came from a suggestion or a bring back on a shared page, who suggested it, who approved it, and whether

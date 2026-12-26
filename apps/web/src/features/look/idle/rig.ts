@@ -1,7 +1,7 @@
 // The idle scene's two painted figures are a cut-out rig: twelve flat pieces in one atlas, moved every frame from a small
 // keyframe file (assets/idle_motion.json). Nothing is pre-rendered. This is the evaluator: for a time it returns the pieces in
-// draw order, each with the 2D matrix that carries the piece from where it rests to where it is drawn. Pure, no DOM, so it is
-// tested against values from the art set's own reference player (test/look/idle-rig.test.ts).
+// draw order, each with the 2D matrix that carries the piece from where it rests to where it is drawn. Pure, no DOM, so it can be
+// checked against the art set's own reference player.
 //
 // Rotation is in degrees, positive clockwise on screen (y down). Matrices are canvas order [a, b, c, d, e, f]:
 // x' = a*x + c*y + e, y' = b*x + d*y + f.

@@ -8,6 +8,8 @@ import { isAbsolute, join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
   dedicatedSettings,
+  otherAgent,
+  projectOf,
   SPEC_HASH_PATTERN,
   ThreadPluginList,
   ThreadSessionOpts,
@@ -39,11 +41,13 @@ import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSp
 import { writeLockedMcp } from './locked-mcp.ts'
 import { mainAutoMemory } from './main-auto-memory.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
+import { lockProbe, type ProjectLock, projectLock, writeProjectLock } from './project-lock.ts'
+import { closedRules, closedToProject, projectFolderProblem } from './project-start.ts'
 import { settingsFilesProblem } from './settings-files.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder, stateWhere } from './worker-folder-prep.ts'
-import { type HookPlace, STATE_FILES, STATE_HOOK } from './worker-hook.ts'
+import { type HookPlace, hookSharedState, STATE_FILES, STATE_HOOK } from './worker-hook.ts'
 import { threadHook } from './worker-hook-start.ts'
 import { unreadOpts, workerLaunch } from './worker-launch-plan.ts'
 import {
@@ -98,6 +102,7 @@ type RawThread = {
   parent_id?: unknown
   plugins?: unknown
   runtime?: unknown
+  agent?: unknown
 }
 
 /** The thread's own `plugins` list, when it is one the schema reads (a list it cannot read is none: the launch is as before). */
@@ -126,6 +131,8 @@ export function dedicatedThreads(
       id: t.id,
       kind: t.kind,
       ...(t.archived === true ? { archived: true } : {}),
+      agent: otherAgent(t),
+      ...(projectOf(t) ? { session_opts: { project: true } } : {}),
       session: t.session as Parameters<typeof threadSessionMode>[0]['threads'][number]['session'],
     })),
     default_thread: c.default_thread,
@@ -139,7 +146,10 @@ export function dedicatedThreads(
     const opts = ThreadSessionOpts.safeParse(t.session_opts ?? {})
     // a sub-thread (any parent_id that is there, even one that cannot be read): the Mac's rules (worker-subthreads.ts). Its
     // folder is its own, never its parent's; its model, effort and MCP list are the effective ones; its idle time its own
-    const sub = subLaunch(t as Record<string, unknown>, all)
+    const agent = otherAgent(t)
+    // the parent another agent's thread or a project is saved with is no thread (NO_CLAUDE_PARENT, PROJECT_PARENT)
+    const project = projectOf(t)
+    const sub = agent === undefined && !project ? subLaunch(t as Record<string, unknown>, all) : null
     if (sub) {
       const eff = effectiveOpts(t as Record<string, unknown>, all)
       // one that shares its parent's folder runs there (the agent folder when the parent has none), follows it when it moves, and
@@ -181,8 +191,10 @@ export function dedicatedThreads(
       parentCwd: null,
       name: typeof t.name === 'string' ? t.name : null,
       ...(runtime === 'sdk' ? { runtime } : {}),
+      ...(agent === undefined ? {} : { agent }),
       idleParkMin: o.idle_park_min,
-      ...(o.memory === false ? { memory: false } : {}),
+      // a project has switches of its own, and always its state file
+      ...(project ? { project } : o.memory === false ? { memory: false } : {}),
       ...(o.compact_window !== undefined ? { compactWindow: o.compact_window } : {}),
       ...(o.fleet_lead === true ? { fleetLead: true as const } : {}),
       ...(mcpAllow !== undefined ? { mcpAllow } : {}),
@@ -567,6 +579,9 @@ export function workerPlanner(given: PlannerInputs) {
     const unnameable = loaded.find((l) => !fenceSafe(l.folder))
     if (unnameable) return refuse(`the folder ${unnameable.folder}: ${FOLDER_NOT_NAMEABLE}`)
     const isAgentFolder = folder === realOrNull(i.agentDir)
+    const project = p.thread.project
+    const placed = project ? projectFolderProblem(folder, i.agentDir) : null
+    if (placed) return refuse(placed)
     // every folder up to the repo roots, and the roots: what a link or a skill, command or subagent there could make the session
     // read. In the agent folder the session loads them as Main does, so they refuse; elsewhere it loads none of them
     // (--setting-sources=user), so they only warn.
@@ -621,7 +636,10 @@ export function workerPlanner(given: PlannerInputs) {
       }
     }
     const stateFolder = isAgentFolder ? null : folder
-    const where = stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)
+    // a project keeps its state file in its own folder (.talos-threads), never in the agent's
+    const where = project
+      ? { sharedOk: hookSharedState(hook.state), stateFence: folder }
+      : stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)
     if ('refused' in where) return refuse(where.refused)
     const { sharedOk, stateFence } = where
     const sw = startSwitches(i, p.thread.id, folder, p.dry === true, isAgentFolder)
@@ -637,7 +655,26 @@ export function workerPlanner(given: PlannerInputs) {
     const mcpFile = mcp ? null : talosOnlyMcpConfig(i, p.thread.id, folder, p.dry === true, p.sdk === true)
     if (p.sdk && !mcp && mcpFile === null) return refuse(NO_TALOS_APP_FOR_SDK)
     const main = withOwnPluginServers(mainCeiling(i, read), i.claudeDir, folder, threadPlugins)
-    const memory = p.thread.memory === false ? { autoMemoryEnabled: false } : workerMemory(i, read, p.thread.id)
+    const claudeDirs = [
+      ...new Set([join(i.userHome, '.claude'), i.claudeDir, i.claudeDirOf?.(read.env) ?? i.claudeDir]),
+    ]
+    const closedFolders =
+      project && !project.agentFolder
+        ? closedToProject(
+            i.agentDir,
+            claudeDirs,
+            mainAutoMemory(i.claudeDirOf?.(read.env) ?? i.claudeDir, i.agentDir, i.userHome, read.args, read.env),
+          )
+        : []
+    const closed = closedRules(closedFolders)
+    if ('unnameable' in closed) return refuse(`the folder ${closed.unnameable}: ${FOLDER_NOT_NAMEABLE}`)
+    // the same folders, closed to its commands: with the extra lock on by Claude Code itself; another agent has a lock of its own
+    const lock =
+      closedFolders.length > 0 && !sw.osSandbox && p.thread.agent === undefined && process.platform === 'darwin'
+        ? projectLock(i.talosHome, p.thread.id, closedFolders, p.baseEnv)
+        : null
+    const memory =
+      p.thread.memory === false || project ? { autoMemoryEnabled: false } : workerMemory(i, read, p.thread.id)
     const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     try {
       const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
@@ -653,6 +690,8 @@ export function workerPlanner(given: PlannerInputs) {
         agentDir: i.agentDir,
         permissionHook: hook,
         memory: p.thread.memory !== false,
+        project: project !== undefined,
+        ...(lock ? { projectShell: lock.shell } : {}),
         stateFence,
         cwd: folder === realOrNull(i.agentDir) ? null : folder,
         parentCwd,
@@ -663,7 +702,10 @@ export function workerPlanner(given: PlannerInputs) {
         ...(threadPlugins.length > 0 ? { threadPlugins } : {}),
         nonce: p.nonce,
         permissionFlag,
-        preamble: workerPreamble(i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence, p.thread.memory),
+        preamble: workerPreamble(
+          ...([i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence, p.thread.memory, project] as const),
+          lock !== null,
+        ),
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file
         systemPromptFile: !isAgentFolder,
@@ -674,7 +716,7 @@ export function workerPlanner(given: PlannerInputs) {
         // no file-tool edit of a settings file any session loads: every fenced folder's, ~/.claude and Main's config folder
         // outside the agent folder its own deny and ask rules, copied in (they only narrow); with the thread fence off, agents, skills and the like ask by card
         settingsAsk: [...new Set([...parentRules.ask, ...narrowing.ask, ...sessionRules.ask])],
-        settingsDeny: [...new Set([...parentRules.deny, ...narrowing.deny, ...sessionRules.deny])],
+        settingsDeny: [...new Set([...closed.deny, ...parentRules.deny, ...narrowing.deny, ...sessionRules.deny])],
         osSandbox: sw.osSandbox,
         autoContinueAtLimit: sw.autoContinueAtLimit,
         // the thread's stored Always allow rules, read now: a rule removed since the last start is not in this file
@@ -684,11 +726,12 @@ export function workerPlanner(given: PlannerInputs) {
       const spec = buildWorkerSpec({ ...inputs, macHostSdk: macHostOnly(p) }) // checks the sandbox block too (validateSpec's osSandbox)
       validateSpec(spec, {
         talosHome: i.talosHome,
-        parentDeny: parentRules.deny,
+        parentDeny: [...parentRules.deny, ...closed.deny],
         threadFence: inputs.threadFence !== false,
         autoContinueAtLimit: sw.autoContinueAtLimit,
         allow: workerAllowRules(inputs),
         osSandbox: sw.osSandbox,
+        ...(lock ? { projectShell: lock.shell } : {}),
         main,
         claudePath: claude,
         cwd: folder,
@@ -698,6 +741,11 @@ export function workerPlanner(given: PlannerInputs) {
         inAgentFolder: isAgentFolder,
         exactProjectMcp: true,
       })
+      if (lock && !p.dry) {
+        writeProjectLock(lock)
+        const open = lockProbe.problem(lock)
+        if (open) return refuse(open)
+      }
       if (!p.dry) {
         prepareWorkerFolder(i, p.thread, audit, stateFolder, sharedOk, stateFence)
         if (mcp?.locked) writeLockedMcp(mcp, i.talosHome, p.thread.id)
@@ -712,7 +760,8 @@ export function workerPlanner(given: PlannerInputs) {
       // replaced by a fixed word, so the same files are the same spec at every start (Fable R1-1)
       const promptToken = randomBytes(9).toString('hex')
       // outside the agent folder: the preamble and the thread's instruction files (Claude Code loads none of them there)
-      if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence)
+      if (!isAgentFolder)
+        systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence, lock !== null)
       const argv = [spec.program, ...spec.args]
       // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
       const left = mcp?.locked ? (mcp.leftOut ?? []) : []
@@ -751,6 +800,7 @@ export function workerPlanner(given: PlannerInputs) {
           : {}),
         settingsJSON: spec.settingsJSON,
         cwd: spec.cwd,
+        ...(project ? { project: { closed: closedFolders } } : {}),
         ...specHashOf(
           () => ({
             argv,
@@ -765,6 +815,7 @@ export function workerPlanner(given: PlannerInputs) {
               isAgentFolder,
               hook,
               talosOnly: inputs.mcpConfigPath,
+              lock,
             }),
           }),
           p.dry,
@@ -797,6 +848,7 @@ function specFiles(
     isAgentFolder: boolean
     hook: HookPlace
     talosOnly: string | null
+    lock: ProjectLock | null
   },
 ): LaunchSpecInputs['files'] {
   return {
@@ -815,6 +867,8 @@ function specFiles(
     // the thread-state hook's files, staged beside it: a release that changes them restarts sessions for it too
     'thread-state-hook': o.hook.state?.[STATE_HOOK] ?? null,
     'thread-state-compaction': o.hook.state?.[STATE_FILES[1]] ?? null,
+    // a release that changes what a project's commands may open restarts its session
+    ...(o.lock ? { 'project-lock': `${o.lock.rules}${o.lock.script}` } : {}),
   }
 }
 

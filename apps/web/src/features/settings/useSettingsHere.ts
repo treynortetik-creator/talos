@@ -2,6 +2,7 @@
 // setting that is not there.
 import {
   ALWAYS_ALLOW_FEATURE,
+  MAC_SETTING_KEYS,
   MEMORY_ROOTS_FEATURE,
   SETTINGS_LOCK_FEATURE,
   SHARE_FEATURE,
@@ -14,10 +15,17 @@ import { isNativeShell } from '../../lib/native.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import type { SectionId } from './groups.ts'
-import { type Need, SETTINGS_INDEX, type SettingEntry } from './settingsIndex.ts'
+import { macAnchor, type Need, SETTINGS_INDEX, type SettingEntry } from './settingsIndex.ts'
+import { macSettingsHere } from './thismac/available.ts'
+import { useMacSettings } from './thismac/store.ts'
 import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 
-export function useSettingsHere(): { available: (id: SectionId) => boolean; settings: readonly SettingEntry[] } {
+export function useSettingsHere(): {
+  available: (id: SectionId) => boolean
+  settings: readonly SettingEntry[]
+  /** This window's Mac app answers for its own settings: the This Mac group. */
+  thisMac: boolean
+} {
   const wide = useMediaQuery('(min-width: 768px)')
   const phone = useMediaQuery(PHONE_QUERY)
   const workers = useWorkersStatus()
@@ -27,14 +35,18 @@ export function useSettingsHere(): { available: (id: SectionId) => boolean; sett
   const folders = useFeature(MEMORY_ROOTS_FEATURE) !== 'off'
   const voice = useFeature(VOICE_LOCAL_FEATURE) !== 'off'
   const mac = useTalos((s) => s.presence.features)
+  const macRows = useMacSettings().rows
   const limits = Boolean(workers?.supported)
   const threads = Boolean(workers || dedicated)
+  const others = Boolean(workers?.agent_signin)
   return useMemo(() => {
+    const thisMac = macSettingsHere()
     const pages: Partial<Record<SectionId, boolean>> = {
       share,
       'memory-folders': folders,
       limits,
       'thread-sessions': threads,
+      'other-agents': others,
       'work-wording': work,
       shortcuts: wide,
     }
@@ -50,12 +62,16 @@ export function useSettingsHere(): { available: (id: SectionId) => boolean; sett
       settingsLock: mac?.includes(SETTINGS_LOCK_FEATURE) ?? false,
       alwaysAllow: mac?.includes(ALWAYS_ALLOW_FEATURE) ?? false,
     }
-    const available = (id: SectionId) => pages[id] ?? true
+    const available = (id: SectionId) => pages[id] ?? (thisMac || !id.startsWith('mac-'))
+    // once it has answered, a row this Mac app does not have is not offered
+    const lacks = new Set(macRows ? MAC_SETTING_KEYS.filter((k) => !macRows.has(k)).map(macAnchor) : [])
     return {
       available,
+      thisMac,
       settings: SETTINGS_INDEX.filter(
-        (e) => available(e.section) && (!e.needs || needs[e.needs]) && (e.offered?.() ?? true),
+        (e) =>
+          available(e.section) && (!e.needs || needs[e.needs]) && (e.offered?.() ?? true) && !lacks.has(e.anchor ?? ''),
       ),
     }
-  }, [wide, phone, share, folders, voice, limits, threads, work, mac])
+  }, [wide, phone, share, folders, voice, limits, threads, others, work, mac, macRows])
 }

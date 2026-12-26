@@ -77,15 +77,18 @@ public class TalosRelayPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// What the page may know about the Macs: the name of the one it is on, and whether there is more than one. Never the list, an address
-    /// or a key. It takes no arguments. The name is made on the phone (`MacNames`); nothing here comes from the server.
+    /// What the page may know about the Macs: the name of the one it is on, whether there is more than one, and the fingerprint of its own
+    /// Mac's public key (`fp`, from the scanned link), with which the page checks what that Mac signs. Never the list or an address. It takes
+    /// no arguments. The name is made on the phone (`MacNames`); nothing here comes from the server.
     @objc func macInfo(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("Not available here.") }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return call.reject("Not available here.") }
             let macs = (try? TalosBridgeViewController.runtime().store()?.list()) ?? nil ?? []
-            let name = TalosPluginGate.keyId(self.bridge).flatMap { MacNames.name(ofKeyId: $0, in: macs) } ?? "Mac"
-            call.resolve(["name": name, "several": macs.count > 1])
+            let keyId = TalosPluginGate.keyId(self.bridge)
+            let name = keyId.flatMap { MacNames.name(ofKeyId: $0, in: macs) } ?? "Mac"
+            let fp = macs.first { $0.keyId == keyId }?.bridgeFp
+            call.resolve(["name": name, "several": macs.count > 1, "fp": fp ?? NSNull()])
         }
     }
 }

@@ -2,7 +2,7 @@ import { type AgentConfigT, NYX_AGENTS_FEATURE, NYX_READ_FEATURE, type ThreadT }
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryScreen } from '../../src/features/memory/index.tsx'
+import { NyxScreen } from '../../src/features/memory/NyxScreen.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
@@ -67,17 +67,8 @@ describe('nyx agents', () => {
         ],
       },
     }))
-    Object.assign(c, {
-      nyxRead: {
-        status: vi.fn(),
-        signIn: vi.fn(),
-        search: vi.fn(),
-        open: vi.fn(),
-        signOut: vi.fn(),
-        ...nyx,
-      } as unknown as NyxReadClient,
-    })
-    renderWith(<MemoryScreen />, c, '/memory')
+    Object.assign(c, { nyxRead: nyx as unknown as NyxReadClient })
+    renderWith(<NyxScreen />, c, '/memory/nyx')
     return { c, nyx, next }
   }
   const box = (id: string) => screen.findByTestId(`nyx-agent-${id}`) as Promise<HTMLInputElement>
@@ -250,7 +241,7 @@ describe('nyx read', () => {
       },
     }))
     Object.assign(c, { nyxRead: n.client })
-    renderWith(<MemoryScreen />, c, '/memory')
+    renderWith(<NyxScreen />, c, '/memory/nyx')
     return c
   }
   const search = async (q = 'juniper') => {
@@ -258,48 +249,44 @@ describe('nyx read', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Search' }))
   }
 
-  describe('results', () => {
-    it('labels each result Mine, the team name or Company', async () => {
-      const n = nyx()
-      mount(n)
-      await search()
-      const list = await screen.findByRole('list', { name: 'Nyx results' })
-      const rows = within(list).getAllByRole('listitem')
-      expect(
-        rows.map((r) => [within(r).getByTestId('nyx-label').textContent, within(r).getByText(/^Juniper/).textContent]),
-      ).toEqual([
-        ['Mine', 'Juniper notes'],
-        ['Atlas', 'Juniper team'],
-        ['Company', 'Juniper policy'],
-      ])
-      expect(n.calls.search).toHaveBeenCalledWith('juniper')
-    })
+  it('labels each result Mine, the team name or Company', async () => {
+    const n = nyx()
+    mount(n)
+    await search()
+    const list = await screen.findByRole('list', { name: 'Nyx results' })
+    const rows = within(list).getAllByRole('listitem')
+    expect(
+      rows.map((r) => [within(r).getByTestId('nyx-label').textContent, within(r).getByText(/^Juniper/).textContent]),
+    ).toEqual([
+      ['Mine', 'Juniper notes'],
+      ['Atlas', 'Juniper team'],
+      ['Company', 'Juniper policy'],
+    ])
+    expect(n.calls.search).toHaveBeenCalledWith('juniper')
   })
 
-  describe('open', () => {
-    it('opens the page live every time, with no copy kept', async () => {
-      const n = nyx()
-      mount(n)
-      await search()
-      const open = async () => {
-        await userEvent.click((await screen.findAllByRole('button', { name: /^Open Juniper team/ }))[0] as HTMLElement)
-        await screen.findByText('Minutes of the call')
-      }
-      await open()
-      expect(n.calls.open).toHaveBeenLastCalledWith('p2')
-      await userEvent.click(screen.getByRole('button', { name: 'Back to results' }))
-      await open()
-      expect(n.calls.open).toHaveBeenCalledTimes(2)
-    })
+  it('opens the page live every time, with no copy kept', async () => {
+    const n = nyx()
+    mount(n)
+    await search()
+    const open = async () => {
+      await userEvent.click((await screen.findAllByRole('button', { name: /^Open Juniper team/ }))[0] as HTMLElement)
+      await screen.findByText('Minutes of the call')
+    }
+    await open()
+    expect(n.calls.open).toHaveBeenLastCalledWith('p2')
+    await userEvent.click(screen.getByRole('button', { name: 'Back to results' }))
+    await open()
+    expect(n.calls.open).toHaveBeenCalledTimes(2)
+  })
 
-    it('a 404 says the page is no longer available to you', async () => {
-      const n = nyx({ open: { state: 'gone' } })
-      mount(n)
-      await search()
-      await userEvent.click((await screen.findAllByRole('button', { name: /^Open Juniper notes/ }))[0] as HTMLElement)
-      expect(await screen.findByText('This page is no longer available to you.')).toBeTruthy()
-      expect(screen.queryByText('Minutes of the call')).toBeNull()
-    })
+  it('a 404 says the page is no longer available to you', async () => {
+    const n = nyx({ open: { state: 'gone' } })
+    mount(n)
+    await search()
+    await userEvent.click((await screen.findAllByRole('button', { name: /^Open Juniper notes/ }))[0] as HTMLElement)
+    expect(await screen.findByText('This page is no longer available to you.')).toBeTruthy()
+    expect(screen.queryByText('Minutes of the call')).toBeNull()
   })
 
   describe('when Nyx does not answer', () => {
@@ -380,7 +367,7 @@ describe('nyx', () => {
     c.store.setState((s) => (s.config ? { config: { ...s.config, memory: { nyx_url: url } } } : s))
     return c
   }
-  const mount = (c: FakeClient) => renderWith(<MemoryScreen />, c, '/memory')
+  const mount = (c: FakeClient) => renderWith(<NyxScreen />, c, '/memory/nyx')
 
   describe('connecting', () => {
     it('saves the address as memory.nyx_url, opens Nyx sign-in once, and shows the connected state', async () => {
@@ -481,56 +468,27 @@ describe('socket nyx read', () => {
     return { c, sent }
   }
 
-  describe('socket nyx read', () => {
-    it('sends one request per call, with its own fields only', async () => {
-      const { c, sent } = client(() => ({ state: 'signed_in' }))
-      await c.status()
-      await c.signIn()
-      await c.search('juniper')
-      await c.open('p1')
-      await c.signOut()
-      expect(sent.map(({ type, op, q, page_id }) => [type, op, q, page_id])).toEqual([
-        ['nyx.read', 'status', undefined, undefined],
-        ['nyx.read', 'signin', undefined, undefined],
-        ['nyx.read', 'search', 'juniper', undefined],
-        ['nyx.read', 'open', undefined, 'p1'],
-        ['nyx.read', 'signout', undefined, undefined],
-      ])
-      expect(new Set(sent.map((f) => f.request_id)).size).toBe(5)
-    })
+  it.each([
+    ['a scope it does not know', { state: 'ok', items: [{ ...item, scope: 'world' }] }],
+    ['a page with a body that is not text', { state: 'ok', page: { ...item, body: 5, source: null, version: 1 } }],
+  ])('refuses an answer with %s', async (_why, body) => {
+    const { c } = client(() => body)
+    await expect(c.search('j')).rejects.toBeInstanceOf(TalosClientError)
+  })
 
-    it('returns the state, items and page of a good answer', async () => {
-      const { c } = client(() => ({ state: 'ok', items: [item] }))
-      expect(await c.search('j')).toEqual({ state: 'ok', items: [item] })
-    })
-
-    it.each([
-      ['a scope it does not know', { state: 'ok', items: [{ ...item, scope: 'world' }] }],
-      ['a page with a body that is not text', { state: 'ok', page: { ...item, body: 5, source: null, version: 1 } }],
-    ])('refuses an answer with %s', async (_why, body) => {
-      const { c } = client(() => body)
-      await expect(c.search('j')).rejects.toBeInstanceOf(TalosClientError)
-    })
-
-    it('sends the agent ops with the agent and the address, and returns the rows (an unknown row state stays a string)', async () => {
-      const rows = [
-        { id: 'main', state: 'on', tools: ['nyx_search'] },
-        { id: 'trip', state: 'a_newer_state' },
-      ]
-      const { c, sent } = client(() => ({ state: 'ok', agents: rows }))
-      expect((await c.agents()).agents).toEqual(rows)
-      await c.agentAdd('main', 'https://nyx.example.com/')
-      await c.agentRemove('trip', 'https://nyx.example.com/')
-      expect(sent.map(({ op, agent, nyx_url }) => [op, agent, nyx_url])).toEqual([
-        ['agents', undefined, undefined],
-        ['agent_add', 'main', 'https://nyx.example.com/'],
-        ['agent_remove', 'trip', 'https://nyx.example.com/'],
-      ])
-    })
-
-    it('refuses rows the relay made up in the wrong shape', async () => {
-      const { c } = client(() => ({ state: 'ok', agents: [{ id: 'main' }] }))
-      await expect(c.agents()).rejects.toBeInstanceOf(TalosClientError)
-    })
+  it('sends the agent ops with the agent and the address, and returns the rows (an unknown row state stays a string)', async () => {
+    const rows = [
+      { id: 'main', state: 'on', tools: ['nyx_search'] },
+      { id: 'trip', state: 'a_newer_state' },
+    ]
+    const { c, sent } = client(() => ({ state: 'ok', agents: rows }))
+    expect((await c.agents()).agents).toEqual(rows)
+    await c.agentAdd('main', 'https://nyx.example.com/')
+    await c.agentRemove('trip', 'https://nyx.example.com/')
+    expect(sent.map(({ op, agent, nyx_url }) => [op, agent, nyx_url])).toEqual([
+      ['agents', undefined, undefined],
+      ['agent_add', 'main', 'https://nyx.example.com/'],
+      ['agent_remove', 'trip', 'https://nyx.example.com/'],
+    ])
   })
 })

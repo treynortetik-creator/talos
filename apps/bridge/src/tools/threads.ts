@@ -184,7 +184,7 @@ export async function runArchiveThread(ctx: Parameters<ToolRecord['handler']>[0]
 export function historyLine(ctx: BridgeContext, m: MessageT, hit?: Pick<SearchHitT, 'snippet' | 'match_in'>): string {
   const n = Array.isArray(m.attachments) ? m.attachments.length : 0
   const files = n ? ` [${n} file(s)]` : ''
-  // A Shortcut share (via 'share') is external end to end, its note included (docs/V2-FEATURES.md V4.7); a signed
+  // A Shortcut share (via 'share') is external end to end, its note included; a signed
   // /share page row keeps its typed note as owner words and shows the shared material wrapped.
   if (m.via === 'share')
     return `${m.id} ${m.created_at} share: ${hit ? wrapExternal(hit.snippet, { source: 'Share link' }) : wrapShared(m.share_content ?? {}, 'Shared via a share link', m.text || undefined)}${files}`

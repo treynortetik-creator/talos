@@ -10,21 +10,19 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
 
    That unregisters the `talos-*` jobs from Chronos (their entries and prompt folders), removes the
    Chronos session hook from the agent's `.claude/settings.json`, and deletes **only the files the kit
-   itself wrote** in `~/.config/talos`: `agent-dir`, `chronos-dir`, `chronos-not-added.json` and `.log` (what a new install leaves when the scheduler could not be added), `chronos-refresh-pending`, `vault-dir`, `notify/` (the wrappers),
+   itself wrote** in `~/.config/talos`: `agent-dir`, `chronos-dir`, `chronos-not-added.json` and `.log` (what a new install leaves when the scheduler could not be added), `chronos-refresh-pending`, `vault-dir`, `notify/` (the wrappers), `talos-app-bin`, `notify-errors.log`,
    and the legacy files `notify.env`, `notify.env.example`, `telegram.json` and `telegram-mirror.on` that older
    kit versions wrote. (An old `notify.env` can hold a bot token; this deletes it, and you should revoke that bot.)
    Everything else in that folder is kept and printed as `kept <name> (not the kit's)`: the Talos app's data
    (`app/`, `action-rules.yaml`, `brand.json`), and anything you or another tool put there (`secrets/`,
    `browser/`, `voice/`, notes). Delete those by hand when you are sure.
    `chronos-dir` says where Chronos is, so it stays while Chronos is still installed; the next command removes it with Chronos.
-   That also works when you have moved or deleted the clone Chronos was set up from: run the command from the clone's new
-   place, or from your agent folder. With the clone gone, `--purge-chronos` in the agent folder removes the launchd agents
-   and names the data to delete by hand.
+   If you moved or deleted the clone, run the command from its new place, or from your agent folder.
    `--purge-app` also deletes the app's data (`app/`, `action-rules.yaml`, `brand.json`). It asks first, before
    anything else changes: type `purge-app` on a real terminal (piped input and `--yes` are refused, and a wrong
    answer leaves everything untouched). It still never deletes entries it does not know; it lists them for you.
 
-   Before you use `--purge-app`, turn off "Open Talos when I log in" (Mac Permissions & Startup > General), quit Talos.app and stop the agent. It first stops and removes the login jobs Talos made for
+   Before you use `--purge-app`, turn off "Open Talos when I log in" (Settings > This Mac > General), quit Talos.app and stop the agent. It first stops and removes the login jobs Talos made for
    that data: the background helper (`com.talos.supervise`) and, if you ran one, a relay on this Mac (`com.talos.relay-local`).
    If one of them will not stop, the app's data is kept, the command that turns the job off is printed, and you can run this again.
    A job that serves another Talos folder is left alone. Opening Talos.app sets the helper up again, so delete the app
@@ -56,9 +54,8 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    alone; the command then says which folder it runs from. One it cannot tell apart: a checkout of your own in Desktop,
    Documents or Downloads runs from the copy in `~/.local/share/chronos`, as Talos's does, so it can be removed too.
 
-   An older kit cloned Chronos to `~/.local/share/talos/chronos`. The uninstaller deletes that clone once nothing uses it, but
-   only when it is as Talos installed it. If you changed it (an edited or new file, a commit, a stash, a linked git worktree), or it could not be
-   checked, it stays, and the uninstaller prints where it is and why. Delete it by hand when you are sure.
+   An older kit cloned Chronos to `~/.local/share/talos/chronos`. The uninstaller deletes that clone once nothing uses it; one you changed
+   stays, and it prints where it is.
 
    Check: `launchctl list | grep -i chronos` should print nothing, and `ls ~/Library/LaunchAgents | grep -i chronos`
    should print nothing.

@@ -544,7 +544,7 @@ describe('thread files entry', () => {
       cleanup()
       renderWith(<Sidebar />, withoutFiles(setup()), '/', '/')
       fireEvent.click(screen.getByRole('button', { name: /^More/ })) // opens the sidebar's menu
-      await screen.findByRole('menuitem', { name: 'Nyx' })
+      await screen.findByRole('menuitem', { name: 'Memory' })
       expect(screen.queryByRole('menuitem', { name: 'Thread files' })).toBeNull()
     })
 

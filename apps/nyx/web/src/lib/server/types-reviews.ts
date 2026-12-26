@@ -1,4 +1,4 @@
-// What the core sends for a proposal (docs/API.md 6.6, 11.2 to 11.4), as the app reads it: parsed in validate-reviews.ts, from known fields only.
+// What the core sends for a proposal, as the app reads it: parsed in validate-reviews.ts, from known fields only.
 import type { Day, Instant, Page, PagePerson } from './types.ts';
 
 export type ProposalState = 'open' | 'changes_requested' | 'merged' | 'rejected' | 'withdrawn' | 'expired';

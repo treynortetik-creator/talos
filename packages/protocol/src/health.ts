@@ -1,5 +1,5 @@
-// Health alarms (docs/V2-FEATURES.md V2). The relay watchdog owns every Mac-side alert (once per outage, quiet window
-// respected); ntfy is an optional second path. The hourly external check (V2.4) is dropped for now (owner, 2026-10-29;
+// Health alarms. The relay watchdog owns every Mac-side alert (once per outage, quiet window
+// respected); ntfy is an optional second path. The hourly external check is dropped for now (owner, 2026-10-29;
 // v1.1): no /api/health, no HEALTH_TOKEN, no external_check field.
 import { z } from 'zod'
 import { IsoTs } from './ids.ts'
@@ -52,7 +52,7 @@ export const HealthBeat = z.object({
   /** False from this bridge: voice input is archived (docs/archived/voice.md). Still sent, since a relay from before the archive requires it;
    * an older bridge may still say true. Nothing reads it. */
   stt: z.boolean().optional(),
-  sqlite: z.object({ fts5: z.boolean() }), // probe result (V3.1); false = search/memory not advertised
+  sqlite: z.object({ fts5: z.boolean() }), // probe result; false = search/memory not advertised
   /** Free bytes on the volume the bridge keeps its data on: a number only, never a path. Absent from an older bridge. */
   disk_free_bytes: z.number().int().nonnegative().optional(),
   /**

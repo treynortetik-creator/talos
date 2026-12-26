@@ -1,4 +1,4 @@
-// Share to Talos (docs/V2-FEATURES.md V4.3, V4.7). Shared material is ALWAYS external: on the token path (an iOS Shortcut)
+// Share to Talos. Shared material is ALWAYS external: on the token path (an iOS Shortcut)
 // the whole row arrives as `trust=external`; on the signed `/share` page only the typed note is owner words and the
 // material travels in `share_content`, wrapped by the bridge. A token can do one thing: put a row into Inbox.
 import { z } from 'zod'

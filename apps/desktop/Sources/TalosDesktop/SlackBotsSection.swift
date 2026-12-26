@@ -9,11 +9,20 @@ import TalosSupervisor
 struct SlackBotsSection: View {
   let configPath: String
   let config: DesktopConfig
+  let typed: SettingsTyped
+  /// As the one row "Slack key" of Setup, which is there on every Mac and says so where there is no connection.
+  var asRow = false
   @State private var rows: [SlackBots.Row]?
 
   var body: some View {
     Group {
-      if let rows {
+      if asRow {
+        SettingsMacRow(.slackKey, line: rows?.isEmpty == false ? nil : "This Mac has no Slack connection.") {
+          EmptyView()
+        } below: {
+          ForEach(rows ?? [], id: \.id) { SlackBotRow(row: $0, config: config, typed: typed, onChanged: reload).padding(.horizontal, -18) }
+        }
+      } else if let rows {
         SettingsSection(title: "Slack bots") {
           if rows.isEmpty {
             SettingsCaption("No Slack bot connections yet.", size: 12)
@@ -21,7 +30,7 @@ struct SlackBotsSection: View {
             SettingsCard {
               ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                 if i > 0 { SettingsDivider() }
-                SlackBotRow(row: row, config: config, onChanged: reload)
+                SlackBotRow(row: row, config: config, typed: typed, onChanged: reload)
               }
             }
           }
@@ -37,8 +46,9 @@ struct SlackBotsSection: View {
 private struct SlackBotRow: View {
   let row: SlackBots.Row
   let config: DesktopConfig
+  @ObservedObject var typed: SettingsTyped
   let onChanged: () -> Void
-  @State private var draft = SlackBots.TokenDraft()
+  private var draft: SlackBots.TokenDraft { typed.slackTokens[row.id] ?? .init() }
   @State private var busy = false
   @State private var note = ""
   @State private var ok = true
@@ -46,10 +56,10 @@ private struct SlackBotRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(row.name).font(OB.body(14)).foregroundStyle(SP.ink)
+      Text(row.name).settingsFont(14).foregroundStyle(SP.ink)
       SettingsCaption(SlackBots.statusWords(row.status), color: row.status == .invalid ? SP.orange : SP.muted, size: 12)
       HStack(spacing: 8) {
-        SecureField("xoxb-\u{2026}", text: $draft.text)
+        SecureField("xoxb-\u{2026}", text: Binding(get: { draft.text }, set: { typed.slackTokens[row.id] = .init(text: $0) }))
           .settingsField()
           .font(.system(.body, design: .monospaced))
           .onSubmit { save() }
@@ -72,7 +82,7 @@ private struct SlackBotRow: View {
   }
 
   private func save() {
-    var bytes = draft.take()  // the field is empty from here on, whatever happens next
+    var bytes = typed.slackTokens[row.id, default: .init()].take()  // the field is empty from here on, whatever happens next
     guard !bytes.isEmpty, !busy else {
       for i in bytes.indices { bytes[i] = 0 }
       return

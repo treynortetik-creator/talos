@@ -1,4 +1,4 @@
-// The history indexer (docs/V2-FEATURES.md V3.1 isolation rules). It listens to HistoryStore.onWrite, so the message row is
+// The history indexer. It listens to HistoryStore.onWrite, so the message row is
 // already written when it runs: committed, or inside the writer's own transaction, which then keeps or drops the index row with
 // it. It applies each change in its own transaction (a savepoint in that case) inside try/catch; on any error that rolls back
 // alone and `search_dirty=1` is set (in its own try), so a message write can never fail because of search. A reconcile pass

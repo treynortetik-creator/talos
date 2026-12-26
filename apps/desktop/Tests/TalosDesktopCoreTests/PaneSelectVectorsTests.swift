@@ -4,7 +4,7 @@ import Testing
 @testable import TalosDesktopCore
 
 /// The verdicts the Mac's reader (`PaneSelect`) and the Linux supervisor's (apps/bridge/src/supervisor/pane-select.ts) are both checked against:
-/// Fixtures/pane-select-vectors.json, read by apps/bridge/test/supervisor/pane-select.test.ts too. Every capture and synthetic screen: read exactly
+/// Fixtures/pane-select-vectors.json. Every capture and synthetic screen: read exactly
 /// as the table says (kind, card subject, the text an answer is tied to, byte for byte), and nothing the table does not list is read.
 @Suite("PaneSelect shared verdicts")
 struct PaneSelectVectorsTests {

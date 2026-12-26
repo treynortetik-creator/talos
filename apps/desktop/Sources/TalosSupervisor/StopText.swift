@@ -19,7 +19,7 @@ extension Supervisor.StopReason {
   }
 
   /// Any cause without words of its own: some never pass on a second try (the extra lock refuses the folder), so it says where the reason is.
-  static let startFailedOtherwise = "Your agent couldn\u{2019}t start. Try again. If it keeps happening, the reason is in Advanced: Show the Mac app\u{2019}s log."
+  static let startFailedOtherwise = "Your agent couldn\u{2019}t start. Try again. If it keeps happening, the reason is in \(MacSettingsText.setupPath): \(MacSettingsNativeRow.appLog.title)."
 
   /// Why a start failed, in plain words, when the owner can do something about it; nil for the rest. The raw reason is in the log
   /// (`start_failed why=`).

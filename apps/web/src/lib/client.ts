@@ -32,6 +32,7 @@ import type { SecretClient } from './secretClient.ts'
 import type { TermClient } from './termClient.ts'
 import type { TraceClient } from './traceClient.ts'
 import type {
+  AgentSignInClient,
   AgentsMdClient,
   BugReportClient,
   FilesClient,
@@ -318,8 +319,10 @@ export interface TalosClient {
   readonly waiting?: WaitingClient
   /** Which folders Memory's Notes show, picked in Settings. Absent on a client that cannot ask the Mac. */
   readonly memoryFolders?: MemoryFoldersClient
-  /** Memory > Nyx: sign-in, search and open through the Mac (the Mac must list `nyx-read/1`). Absent on a client that cannot ask the Mac. */
+  /** Nyx (/memory/nyx): sign-in, search and open through the Mac (the Mac must list `nyx-read/1`). Absent on a client that cannot ask the Mac. */
   readonly nyxRead?: NyxReadClient
+  /** Settings > Other agents: signing in to an agent that is not Claude (the Mac says `agent_signin` in `workers.status`). */
+  readonly agentSignIn?: AgentSignInClient
   /** Settings > Voice: the local voice's download, picker and sample (the Mac must list `voice-local/1`). */
   readonly voiceLocal?: VoiceLocalClient
   /** The bug reporter (Mac's versions and logs, and the signed post to the relay). Absent in a fake that does not model it. */

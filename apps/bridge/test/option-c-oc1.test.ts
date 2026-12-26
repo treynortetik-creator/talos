@@ -170,7 +170,9 @@ describe('OC1: worker mode is fail-closed', () => {
   test('tools: only the worker list; another thread is refused naming only its own', async () => {
     const hh = await hub()
     const w = await startWorker(hh.home, hh.relay.httpUrl, false)
-    expect(w.tools.map((t) => t.name).sort()).toEqual([...WORKER_BRIDGE_TOOLS].sort())
+    expect(w.tools.map((t) => t.name).sort()).toEqual(
+      [...WORKER_BRIDGE_TOOLS].filter((t) => t !== 'memory_lookup').sort(),
+    ) // that one is a project's
     // a thread session sets up its own sub-threads (create_thread); archiving them goes through config_propose, so it has no archive_thread
     expect(w.tools.some((t) => t.name === 'create_thread')).toBe(true)
     expect(w.tools.some((t) => t.name === 'archive_thread')).toBe(false)

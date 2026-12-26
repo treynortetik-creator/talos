@@ -174,7 +174,7 @@ export const bridgeFrames = {
         this.clearThreadQueued(frame.thread_id)
         return this.fanOut(raw)
       }
-      // every answer in V2_READ_RESPONSE_FRAME_TYPES goes here (test/core/files-sent-relay.test.ts): without its case,
+      // every answer in V2_READ_RESPONSE_FRAME_TYPES goes here: without its case,
       // files.sent_list was dropped and the app said the Mac was offline. secret.result answers a sealed secret.give and is never stored
       case 'search.results':
       case 'memory.listing':
@@ -198,12 +198,13 @@ export const bridgeFrames = {
       case 'mcp_added.result':
       case 'waiting.result':
       case 'nyx.read_result':
+      case 'agent.signin_result':
       case 'voice.local_result':
       case 'secret.keys_result':
       case 'secret.result':
         return this.ephemeral.onResponse(frame, raw)
       case 'health.beat':
-        // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one (V2.3, rule 1)
+        // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one
         this.d.store.setState('health_beat', JSON.stringify(frame.beat))
         // Main's state is in presence (the app's sign-in banner): a change goes out at once
         if (noteBridgeMain(this.d.store, frame.beat.main)) {

@@ -80,7 +80,7 @@ function writeHead(home: string, opts: { stale?: boolean; pid?: number } = {}) {
 }
 
 /** A runner with the real file store, the real nonce files and a query that spawns its stand-in through the SDK's spawn option. */
-function runnerFor(home: string, ids: string[]) {
+function runnerFor(home: string, ids: string[], ownGroup = false) {
   // the folder as the launch check reads it (realpath): a TMPDIR under a symlink (macOS /var) must not look like a moved folder
   const cwd = realpathSync(home)
   const threads: WorkerThread[] = ids.map((id) => ({ ...FAKE_THREAD, id, cwd, runtime: 'sdk' }))
@@ -91,8 +91,8 @@ function runnerFor(home: string, ids: string[]) {
     if (!spawn) throw new Error('the options carry no spawnClaudeCodeProcess')
     const env = p.options.env as Record<string, string>
     const proc = spawn({
-      command: 'sh',
-      args: ['-c', 'sleep 300 & echo $!; wait'],
+      command: ownGroup ? 'bash' : 'sh', // Linux's sh (dash) knows no `set -m` without a terminal
+      args: ['-c', `${ownGroup ? 'set -m; ' : ''}sleep 300 & echo $!; wait`], // set -m: the sleep leads a group of its own
       cwd: p.options.cwd as string,
       env,
       signal: new AbortController().signal,
@@ -161,6 +161,60 @@ describe('the hub admits a stored SDK entry', () => {
     expect(server.checkHello(proof, s.member)).toBeNull()
     expect(server['checkWorkerProof'](proof, s.member, 'session')).toBeNull()
     await runner.stop('trip')
+  })
+
+  // Codex starts each tool server in a group of its own (chatgpt/driver.ts): its parents stand for the group, for `hello` alone
+  it('admits a process in a group of its own only below the recorded process of an agent that is not Claude', async () => {
+    const hh = await hub()
+    writeHead(hh.home)
+    const { runner, spawned } = runnerFor(hh.home, ['trip', 'garden'], true)
+    await runner.notify('trip')
+    await runner.notify('garden')
+    const [trip, garden] = [spawned.get('trip') as Spawned, spawned.get('garden') as Spawned]
+    await waitFor(() => trip.member > 0 && garden.member > 0)
+    started.push(trip.member, garden.member)
+    expect(pgidOf(trip.member)).toBe(trip.member)
+    const server = hh.bridge.hub
+    if (!server) throw new Error('expected a live hub')
+    const record = (id: string, fields: Record<string, unknown>) => {
+      const file = JSON.parse(readFileSync(sdkWorkersPath(hh.home), 'utf8'))
+      Object.assign(file.threads[id], fields)
+      writeFileSync(sdkWorkersPath(hh.home), JSON.stringify(file))
+    }
+    const good = { thread_id: 'trip', pid: trip.member, nonce: nonceOf(hh.home, 'trip') }
+    type Kind = Parameters<(typeof server)['checkWorkerProof']>[2]
+    const code = (p: Partial<typeof good> = {}, peer: number | undefined = p.pid ?? good.pid, kind: Kind = 'hello') => {
+      server['workers'].refresh()
+      return server['checkWorkerProof']({ ...good, ...p }, peer, kind)?.code ?? null
+    }
+    expect(code()).toBe('not_owner') // a Claude thread: as before
+    for (const sdk_agent of ['claude', '', 1]) {
+      record('trip', { sdk_agent })
+      expect(code()).toBe('not_owner')
+    }
+    record('trip', { sdk_agent: 'chatgpt' })
+    expect(code()).toBeNull()
+    expect(code({}, trip.member, 'session')).toBe('not_owner')
+    expect(code({}, trip.member, 'pane-hook')).toBe('not_owner')
+    expect(code({ nonce: 'x'.repeat(20) })).toBe('not_owner')
+    expect(server.checkHello(good, undefined)?.code).toBe('not_owner')
+    expect(code({}, process.pid)).toBe('not_owner') // the caller is not the process it names
+    expect(code({}, trip.proc.pid)).toBe('not_owner')
+    expect(code({ pid: garden.member })).toBe('not_owner') // below another thread's agent
+    expect(code({ thread_id: 'garden', nonce: nonceOf(hh.home, 'garden'), pid: garden.member })).toBe('not_owner') // Claude's
+    const stranger = Bun.spawn(['sleep', '300'], { detached: true }).pid // the same user's, with no such parent
+    started.push(stranger)
+    expect(code({ pid: stranger })).toBe('not_owner')
+    const { pane_start } = stored(hh.home, 'trip')
+    record('trip', { pane_start: 'another-start' }) // the recorded number belongs to another process now
+    expect(code()).toBe('not_owner')
+    record('trip', { pane_start })
+    expect(code()).toBeNull()
+    process.kill(trip.proc.pid as number, 'SIGKILL') // the agent is gone, its tool server is left behind
+    await waitFor(() => pgidOf(trip.proc.pid as number) === undefined)
+    expect(code()).toBe('not_owner')
+    await runner.stop('trip')
+    await runner.stop('garden')
   })
 
   it('refuses a wrong pid, a wrong nonce and a stale supervisor record', async () => {

@@ -56,7 +56,7 @@ export const LIMITS: Record<string, Limit[]> = {
   sched_retry: [{ capacity: 6, windowMs: HOUR }],
   // Heartbeat test runs (docs/HEARTBEAT.md): each one starts real programs on the Mac, so 6 an hour for the owner.
   heartbeat_test: [{ capacity: 6, windowMs: HOUR }],
-  // v2 features (docs/V2-FEATURES.md V3.4, V4.5, V5.4). search and memory are keyed per socket; share per IP / token.
+  // v2 features. search and memory are keyed per socket; share per IP / token.
   search: [{ capacity: 120, windowMs: MIN }],
   memory: [{ capacity: 60, windowMs: MIN }],
   // Read aloud: the first ask of a tap plus about one follow-up per 1.5 s while the Mac makes the audio.

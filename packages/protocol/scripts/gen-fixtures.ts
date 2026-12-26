@@ -636,7 +636,7 @@ unsigned['workers.status'] = {
   },
 }
 
-// ---- v2 features (docs/V2-FEATURES.md V1.3) --------------------------------------------------------------------------
+// ---- v2 features --------------------------------------------------------------------------
 const NOTE_SHA = 'cd'.repeat(32)
 unsigned['health.beat'] = {
   ...env('health.beat', 100),
@@ -965,7 +965,7 @@ const sameButSig = (a: Record<string, unknown>, b: Record<string, unknown>) => {
   const { osig: _b, ...y } = b
   return JSON.stringify(x) === JSON.stringify(y)
 }
-// `--check`: compare only, and fail when a committed fixture is not up to date. test/fixtures-fresh.test.ts runs it.
+// `--check`: compare only, and fail when a committed fixture is not up to date.
 const check = process.argv.includes('--check')
 const stale: string[] = []
 for (const [name, frame] of Object.entries(out)) {

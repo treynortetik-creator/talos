@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The glue between .github/workflows/ci-runner.yml and scripts/ci-local.sh, on the self-hosted runner (label talos-ci).
-# Logic lives here, not in the workflow, so scripts/ci-runner.test.ts can run it. docs/CI-LOCAL.md, "On the self-hosted runner".
+# Logic lives here, not in the workflow, so scripts/ci-runner.test.ts can run it. docs/CI-MACHINES.md.
 #
 #   ci-runner.sh guard   refuse anything that is not a push to main, the nightly or a dispatch of a plain ref; a PR is always refused (exit 1, says why)
 #   ci-runner.sh tools   which pinned tools the runner already has at the pinned version (lines for $GITHUB_OUTPUT)

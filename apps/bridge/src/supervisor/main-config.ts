@@ -76,7 +76,7 @@ export function readSupervisorConfig(
   home: string,
   userHome: string,
   // The Mac's desktop.json speaks only for the app's own home (isMacAppHome), so that is the only home it defaults for: it feeds
-  // `sdk_default` and the permission-mode carry-over. A caller that passes a path (a test seam) is believed over isMacAppHome.
+  // `sdk_default`, `auto_restart` and the permission-mode carry-over. A caller that passes a path (a test seam) is believed over isMacAppHome.
   desktop?: string,
   warn: (message: string) => void = (m) => console.error(`[supervisor] ${m}`),
 ): MainLaunchConfig | { error: string } {
@@ -166,7 +166,8 @@ export function readSupervisorConfig(
     args: finalArgs,
     env: { ...((o.env as Record<string, string> | undefined) ?? {}) },
     host: 'tmux',
-    autoRestart: (o.auto_restart as boolean | undefined) ?? true,
+    // the owner's switch in the app; supervisor.json speaks where no app does
+    autoRestart: mac?.autoRestart ?? (o.auto_restart as boolean | undefined) ?? true,
     autoConfirmRestart: (o.auto_confirm_restart as boolean | undefined) ?? true,
     startOnLaunch: (o.start_on_launch as boolean | undefined) ?? true,
     workers: o.workers !== false,

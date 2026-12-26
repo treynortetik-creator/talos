@@ -2,7 +2,7 @@
 // source instead of drawing them: every switch, choice and box on a Settings page needs an id that has an entry.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEV_ROWS } from '@talos-app/protocol'
+import { DEV_ROWS, MAC_SETTINGS_ROWS } from '@talos-app/protocol'
 import { expect, it } from 'vitest'
 import { SETTING_ANCHORS, SETTINGS_INDEX, searchSettings } from '../../src/features/settings/settingsIndex.ts'
 
@@ -28,6 +28,7 @@ const PART_OF: Record<string, string> = {
   'AgentSettingsSection.tsx {id}': 'timezone', // drawn by a Field, which has the id
   'MediaRetentionSection.tsx {id}': 'media-keep', // drawn by a KeepRow, which has the id
   'DeveloperSection.tsx {id}': 'dev-thread_fence', // one per DEV_ROWS row, each with its own entry
+  'OtherAgentsSection.tsx The code from the page': 'gemini',
   'sections.tsx Quiet hours start': 'quiet-on',
   'sections.tsx Quiet hours end': 'quiet-on',
   'sections.tsx Code size': 'code-font',
@@ -70,6 +71,7 @@ it('every setting on a Settings page has an entry, every entry is on a page, and
     ...[...all.matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]),
     ...DEV_ROWS.map((r) => `dev-${r.key}`),
     'agent-tools',
+    ...MAC_SETTINGS_ROWS.map((r) => `mac-${r.id}`), // drawn from the same list
   ])
   expect(
     [...SETTING_ANCHORS].filter((a) => !drawn.has(a)),

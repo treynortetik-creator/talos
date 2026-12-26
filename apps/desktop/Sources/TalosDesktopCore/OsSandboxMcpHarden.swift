@@ -298,9 +298,20 @@ public enum OsSandboxMcpHarden {
 
   /// The reason an argument cannot be allowed, or nil: a path where a session can write, a `.` or `..` segment, a flag that loads code.
   static func argProblem(_ a: String, python: Bool, _ ctx: Context) -> String? {
+    if a.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) { return "an argument has a control character" }
+    // a `file://` address that names a host is read only where the word, or a flag's value, starts
+    let ns = a as NSString
+    let eq = ns.range(of: "=").location
+    let value = a.range(of: "^-(?:[A-Za-z]|.*=)", options: .regularExpression) == nil ? 0 : eq == NSNotFound ? 2 : eq + 1
+    let hosted = try? NSRegularExpression(pattern: "(?<![A-Za-z])file://(?=[^/])", options: [.caseInsensitive])
+    if hosted?.matches(in: a, range: NSRange(location: 0, length: ns.length)).contains(where: { $0.range.location != 0 && $0.range.location != value }) == true {
+      return "an argument holds a file: address that cannot be checked"
+    }
     if loaders.contains(where: { a == $0 || a.hasPrefix($0 + "=") }) {
       return "an argument (\(a.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? a)) loads a file or code"
     }
+    // a `%` stands for another character there, so the folder it names cannot be read
+    if a.utf8.contains(0x25), a.range(of: "(^|[^A-Za-z])file:", options: [.caseInsensitive, .regularExpression]) != nil { return "an argument is a file: address with a % in it" }
     if python && starts(a, "-X") { return "an argument (-X) changes how python runs" }
     if a.utf8.contains(0x2F), hasDotPart(a) { return "an argument is a path with a . or .. part" }
     guard let path = wordPath(a, userHome: ctx.userHome) else { return nil }
@@ -314,10 +325,11 @@ public enum OsSandboxMcpHarden {
     return nil
   }
 
-  /// The reason a piece of a word (split on spaces, `=`, `:`, `,` and the characters a shell reads) cannot be allowed, or nil: an absolute path, or one under `~`, where a
-  /// session can write; a relative piece that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
+  /// The reason a stretch of a word (between spaces, `=`, `:`, `,` and the characters a shell reads: `pathStretches`) cannot be allowed, or nil: an absolute path, or one under `~`, where a
+  /// session can write; a relative one that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
   static func pieceProblem(_ word: String, _ ctx: Context) -> String? {
-    for p in N.pieces(word) {
+    guard let stretches = N.pathStretches(word) else { return "an argument holds more paths than can be checked" }
+    for p in stretches {
       let path = p == "~" || starts(p, "~/") ? P.resolve(ctx.userHome, String(p.dropFirst(2))) : p
       if starts(path, "/"), !outside(path, ctx.writable) { return "an argument is a path where a session can write" }
       if !starts(path, "/"), path.utf8.contains(0x2F) {
@@ -325,6 +337,10 @@ public enum OsSandboxMcpHarden {
         if !outside("/" + path, ctx.writable) { return "an argument is a path where a session can write" }
       }
     }
+    // a folder whose own path holds such a character is also looked for by itself (also as written without the Mac's `/private`)
+    let text = OsSandboxFolder.foldName(word)
+    func named(_ d: String) -> Bool { N.namesFolder(text, OsSandboxFolder.foldName(d)) }
+    if ctx.writable.contains(where: { named($0) || (starts($0, "/private/") && named(String($0.dropFirst(8)))) }) { return "an argument is a path where a session can write" }
     return nil
   }
 
@@ -343,6 +359,7 @@ public enum OsSandboxMcpHarden {
     // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all;
     // a whole plain https address is read anyway, because none of its characters hides a name
     if args.contains(where: { $0.unicodeScalars.contains(where: N.shellMeta.contains) && !N.isPlainHttpsURL($0) }) { return .why("an argument has a character a shell reads") }
+    if N.tooManyPaths(args) { return .why("its arguments hold more paths than can be checked") }
     guard let found = resolveProgram(command, ctx) else { return .why("its command is not an absolute path or a program on a safe PATH") }
     let real = found.real
     if !outside(real, ctx.writable) || ctx.writable.contains(where: { OsSandboxFolder.fenceUnder(OsSandboxFolder.foldName(found.written), OsSandboxFolder.foldName($0)) }) {
@@ -400,12 +417,24 @@ public enum OsSandboxMcpHarden {
 
   private static func under(_ p: String, _ d: String) -> Bool { d == "/" || OsSandboxFolder.under(p, d) }
 
+  /// An absolute path in single quotes as the first word of a line, and a whole word.
+  private static let quotedProgram = try? NSRegularExpression(pattern: #"^'(/[^']*)'(?=\s|\z)"#)
+
   /// An http or sse server: copied as it is; a `headersHelper` (a program Claude Code runs) must pass the same command rule.
   private static func remote(_ def: [String: Any], _ ctx: Context) -> Outcome {
     guard let raw = def["headersHelper"] else { return .ok(def) }
-    guard let line = raw as? String, line.unicodeScalars.allSatisfy({ !N.shellMeta.contains($0) }) else { return .why("its headersHelper is not a plain command") }
+    guard let line = raw as? String else { return .why("its headersHelper is not a plain command") }
+    // the program's path alone may be in single quotes (a folder with a space), as the shell reads it: it is read without them
+    var first: [String] = []
+    var tail = line
+    if let m = quotedProgram?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) {
+      first = [(line as NSString).substring(with: m.range(at: 1))]
+      tail = (line as NSString).substring(from: m.range.length)
+    }
+    if (first + [tail]).contains(where: { $0.unicodeScalars.contains(where: N.shellMeta.contains) }) { return .why("its headersHelper is not a plain command") }
     if N.hasNonAscii(line) { return .why("its headersHelper has a character outside plain ASCII") }
-    let words = line.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    let words = first + tail.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    if N.tooManyPaths(Array(words.dropFirst())) { return .why("its headersHelper holds more paths than can be checked") }
     // one program by an absolute path (no lookup on the PATH), outside every folder a session can write by the name written and by where it leads
     let found = words.first.flatMap { starts($0, "/") ? resolveProgram($0, ctx) : nil }
     guard let found, outside(found.real, ctx.writable),

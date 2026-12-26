@@ -143,8 +143,7 @@ describe('csrf routes', () => {
 describe('device last used', () => {
   // A device's "last used" time: written when the device is really in use (an authenticated request, a frame that shows a
   // person, a signed notification action), at most once per window, never for another device and never for a revoked one.
-  // Not written by a socket upgrade or by the relay's own session checks (the real-socket cases are in
-  // device-last-used-socket.test.ts).
+  // Not written by a socket upgrade or by the relay's own session checks.
   afterEach(afterEachReset)
 
   type H = Awaited<ReturnType<typeof makeHarness>>

@@ -4,7 +4,7 @@ import TalosTestSupport
 
 @testable import TalosDesktopCore
 
-/// The app's reader of the SDK host's session-id file (docs/desktop-session-handoff.md): what a valid file gives, every way a file can be wrong
+/// The app's reader of the SDK host's session-id file (docs/desktop-settings-handoff.md): what a valid file gives, every way a file can be wrong
 /// (deleted and reported bad, never applied), and the leftover of a cut-short take.
 @Suite("The session-id hand-off file")
 struct DesktopSessionHandoffTests {

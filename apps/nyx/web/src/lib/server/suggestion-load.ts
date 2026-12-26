@@ -1,4 +1,4 @@
-// /suggestion/:id: a suggestion the person made, where it is, and what they can do with it (docs/API.md 11.4 to 11.7, 11.10): approve it themselves (an owner or
+// /suggestion/:id: a suggestion the person made, where it is, and what they can do with it: approve it themselves (an owner or
 // curator), take it back, answer a question, or send it again. Sends follow the same rules as the suggest form: checks first, the one-use token, the browser's own
 // Origin, and the words kept whatever the answer.
 import { error, fail, redirect } from '@sveltejs/kit';
@@ -35,7 +35,7 @@ export async function loadSuggestion(event: LoadEvent) {
     if (!REVIEWS_ON) error(404, { message: 'failed' });
     redirect(303, `/reviews/${params.id}`);
   }
-  // The page's owner (the proposal names who was asked, which is not always the owner): for "until [owner] or a curator approves it" and "[owner] has been told"
+  // The page's owner (the proposal names who was asked, which is not always the owner): for "until [owner] or a curator approves it" and "[owner] owns the page and gets no message about it"
   let owner: string | null = null;
   if (view.proposal.page) {
     try {

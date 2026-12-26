@@ -102,7 +102,7 @@ public enum TalosAppLocator {
   }
 
   /// The folders tmux is looked in after the PATH it was given: Homebrew's two, then the two the no-admin route puts it in
-  /// (`install.sh` prints it; docs/MAC-SECOND-USER-RUN-SHEET.md): `~/.local/bin` and micromamba's `~/.local/talos-tmux/bin`.
+  /// (`install.sh` prints it): `~/.local/bin` and micromamba's `~/.local/talos-tmux/bin`.
   /// An app started from Finder or at login has a bare PATH (/usr/bin:/bin:...) that holds none of them.
   public static func tmuxFolders(home: String, bundled: String? = BundledTools.dir) -> [String] {
     ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.local/talos-tmux/bin"] + (bundled.map { [$0] } ?? [])
@@ -125,7 +125,7 @@ public enum TalosAppLocator {
 
   /// One plain sentence for when nothing is found, naming the Settings field (audit D7).
   public static let notFoundMessage =
-    "Talos couldn't find the talos-app command. Open \(MacSettingsText.connectionPath) and fill in “talos-app command”, "
+    "Talos couldn't find the talos-app command. Open \(MacSettingsText.setupPath) and fill in “talos-app command”, "
     + "for example: bun run /path/to/talos-app/apps/bridge/src/cli.ts (the first word is looked up on your PATH)"
 
   /// Settings stores the command as one line; desktop.json stores an argument list. Quotes group words with spaces.

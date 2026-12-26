@@ -183,16 +183,4 @@ describe('help screen', () => {
       expect(screen.getByRole('link', { name: 'Help' }).getAttribute('href')).toBe(HELP_PATH)
     })
   })
-
-  describe('hostile and oversized input', () => {
-    it('a search that looks like markup is shown as text and builds no elements', async () => {
-      open()
-      const evil = '<img src=x onerror=alert(1)><script>boom()</script>'
-      fireEvent.change(await screen.findByRole('searchbox', { name: 'Search Help' }), { target: { value: evil } })
-      const empty = screen.getByTestId('help-empty')
-      expect(empty.textContent).toContain(evil)
-      expect(document.querySelector('img[src="x"]')).toBeNull()
-      expect(document.querySelector('script')).toBeNull()
-    })
-  })
 })

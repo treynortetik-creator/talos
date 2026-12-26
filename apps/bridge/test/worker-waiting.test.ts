@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Notification } from '../src/notify.ts'
 import { FLEET_HANDOVER_MS, PeerLedger } from '../src/peer/ledger.ts'
+import { firstTurnPort } from '../src/sdk-thread/first-turn.ts'
+import { giveBackFirstReads, noteFirstReads, takeFirstRead } from '../src/worker/first-reads.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 import { holdsOpen, messageWaits } from '../src/worker/waiting.ts'
 
@@ -103,6 +105,24 @@ describe('messageWaits', () => {
     expect(x.waits()).toBe(true)
     expect(x.waits(NOW + FLEET_HANDOVER_MS)).toBe(false)
   })
+})
+test('a message put into a turn waits again only when the turn did nothing with it, and never while it may still go in', () => {
+  const x = hub()
+  const handOut = (id: string) => {
+    if (x.store.claim(id, 'worker:trip', NOW)) noteFirstReads(x.db, 'trip', `turn-${id}`, [id])
+    return `turn-${id}`
+  }
+  for (const id of ['late', 'unsent', 'worked', 'cut']) x.route(id)
+  // the session read for itself first: the turn may not have it any more
+  handOut('late')
+  expect([giveBackFirstReads(x.db, 'trip'), takeFirstRead(x.home, 'turn-late')]).toEqual([1, false])
+  expect([takeFirstRead(x.home, handOut('worked')), giveBackFirstReads(x.db, 'trip')]).toEqual([true, 0])
+  handOut('unsent')
+  // after a kill, with no conversation to look into: the saved mark of a used tool counts, for a message that went in
+  const { recover } = firstTurnPort({ home: x.home, loginEnv: () => null } as Parameters<typeof firstTurnPort>[0])
+  expect(recover('trip', x.home, null, true)).toBe(true)
+  expect([takeFirstRead(x.home, handOut('cut')), recover('trip', x.home, null, false)]).toEqual([true, false])
+  expect(x.store.unclaimed('trip').map((r) => r.message_id)).toEqual(['late', 'unsent', 'cut'])
 })
 test('a card or a set wake of the thread is open; with no database that cannot be told, so it counts as open', () => {
   expect(holdsOpen(place(), 'trip')).toBe(true)

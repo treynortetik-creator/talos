@@ -2,6 +2,7 @@
 """Gmail events that wait for the rate budget are not lost once newer mail pushes them out of the newest-10 window (#1847). Runs the real `chronos triggers`."""
 import json
 import os
+import shlex
 import sys
 import time
 import unittest
@@ -19,7 +20,7 @@ class GmailEventsWaitForBudget(unittest.TestCase):
                               'box = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inbox.json")))\n'
                               'print(json.dumps({"emails": box[: int(sys.argv[2])]}))\n')
         os.chmod(fake, 0o755)
-        h.cfg["gmail_command"] = fake
+        h.cfg["gmail_command"] = shlex.quote(fake)
         h.write_cfg()
         inbox = []
 
@@ -60,7 +61,7 @@ class GmailEventsWaitForBudget(unittest.TestCase):
                               'box = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inbox.json")))\n'
                               'print(json.dumps({"emails": box[: int(sys.argv[2])]}))\n')
         os.chmod(fake, 0o755)
-        h.cfg["gmail_command"] = fake
+        h.cfg["gmail_command"] = shlex.quote(fake)
         h.write_cfg()
         h.env.pop("CHRONOS_GMAIL_COMMAND", None)
         return h

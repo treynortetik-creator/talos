@@ -1,4 +1,4 @@
-// The search index's hook into history.sqlite (docs/V2-FEATURES.md V3.1). `openHistory()` calls `installSearchIndex` for
+// The search index's hook into history.sqlite. `openHistory()` calls `installSearchIndex` for
 // EVERY process that opens the store (live bridge, headless writers, the CLI): it creates the tables if missing and
 // registers the history indexer. It never throws into a message write.
 import type { HistoryStore } from '../history-store.ts'

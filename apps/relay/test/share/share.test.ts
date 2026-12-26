@@ -1,4 +1,4 @@
-// WP-V4 acceptance, relay part (docs/V2-FEATURES.md V4.3, V4.5, V4.6): share tokens and POST /api/share against the
+// WP-V4 acceptance, relay part: share tokens and POST /api/share against the
 // REAL relay (FakeApp-less HTTP, FakeBridge behind).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

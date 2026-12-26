@@ -1,6 +1,301 @@
 {
   "shell_api": 1,
   "web_to_native": {
+    "mac_settings_get": {
+      "sample": {
+        "type": "mac_settings_get"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mac_settings_get"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mac_settings_set": {
+      "sample": {
+        "type": "mac_settings_set",
+        "req": "r12",
+        "key": "keep_awake_on_ac",
+        "value": true
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_set"
+              },
+              "req": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              "key": {
+                "type": "string",
+                "enum": [
+                  "open_at_login",
+                  "open_window_at_launch",
+                  "show_in_dock",
+                  "keep_awake_on_ac",
+                  "auto_update",
+                  "character_show",
+                  "character_wander",
+                  "character_replies",
+                  "character_seasonal",
+                  "start_session_on_launch",
+                  "auto_restart",
+                  "keep_working",
+                  "reply_banners",
+                  "open_terminal_on_dialog",
+                  "unstick_main",
+                  "sdk_default"
+                ]
+              },
+              "value": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "req",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_set"
+              },
+              "req": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              "key": {
+                "type": "string",
+                "const": "character_size"
+              },
+              "value": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "mini"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "req",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_set"
+              },
+              "req": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              "key": {
+                "type": "string",
+                "const": "quit_shortcut"
+              },
+              "value": {
+                "type": "string",
+                "enum": [
+                  "hold",
+                  "twice",
+                  "once"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "req",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_set"
+              },
+              "req": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              "key": {
+                "type": "string",
+                "const": "notify_thread"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "req",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "mac_settings_open": {
+      "sample": {
+        "type": "mac_settings_open",
+        "section": "permissions",
+        "rect": {
+          "x": 320,
+          "y": 140,
+          "width": 640,
+          "height": 600
+        },
+        "theme": {
+          "mode": "dark",
+          "name": "talos"
+        },
+        "text_size": "default"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mac_settings_open"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "agent_now",
+              "accounts",
+              "permissions",
+              "setup"
+            ]
+          },
+          "rect": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20000
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20000
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20000
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20000
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "theme": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "light",
+                  "dark"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              }
+            },
+            "required": [
+              "mode",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "text_size": {
+            "type": "string",
+            "enum": [
+              "default",
+              "large",
+              "larger",
+              "largest"
+            ]
+          },
+          "row": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "enter": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "type",
+          "section",
+          "rect",
+          "theme",
+          "text_size"
+        ],
+        "additionalProperties": false
+      }
+    },
     "ready": {
       "sample": {
         "type": "ready",
@@ -1017,6 +1312,145 @@
     }
   },
   "native_to_web": {
+    "mac_settings": {
+      "sample": {
+        "type": "mac_settings",
+        "rev": 4,
+        "rows": [
+          {
+            "key": "open_at_login",
+            "value": true,
+            "locked": null,
+            "note": "login_needs_approval"
+          },
+          {
+            "key": "keep_working",
+            "value": true,
+            "locked": "locked_while_agent_and_threads_run",
+            "note": null
+          },
+          {
+            "key": "sdk_default",
+            "value": false,
+            "locked": "not_available",
+            "note": null
+          },
+          {
+            "key": "character_size",
+            "value": "mini",
+            "locked": null,
+            "note": null
+          },
+          {
+            "key": "notify_thread",
+            "value": null,
+            "locked": null,
+            "note": null
+          }
+        ]
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mac_settings"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rows": {}
+        },
+        "required": [
+          "type",
+          "rev",
+          "rows"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mac_settings_result": {
+      "sample": {
+        "type": "mac_settings_result",
+        "req": "r12",
+        "ok": false,
+        "reason": "needs_click"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mac_settings_result"
+          },
+          "req": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_click",
+                  "locked_while_running",
+                  "locked_while_threads_run",
+                  "locked_while_agent_and_threads_run",
+                  "always_on",
+                  "unknown_thread",
+                  "could_not_save",
+                  "not_available"
+                ]
+              },
+              {}
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "req",
+          "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mac_agent_now": {
+      "sample": {
+        "type": "mac_agent_now",
+        "stopped": true,
+        "height": 96
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mac_agent_now"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "type",
+          "stopped"
+        ],
+        "additionalProperties": false
+      }
+    },
     "navigate": {
       "sample": {
         "type": "navigate",
@@ -1544,5 +1978,2468 @@
         "additionalProperties": false
       }
     }
+  },
+  "mac_settings": {
+    "notes": [
+      {
+        "code": "login_needs_approval",
+        "keys": [
+          "open_at_login"
+        ]
+      },
+      {
+        "code": "on_battery",
+        "keys": [
+          "keep_awake_on_ac"
+        ]
+      },
+      {
+        "code": "awake_refused",
+        "keys": [
+          "keep_awake_on_ac"
+        ]
+      },
+      {
+        "code": "character_snoozed",
+        "keys": [
+          "character_show"
+        ]
+      },
+      {
+        "code": "character_art_problem",
+        "keys": [
+          "character_show"
+        ]
+      },
+      {
+        "code": "character_replies_held",
+        "keys": [
+          "character_replies"
+        ]
+      },
+      {
+        "code": "character_mic_unknown",
+        "keys": [
+          "character_replies"
+        ]
+      },
+      {
+        "code": "after_reopen",
+        "keys": [
+          "keep_working"
+        ]
+      }
+    ],
+    "themes": [
+      {
+        "id": "talos"
+      },
+      {
+        "id": "paper"
+      },
+      {
+        "id": "hearth"
+      },
+      {
+        "id": "iris"
+      },
+      {
+        "id": "harbor"
+      }
+    ],
+    "rows": [
+      {
+        "id": "open_at_login",
+        "tab": "general",
+        "draw": "page",
+        "title": "Open Talos when I log in",
+        "line": "",
+        "press": true
+      },
+      {
+        "id": "open_window_at_launch",
+        "tab": "general",
+        "draw": "page",
+        "title": "Open the Talos window when Talos starts",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "show_in_dock",
+        "tab": "general",
+        "draw": "page",
+        "title": "Show Talos in the Dock",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "quit_shortcut",
+        "tab": "general",
+        "draw": "page",
+        "title": "Quit with ⌘Q",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "keep_awake_on_ac",
+        "tab": "general",
+        "draw": "page",
+        "title": "Keep my Mac awake while plugged in",
+        "line": "So your phone can reach Talos. The screen may still turn off.",
+        "press": false
+      },
+      {
+        "id": "auto_update",
+        "tab": "general",
+        "draw": "page",
+        "title": "Automatic updates",
+        "line": "Installs new versions while your agent is not working.",
+        "press": true
+      },
+      {
+        "id": "character_show",
+        "tab": "general",
+        "draw": "page",
+        "title": "Show the Talos character",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "character_wander",
+        "tab": "general",
+        "draw": "page",
+        "title": "Let it wander",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "character_size",
+        "tab": "general",
+        "draw": "page",
+        "title": "Size",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "character_replies",
+        "tab": "general",
+        "draw": "page",
+        "title": "It brings me new replies",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "character_seasonal",
+        "tab": "general",
+        "draw": "page",
+        "title": "Seasonal looks",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "start_session_on_launch",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Start my agent when Talos opens",
+        "line": "Off still reconnects to your agent if it is already running.",
+        "press": true
+      },
+      {
+        "id": "auto_restart",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Restart it if it stops by itself",
+        "line": "",
+        "press": true
+      },
+      {
+        "id": "keep_working",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Keep it working when I quit Talos",
+        "line": "",
+        "press": true
+      },
+      {
+        "id": "notify_thread",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Tell me about problems in",
+        "line": "The thread that hears when your agent keeps crashing.",
+        "press": false
+      },
+      {
+        "id": "reply_banners",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Also show reply banners with the Talos character",
+        "line": "Off: the character's bubble replaces the banner when it can show the reply.",
+        "press": false
+      },
+      {
+        "id": "open_terminal_on_dialog",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Show my agent's screen when it needs me",
+        "line": "",
+        "press": false
+      },
+      {
+        "id": "unstick_main",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Unstick my agent when it stops answering",
+        "line": "Presses Esc once and sends your message again when your agent hangs on it.",
+        "press": true
+      },
+      {
+        "id": "sdk_default",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Run my agent and threads without a window",
+        "line": "They run inside Talos. A busy one moves when it is done.",
+        "press": true
+      },
+      {
+        "id": "claude_account",
+        "tab": "accounts",
+        "draw": "native",
+        "title": "Claude account",
+        "line": "Your agent uses the Claude account you signed in with."
+      },
+      {
+        "id": "connect_this_mac",
+        "tab": "accounts",
+        "draw": "native",
+        "title": "Connect this Mac",
+        "line": "So your phone can reach your agent through it."
+      },
+      {
+        "id": "sign_out_window",
+        "tab": "accounts",
+        "draw": "native",
+        "title": "Sign out of the Talos window",
+        "line": ""
+      },
+      {
+        "id": "disconnect_this_mac",
+        "tab": "accounts",
+        "draw": "native",
+        "title": "Disconnect this Mac",
+        "line": ""
+      },
+      {
+        "id": "permission_mode",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "How much my agent asks before it acts",
+        "line": ""
+      },
+      {
+        "id": "notifications",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Notifications",
+        "line": ""
+      },
+      {
+        "id": "files_and_folders",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Files and folders",
+        "line": ""
+      },
+      {
+        "id": "protected_files",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Messages and protected files",
+        "line": "Lets your agent read your Messages and other protected files."
+      },
+      {
+        "id": "screen",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "See and use the screen",
+        "line": ""
+      },
+      {
+        "id": "screen_any_app",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Let my agent use any app",
+        "line": ""
+      },
+      {
+        "id": "allowed_apps",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Apps my agent may use",
+        "line": ""
+      },
+      {
+        "id": "screen_test",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Test screen control",
+        "line": ""
+      },
+      {
+        "id": "other_apps",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Work in other apps",
+        "line": "Lets your agent work in Mail, Calendar, Finder and other apps."
+      },
+      {
+        "id": "microphone",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Microphone",
+        "line": "Only for when your agent records something."
+      },
+      {
+        "id": "camera",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Camera",
+        "line": "Anything your agent captures."
+      },
+      {
+        "id": "contacts",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Contacts",
+        "line": "Looking people up."
+      },
+      {
+        "id": "photos",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Photos",
+        "line": "Reading your photo library."
+      },
+      {
+        "id": "music_library",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Music library",
+        "line": "Reading your music library."
+      },
+      {
+        "id": "network_folders",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Network folders",
+        "line": "Files on network shares."
+      },
+      {
+        "id": "cloud_folders",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Cloud folders",
+        "line": "iCloud Drive and other cloud folders."
+      },
+      {
+        "id": "other_apps_data",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Other apps' data",
+        "line": "Other apps' data folders."
+      },
+      {
+        "id": "check_permissions",
+        "tab": "permissions",
+        "draw": "native",
+        "title": "Check again",
+        "line": "Look again at what your Mac allows."
+      },
+      {
+        "id": "start_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Command that starts my agent",
+        "line": ""
+      },
+      {
+        "id": "import_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Import my start command",
+        "line": ""
+      },
+      {
+        "id": "take_over",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Take over a running agent",
+        "line": ""
+      },
+      {
+        "id": "agent_folder",
+        "tab": "setup",
+        "draw": "native",
+        "title": "My agent's folder",
+        "line": ""
+      },
+      {
+        "id": "agent_host",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Where my agent runs",
+        "line": ""
+      },
+      {
+        "id": "auto_confirm_restart",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Answer Claude's start-up question for me",
+        "line": ""
+      },
+      {
+        "id": "server_address",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Talos server address",
+        "line": ""
+      },
+      {
+        "id": "join_server",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Join a server",
+        "line": ""
+      },
+      {
+        "id": "talos_app_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "talos-app command",
+        "line": ""
+      },
+      {
+        "id": "connect_by_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Connect by command",
+        "line": ""
+      },
+      {
+        "id": "slack_key",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Slack key",
+        "line": ""
+      },
+      {
+        "id": "quick_message_shortcut",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Quick message shortcut",
+        "line": "Write to your agent from any app."
+      },
+      {
+        "id": "screenshot_shortcut",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Screenshot shortcut",
+        "line": "Pick part of your screen. It lands in your last thread."
+      },
+      {
+        "id": "agent_screen",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Show my agent's screen",
+        "line": ""
+      },
+      {
+        "id": "problem_report",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Problem report",
+        "line": ""
+      },
+      {
+        "id": "settings_file",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Settings file",
+        "line": ""
+      },
+      {
+        "id": "app_log",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Mac app's log",
+        "line": ""
+      },
+      {
+        "id": "copy_terminal_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Copy the terminal command",
+        "line": ""
+      },
+      {
+        "id": "copy_join_command",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Copy the command to join my agent",
+        "line": ""
+      },
+      {
+        "id": "version",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Version",
+        "line": ""
+      }
+    ],
+    "sequences": [
+      {
+        "name": "saved: the new value, then ok",
+        "steps": [
+          {
+            "direction": "web_to_native",
+            "message": {
+              "type": "mac_settings_set",
+              "req": "r12",
+              "key": "show_in_dock",
+              "value": true
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings",
+              "rev": 5,
+              "rows": [
+                {
+                  "key": "show_in_dock",
+                  "value": true,
+                  "locked": null,
+                  "note": null
+                }
+              ]
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings_result",
+              "req": "r12",
+              "ok": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "the save fails after the new value showed: the old value, then the refusal",
+        "steps": [
+          {
+            "direction": "web_to_native",
+            "message": {
+              "type": "mac_settings_set",
+              "req": "r12",
+              "key": "show_in_dock",
+              "value": true
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings",
+              "rev": 5,
+              "rows": [
+                {
+                  "key": "show_in_dock",
+                  "value": true,
+                  "locked": null,
+                  "note": null
+                }
+              ]
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings",
+              "rev": 6,
+              "rows": [
+                {
+                  "key": "show_in_dock",
+                  "value": false,
+                  "locked": null,
+                  "note": null
+                }
+              ]
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings_result",
+              "req": "r12",
+              "ok": false,
+              "reason": "could_not_save"
+            }
+          }
+        ]
+      },
+      {
+        "name": "changed again before the answer: ok writes nothing over the newer list",
+        "steps": [
+          {
+            "direction": "web_to_native",
+            "message": {
+              "type": "mac_settings_set",
+              "req": "r12",
+              "key": "show_in_dock",
+              "value": true
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings",
+              "rev": 5,
+              "rows": [
+                {
+                  "key": "show_in_dock",
+                  "value": true,
+                  "locked": null,
+                  "note": null
+                }
+              ]
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings",
+              "rev": 6,
+              "rows": [
+                {
+                  "key": "show_in_dock",
+                  "value": false,
+                  "locked": null,
+                  "note": null
+                }
+              ]
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings_result",
+              "req": "r12",
+              "ok": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "refused with nothing changed: no new list",
+        "steps": [
+          {
+            "direction": "web_to_native",
+            "message": {
+              "type": "mac_settings_set",
+              "req": "r12",
+              "key": "show_in_dock",
+              "value": true
+            }
+          },
+          {
+            "direction": "native_to_web",
+            "message": {
+              "type": "mac_settings_result",
+              "req": "r12",
+              "ok": false,
+              "reason": "could_not_save"
+            }
+          }
+        ]
+      }
+    ],
+    "gentle_rows": [
+      {
+        "name": "an extra field",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null,
+          "note": null,
+          "label": "x"
+        },
+        "read_as": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null,
+          "note": null
+        }
+      },
+      {
+        "name": "an unknown lock",
+        "row": {
+          "key": "keep_working",
+          "value": true,
+          "locked": "a_newer_lock",
+          "note": null
+        },
+        "read_as": {
+          "key": "keep_working",
+          "value": true,
+          "locked": "not_available",
+          "note": null
+        }
+      }
+    ],
+    "gentle_messages": [
+      {
+        "name": "an unknown reason",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "a_newer_reason"
+        },
+        "read_as": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "not_available"
+        }
+      }
+    ],
+    "valid": [
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_get"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_at_login",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_window_at_launch",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "show_in_dock",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "keep_awake_on_ac",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "auto_update",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_show",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_wander",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_replies",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_seasonal",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "start_session_on_launch",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "auto_restart",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "keep_working",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "reply_banners",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_terminal_on_dialog",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "unstick_main",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "sdk_default",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_size",
+          "value": "standard"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_size",
+          "value": "mini"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "quit_shortcut",
+          "value": "hold"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "quit_shortcut",
+          "value": "twice"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "quit_shortcut",
+          "value": "once"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "notify_thread",
+          "value": "general"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "notify_thread",
+          "value": null
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "accounts",
+          "rect": null,
+          "theme": {
+            "mode": "light",
+            "name": "paper"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "paper"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "paper"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "hearth"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "hearth"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "iris"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "iris"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "harbor"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "harbor"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "a-newer-theme"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "setup",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "largest"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 4,
+          "rows": [
+            {
+              "key": "open_at_login",
+              "value": true,
+              "locked": null,
+              "note": "login_needs_approval"
+            },
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_agent_and_threads_run",
+              "note": null
+            },
+            {
+              "key": "sdk_default",
+              "value": false,
+              "locked": "not_available",
+              "note": null
+            },
+            {
+              "key": "character_size",
+              "value": "mini",
+              "locked": null,
+              "note": null
+            },
+            {
+              "key": "notify_thread",
+              "value": null,
+              "locked": null,
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 0,
+          "rows": []
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_running",
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_threads_run",
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_agent_and_threads_run",
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "always_on",
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "not_available",
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "open_at_login",
+              "value": true,
+              "locked": null,
+              "note": "login_needs_approval"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_awake_on_ac",
+              "value": true,
+              "locked": null,
+              "note": "on_battery"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_awake_on_ac",
+              "value": true,
+              "locked": null,
+              "note": "awake_refused"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "character_show",
+              "value": true,
+              "locked": null,
+              "note": "character_snoozed"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "character_show",
+              "value": true,
+              "locked": null,
+              "note": "character_art_problem"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "character_replies",
+              "value": true,
+              "locked": null,
+              "note": "character_replies_held"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "character_replies",
+              "value": true,
+              "locked": null,
+              "note": "character_mic_unknown"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings",
+          "rev": 5,
+          "rows": [
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": null,
+              "note": "after_reopen"
+            }
+          ]
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "agent_now",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "microphone"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "enter": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "accounts",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "claude_account"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "setup",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "slack_key"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "newer_row"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": true
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_agent_now",
+          "stopped": false
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "needs_click"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "locked_while_running"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "locked_while_threads_run"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "locked_while_agent_and_threads_run"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "always_on"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "unknown_thread"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "could_not_save"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": "not_available"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "direction": "web_to_native",
+        "name": "get with a key",
+        "message": {
+          "type": "mac_settings_get",
+          "key": "open_at_login"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a native row",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "start_command",
+          "value": "claude"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "agent_now with a row of a tab",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "agent_now",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "agent_screen"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a native switch",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "screen_any_app",
+          "value": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set an unknown key",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "shell_command",
+          "value": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a switch to text",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_at_login",
+          "value": "true"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a switch to a number",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_at_login",
+          "value": 1
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a switch to null",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "auto_update",
+          "value": null
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set an unknown size",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "character_size",
+          "value": "huge"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set an unknown way to quit",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "quit_shortcut",
+          "value": "never"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set a hostile thread",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "notify_thread",
+          "value": "../x"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set the thread \"all\"",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "notify_thread",
+          "value": "all"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set with an extra field",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_at_login",
+          "value": true,
+          "pressed": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set without a value",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "open_at_login"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set without a request id",
+        "message": {
+          "type": "mac_settings_set",
+          "key": "open_at_login",
+          "value": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "set with a hostile request id",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "has space",
+          "key": "open_at_login",
+          "value": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open a page tab",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "general",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open an unknown section",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "files",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with a negative rect",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": -1,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with a rect too big",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 20001,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open without a rect",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with a system theme",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "system",
+            "name": "talos"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with theme colours",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos",
+            "bg": "#000000"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with a hostile theme name",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "../x"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with an unknown text size",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "huge"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with an extra field",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "url": "https://example.com"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open a page row",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "open_at_login"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open an ill-formed row",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "../x"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open a row that is not text",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": 1
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open an unknown row while hidden",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": null,
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "newer_row"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open a row of another section",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "slack_key"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open a row while hidden",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": null,
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": "microphone"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "enter while hidden",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": null,
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "enter": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "enter that is not true",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "enter": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "open with a null row",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "talos"
+          },
+          "text_size": "default",
+          "row": null
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "state without a revision",
+        "message": {
+          "type": "mac_settings",
+          "rows": []
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "state with a negative revision",
+        "message": {
+          "type": "mac_settings",
+          "rev": -1,
+          "rows": [
+            {
+              "key": "open_at_login",
+              "value": true,
+              "locked": null,
+              "note": "login_needs_approval"
+            },
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_agent_and_threads_run",
+              "note": null
+            },
+            {
+              "key": "sdk_default",
+              "value": false,
+              "locked": "not_available",
+              "note": null
+            },
+            {
+              "key": "character_size",
+              "value": "mini",
+              "locked": null,
+              "note": null
+            },
+            {
+              "key": "notify_thread",
+              "value": null,
+              "locked": null,
+              "note": null
+            }
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "state with rows that are not a list",
+        "message": {
+          "type": "mac_settings",
+          "rev": 4,
+          "rows": {}
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "state with an extra field",
+        "message": {
+          "type": "mac_settings",
+          "rev": 4,
+          "rows": [
+            {
+              "key": "open_at_login",
+              "value": true,
+              "locked": null,
+              "note": "login_needs_approval"
+            },
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_agent_and_threads_run",
+              "note": null
+            },
+            {
+              "key": "sdk_default",
+              "value": false,
+              "locked": "not_available",
+              "note": null
+            },
+            {
+              "key": "character_size",
+              "value": "mini",
+              "locked": null,
+              "note": null
+            },
+            {
+              "key": "notify_thread",
+              "value": null,
+              "locked": null,
+              "note": null
+            }
+          ],
+          "server": "https://example.com"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "state that says which rows are available",
+        "message": {
+          "type": "mac_settings",
+          "rev": 4,
+          "rows": [
+            {
+              "key": "open_at_login",
+              "value": true,
+              "locked": null,
+              "note": "login_needs_approval"
+            },
+            {
+              "key": "keep_working",
+              "value": true,
+              "locked": "locked_while_agent_and_threads_run",
+              "note": null
+            },
+            {
+              "key": "sdk_default",
+              "value": false,
+              "locked": "not_available",
+              "note": null
+            },
+            {
+              "key": "character_size",
+              "value": "mini",
+              "locked": null,
+              "note": null
+            },
+            {
+              "key": "notify_thread",
+              "value": null,
+              "locked": null,
+              "note": null
+            }
+          ],
+          "available": [
+            "slack_key"
+          ]
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "agent now too high",
+        "message": {
+          "type": "mac_agent_now",
+          "stopped": false,
+          "height": 201
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "agent now without its state",
+        "message": {
+          "type": "mac_agent_now"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "refusal without a reason",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "success with a reason",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": true,
+          "reason": "needs_click"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "result with a reason that is not text",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": false,
+          "reason": 1
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "result with an extra field",
+        "message": {
+          "type": "mac_settings_result",
+          "req": "r12",
+          "ok": true,
+          "detail": "x"
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "name": "result without a request id",
+        "message": {
+          "type": "mac_settings_result",
+          "ok": true
+        }
+      }
+    ],
+    "dropped_rows": [
+      {
+        "name": "a native row",
+        "row": {
+          "key": "server_address",
+          "value": "https://example.com",
+          "locked": null,
+          "note": null
+        }
+      },
+      {
+        "name": "an unknown key",
+        "row": {
+          "key": "newer_row",
+          "value": true,
+          "locked": null,
+          "note": null
+        }
+      },
+      {
+        "name": "a wrong value type",
+        "row": {
+          "key": "open_at_login",
+          "value": "yes",
+          "locked": null,
+          "note": null
+        }
+      },
+      {
+        "name": "no locked field",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "note": null
+        }
+      },
+      {
+        "name": "no note field",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null
+        }
+      },
+      {
+        "name": "a note that is not text",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null,
+          "note": 1
+        }
+      }
+    ],
+    "dropped_notes": [
+      {
+        "name": "an unknown code",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null,
+          "note": "a_newer_note"
+        }
+      },
+      {
+        "name": "a code of another key",
+        "row": {
+          "key": "open_at_login",
+          "value": true,
+          "locked": null,
+          "note": "on_battery"
+        }
+      },
+      {
+        "name": "a code on a row with none",
+        "row": {
+          "key": "show_in_dock",
+          "value": true,
+          "locked": null,
+          "note": "after_reopen"
+        }
+      },
+      {
+        "name": "a code on a size",
+        "row": {
+          "key": "character_size",
+          "value": "mini",
+          "locked": null,
+          "note": "character_snoozed"
+        }
+      },
+      {
+        "name": "a code on the thread",
+        "row": {
+          "key": "notify_thread",
+          "value": null,
+          "locked": null,
+          "note": "after_reopen"
+        }
+      }
+    ]
   }
 }

@@ -1,5 +1,5 @@
 // Writes fixtures/bridge-attest/vectors.json (BYOR phase 4, docs/specs/BYOR-phase4-frame.md §8): the attest and rotation
-// certificate bytes, and answers the phone's check must pass, re-pin or fail, read by test/bridge-attest.test.ts and the
+// certificate bytes, and answers the phone's check must pass, re-pin or fail, read by the
 // iPhone app's Swift twin. Ed25519 is deterministic and the seeds are fixed TEST values, so the file is exactly reproducible:
 // `--check` compares a fresh run with the committed file byte for byte.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -620,7 +620,7 @@ async function main() {
   )
   const file = {
     _comment:
-      'Made by packages/protocol/scripts/gen-bridge-attest-vectors.ts from fixed TEST seeds (never real keys). Read by packages/protocol/test/bridge-attest.test.ts (under Node and Bun) and the iPhone app (TalosRelayCore). Every case is checked with nonce, origin and relay_id below; body_hex is the answer as received (body, when present, is the same as text); verdicts are pass, repin (new_fp) or fail (reason). k2 is the bridge key that signs; k0 -> k1 -> k2 are its rotations.',
+      'Made by packages/protocol/scripts/gen-bridge-attest-vectors.ts from fixed TEST seeds (never real keys). Read by the iPhone app (TalosRelayCore). Every case is checked with nonce, origin and relay_id below; body_hex is the answer as received (body, when present, is the same as text); verdicts are pass, repin (new_fp) or fail (reason). k2 is the bridge key that signs; k0 -> k1 -> k2 are its rotations.',
     nonce: NONCE,
     origin: ORIGIN,
     relay_id: RELAY_ID,

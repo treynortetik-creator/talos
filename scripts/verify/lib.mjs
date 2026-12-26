@@ -1,6 +1,6 @@
 // Shared helpers for scripts/verify (the verify skill's smoke harness): argument parsing, evidence names, the evidence index,
 // WCAG contrast, the font-identity check, the theme list read from code, and a command runner whose time limit stops the
-// whole process group. No browser and no network in here, so the unit test (lib.test.ts) runs everywhere.
+// whole process group. No browser and no network in here.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

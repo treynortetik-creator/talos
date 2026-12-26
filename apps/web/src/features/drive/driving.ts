@@ -1,4 +1,4 @@
-// The driving toggle (docs/V2-FEATURES.md V4.1): one signed `config.patch {voice_notes:{driving_until}}`.
+// The driving toggle: one signed `config.patch {voice_notes:{driving_until}}`.
 //   On = now + 2 h; off = null. On `config_conflict` (another device changed the config) wait for the new config,
 //   then retry once. A second failure says so in plain words.
 import { DRIVING_DEFAULT_MS, DRIVING_REEXTEND_MS, drivingActive } from '@talos-app/protocol'

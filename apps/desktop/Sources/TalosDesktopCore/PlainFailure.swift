@@ -5,7 +5,7 @@ import os
 /// app's log") and the same line in the Mac's own log (Console, subsystem app.talos.desktop).
 public enum PlainFailure {
   /// Added to a sentence that has room for it.
-  public static let whereLine = "The reason is in Advanced: Show the Mac app\u{2019}s log."
+  public static let whereLine = "The reason is in \(MacSettingsText.setupPath): \(MacSettingsNativeRow.appLog.title)."
 
   private static let file = OSAllocatedUnfairLock<String?>(initialState: nil)
 

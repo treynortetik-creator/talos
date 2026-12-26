@@ -413,7 +413,7 @@ describe('sub threads', () => {
       withThreads(client, [t('trip', 1), t('packing', 2, 'trip'), t('notes', 3)], { packing: 4, trip: 1 })
       renderWith(<Sidebar />, client)
       const toggle = await screen.findByTestId('subthreads-toggle-trip')
-      // a 44 x 44 px touch (web-ux audit 2026-11-10 #9), at the right of the row: sub-thread-chevron.spec.ts measures where
+      // a 44 x 44 px touch (web-ux audit 2026-11-10 #9), at the right of the row (its place is not measured here)
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
       expect(screen.queryByRole('link', { name: /Packing/ })).toBeNull()
       expect(screen.getByRole('link', { name: /Trip/ }).textContent).toContain('5')

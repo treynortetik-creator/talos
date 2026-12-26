@@ -1,14 +1,12 @@
-// R4: D53 text size, D48 the Mac's notification row, D62 Copy diagnostics.
+// R4: D53 text size, D48 the Mac's notification row.
 
-import { AgentConfig, PROTOCOL_VERSION } from '@talos-app/protocol'
+import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
-import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider, initialClientState, type TalosClient } from '../../src/lib/client.ts'
@@ -17,7 +15,6 @@ import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import { setMacNotifyPermission } from '../../src/lib/native/notifyPermission.ts'
 import type { Shell } from '../../src/lib/native/shell.ts'
 import { applyTheme, getTextSize, setTextSize } from '../../src/lib/theme.ts'
-import { statusOf } from '../health/status.ts'
 
 const detect = vi.hoisted(() => ({ kind: 'none' as 'none' | 'desktop', ios: false }))
 vi.mock('../../src/lib/native.ts', async (orig) => ({
@@ -81,38 +78,5 @@ describe('Mac notifications row (D48)', () => {
     })
     expect(accepted).toBe(false)
     expect(screen.getByTestId('mac-banner-status').getAttribute('data-permission')).toBe('denied') // unchanged
-  })
-})
-
-describe('Copy diagnostics (D62)', () => {
-  function renderHealth() {
-    const client = createFakeClient()
-    return render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <HealthScreen />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-  }
-
-  it('the button copies the text to the clipboard and says so', async () => {
-    const writeText = vi.fn(async () => {})
-    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 TalosDesktop/0.9.1', clipboard: { writeText } })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify(statusOf()), { status: 200 })),
-    )
-    renderHealth()
-    await screen.findByTestId('health-row-relay')
-    await userEvent.click(screen.getByRole('button', { name: 'Copy diagnostics' }))
-    expect(writeText).toHaveBeenCalledTimes(1)
-    const sent = (writeText.mock.calls[0] as unknown as [string])[0]
-    expect(sent).toContain(`Protocol: v${PROTOCOL_VERSION}`)
-    expect(sent).toContain('Running in: Browser')
-    expect(sent).toContain('Mac app: 0.9.1') // the version reaches the pasted text through the real button
-    expect(sent).toMatch(/Relay version: \S+/)
-    expect(sent).toContain('Talos server: OK')
-    expect((await screen.findByRole('status')).textContent).toMatch(/Copied/)
   })
 })

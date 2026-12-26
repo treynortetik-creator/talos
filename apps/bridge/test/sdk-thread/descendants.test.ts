@@ -12,6 +12,7 @@ import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery, t } from '@talos-app/testkit'
 import { processStartTime } from '../../src/proc-identity.ts'
 import { killRow, makeDescendantWatch, type ProcessRow } from '../../src/sdk-thread/descendants.ts'
+import { systemMarkDeps } from '../../src/sdk-thread/marked.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeWake } from '../../src/worker/files.ts'
@@ -213,4 +214,34 @@ describe('the tracker', () => {
     await w.sweep(10)
     expect(killed).toEqual([])
   })
+})
+
+it('a Stop ends what the program started since it came up, in groups of its own too, and nothing else', async () => {
+  const row = (pid: number, ppid: number, pgid: number, started = 'now'): ProcessRow => ({ pid, ppid, pgid, started })
+  // 100: the program, 110: its tool server, 900 and 901: the person's own
+  let rows = [row(100, 1, 100), row(110, 100, 110), row(900, 1, 900), row(901, 900, 900)]
+  const watch = makeDescendantWatch({
+    read: async () => rows,
+    kill: (r) => {
+      rows = rows.filter((x) => x.pid !== r.pid)
+    },
+    sleep: async () => {},
+    marks: {
+      ...systemMarkDeps(),
+      platform: 'darwin',
+      psComm: async () => ({ code: 0, stdout: '120 /x/codex-code-mode-host\n130 /bin/zsh' }),
+    },
+    pollMs: 1_000_000,
+  })
+  watch.track(100, 's')
+  await watch.keep(100, 's')
+  // a command with a child that leads a group of its own, that one's child, the server's own work, and the program's helper
+  rows.push(row(120, 100, 100), row(111, 110, 110), row(130, 100, 130), row(131, 130, 131), row(132, 131, 131))
+  rows.push(row(140, 100, 140), row(150, 100, 150))
+  await watch.refresh(100, 's')
+  // 140 ended and left a job in its group; 150 ended, and its number leads a stranger's group now
+  rows = rows.filter((r) => r.pid !== 140 && r.pid !== 150)
+  rows.push(row(141, 1, 140), row(150, 1, 150, 'later'), row(151, 1, 150))
+  expect(await watch.endJobs(100, 's', /\/codex-code-mode-host$/)).toBe(true)
+  expect(rows.map((r) => r.pid)).toEqual([100, 110, 900, 901, 120, 111, 150, 151])
 })

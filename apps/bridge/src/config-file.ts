@@ -19,11 +19,16 @@ import {
   LibraryPinList,
   MAX_THREADS,
   newThreadNameIssue,
+  otherAgent,
   phoneValueIssue,
+  projectIssue,
   resolveThreadsPatch,
   reusedThreadIssue,
   sessionFieldsIssue,
+  settleAgentThreads,
+  settleProjects,
   subThreadPatchIssue,
+  threadAgentIssue,
   threadOptsIssue,
   threadPatchIssue,
   threadRemovalIssue,
@@ -35,6 +40,8 @@ import {
 import { withoutGoneThreadRules } from './always-rules.ts'
 import { saveConfigVersion } from './config-history.ts'
 import { DESKTOP_REFUSED_ELSEWHERE, splitDesktopPatch, writeDesktopHandoff } from './desktop-handoff.ts'
+import { takeHandovers, writeHandovers } from './folders/handover.ts'
+import { settleProjectFolders } from './folders/project-folder.ts'
 import { mtimeMs, readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { rememberSwitch } from './guards/os-sandbox-record.ts'
 import {
@@ -47,7 +54,9 @@ import {
   stripRetired,
 } from './keep-unknown.ts'
 import type { Logger } from './log.ts'
+import { whoseThreads } from './other-agents/whose.ts'
 import { configuredRuntime, readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
+import { offeredAgents } from './thread-agents.ts'
 import { recordedWrite } from './tripwire.ts'
 import { defaultWorkerRoots, optionCPatchIssue, type WorkerRoots } from './worker/patch-check.ts'
 
@@ -87,6 +96,7 @@ type SubThreadFlag =
   | 'subthreads_own_folder'
   | 'subthreads_shared_folder'
   | 'subthreads_folderless_parent'
+  | 'projects'
 
 /** ConfigFile's sub-thread capability options, each read through `flag` (the supervisor's workers.json, while it is fresh). */
 export function supervisorFlagOpts(flag: (key: SubThreadFlag) => boolean) {
@@ -95,8 +105,12 @@ export function supervisorFlagOpts(flag: (key: SubThreadFlag) => boolean) {
     subthreadsOwnFolder: () => flag('subthreads_own_folder'),
     subthreadsSharedFolder: () => flag('subthreads_shared_folder'),
     subthreadsFolderlessParent: () => flag('subthreads_folderless_parent'),
+    projectsSupported: () => flag('projects'),
   }
 }
+
+/** What some threads are always saved with: archived ones, another agent's and projects. */
+const settled = (c: AgentConfigT): AgentConfigT => settleProjects(settleAgentThreads(clearArchivedSessions(c)))
 
 export class ConfigFile {
   private current!: AgentConfigT
@@ -116,6 +130,7 @@ export class ConfigFile {
   private readonly macOwnFolder: () => boolean
   private readonly macSharedFolder: () => boolean
   private readonly macFolderlessParent: () => boolean
+  private readonly macProjects: () => boolean
 
   constructor(
     private readonly path: string,
@@ -133,6 +148,8 @@ export class ConfigFile {
       subthreadsSharedFolder?: () => boolean
       /** Does it also start a dedicated sub-thread with a folder of its own under a parent with none? Absent = no (refused). */
       subthreadsFolderlessParent?: () => boolean
+      /** Does it start a project as one (projects.ts)? Absent = no: no thread becomes a project. */
+      projectsSupported?: () => boolean
     } = {},
   ) {
     this.roots = opts.roots ?? defaultWorkerRoots(path)
@@ -141,6 +158,7 @@ export class ConfigFile {
     this.macOwnFolder = opts.subthreadsOwnFolder ?? (() => false)
     this.macSharedFolder = opts.subthreadsSharedFolder ?? (() => false)
     this.macFolderlessParent = opts.subthreadsFolderlessParent ?? (() => false)
+    this.macProjects = opts.projectsSupported ?? (() => false)
     this.log = opts.log
     this.schema = opts.schema ?? AgentConfig
   }
@@ -337,6 +355,27 @@ export class ConfigFile {
     }
   }
 
+  /** The supervisor starts a project as one. */
+  projectsSupported(): boolean {
+    try {
+      return this.macProjects()
+    } catch {
+      return false
+    }
+  }
+
+  /** Does another agent than Claude answer in this thread: by the name saved with it, else by other-agents/whose.ts? Read now. */
+  anotherAgents(id: string): boolean {
+    const { talosHome, home } = this.roots
+    if (otherAgent(this.thread(id)) !== undefined) return true
+    return whoseThreads(talosHome, sdkDesktopPath(talosHome, home))(id) === 'other'
+  }
+
+  /** The agents besides Claude a new thread may have on this Mac now (thread-agents.ts). */
+  private offeredAgents(): string[] {
+    return offeredAgents(this.roots.talosHome) ?? []
+  }
+
   /** What the sub-thread rule is judged with. */
   subThreadOpts(): { macSupports: boolean; ownFolder: boolean; sharedFolder: boolean; folderlessParent: boolean } {
     return {
@@ -398,12 +437,19 @@ export class ConfigFile {
     // the same Mac-only rule as a patch, so a tool that writes through update() cannot skip it
     const macOnly = threadOptsIssue(base, checked.config)
     if (macOnly) throw new Error(macOnly)
+    // who answers a thread is the owner's choice in the app, never a tool's
+    const agent = threadAgentIssue(base, checked.config, { owner: false, offers: [] })
+    if (agent) throw new Error(agent)
+    const project = projectIssue(base, checked.config, { owner: false, macSupports: this.projectsSupported() })
+    if (project) throw new Error(project)
     const sub = subThreadPatchIssue(base, checked.config, this.subThreadOpts())
     if (sub) throw new Error(sub)
+    const folders = settleProjectFolders(base, checked.config, this.roots, false)
+    if ('issue' in folders) throw new Error(folders.issue)
     // archiving a thread (the agent's archive_thread) also turns its own session off (docs/OPTION-C.md 9.2)
     // a tool turning a thread on, on a config that never wrote the thread-sessions switch, writes it (thread-sessions.ts)
     this.write(
-      clearUnswitchedSessions(writeSwitchOnFirstUse(base, clearArchivedSessions(checked.config))),
+      clearUnswitchedSessions(writeSwitchOnFirstUse(base, settled(checked.config))),
       opts.setsTrustMode === true,
     )
     this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.talosHome, this.roots.home))
@@ -446,16 +492,20 @@ export class ConfigFile {
 
   private applyConfigPatch(
     baseRev: number,
-    patch: Record<string, unknown>,
+    sent: Record<string, unknown>,
     now: number,
     opts: { agent?: boolean },
   ): PatchResult {
+    // the note a thread becomes a project with is a file to write, never a setting (folders/handover.ts)
+    const { patch, notes } = takeHandovers(sent)
+    if (notes.size > 0 && opts.agent)
+      return { ok: false, code: 'config_field_forbidden', message: 'Only the owner can make a thread a project.' }
     // A hand edit not yet picked up must not be judged against the copy in memory: Settings echoes the values it last saw, and a
     // stale `ops_read: true` would otherwise put back what the owner just took away.
     this.reloadIfChanged()
     const check = checkConfigPatch(patch)
     if (!check.ok) return { ok: false, code: 'config_field_forbidden', message: `field not allowed: ${check.path}` }
-    // Settings the phone may only turn off (the memory browser kill switch, docs/V2-FEATURES.md V5.1): `on` comes from the Mac.
+    // Settings the phone may only turn off (the memory browser kill switch): `on` comes from the Mac.
     const offOnly = opts.agent ? null : phoneValueIssue(patch)
     if (offOnly) return { ok: false, code: 'config_field_forbidden', message: offOnly }
     const cur = this.config
@@ -481,6 +531,10 @@ export class ConfigFile {
     if (!checked.ok) return { ok: false, code: 'bad_frame', message: checked.message }
     if ('snoozed' in patch && checked.config.snoozed)
       checked.config.snoozed = withoutPastSnoozes(checked.config.snoozed, now)
+    const agent = threadAgentIssue(cur, checked.config, { owner: !opts.agent, offers: this.offeredAgents() })
+    if (agent) return { ok: false, code: 'config_field_forbidden', message: agent }
+    const project = projectIssue(cur, checked.config, { owner: !opts.agent, macSupports: this.projectsSupported() })
+    if (project) return { ok: false, code: 'thread_session_refused', message: project }
     const inherited = newInheritedThread(cur, checked.config)
     if (inherited) return { ok: false, code: 'bad_frame', message: inheritedMessage(inherited) }
     // one name per thread: only a thread this patch renames or adds is judged, so a config that already has a pair still saves
@@ -500,12 +554,21 @@ export class ConfigFile {
     // the switch is shown on until it is written: the first thread turned on writes it, so the Mac starts that session; with no
     // switch written, no thread is on its own session (cur is read that way, and so is what is written), so it is the only one
     // (thread-sessions.ts). Judged as asked: a thread that may never have its own session is refused in words, not cleared.
-    const asked = writeSwitchOnFirstUse(cur, clearArchivedSessions(checked.config), patch)
+    const asked = writeSwitchOnFirstUse(cur, settled(checked.config), patch)
+    // a project's folder: made when it is not there yet, by the owner's own change only (folders/project-folder.ts)
+    const folders = settleProjectFolders(cur, asked, this.roots, !opts.agent)
+    if ('issue' in folders) return { ok: false, code: 'thread_session_refused', message: folders.issue }
+    const refused = (r: Extract<PatchResult, { ok: false }>): PatchResult => {
+      folders.undo()
+      return r
+    }
     const optionC = optionCPatchIssue(cur, asked, this.roots)
-    if (optionC) return { ok: false, code: 'thread_session_refused', message: optionC }
+    if (optionC) return refused({ ok: false, code: 'thread_session_refused', message: optionC })
     // sub-threads (docs/THREADS.md "Sub-threads"): one level, folder and MCP list inside the parent's, Mac support first
     const sub = subThreadPatchIssue(cur, asked, this.subThreadOpts())
-    if (sub) return { ok: false, code: 'bad_frame', message: sub }
+    if (sub) return refused({ ok: false, code: 'bad_frame', message: sub })
+    const handed = writeHandovers(cur, asked, notes)
+    if ('issue' in handed) return refused({ ok: false, code: 'thread_session_refused', message: handed.issue })
     const next = clearUnswitchedSessions(asked)
     // Trust mode is the one setting `write` keeps from the file rather than from memory. A patch that names it is the
     // owner's signed change (the relay already asked for the passkey on `true`), so its value is written as it stands, in the
@@ -521,7 +584,8 @@ export class ConfigFile {
       } else this.write(next, false, clearedPaths(patch))
     } catch (e) {
       // the file on disk cannot be read or has too many threads, so nothing was written (see `write`)
-      return { ok: false, code: 'bad_frame', message: (e as Error).message }
+      handed.undo()
+      return refused({ ok: false, code: 'bad_frame', message: (e as Error).message })
     }
     // The agent has no way to choose a runtime, and its patch carries every thread whole, stored `runtime` included: a key in it says
     // nothing, only a runtime that really changed counts (runtimeSetBy). The app names just the keys the owner set.
@@ -610,7 +674,7 @@ export class ConfigFile {
   }
 }
 
-/** Driving mode can't be left on for days (docs/V2-FEATURES.md V4.5): `driving_until` is clamped to now + 12 h. */
+/** Driving mode can't be left on for days: `driving_until` is clamped to now + 12 h. */
 function clampDriving(merged: Record<string, unknown>, now: number) {
   const vn = merged.voice_notes as { driving_until?: unknown } | undefined
   if (!vn || typeof vn.driving_until !== 'string') return

@@ -113,9 +113,17 @@ afterEach(() => {
   else process.env.TALOS_KIT_HOME = KIT_WAS
 })
 
+// Under a root with a space: the recipe quotes a headersHelper's program, and Talos quotes each word under the root.
+const quotedWant = (w: Golden['mcp'][string] | undefined, base: string) =>
+  base.includes(' ') && w?.configJSON
+    ? {
+        ...w,
+        configJSON: w.configJSON.replace(/(sHelper": ")([^"]*)/g, (_, k, v) => k + v.replace(/<BASE>\S*/g, "'$&'")),
+      }
+    : w
 /** `{ROOT}` is the case's root, `{REL}` the same without its leading "/" (a path read from "/"), `{TOP}` its first folder (a python -m module's top). */
 const filled = (text: string, base: string) =>
-  text
+  (base.includes(' ') ? text.replace(/(sHelper": *")(\{ROOT\}[^ "]*)/g, "$1'$2'") : text)
     .replaceAll('{ROOT}', base)
     .replaceAll('{REL}', base.slice(1))
     .replaceAll('{TOP}', base.split('/')[1] ?? '')
@@ -275,7 +283,7 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
               ),
             }
       if (process.env.OSBX_MCP_DUMP) appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([c.name, got])}\n`)
-      else expect(got).toEqual(golden.mcp[c.name] as never)
+      else expect(got).toEqual(quotedWant(golden.mcp[c.name], base) as never)
     })
 
   // #1662: the start that leaves the user servers out plans its own locked bytes; the last check before the spawn passes on THOSE bytes only

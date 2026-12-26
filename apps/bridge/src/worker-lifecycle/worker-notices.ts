@@ -808,19 +808,21 @@ export class WorkerNotices {
   startRefused(
     id: string,
     r: NoticeRuntime,
-    why: { mainSettingsUnreadable?: string; mainRestricted?: string; hookMissing?: string },
+    why: { mainSettingsUnreadable?: string; mainRestricted?: string; hookMissing?: string; notClaude?: string },
   ): void {
     if (why.mainSettingsUnreadable !== undefined) this.mainSettingsUnreadable(id, r, why.mainSettingsUnreadable)
     if (why.mainRestricted) this.mainRestricted(id, r, why.mainRestricted)
-    if (why.hookMissing) {
-      // one line per reason, through the failed-start slot (retried while a clear failure leaves it unsent)
-      const kind = `hook missing: ${why.hookMissing}`
+    // one line per reason, through the failed-start slot (retried while a clear failure leaves it unsent)
+    const once = (kind: string, text: string) => {
       if (r.failedLine?.kind !== kind) {
         resetSlot(r.failed)
-        r.failedLine = { kind, text: lines.hookMissing(why.hookMissing, id, this.d.where(id)) }
+        r.failedLine = { kind, text }
       }
       this.retry(id, r)
     }
+    if (why.hookMissing)
+      once(`hook missing: ${why.hookMissing}`, lines.hookMissing(why.hookMissing, id, this.d.where(id)))
+    if (why.notClaude) once('not claude', why.notClaude)
   }
 
   /** A start refused because Main runs in restricted mode: one line per episode, through the failed-start slot (retried). */

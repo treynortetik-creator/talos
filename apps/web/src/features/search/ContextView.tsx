@@ -1,4 +1,4 @@
-// `/t/:thread?m=<id>` (docs/V2-FEATURES.md V3.2): a read-only view of a past conversation around one message, built from
+// `/t/:thread?m=<id>`: a read-only view of a past conversation around one message, built from
 // `history.request{around_id}` and its Older / Newer pages. It is NEVER merged into the live timeline: it holds its own
 // list, renders the same MessageView, and has no composer.
 
@@ -21,6 +21,7 @@ import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
 import type { ContextViewProps } from '../contracts.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { ImageViewer } from '../threads/Attachments.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
 import { useImageViewer } from '../threads/useImageViewer.ts'
@@ -63,6 +64,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const location = useLocation()
   const phone = useMediaQuery(PHONE_QUERY)
   const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
+  const answerer = useAnswererName(threadId)
   const cards = useTalos((s) => s.cards)
   const [{ messages: msgs, hasMore, hasNewer, cache }, setHistory] = useState(EMPTY_HISTORY)
   const [load, setLoad] = useState<Load>('loading')
@@ -355,7 +357,14 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
                 data-anchor={m.id === messageId ? 'true' : undefined}
               >
                 <RowErrorBoundary resetKey={rowRevision(m)}>
-                  <MessageView message={m} cards={cards} inbox={NONE} onOpenImage={openViewer} onOpenItem={() => {}} />
+                  <MessageView
+                    message={m}
+                    cards={cards}
+                    inbox={NONE}
+                    onOpenImage={openViewer}
+                    onOpenItem={() => {}}
+                    answerer={answerer}
+                  />
                 </RowErrorBoundary>
               </div>
             </Fragment>

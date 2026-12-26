@@ -33,7 +33,7 @@ extension WorkerManager {
       threadId: id, claudePath: options.claudePath, baseEnv: base, talosHome: options.talosHome,
       agentDir: options.agentDir, permissionHook: hook, cwd: cwd, model: s.model, effort: s.effort,
       permissionFlag: main.noBypass ? nil : options.permissionFlag,
-      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id, folder: cwd, memory: s.memory),
+      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id, folder: cwd, memory: s.memory, project: s.project, locked: osSandbox == nil),
       mcpConfigPath: plan == nil ? mcpConfigPath : nil, mcp: plan,
       mainMcpServers: WorkerMcp.visibleNames(
         cwd: options.agentDir, home: options.home, claudeDir: claudeDir, configDirSet: WorkerMcp.configDirSet(env: base)),
@@ -44,6 +44,7 @@ extension WorkerManager {
     i.resumeCutTurn = resumeCutTurn
     i.compactWindow = s.compactWindow
     i.memory = s.memory
+    i.project = s.project
     i.autoMemory = autoMemory
     i.autoContinueAtLimit = autoContinueAtLimit
     // the thread's granted Always allow rules, read now (the dry plan too, so both hash the same settings)
@@ -204,7 +205,17 @@ extension WorkerManager {
     ]
     // the thread-state hook's files as staged: a release that changes them restarts sessions for it too
     for (name, bytes) in WorkerHook.stateLaunchFiles(hook) { files[name] = bytes }
+    // a release that changes what a project's commands may open restarts its session
+    if let l = spec.projectLock { files["project-lock"] = Data((l.rules + l.script).utf8) }
     return files
+  }
+
+  /// Writes the lock of a project's commands and tries it: one that does not hold on this Mac refuses the start.
+  func writeProjectLock(_ lock: ProjectLock?) throws {
+    guard let lock else { return }
+    try lock.write()
+    let r = ProcessRunner.run([ProjectLock.sandbox] + lock.tryArguments, env: ["PATH": "/usr/bin:/bin"])
+    if r.out != ProjectLock.holds { throw WorkerSpec.BuildError.projectLockOpen }
   }
 
   /// A built spec's parts (`spec_hash` is their hash, never a reason to refuse the start when it cannot be made).

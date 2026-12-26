@@ -1,4 +1,4 @@
-// Driving mode screen (docs/V2-FEATURES.md V4.2, route /drive). Dark always, 22 px minimum text (in rem: it grows with
+// Driving mode screen (route /drive). Dark always, 22 px minimum text (in rem: it grows with
 // the text size), 96 px round buttons (in px: they stay round). Two columns when lying down and at least 560 px wide; the
 // left one is never narrower than the three round buttons (320 px). It scrolls only when it does not fit. Replies arrive
 // as text at once and the voice follows; this screen plays it (see queue.ts). Cards and permission requests are counted

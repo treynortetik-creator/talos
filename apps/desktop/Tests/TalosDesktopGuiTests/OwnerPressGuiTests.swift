@@ -107,16 +107,16 @@ struct OwnerPressGuiTests {
   }
 
   // R1-1
-  @Test func aSettingsButtonCountsOnlyAnEventOfTheSettingsWindow() throws {
+  @Test func aSetupButtonCountsOnlyAnEventOfTheSetupWindow() throws {
     let host = SuperviseAgentHost.shared
-    PressWindows.register(.settings) { 12 }
-    defer { PressWindows.forget(.settings) }
-    host.notePress(try windowClick(12), site: .settings)
-    #expect(host.ownerPress != nil, "a real click in the settings window")
+    PressWindows.register(.setup) { 12 }
+    defer { PressWindows.forget(.setup) }
+    host.notePress(try windowClick(12), site: .setup)
+    #expect(host.ownerPress != nil, "a real click in the setup window")
     host.ownerPress = nil
-    host.notePress(try windowClick(31), site: .settings)
+    host.notePress(try windowClick(31), site: .setup)
     #expect(host.ownerPress == nil, "a real click in another Talos window is not this button's press")
-    host.notePress(try windowClick(0), site: .settings)
+    host.notePress(try windowClick(0), site: .setup)
     #expect(host.ownerPress == nil)
   }
 

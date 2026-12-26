@@ -20,6 +20,7 @@ import {
 
 const TITLE_VALUE_MAX = 60
 const LINE_MAX = 200
+const HANDOFF_LINE_MAX = 1300 // a hand-off's text may have 1200 characters (bridge worker/handoff.ts)
 const FIELDS_MAX = 8
 
 /** A short plain title for each tool the bridge registers (TALOS_TOOL_NAMES; a bridge test keeps the two lists equal). */
@@ -42,6 +43,7 @@ const TITLES: Record<string, string> = {
   library_pinned: 'List the documents you pinned',
   list_apps: 'List your apps',
   list_threads: 'List your threads',
+  memory_lookup: 'Look something up in memory',
   memory_note_read: 'Read a memory note',
   no_answer: 'Mark a message as needing no answer',
   request_secret: 'Ask you for a password or key',
@@ -225,7 +227,7 @@ export function talosToolWords(request: PermissionRequestT): TalosToolWords | un
     const json = jsonOf(v)
     if (json === undefined) return undefined
     const line = `${permissionVisibleText(k)}: ${permissionVisibleText(json)}`
-    if ([...line].length > LINE_MAX) return undefined
+    if ([...line].length > (tool === 'handoff' ? HANDOFF_LINE_MAX : LINE_MAX)) return undefined
     lines.push(line)
   }
   return { title: TITLES[tool] as string, lines: lines.length > 0 ? lines : ['No details.'] }
@@ -235,6 +237,20 @@ export function talosToolWords(request: PermissionRequestT): TalosToolWords | un
 export function talosToolWordsOf(card: CardT): TalosToolWords | undefined {
   const r = permissionRequestOf(card)
   return r ? talosToolWords(r) : undefined
+}
+
+/** Talos's tools that only read chats or notes, or pass on the words the card shows: with the parts that change nothing a person decides. */
+const SAYS_ITSELF: ReadonlyMap<string | undefined, readonly string[]> = new Map([
+  [TITLES.handoff, ['type', 'task', 'to_thread_id']],
+  [TITLES.memory_lookup, []],
+  [TITLES.read_thread, ['limit', 'before']],
+  [TITLES.search_messages, ['from', 'limit']],
+])
+
+/** Such a call, shown whole in Talos's own words: no AI's reading of it changes the card, and a word in it is only a word. */
+export function saysItself(card: CardT): boolean {
+  const words = talosToolWordsOf(card)
+  return words !== undefined && SAYS_ITSELF.has(words.title) && !faceWords(words).unsure
 }
 
 /** The parts of a Talos tool's call that mean something to a person, by the tools' own names for them. */
@@ -309,7 +325,7 @@ export function faceWords({ title, lines }: TalosToolWords): FaceWords {
       else unsure = true
     } else if (key === 'Why') out.push(`Why, in your agent's words: ${text(json)}`)
     else if (Object.hasOwn(PART_LABELS, key) && /^"/.test(json)) out.push(`${PART_LABELS[key]}: ${text(json)}`)
-    else if (key === 'thread_id' || key === 'In thread') more = true
+    else if (key === 'thread_id' || key === 'In thread' || SAYS_ITSELF.get(title)?.includes(key)) more = true
     else unsure = true
   }
   if (title === KEEP_JOB)

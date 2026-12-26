@@ -1,5 +1,5 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
-import { ownValue } from '@talos-app/protocol'
+import { knownSummary, ownValue } from '@talos-app/protocol'
 import { createContext, memo, type RefObject, Suspense, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
@@ -619,9 +619,12 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
   const attachments = m.attachments ?? []
   const pictures = m.author === 'agent' && attachments.length > 1 && attachments.every((a) => a.kind === 'image')
   const openFile = useOpenFile(m.thread_id)
+  const known = m.author === 'agent' ? knownSummary(m) : null
   return (
     <>
-      {m.text ? (
+      {known ? (
+        <KnownSummary {...known} />
+      ) : m.text ? (
         m.format === 'markdown' ? (
           <Markdown
             text={m.text}
@@ -657,6 +660,23 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
         <p className="m-0 text-sm text-text-2">Voice note (uploading…)</p>
       )}
       <PublishedPage m={m} />
+    </>
+  )
+}
+
+/** The end of the setup interview: what the agent knows now, a row for each answer. */
+function KnownSummary({ lead, rows }: { lead: string; rows: Array<[string, string]> }) {
+  return (
+    <>
+      <p className="m-0">{lead}</p>
+      <dl className="mt-3 mb-1 rounded-card border border-line bg-surface px-4">
+        {rows.map(([label, value]) => (
+          <div key={label} className="border-b border-line/60 py-3 last:border-0">
+            <dt className="text-sm text-text-2">{label}</dt>
+            <dd className="m-0 [overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </>
   )
 }
@@ -705,6 +725,7 @@ export const MessageView = memo(function MessageView({
   choicesOpen,
   onRewind,
   repeat,
+  answerer,
 }: {
   message: MessageT
   cards: CardT[]
@@ -716,8 +737,11 @@ export const MessageView = memo(function MessageView({
   onRewind?: ((m: MessageT) => void) | undefined
   /** A burst of identical notices drawn as this one row: how many there were. */
   repeat?: number | undefined
+  /** Who answers this thread, when it is not the owner's own agent (threadAgent.ts). */
+  answerer?: string | undefined
 }) {
-  const agent = useAgentName()
+  const own = useAgentName()
+  const agent = answerer ?? own
   const threadName = useTalos((s) => s.threads.find((t) => t.id === m.thread_id)?.name ?? m.thread_id)
 
   // MCP Apps (bridge-minted only). A view row whose `app` did not parse degrades to a plain notice, never a crash.
@@ -850,7 +874,7 @@ export const MessageView = memo(function MessageView({
     )
   }
   // A share through a token (an iOS Shortcut) is NOT the owner speaking: the sender cannot sign, so the note is data too.
-  // It renders left, as "Shared via {label}", with the note inside the shared-content box (docs/V2-FEATURES.md V4.4, V4.7).
+  // It renders left, as "Shared via {label}", with the note inside the shared-content box.
   if (m.via === 'share') {
     const source = `Shared via ${m.share_label ?? 'a share link'}`
     return (

@@ -25,9 +25,9 @@ export function sharedMemoryAllowRules(agentDir: string): string[] {
   return forms.flatMap((f) => [`wiki/**`, `.learnings/**`, `memory/????-??-??.md`].map((t) => `Edit(/${f}/${t})`))
 }
 
-/** The shared-memory Edit rules a session in a folder of its own carries (none in the agent folder, which loads Main's settings). */
-export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'memory'>): string[] =>
-  i.memory !== false && i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
+/** The shared-memory Edit rules a session in a folder of its own carries (none in the agent folder, which loads Main's settings, and none for a project). */
+export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'memory' | 'project'>): string[] =>
+  i.memory !== false && !i.project && i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
 
 /**
  * The worker's channel tools (the talos-app MCP server's inbox read and reply) and the read-only Help lookup
@@ -49,6 +49,11 @@ export const FLEET_STATUS_TOOL = 'mcp__talos-app__fleet_status'
 export const fleetToolsFor = (i: { fleetLead?: boolean | undefined }): string[] =>
   i.fleetLead === true ? [FLEET_SEND_TOOL, FLEET_STATUS_TOOL] : []
 
+/** What a project may look up is the owner's switch (tools/memory-lookup.ts), so it never waits on a card either. */
+export const LOOKUP_TOOL = 'mcp__talos-app__memory_lookup'
+/** What a project may call without a card: that lookup, and the search of its own chat (a thread's session finds only its own messages). */
+export const PROJECT_TOOLS: readonly string[] = [LOOKUP_TOOL, 'mcp__talos-app__search_messages']
+
 /** What a worker's `permissions.allow` is to hold: the channel tools, the thread-state file's rules (when that hook is registered) and the thread's stored rules. */
 export function workerAllowRules(
   i: Pick<
@@ -61,6 +66,7 @@ export function workerAllowRules(
     | 'osSandbox'
     | 'fleetLead'
     | 'memory'
+    | 'project'
     | 'stateFence'
   >,
 ): string[] {
@@ -75,6 +81,7 @@ export function workerAllowRules(
     ...new Set([
       ...CHANNEL_TOOLS,
       ...fleetToolsFor(i),
+      ...(i.project ? PROJECT_TOOLS : []),
       ...state,
       ...memory,
       ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox),
@@ -85,11 +92,12 @@ export function workerAllowRules(
 /** `perms.allow` with the worker's channel tools, the shared-memory rules (a folder of its own) and the stored Always allow rules, filtered by the extra lock, added (a union); a reason when `allow` is not a list of rules. */
 export function addAlwaysAllow(
   perms: Json,
-  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox' | 'fleetLead' | 'memory'>,
+  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox' | 'fleetLead' | 'memory' | 'project'>,
 ): string | null {
   const rules = [
     ...CHANNEL_TOOLS,
     ...fleetToolsFor(i),
+    ...(i.project ? PROJECT_TOOLS : []),
     ...ownFolderMemoryRules(i),
     ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox),
   ]

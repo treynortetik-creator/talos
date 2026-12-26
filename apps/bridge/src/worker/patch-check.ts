@@ -39,7 +39,7 @@ const real = (p: string): string | null => {
 export { real as realFolder }
 
 /** The folders a thread may never work in: the picker's own list (`folderRefusedRoots`), never a second copy. */
-function refusedFolder(path: string, roots: WorkerRoots): boolean {
+export function refusedFolder(path: string, roots: WorkerRoots): boolean {
   const list = folderRefusedRoots({
     home: roots.home,
     talosHome: roots.talosHome,
@@ -48,6 +48,13 @@ function refusedFolder(path: string, roots: WorkerRoots): boolean {
   })
   return underRefusedRoot(path, list, (r) => real(r) ?? r)
 }
+
+/** The roots as the disk has them (macOS /var -> /private/var and the like), to compare a resolved folder with. */
+export const resolvedRoots = (roots: WorkerRoots) => ({
+  home: real(roots.home) ?? roots.home,
+  talosHome: real(roots.talosHome) ?? roots.talosHome,
+  claudeDir: real(join(roots.home, '.claude')),
+})
 
 /** The on-disk folder check: null when fine, else a reason the app can show. */
 export function checkWorkerFolder(cwd: string, roots: WorkerRoots): string | null {
@@ -61,13 +68,8 @@ export function checkWorkerFolder(cwd: string, roots: WorkerRoots): string | nul
   } catch {
     return say({ mac: 'that folder does not exist on your Mac', linux: 'that folder does not exist on your computer' })
   }
-  // compare like with like: the roots resolved too (macOS /var -> /private/var and the like)
-  const resolvedRoots = {
-    home: real(roots.home) ?? roots.home,
-    talosHome: real(roots.talosHome) ?? roots.talosHome,
-    claudeDir: real(join(roots.home, '.claude')),
-  }
-  const viaDisk = checkWorkerCwd(resolved, resolvedRoots)
+  // compare like with like: the roots resolved too
+  const viaDisk = checkWorkerCwd(resolved, resolvedRoots(roots))
   if (viaDisk) return viaDisk
   // the picker's own list: the folder as written, and as the disk spells it (a link that leads into a refused root is that root)
   if (refusedFolder(cwd, roots) || refusedFolder(resolved, roots)) return FOLDER_WORDING.refused

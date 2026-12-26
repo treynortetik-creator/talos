@@ -1,4 +1,4 @@
-// The memory browser (docs/V2-FEATURES.md V5): read-only tree, chunked notes and FTS5 search over the folders listed in
+// The memory browser: read-only tree, chunked notes and FTS5 search over the folders listed in
 // memory.json. Nothing here ever writes under the agent dir. Logs carry ids and counts only, never names or text.
 import { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,6 +8,7 @@ import {
   type FrameOf,
   MAX_FRAME_BYTES,
   MEMORY_FRAME_SLACK,
+  MEMORY_GRAPH_NODES_MAX,
   MEMORY_LINKS_MAX_BYTES,
   type MemoryEntryT,
   type MemoryHitT,
@@ -22,7 +23,8 @@ import { applyDurableSync } from '../sqlite-sync.ts'
 import { applySqliteTestSeam } from '../sqlite-test-seam.ts'
 import { type MemoryService, ReadError } from '../v2-seams.ts'
 import { loadMemoryConfig, type MemoryConfig, memoryIndexPath, memoryJsonMtime } from './config.ts'
-import { buildGraph, type GraphBody } from './graph.ts'
+import { buildGraph, type GraphBody, graphPage, type WholeGraph } from './graph.ts'
+import { isOwnNote } from './note-group.ts'
 import { asText, MemoryScope, type Opened, readCapped } from './scope.ts'
 import { capLinks, extractLinks, resolveLinks, titleOf } from './text.ts'
 
@@ -193,7 +195,7 @@ export class MemoryBrowser implements MemoryService {
       db.exec('PRAGMA journal_mode = WAL')
       applyDurableSync(db) // the product's syncing (sqlite-sync.ts), before the test seam can lower it
       applySqliteTestSeam(db) // nothing outside the bridge's tests (sqlite-test-seam.ts)
-      // the FTS5 probe (V3.1): the system SQLite may lack it
+      // the FTS5 probe: the system SQLite may lack it
       db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS temp.mem_probe USING fts5(x)')
       db.exec('DROP TABLE temp.mem_probe')
       // Rebuild old indexes so unchanged notes pick up the current title rules and indexed prefix length.
@@ -614,28 +616,41 @@ export class MemoryBrowser implements MemoryService {
   }
 
   /** Built once per file list (a new walk makes a new map), so opening the graph again is instant. */
-  private graphCache: { files: Map<string, Map<string, Info>>; gen: number; body: GraphBody } | null = null
+  private graphCache: { files: Map<string, Map<string, Info>>; gen: number; body: WholeGraph; stamp: string } | null =
+    null
   /** Bumped whenever indexing fills in a title in place, which a file-map identity check cannot see. */
   private titleGen = 0
 
-  graph(): GraphBody {
+  /** One page of the graph. A cursor from before the notes changed gets the first page again. */
+  graph(cursor?: string): GraphBody {
+    const [was, at] = cursor?.split('.') ?? []
+    const from = Number(at ?? 0)
+    const { body, stamp } = this.wholeGraph(from)
+    return graphPage(body, stamp, was === stamp && from < body.nodes.length ? from : 0)
+  }
+
+  private wholeGraph(from: number): { body: WholeGraph; stamp: string } {
     const scope = this.need()
     const c = this.graphCache
-    // reused only while every note in it may still be shown (a private marker or a move since the walk rebuilds it)
+    // reused only while every note from there on that one page can hold may still be shown (a private marker or a move since the walk rebuilds it)
     if (
       c?.files === this.files &&
       c.gen === this.titleGen &&
-      c.body.nodes.every((n) => scope.allowed(c.body.roots[n.r]?.id ?? '', n.p))
+      c.body.nodes
+        .slice(from, from + MEMORY_GRAPH_NODES_MAX)
+        .every((n) => scope.allowed(c.body.roots[n.r]?.id ?? '', n.p))
     )
-      return c.body
+      return c
     const body = buildGraph({
       roots: scope.roots.map((r) => ({ id: r.id, label: r.cfg.label })),
       files: this.files,
       read: (r, p) => this.loadFile(scope, r, p)?.buf.toString('utf8') ?? null,
       visible: (r, p) => scope.allowed(r, p),
     })
-    this.graphCache = { files: this.files, gen: this.titleGen, body }
-    return body
+    // of what is in it, so a new walk that found the same notes does not start an asker over
+    const stamp = sha256(Buffer.from(JSON.stringify(body))).slice(0, 16)
+    this.graphCache = { files: this.files, gen: this.titleGen, body, stamp }
+    return this.graphCache
   }
 
   async tree(f: FrameOf<'memory.tree'>): Promise<Body<'memory.listing'>> {
@@ -850,7 +865,7 @@ export class MemoryBrowser implements MemoryService {
     for (const r of rows.slice(0, f.limit)) {
       consumed++
       // visible right now? (an exclude or a private marker added since the index was built)
-      if (!scope.allowed(r.root, r.path)) continue
+      if (!isOwnNote(r.path) || !scope.allowed(r.root, r.path)) continue
       const { text, marks } = fromMarked(r.snip)
       const hit: MemoryHitT = {
         root_id: r.root,

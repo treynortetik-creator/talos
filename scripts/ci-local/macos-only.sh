@@ -5,9 +5,7 @@
 #   bun       the bridge's files (apps/bridge, bun's own names: apps/bridge/scripts/test-parallel.ts findTestFiles)
 #   vitest    the root Vitest projects' files (vitest.config.ts: each project's test folder, and all of scripts/)
 #   contract  the bridge's contract suite (apps/bridge/vitest.contract.config.ts: test-contract/**/*.vitest.ts)
-# Not a hand-kept list: every such file that names a macOS-only thing, by one grep. scripts/ci-local-macos-only.test.ts checks
-# this list against that grep over every file check runs (as Vitest and the bun runner list them), and fails on a file with a
-# darwin gate outside it.
+# Not a hand-kept list: every such file that names a macOS-only thing, by one grep.
 set -uo pipefail
 cd "${1:-.}" 2>/dev/null || exit 0
 # The last line: what a test that drives the installers' Mac branch names (a run with Chronos, the scheduler harness, the kit self-test and its

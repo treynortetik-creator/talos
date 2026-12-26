@@ -1,4 +1,4 @@
-// /reviews/:id: one suggested change, and what the person may do with it (docs/API.md 11.4, 11.5, 11.10): approve it, ask a question, reject it with a reason, or,
+// /reviews/:id: one suggested change, and what the person may do with it: approve it, ask a question, reject it with a reason, or,
 // for their own, approve it, leave it, take it back. Every decision names the revision the person read. A decision that meets another one, a change of words, a
 // moved page or a writer who has left is not an error page: the screen says what happened and the person's words stay.
 import { error, fail, redirect } from '@sveltejs/kit';

@@ -5,7 +5,7 @@ import Testing
 @testable import TalosDesktopCore
 
 /// The one thing an agent may never do in Talos (docs/SECURITY.md "An agent in Talos"): answer an approval card or a permission
-/// prompt. The window code itself (AppKit, WebKit) is tested in TalosDesktopGuiTests and apps/web/test/protected-input.test.ts; here
+/// prompt. The window code itself (AppKit, WebKit) is tested in TalosDesktopGuiTests; here
 /// the rules and the posting side are, against a stand-in window that classifies events with the real `SyntheticInput.classify`.
 struct FixedScreenAllowList: ScreenAllowListProvider {
   let apps: [ScreenAllowedApp]

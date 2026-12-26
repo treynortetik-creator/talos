@@ -2,7 +2,7 @@ import SwiftUI
 import TalosDesktopCore
 
 /// The Companion card on Mac settings → General (it used to have a tab of its own). Every control takes effect at once, no relaunch.
-/// Failures show here as lines. "Also show reply banners" is in Advanced.
+/// Failures show here as lines. "Also show reply banners" is in Agent.
 struct CompanionCard: View {
   @ObservedObject private var companion = CompanionController.shared
   @AppStorage(CompanionController.Key.enabled) private var enabled = false
@@ -14,16 +14,16 @@ struct CompanionCard: View {
   var body: some View {
     SettingsCard {
       HStack(spacing: 12) {
-        Text(MacSettingsText.companionName).font(OB.body(15, .semibold)).foregroundStyle(SP.ink)
+        Text(MacSettingsText.companionName).settingsFont(15, .semibold).foregroundStyle(SP.ink)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-        Toggle("Show the Talos character", isOn: $enabled).toggleStyle(SettingsSwitchStyle()).labelsHidden()
+        Toggle(MacSettingKey.characterShow.title, isOn: $enabled).toggleStyle(SettingsSwitchStyle()).labelsHidden()
       }
       .padding(.horizontal, 18).padding(.vertical, 12)
       Text(MacSettingsText.companionHint).font(.caption).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.bottom, 12)
       SettingsDivider()
-      SettingsRow(title: "Size") {
+      SettingsRow(title: MacSettingKey.characterSize.title) {
         HStack(spacing: 0) {
           sizeChoice("Standard", tag: "standard")
           sizeChoice("Small", tag: "mini")
@@ -34,11 +34,11 @@ struct CompanionCard: View {
         .accessibilityLabel("Talos character size")
       }
       SettingsDivider()
-      SettingsSwitchRow(title: "Let it wander now and then", isOn: $moments)
+      SettingsSwitchRow(title: MacSettingKey.characterWander.title, isOn: $moments)
       SettingsDivider()
-      SettingsSwitchRow(title: "It brings me new replies", isOn: $replyBubbles)
+      SettingsSwitchRow(title: MacSettingKey.characterReplies.title, isOn: $replyBubbles)
       SettingsDivider()
-      SettingsSwitchRow(title: "Seasonal looks", isOn: $seasonal)
+      SettingsSwitchRow(title: MacSettingKey.characterSeasonal.title, isOn: $seasonal)
       if let until = companion.snoozedUntil {
         SettingsDivider()
         SettingsRow(title: "Snoozed until \(until.formatted(date: .omitted, time: .shortened))", size: 13) {
@@ -53,8 +53,8 @@ struct CompanionCard: View {
   private func sizeChoice(_ title: String, tag: String) -> some View {
     let on = size == tag
     return Button { size = tag } label: {
-      Text(title).font(OB.body(13)).foregroundStyle(on ? SP.cream : SP.ink)
-        .padding(.horizontal, 14).padding(.vertical, 6).background(on ? SP.ink : Color.clear)
+      Text(title).settingsFont(13).foregroundStyle(on ? SP.cream : SP.ink)
+        .padding(.horizontal, 14).padding(.vertical, 6).background(on ? SP.ink : SP.clear)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(title)

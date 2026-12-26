@@ -9,8 +9,7 @@ approves anything.
 
 Your agent can do this itself with `talos-app peer ...` unless "Lock Talos settings" is on (then it says so and you do it, or unlock).
 It does not link while outside text (a message from a linked agent, a hook, a shared page, in any thread) or another session's hand-off
-has reached it since you last spoke; ask again in your own words. A request made by voice, or one followed by outside text arriving (a hook, a share, a call ending), may be
-refused for that reason: ask again in a typed message, or run it in a terminal. `peers` in config.json is still refused to the agent's config tools and hidden from phones.
+has reached it since you last spoke; ask again in your own words. `peers` in config.json is still refused to the agent's config tools and hidden from phones.
 
 ### One paste (the way to link)
 
@@ -26,16 +25,8 @@ A peer is named by what THIS Mac calls the other one (`work`, `home`). Linking i
    and keeps them. Both directions are live. Each side gets one quiet row: "Linked with <name>".
 
 The code is a bearer credential for 15 minutes: whoever pastes it first links to whoever made it. If a code is stolen and used first,
-the owner's own `peer accept` fails with "this link code can't be used: it expired, was already used, or is wrong", leaves nothing behind on
-B, and A's thread gets the row "Link to <name> was taken by another install; run talos-app peer remove <name>" (A notices a second
-use of the code). Only that says "taken". When A cannot keep the link itself, the row says why: "Link with <name> didn't finish: this
-Talos already has 8 linked agents, the most it can keep; ..." for a full list, and "Link with <name>: Talos couldn't save its key in the
-key store; it will try again in a moment." for a key store that refused it. A tries again on its next polls while the code is watched
-(the key is held in the bridge's memory only, never on disk; the link record keeps only a mark that the key store failed); if it
-still cannot store it by then, or the bridge restarts, the row is "Link with <name> didn't finish: Talos couldn't save its key in the
-key store; run talos-app peer remove <name> and link again." A second use of the code is always told as "taken", whatever else
-went wrong. When the config (or the ledger's revoke mark) cannot be written after the key was stored, the key is taken back (an older peer of the same name keeps
-its own key and entry) and the row says the link didn't finish. Ask for a new code with `peer link` again once the old one has expired (15 minutes), or cancel it first with `talos-app peer remove <name>`: while a code is waiting, a second `peer link` is refused ("a link code is already waiting for <name>; use it or cancel it with talos-app peer remove <name>."). A relay that is not on public https cannot make a code:
+the owner's own `peer accept` fails and leaves nothing behind on B, and A's thread gets the row "Link to <name> was taken by another
+install; run talos-app peer remove <name>". Every other row says why the link didn't finish (8 linked agents at most; the key store refused it). Ask for a new code with `peer link` again once the old one has expired (15 minutes), or cancel it first with `talos-app peer remove <name>`: while a code is waiting, a second `peer link` is refused. A relay that is not on public https cannot make a code:
 use the manual way below. `--cap N` works as below.
 
 ### Manual, two steps (the fallback)
@@ -58,19 +49,14 @@ whoever did it. The secret is kept in the Keychain (the key store on Linux), the
 `peers-inbound.json` in the Talos home (0600), the peer's name, URL and cap in config.json `peers`.
 
 If `peers-inbound.json` cannot be read, or an entry in it is damaged, a message whose connection is not in the readable part is held,
-not dropped. You get one notice, also when no message is waiting. An entry is damaged when its `name` is missing or is not one a linked
-agent can have (lower-case letters, digits and hyphens, starting with a letter, at most 32 characters, and not a word Talos keeps for
-itself such as `owner`), when its `conn_id` is missing or cut short, or when two entries with different names have the same `conn_id`.
+not dropped. You get one notice, also when no message is waiting.
 Repair the file and the held messages arrive by themselves, in order. Before a held message is shown, Talos asks your relay whether
 that agent's inbox is still there: if you removed the agent meanwhile, the message is dropped and never shown, and if the relay cannot
 be reached it stays held until a later check. `peer remove <name>` says so and ends with an error when a damaged entry that may be that
-agent stays in the file, because its held messages would otherwise count as valid after the repair. Up to 500 messages are kept in
-memory; past that only their ids are kept and asked for again once their agent can be told, and a newer message of that agent waits
-behind them. Past 1000 held messages the oldest are forgotten until the next reconnect, and Talos logs that once. If you change the file and something in it is still damaged, you
-are told again. While an entry is damaged, "Peer inbox removed" is told only for an inbox that the damaged entry cannot be. Adding or
+agent stays in the file, because its held messages would otherwise count as valid after the repair. If you change the file and something in it is still damaged, you
+are told again. Adding or
 removing another agent keeps a damaged entry as it is; while the whole file cannot be read, `peer link` and `peer accept` refuse and
-nothing overwrites it. A link being finished at that moment waits in the bridge's memory and goes on after the repair (a bridge restart
-in between ends it with "didn't finish").
+nothing overwrites it.
 
 ## What the agent can do
 
@@ -110,7 +96,7 @@ over the same signed route as `peer_send`, with the same outbox, retries, 8 KB l
 - More work after a RESULT is a new TASK with a job id of its own: leave `task` out and name the earlier job in the text.
 - The receiver keeps one job per id (`fleet_jobs` in history.sqlite: who sent it, which thread, whether it was answered). A TASK that
   comes again with an id it holds is one job and is not handed over twice, and a second machine cannot take over an id another one used.
-  The stored job is what a later job-status read looks up.
+
 - A fleet message lands in the lead's thread as `kind=fleet`, `trust=agent` (meta `fleet_from`, `fleet_job`, `fleet_type`), and wakes the lead's session
   the way a hand-off wakes a lead. It is another session's words, never the owner's: it approves nothing. With no session for the lead
   (unflagged, archived, or none ever) it still arrives: Main gets it, as the same `kind=fleet`, `trust=agent` note on the marked thread (else the
@@ -122,23 +108,13 @@ over the same signed route as `peer_send`, with the same outbox, retries, 8 KB l
   given up leaves the job open again, with a line in the lead's thread, and the lead may answer again. A second answer is refused while the first is on its way.
 - A TASK sent while working on a fleet message (one that reached the thread since the owner last spoke there) carries that message's chain plus
   one, with `from_peer_task` set. One past 4 is refused, so a loop between machines stops; a receiver drops a TASK that arrives past it.
-- A TASK carries the **caller's mode limit** (`mode_limit`). Talos reads the permission mode reported by the running SDK query or shown in the lead's live Claude Code pane. What that machine lets Main do caps the limit: its `supervisor.json`, and for the Mac app's own Talos, when that file names no arguments, the settings the app keeps in `desktop.json`. If Talos cannot read the session's mode or the launch policy, it does not send the TASK and tells the sending agent why.
-- The receiving bridge checks the current lead before handing over the TASK. For a parked, off, or failed lead with no running query, the bridge checks the next launch’s ceiling and wakes the lead when the TASK allows that mode. A lead picking up a retained TASK must still be running within both limits. If a running lead's mode is unknown, exceeds local policy, or exceeds the sender's limit, the bridge closes the job with a BLOCK explaining the refusal. A missing or unrecognised limit also gets a BLOCK. RESULT and BLOCK messages can still arrive when the lead is parked.
+- A TASK carries the **caller's mode limit** (`mode_limit`). What that machine lets Main do caps the limit. If Talos cannot read the session's mode or the launch policy, it does not send the TASK and tells the sending agent why.
+- The receiving bridge checks the current lead before handing over the TASK. A parked lead is woken only when the TASK allows its next launch's mode. If a running lead's mode is unknown, exceeds local policy, or exceeds the sender's limit, the bridge closes the job with a BLOCK explaining the refusal. A missing or unrecognised limit also gets a BLOCK. RESULT and BLOCK messages can still arrive when the lead is parked.
 - A queued message is sent only while the thread that queued it is still the fleet lead; otherwise it is refused (`not_fleet_lead`) with a line.
 - `fleet_send` is pre-allowed (no card) in the session of the fleet lead thread only, on a pane and on the SDK; it applies from the session's next start.
-- **Following a job.** The job id is also the other machine's idempotency key (a TASK sent again is one job there). Until a job is
-  answered, the sending bridge asks the other machine now and then what it knows of it: one read-only `kind=fleet_status` frame per
-  machine over the same signed link, not one per job. The request lists the open jobs to that machine (`jobs`, at most 20); the report
-  carries one entry per job (`job_states`: `{job, state}`, with `state` one of `held`, `answered`, `blocked` or `unknown`). Every frame
-  counts against the link's daily cap, so the pace is slow: the first ask 5 minutes after the first open job, the next 30 minutes
-  later, then every 3 hours, and at most 8 asks to one machine in a UTC day (so at most 16 of the cap's frames, both ways). `fleet_status`
-  may bring an ask forward, at most once every 10 minutes per machine. A machine that cannot be reached is no news: the ask is dropped
-  after 10 minutes and made again later. A machine that has not answered 3 asks in a row (an older Talos that refuses or drops the
-  frame, or a link the other side has not marked fleet) is not asked any more and the jobs simply wait for their RESULT; a later report
-  or RESULT from it makes the follower ask again. A refused ask says nothing to the owner. The follow ends only on a final refusal (the
-  link revoked, removed or unmarked, the TASK refused or given up, two reports of "no such job", the sending thread no longer the
-  fleet lead, or 7 days without an answer). It is kept in the bridge's database, so it survives a restart. `fleet_status {machine?}`
-  (the lead only, pre-allowed like `fleet_send`) shows each job as queued, at far side, running, answered, or failed with the reason.
+- **Following a job.** The job id is also the other machine's idempotency key (a TASK sent again is one job there). Until a job is answered, the sending bridge asks the other machine now and then what it knows of it (at most 8 asks to one machine in a UTC
+  day; each frame counts against the link's daily cap). A machine that has not answered 3 asks in a row is not asked any more until it sends
+  something. After 7 days without an answer the follow ends. `fleet_status {machine?}` (the lead only, pre-allowed like `fleet_send`) shows each job as queued, at far side, running, answered, or failed with the reason.
 - It does not count as the "peer taint": two fleet machines may answer at once, and the lead can send to either. `peer_send` keeps its rule
   for every link, and a fleet link carries ordinary `peer_send` messages too.
 
@@ -152,28 +128,24 @@ another relay keeps using it.
 1. Sign in to Tailscale and turn on HTTPS certificates for the tailnet (https://login.tailscale.com/admin/dns).
 2. Build the relay and the web app (`pnpm --filter @talos-app/relay build`, `pnpm --filter @talos-app/web build`) and have Node 24
    installed; the agent runs that Node by its full path (a Homebrew `node@24` is found by itself, or set `TALOS_NODE`).
-3. `talos-app relay-local install`. It writes `~/Library/LaunchAgents/com.talos.relay-local.plist` (no keys in it), the keys in
+3. `talos-app relay-local install` (`--port N` for another port). It writes `~/Library/LaunchAgents/com.talos.relay-local.plist` (no keys in it), the keys in
    `relay-local/relay.env` (mode 600; back this file up, as without its `DATA_KEY` the stored data cannot be read) and the data in `relay-local/data`, both under this install's Talos home; logs go to
    `~/Library/Logs/Talos/`. It starts the agent on 127.0.0.1, waits up to 15 seconds for `/healthz`, then runs `tailscale serve`.
 4. Run it again whenever Tailscale was not ready: a rerun with nothing changed only publishes (keys are kept, the agent is left
-   alone). After an update, `talos-app relay-local install --restart` restarts the agent on the new code.
+   alone). The Mac app's own update builds both again and restarts the agent, and goes back to the build before
+   if the new one fails or does not answer (`apps/relay/scripts/refresh-local.sh`; run it by hand after a `git pull`).
 5. `talos-app relay-local status` shows whether the agent is loaded (and its pid), `/healthz`, and whether it is published.
    `talos-app relay-local off` stops publishing, stops the agent and removes the plist; it keeps the data and `relay.env`.
 
 Then link the machines as above (`peer link` / `peer accept`, with the fleet mark on both sides). Sending between the fleet
-leads is the lead thread's `fleet_send` tool; there is no terminal command for it. The morning script `fleet-relay-mac-morning.sh`
-checks Tailscale, runs `install` and `status`, and checks the other machine's relay and the link; the message itself is then
-one `fleet_send` from the lead.
+leads is the lead thread's `fleet_send` tool; there is no terminal command for it.
 
 ## Limits and loop guards
 
 All of them are enforced by the Mac from its OWN records of what it received and sent, never from what a peer claims.
 
 - `in_reply_to` must be a message this Mac received from that same peer. A reply to a `RESULT` is refused: a RESULT ends the
-  exchange. The one message that may name a RESULT is a new `TASK` from the job's lead, the Talos whose own `peer_send` TASK that RESULT
-  closes. It is one step further than the furthest message received or sent on the whole job (every follow-up and branch since its first
-  message), so neither naming an older RESULT nor a RESULT that names an older TASK holds the count back. It has to leave a step for
-  its own answer (so it is refused past 5), and the daily cap counts it. A fleet job's RESULT is not open to `peer_send`. A reply to a
+  exchange. The one message that may name a RESULT is a new `TASK` from the job's lead, the Talos whose own `peer_send` TASK that RESULT closes. It is refused past step 5, so that there is a step left for its own answer. A reply to a
   message from one peer cannot be sent on to another peer.
 - Each reply is one step further along the chain than the message it answers; more than 6 steps is refused ("ask the owner"). Once the
   owner has spoken to main, a message without `in_reply_to` starts a new exchange at 0.
@@ -190,9 +162,7 @@ go through a fetch that follows no redirects and refuses private addresses.
 A message from a linked agent can ask main to pass something on to a third install. To stop that, once a peer message has
 reached main the bridge remembers which peers have spoken (kept across restarts) and `peer_send` then goes only to that one peer:
 - A send to any other peer is refused, and with messages from two peers waiting, a send to either is refused with "Two linked agents
-  have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again." This
-  is kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it, and peers are
-  other people's installs. Main answers, or asks the owner.
+  have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again." This is kept on purpose: a send to either could carry the other's words to it. Main answers, or asks the owner.
 - A send to the speaking peer without `in_reply_to` counts as the reply to its latest message: one step further along the chain,
   the RESULT rule (only a new TASK from the job's lead) and the cap of 6 apply. An explicit `in_reply_to` keeps the plain rules.
 - The taint ends when the owner speaks to main: a typed message, a file. A card decision, a Run tap (an
@@ -200,8 +170,6 @@ reached main the bridge remembers which peers have spoken (kept across restarts)
 
 The limit: the bridge cannot see where a turn of the agent ends, so it cannot tell "still working on that message" from "moved on".
 ANY owner message to main clears the taint, even one about something else, and a peer message that arrives after it taints again.
-In particular an owner message that lands right after a peer message clears it even if main handles both in one turn, and then main
-may send anywhere in that turn.
 
 ## Revoke
 

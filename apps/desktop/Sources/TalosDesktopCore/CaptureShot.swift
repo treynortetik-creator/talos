@@ -153,7 +153,7 @@ public protocol CaptureHost: AnyObject {
   func revealPage()
   /// Hands the message to the page. False when nothing was handed over.
   func deliverCapture(_ m: NativeToWeb) -> Bool
-  /// The existing Screen Recording grant: macOS's prompt and Talos's Privacy & access settings.
+  /// The existing Screen Recording grant: macOS's prompt and Talos's Permissions.
   func askForScreenRecording()
   func tell(_ problem: String)
 }

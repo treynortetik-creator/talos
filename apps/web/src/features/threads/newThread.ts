@@ -5,6 +5,7 @@ import {
   AUTO_NAME_KEY,
   freeThreadName,
   NEW_THREAD_NAME,
+  type OfferedAgentT,
   ownValue,
   shortThreadName,
   THREADS_FEATURE,
@@ -23,6 +24,8 @@ import { useThreadLimit } from './manage/threadLimit.ts'
 import { connectionRefusal, friendlyPatchError, sortThreads, wireThreads } from './manage/useThreadPatch.ts'
 
 export const NEW_THREAD_PATH = '/new'
+/** "New project thread" (projects/NewProjectScreen.tsx). */
+export const NEW_PROJECT_PATH = '/new/project'
 /** What the box of the thread not made yet is kept under. Never a thread's id: those start with a letter. */
 export const NEW_THREAD_BOX = '#new'
 const STARTING = 'Starting your thread…'
@@ -59,13 +62,21 @@ const notMade = (e: unknown): string =>
     ? "Your Mac didn't answer. Your message is still here."
     : friendlyPatchError(e, 'threads')
 
-/** `note`: what the empty thread says about it, '' when there is nothing to say. */
-export function useThreadStarter(): { starter: ThreadStarter; note: string } {
+const modelOf = (t: ThreadT) => t.session_opts?.model ?? 'inherit'
+
+/** `agent`: who answers it, when not Claude. `model`: the one chosen for it, when not the default. `note`: what the empty thread says about it, '' when there is nothing to say. */
+export function useThreadStarter(
+  agent: OfferedAgentT | null = null,
+  model?: string,
+): { starter: ThreadStarter; note: string } {
   const client = useTalosClient()
   const nav = useNavigate()
   const rich = useFeature(THREADS_FEATURE) === 'on'
   const limit = useThreadLimit()
-  const away = useTalos(awayNote)
+  const link = useTalos(awayNote)
+  const away = link || (agent && !agent.ready ? `${agent.name} isn’t ready on your Mac right now.` : '')
+  const wanted = agent?.id
+  const wantedName = agent?.name
   const starting = useMaking((s) => s.starting)
   const here = useRef(false) // a person who went elsewhere while the thread was made is left where they are
   useEffect(() => {
@@ -84,16 +95,24 @@ export function useThreadStarter(): { starter: ThreadStarter; note: string } {
       async make(words, attachments) {
         const { config, threads, messages, ...link } = client.store.getState()
         const no = awayNote(link)
-        if (no || useMaking.getState().starting) throw new ThreadNotMade(no || STARTING)
+        if (!can || no || useMaking.getState().starting) throw new ThreadNotMade(no || away || STARTING)
         const base = sortThreads(threads)
         const deleted = config?.deleted_threads ?? []
         const tried = late?.client === client && late.resets === composerResets() ? late : null
-        let again = tried?.thread
+        const asWanted = (t: ThreadT) => t.agent === wanted && modelOf(t) === (model ?? 'inherit')
+        // one asked for with another agent or model is not this one
+        let again = tried && asWanted(tried.thread) ? tried.thread : undefined
         const came = again && find(again)
         if (came) {
           late = null
           // still as it was made: nobody wrote in it, renamed it or put it away
-          if (!came.archived && tried?.names.includes(came.name) && !ownValue(messages, came.id)?.length) return came.id
+          if (
+            !came.archived &&
+            asWanted(came) &&
+            tried?.names.includes(came.name) &&
+            !ownValue(messages, came.id)?.length
+          )
+            return came.id
         }
         if (again && (base.some((t) => t.id === again?.id) || deleted.includes(again.id))) again = undefined
         if (full) throw new ThreadNotMade(note)
@@ -102,6 +121,8 @@ export function useThreadStarter(): { starter: ThreadStarter; note: string } {
           ...newThread(NEW_THREAD_NAME, base, new Date().toISOString(), deleted),
           ...(again ? { id: again.id, created_at: again.created_at } : {}),
           name: freeThreadName(base, firstName(words, attachments)),
+          ...(wanted ? { agent: wanted } : model ? { session: 'dedicated' as const } : {}),
+          ...(model ? { session_opts: { model } as ThreadT['session_opts'] } : {}),
         }
         const marked: ThreadT = Object.assign({ ...thread }, { [AUTO_NAME_KEY]: true })
         const resets = composerResets()
@@ -114,8 +135,14 @@ export function useThreadStarter(): { starter: ThreadStarter; note: string } {
         } finally {
           useMaking.setState({ starting: false })
         }
-        if (find(thread)) {
+        const made = find(thread)
+        if (made) {
           late = null
+          // a Mac that does not know the choice made another thread than the one asked for: the message does not go there
+          if (!asWanted(made))
+            throw new ThreadNotMade(
+              `Your Mac can’t start a thread with ${wantedName ?? 'that model'} right now. Your message was not sent.`,
+            )
           return thread.id
         }
         late = { client, resets, thread, names: [...(again && tried ? tried.names : []), thread.name] }
@@ -125,6 +152,6 @@ export function useThreadStarter(): { starter: ThreadStarter; note: string } {
         if (here.current) nav(`/t/${id}`, { replace: true })
       },
     }
-  }, [client, nav, rich, full, note, can])
+  }, [client, nav, rich, full, note, can, away, wanted, wantedName, model])
   return { starter, note: starting ? STARTING : full ? note : away }
 }

@@ -93,7 +93,7 @@ enum PermissionChecks {
   }
 }
 
-/// The Screen Recording grant, one for the app: Settings → Privacy & access and the screenshot hotkey press the same one.
+/// The Screen Recording grant, one for the app: Settings → Permissions and the screenshot hotkey press the same one.
 @MainActor
 enum ScreenSetupShared {
   static let model = ScreenSetupModel(
@@ -103,16 +103,17 @@ enum ScreenSetupShared {
     isSetUp: { [path = SupervisorController.configPath] in FileManager.default.fileExists(atPath: path) })
 }
 
-/// Mac settings, Privacy & access (mock "Settings: Privacy and access"): what your agent may use, in three groups: Allowed, Not allowed
-/// yet (with a button to allow it) and Not asked yet (folded away; macOS asks the first time a task needs it). Live checks where macOS
-/// has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a warning; nothing blocks (D10).
+/// What macOS lets the agent use, in Permissions (`SettingsPermissionsTab.swift`): what is not allowed yet, what has not come up, and what is
+/// allowed. Live checks where macOS has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a
+/// warning; nothing blocks (D10).
 struct PermissionsView: View {
   @ObservedObject var model: SupervisorController
+  @Environment(\.settingsShownRow) private var shownRow
+  @Environment(\.settingsLook) private var look
   @State private var asked: Set<PermissionsModel.Kind> = []
   @State private var tick = 0
   /// What macOS says about notifications; nil until it has answered (or when there is no app bundle to ask for).
   @State private var notify: NotifyPermission?
-  @State private var showNotAsked = false
   /// The apps list and the screen test, folded under the one "See and use the screen" row until asked for.
   @State private var showApps = false
   /// Screen control (screen helper lane 4): the Allow buttons and the live test of the screen helper itself.
@@ -165,113 +166,74 @@ struct PermissionsView: View {
   private func rows(in g: PermissionsModel.Group) -> [PermissionsModel.Row] { rows.filter { PermissionsModel.group($0.state) == g } }
 
   var body: some View {
-    SettingsPage(title: MacWords.tabAccess, subtitle: "Your agent asks for each of these the first time a task needs it, never all at once.") {
-      if capture.wantsScreenRecording && !LiveScreenPermissions().screenRecording() {
-        SettingsCaption(MacSettingsText.screenshotNeedsScreen, color: SP.orange).accessibilityIdentifier("screenshot-needs-screen")
-      }
-      let allowed = rows(in: .allowed)
-      let no = rows(in: .notAllowed)
-      let notYet = rows(in: .notAskedYet)
-      if !allowed.isEmpty {
-        SettingsSection(title: "Allowed") {
-          SettingsCard {
-            ForEach(Array(allowed.enumerated()), id: \.element.id) { i, r in
-              if i > 0 { SettingsDivider() }
-              row(r)
-            }
-          }
-        }
-      }
-      if !no.isEmpty {
-        SettingsSection(title: "Not allowed yet") {
-          SettingsCard {
-            ForEach(Array(no.enumerated()), id: \.element.id) { i, r in
-              if i > 0 { SettingsDivider() }
-              row(r)
-            }
-          }
-        }
-      }
-      if !notYet.isEmpty { notAskedYet(notYet) }
-      if allowed.isEmpty && no.isEmpty && notYet.isEmpty {
-        SettingsCaption(PermissionsModel.summary(rows))
-      }
-      if showApps { screenSection }
-      HStack(spacing: 12) {
-        SettingsCaption(PermissionsModel.reopenNote, size: 12)
-        Spacer(minLength: 0)
-        Button("Check again") {
-          tick += 1
-          reloadNotify()
-          retest()
-        }
-        .buttonStyle(SettingsPillStyle())
-      }
-    }
+    VStack(alignment: .leading, spacing: 20) { sharedRows }
     .onAppear {
       reloadNotify()
       retest()
+      openFold()
     }
+    .onChange(of: shownRow) { openFold() }
     // He may have changed Talos in System Settings and come back: look again.
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      tick += 1
-      reloadNotify()
-      retest()
-    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in lookAgain() }
     .onDisappear { RelaunchGuard.shared.disarm() }  // the grant is over: a later Force Quit must not bring Talos back
   }
 
-  private func notAskedYet(_ list: [PermissionsModel.Row]) -> some View {
-    VStack(spacing: 0) {
-      Button {
-        showNotAsked.toggle()
-      } label: {
-        HStack(spacing: 14) {
-          Text("Not asked yet").font(OB.body(15)).foregroundStyle(SP.ink).frame(maxWidth: .infinity, alignment: .leading)
-          Text("\(list.count) \u{00B7} asked only when needed").font(OB.body(13)).foregroundStyle(SP.muted)
-          Image(systemName: showNotAsked ? "chevron.up" : "chevron.down").foregroundStyle(SP.muted)
-        }
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Not asked yet, \(list.count)")
-      .accessibilityValue(Text(showNotAsked ? "Expanded" : "Collapsed"))
-      .accessibilityIdentifier("not-asked-yet")
-      if showNotAsked {
-        ForEach(list) { r in
-          SettingsDivider()
-          row(r)
-        }
-      }
-    }
-    .background(RoundedRectangle(cornerRadius: 14).fill(SP.card))
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(SP.line, lineWidth: 1))
+  private func lookAgain() {
+    tick += 1
+    reloadNotify()
+    retest()
   }
 
-  /// One permission: its state mark, its name and what it is for, a note when it needs one, and the button that fixes it.
-  private func row(_ r: PermissionsModel.Row) -> some View {
-    HStack(alignment: .center, spacing: 14) {
-      Image(systemName: icon(r.state)).foregroundStyle(color(r.state)).frame(width: 20)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(r.title).font(OB.body(15)).foregroundStyle(SP.ink)
-        Text(r.why).font(OB.body(13)).foregroundStyle(SP.muted).fixedSize(horizontal: false, vertical: true)
-        if r.kind == .screenRecording {
-          if r.state != .granted {
-            ForEach(screenStatusLines, id: \.self) { s in
-              Text(s).font(OB.body(12)).foregroundStyle(SP.orange).fixedSize(horizontal: false, vertical: true)
+  /// A search result inside "Apps it may use" opens it.
+  private func openFold() {
+    if let shownRow, [.screenAnyApp, .allowedApps, .screenTest].contains(shownRow) { showApps = true }
+  }
+
+  // MARK: the rows of one Settings
+
+  /// What macOS says no to first, then what has not come up, then what is allowed.
+  @ViewBuilder private var sharedRows: some View {
+    if capture.wantsScreenRecording && !LiveScreenPermissions().screenRecording() {
+      SettingsCaption(MacSettingsText.screenshotNeedsScreen, color: SP.orange).accessibilityIdentifier("screenshot-needs-screen")
+    }
+    let all = PermissionsModel.foldersAsOne(rows)
+    let groups: [(String, PermissionsModel.Group)] = [("Not allowed yet", .notAllowed), ("Not asked yet", .notAskedYet), ("Allowed", .allowed)]
+    ForEach(groups, id: \.0) { title, group in
+      let list = all.filter { PermissionsModel.group($0.state) == group }
+      if !list.isEmpty {
+        SettingsSection(title: title) {
+          SettingsCard {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
+              if i > 0 { SettingsDivider() }
+              sharedRow(r)
             }
           }
-        } else if let n = r.stateNote {
-          Text(n).font(OB.body(12)).foregroundStyle(r.state == .missing ? SP.orange : SP.muted).fixedSize(horizontal: false, vertical: true)
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityElement(children: .combine)  // the words read as one; the buttons beside them stay their own controls
-      buttons(r)
     }
-    .padding(.horizontal, 18).padding(.vertical, 12)
-    .accessibilityElement(children: .contain)
+    if showApps { screenSection }
+    SettingsCard {
+      SettingsMacRow(.checkPermissions) {
+        Button("Check") { lookAgain() }.buttonStyle(SettingsPillStyle()).accessibilityLabel("Check again")
+      } below: {
+        SettingsCaption(PermissionsModel.reopenNote, size: 12)
+      }
+    }
+  }
+
+  private func sharedRow(_ r: PermissionsModel.Row) -> some View {
+    SettingsMacRow(MacSettingsNativeRow(r.kind), line: r.kind == .notifications ? r.why : nil) {
+      HStack(spacing: 12) {
+        if r.state == .granted { Text("Allowed").settingsFont(13).foregroundStyle(SP.muted) }
+        buttons(r)
+      }
+    } below: {
+      if r.kind == .screenRecording {
+        if r.state != .granted { ForEach(screenStatusLines, id: \.self) { SettingsCaption($0, color: SP.orange, size: 12) } }
+      } else if let n = r.stateNote {
+        SettingsCaption(n, color: r.state == .missing ? SP.orange : SP.muted, size: 12)
+      }
+    }
   }
 
   @ViewBuilder private func buttons(_ r: PermissionsModel.Row) -> some View {
@@ -317,7 +279,11 @@ struct PermissionsView: View {
     case .triggerPrompt:
       Button("Ask now") {
         RelaunchGuard.shared.arm()
-        if r.kind == .automation { PermissionChecks.askAutomation() } else { asked.insert(r.kind) }
+        if r.kind == .automation {
+          PermissionChecks.askAutomation()
+        } else {
+          asked.formUnion(PermissionsModel.folders.contains(r.kind) ? PermissionsModel.folders : [r.kind])
+        }
         tick += 1
       }
       .buttonStyle(SettingsPillStyle())
@@ -342,28 +308,12 @@ struct PermissionsView: View {
             Button("Test screen control") { retest() }.buttonStyle(SettingsPillStyle()).disabled(screen.testing)
             Spacer()
           }
+          .settingsRow(.screenTest)
           SettingsDivider()
           ScreenAllowedAppsSection(model: model)
         }
-        .padding(.horizontal, 18).padding(.vertical, 14)
+        .padding(.horizontal, look == nil ? 18 : 0).padding(.vertical, 14)
       }
-    }
-  }
-
-  func icon(_ s: PermissionsModel.State) -> String {
-    switch s {
-    case .granted: return "checkmark.circle.fill"
-    case .missing: return "xmark.circle.fill"
-    case .askedOnFirstUse: return "questionmark.circle"
-    case .unknown: return "circle.dashed"
-    }
-  }
-
-  func color(_ s: PermissionsModel.State) -> Color {
-    switch s {
-    case .granted: return SP.done
-    case .missing: return SP.danger
-    default: return SP.muted
     }
   }
 }

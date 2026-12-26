@@ -3,7 +3,7 @@
 // out everything that waits or nothing (main-inbound.ts claimFirst): only the owner's own words and files go in this way.
 // Never lost, never twice: the rows are marked with the turn's uuid before the message goes in, and the message carries that uuid as its
 // batch id. When it could not go in, they wait again. When a process died in between, the saved conversation says at the next start
-// whether the message arrived (`settle`).
+// whether the message arrived (`settle`); when that conversation is gone, the owner is asked, as for any message an earlier session had.
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -11,9 +11,9 @@ import { firstWentIn, settleFirst } from '../main-inbound.ts'
 import { firstRequestText, noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { findTranscript } from '../session-transcript.ts'
 
-/** Does the saved conversation hold the message with this uuid in it? One that cannot be read does not: the message then comes again. */
-export async function inConversation(transcript: string | null, uuid: string): Promise<boolean> {
-  if (!transcript) return false
+/** Does the saved conversation hold the message with this uuid in it? Undefined: there is none, or it cannot be read. */
+export async function inConversation(transcript: string | null, uuid: string): Promise<boolean | undefined> {
+  if (!transcript) return undefined
   try {
     for await (const line of createInterface({
       input: createReadStream(transcript),
@@ -27,7 +27,9 @@ export async function inConversation(transcript: string | null, uuid: string): P
         // cut in the middle of the line: it is not in the conversation
       }
     }
-  } catch {}
+  } catch {
+    return undefined
+  }
   return false
 }
 
@@ -113,10 +115,17 @@ export class MainFirstRequest {
     )
   }
 
-  /** Before a start of Main: what an earlier run put into a turn that never reached the conversation waits again. */
-  async settle(home: string, agentDir: string, session: string, claudeDir: string): Promise<void> {
+  /**
+   * Before a start of Main: what an earlier run put into a turn that never reached the conversation waits again. `had`: there was a
+   * conversation before this start. When it cannot be looked into, a message that went in may have been worked on: it counts as handed out.
+   */
+  async settle(home: string, agentDir: string, session: string, claudeDir: string, had = false): Promise<void> {
     try {
-      const back = await settleFirst(home, (uuid) => inConversation(findTranscript(agentDir, session, claudeDir), uuid))
+      const back = await settleFirst(
+        home,
+        async (uuid, wentIn) =>
+          (await inConversation(findTranscript(agentDir, session, claudeDir), uuid)) ?? (had && wentIn),
+      )
       if (back) this.h.audit('main_first_request_returned', { count: String(back) })
     } catch {
       this.h.audit('main_first_request_not_settled')

@@ -61,6 +61,10 @@ export const MemoryScreen = lazyNamed<MemoryScreenProps, typeof import('./memory
   () => import('./memory/index.tsx'),
   'MemoryScreen',
 )
+export const NyxScreen = lazyNamed<MemoryScreenProps, typeof import('./memory/NyxScreen.tsx')>(
+  () => import('./memory/NyxScreen.tsx'),
+  'NyxScreen',
+)
 export const DriveScreen = lazyNamed<DriveScreenProps, typeof import('./drive/index.tsx')>(
   () => import('./drive/index.tsx'),
   'DriveScreen',
@@ -122,7 +126,7 @@ export const settingsSections: SettingsSectionDef[] = [
     href: '/settings/integrations',
   },
   {
-    // WP-V4: share tokens (docs/V2-FEATURES.md V4.4). A relay feature: it works with the Mac offline.
+    // WP-V4: share tokens. A relay feature: it works with the Mac offline.
     id: 'share',
     title: 'Share from other apps',
     order: 5.5,

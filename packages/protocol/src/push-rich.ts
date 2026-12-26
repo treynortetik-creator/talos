@@ -21,7 +21,7 @@
 //              before it queues anything; the Mac checks it again with the pinned device key (the relay is not trusted).
 //
 // Signing here is over exact strings, never re-serialized JSON, so a phone-side signer has one definition to match
-// (RichPushTests signs one in Swift and swift-act.json is verified here by push-rich-vectors.test.ts):
+// (RichPushTests signs one in Swift, swift-act.json):
 //   act input   = "talos-act/v1\n" + device_id + "\n" + id + "\n" + ts + "\n" + grant.osig + "\n" + body
 //   seal AAD    = "talos-push/v1|" + device_id + "|" + kind + "|" + (card_id ?? "") + "|" + push_id
 import { z } from 'zod'
@@ -38,6 +38,7 @@ import {
   type PermissionAllowView,
   permissionCardAllowsPrimary,
 } from './permission.ts'
+import { permissionOpensOf } from './permission-opens.ts'
 import { redactLinkCodes } from './redact.ts'
 
 const subtle = () => globalThis.crypto.subtle
@@ -541,6 +542,7 @@ export function cardNotice(card: Omit<PermissionAllowView, 'state'>): { text: st
       ? // ...and only a call the notification can show whole: one short visible line. A longer one shows Open, which goes to the
         // full-screen approval sheet where the owner scrolls through every character.
         permissionCardAllowsPrimary({ ...card, state: 'pending' }) &&
+        permissionOpensOf(card) === null && // what a yes opens stands on the card's face, not in these words
         // and nothing the app would add a note for (a part not shown, an older Claude Code): the notification has no room for
         // the note, so such a card opens the app, where Allow is one tap beside the note
         (card.warning === undefined || PERMISSION_OTHER_CHANNEL_NOTE.test(card.warning)) &&

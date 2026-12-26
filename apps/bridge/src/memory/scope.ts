@@ -1,4 +1,4 @@
-// What the memory browser may show (docs/V2-FEATURES.md V5.1): the one place that decides. Everything out of scope is
+// What the memory browser may show: the one place that decides. Everything out of scope is
 // "not there": the callers answer `memory_not_found` for it and never say why. Nothing here writes.
 //
 // The open does the heavy lifting: no LINK in any path component is followed (safe-open.ts), and the kernel is asked where
@@ -26,6 +26,7 @@ import { isSafeRelPath } from '@talos-app/protocol'
 import { openLooked, openResolvedNoFollow, openSeam } from '../safe-open.ts'
 import { type MemoryConfig, type MemoryRootCfg, throughDenied, within } from './config.ts'
 import { fold, MAX_EXPOSED_BYTES, PRIVATE_MARKER, pathDenied, segmentDenied } from './deny.ts'
+import { atOnce, type Steps } from './pieces.ts'
 
 export type ScopeFile = { path: string; size: number; mtimeMs: number }
 /** An open, verified file. The caller MUST `close()` it. */
@@ -72,6 +73,8 @@ export const addressable = (rel: string) =>
 export class MemoryScope {
   readonly roots: ResolvedRoot[]
   private readonly agentDir: string
+  /** realpath of the agent folder. */
+  readonly agentReal: string
   constructor(cfg: MemoryConfig) {
     this.agentDir = cfg.agent_dir
     const roots: ResolvedRoot[] = []
@@ -81,6 +84,7 @@ export class MemoryScope {
     } catch {
       // no agent folder: no roots below
     }
+    this.agentReal = agentReal
     for (const r of cfg.roots) {
       try {
         const real = realpathSync(join(cfg.agent_dir, r.path))
@@ -242,11 +246,20 @@ export class MemoryScope {
     limit: number,
     onDirectory?: (dir: string) => void,
   ): { files: ScopeFile[]; truncated: boolean } {
+    return atOnce(this.walkSteps(root, limit, onDirectory))
+  }
+
+  /** `walk`, one entry at a time (pieces.ts). */
+  *walkSteps(
+    root: ResolvedRoot,
+    limit: number,
+    onDirectory?: (dir: string) => void,
+  ): Steps<{ files: ScopeFile[]; truncated: boolean }> {
     const files: ScopeFile[] = []
     if (this.rootHidden(root)) return { files, truncated: false }
     const seenDirs = new Set<string>()
     let truncated = false
-    const visit = (logicalRel: string, realDir: string) => {
+    const visit = function* (this: MemoryScope, logicalRel: string, realDir: string): Steps<void> {
       if (truncated || seenDirs.has(realDir)) return
       seenDirs.add(realDir)
       if (this.marked(realDir)) return
@@ -266,6 +279,7 @@ export class MemoryScope {
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       for (const e of entries) {
+        yield
         if (truncated) return
         if (segmentDenied(e.name)) continue
         const rel = logicalRel ? `${logicalRel}/${e.name}` : e.name
@@ -299,7 +313,7 @@ export class MemoryScope {
           )
             continue // a link INTO .git, venv, ...
         }
-        if (isDir) visit(rel, real)
+        if (isDir) yield* visit(rel, real)
         else if (isFile) {
           if (!addressable(rel) || !root.matches(rel)) continue
           if (viaLink) {
@@ -323,8 +337,8 @@ export class MemoryScope {
           files.push({ path: rel, size: st.size, mtimeMs: st.mtimeMs })
         }
       }
-    }
-    visit('', root.dir)
+    }.bind(this)
+    yield* visit('', root.dir)
     return { files, truncated }
   }
 }

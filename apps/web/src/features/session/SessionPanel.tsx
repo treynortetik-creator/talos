@@ -25,6 +25,7 @@ import { useWriteBlock } from '../settings/offline.ts'
 import { AGENT_TOOLS_ANCHOR } from '../settings/settingsIndex.ts'
 import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
 import { useWorkersStatus, WORKER_STATE_TEXT } from '../thread-sessions/store.ts'
+import { useReadyAgents, useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { connectionRefusalOf } from '../threads/manage/useThreadPatch.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AddPlugin } from './AddPlugin.tsx'
@@ -499,12 +500,25 @@ export function PluginsTab({ inventory }: { inventory: SessionInventoryT | undef
 
 // ---- the panel ----------------------------------------------------------------------------------------------------
 
+/** Under the model: the model can change, who answers cannot. Only where there is somebody else to ask. */
+function StaysWith({ threadId }: { threadId: string }) {
+  const other = useThreadAgent(threadId)
+  const choice = useReadyAgents().length > 0
+  if (!other && !choice) return null
+  return (
+    <p data-testid="stays-with" className="m-0 px-3 text-xs text-text-2">
+      This thread stays with {other?.name ?? 'Claude'}. To ask another one, start a new thread.
+    </p>
+  )
+}
+
 /**
  * `inline` is Settings > Advanced > Models and tools: it also says which Claude Code runs, lists every agent with its state, and
  * the commands, MCP servers and plugins. The docked panel and the sheets leave all of that out.
  */
 export function SessionPanel({ threadId, inline }: { threadId: string; inline?: boolean }) {
   const host = useHost()
+  const other = useThreadAgent(threadId)
   const { hash, key: visit } = useLocation()
   const toolsFirst = hash === `#${AGENT_TOOLS_ANCHOR}`
   const [tab, setTab] = useState(toolsFirst ? 'mcp' : 'commands')
@@ -529,10 +543,24 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
     return () => clearTimeout(t)
   }, [last, ctl])
 
+  // the rest of the panel is Claude's: its context, limits, helpers and commands
+  if (other)
+    return (
+      <div className="flex flex-col gap-5" data-testid="session-panel">
+        <div className="flex flex-col gap-2">
+          <ModelRow key={threadId} threadId={threadId} />
+          <StaysWith threadId={threadId} />
+        </div>
+        {other.limits && <Usage state={state} now={now} />}
+      </div>
+    )
   const surfaces = state?.surfaces ?? []
   return (
     <div className="flex flex-col gap-5" data-testid="session-panel" data-phase={phase}>
-      <ModelRow key={threadId} threadId={threadId} />
+      <div className="flex flex-col gap-2">
+        <ModelRow key={threadId} threadId={threadId} />
+        {!inline && <StaysWith threadId={threadId} />}
+      </div>
 
       {state && (phase === 'offline' || state.busy || state.compacting || (inline && state.busy !== undefined)) && (
         <div className="flex justify-end">

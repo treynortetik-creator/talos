@@ -513,7 +513,7 @@ describe('talos tool permission', () => {
     it('another Talos tool gets its table title; a name outside the closed list gets none', () => {
       expect(words('restart_main', {})?.title).toBe('Restart the main agent')
       expect(words('restart_main', {})?.lines).toEqual(['No details.'])
-      expect(words('wake_me', { a: 1 })?.lines).toEqual(['a: 1'])
+      expect(faceWords(words('handoff', { thread_id: 'g', type: 'TASK', text: 'x '.repeat(300) })!).unsure).toBe(false)
     })
 
     it('several changes read as one line each, with the reason', () => {

@@ -1,6 +1,6 @@
-// `talos-app memory init|on|off|show|reindex` (docs/V2-FEATURES.md V5.1). Mac only: the app can switch the browser off,
+// `talos-app memory init|on|off|show|reindex`. Mac only: the app can switch the browser off,
 // never on. Nothing here writes under the agent dir; the files written are memory.json and config.json in the app home.
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { MemoryRootId } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
@@ -16,6 +16,7 @@ import {
   type MemoryConfig,
   type MemoryRootCfg,
   memoryJsonPath,
+  type ParseResult,
   parseMemoryConfig,
   writeMemoryConfig,
 } from './config.ts'
@@ -215,6 +216,41 @@ async function init(env: BridgeEnv, args: string[], io: MemoryIO): Promise<numbe
   return 0
 }
 
+/** memory/ and wiki/ of this agent folder, each only if it is a real folder there; null when it has neither. */
+function defaultConfig(home: string, agentDir: string): ParseResult | null {
+  const taken = new Set<string>()
+  const roots: MemoryRootCfg[] = []
+  for (const name of DEFAULT_MEMORY_ROOTS) {
+    try {
+      if (!lstatSync(join(agentDir, name)).isDirectory()) continue
+    } catch {
+      continue
+    }
+    roots.push({ id: slug(name, taken), label: name, path: name, include: DEFAULT_INCLUDE, exclude: [] })
+  }
+  if (roots.length === 0) return null
+  return parseMemoryConfig(
+    { version: 1, enabled: true, agent_dir: agentDir, roots, max_file_kb: DEFAULT_MAX_FILE_KB },
+    home,
+  )
+}
+
+/**
+ * An agent set up before the installer made memory.json gets the installer's own, once, as the bridge starts. Never over a file
+ * that is there (even a broken one), and never again after it was made: an owner who removes it has decided. It opens the Memory
+ * screen and nothing else (`pointers: false`): nobody asked for notes to come along with their messages. Choosing folders, or
+ * `memory on`, gives that too.
+ */
+export function shareNotesOnce(home: string, agentDir: string | undefined): boolean {
+  const made = join(home, '.memory-made')
+  if (!agentDir || existsSync(memoryJsonPath(home)) || existsSync(made)) return false
+  const parsed = defaultConfig(home, agentDir)
+  if (!parsed?.ok) return false
+  writeMemoryConfig(home, { ...parsed.config, pointers: false })
+  writeFileSync(made, '', { mode: 0o600 })
+  return true
+}
+
 /**
  * `memory init --defaults`, for the installers: no questions. A memory.json that is already there (the owner's own
  * choices, or an earlier run) is left exactly as it is. Otherwise the agent folder's memory/ and wiki/ are shared, each
@@ -232,24 +268,11 @@ function initDefaults(env: BridgeEnv, agentDir: string, io: MemoryIO): number {
     io.err(`${memoryJsonPath(env.home)} is there but not usable (${existing.message}); nothing changed`)
     return 1
   }
-  const taken = new Set<string>()
-  const roots: MemoryRootCfg[] = []
-  for (const name of DEFAULT_MEMORY_ROOTS) {
-    try {
-      if (!lstatSync(join(agentDir, name)).isDirectory()) continue
-    } catch {
-      continue
-    }
-    roots.push({ id: slug(name, taken), label: name, path: name, include: DEFAULT_INCLUDE, exclude: [] })
-  }
-  if (roots.length === 0) {
+  const parsed = defaultConfig(env.home, agentDir)
+  if (!parsed) {
     io.err(`${agentDir} has no ${DEFAULT_MEMORY_ROOTS.join(' or ')} folder; nothing written`)
     return 1
   }
-  const parsed = parseMemoryConfig(
-    { version: 1, enabled: true, agent_dir: agentDir, roots, max_file_kb: DEFAULT_MAX_FILE_KB },
-    env.home,
-  )
   if (!parsed.ok) {
     io.err(parsed.message)
     return 1
@@ -257,7 +280,7 @@ function initDefaults(env: BridgeEnv, agentDir: string, io: MemoryIO): number {
   writeMemoryConfig(env.home, parsed.config)
   const on = setSwitch(env.home, true, io)
   io.out(
-    `Written ${memoryJsonPath(env.home)}: ${roots.map((r) => r.path).join(' and ')} shared with the app${on ? ', and the browser is on' : '; the browser turns on after `talos-app init`'}.`,
+    `Written ${memoryJsonPath(env.home)}: ${parsed.config.roots.map((r) => r.path).join(' and ')} shared with the app${on ? ', and the browser is on' : '; the browser turns on after `talos-app init`'}.`,
   )
   return 0
 }
@@ -380,7 +403,7 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
           exclude: [],
         },
       ]
-  const parsed = parseMemoryConfig({ ...base, roots }, env.home)
+  const parsed = parseMemoryConfig({ ...base, roots, pointers: true }, env.home)
   if (!parsed.ok) {
     io.err(parsed.message)
     return 1
@@ -412,7 +435,9 @@ export async function cmdMemory(env: BridgeEnv, args: string[], io: MemoryIO): P
         io.err('missing' in r && r.missing ? 'The memory browser is not set up. Run: talos-app memory init' : r.message)
         return 1
       }
-      if (r.config.enabled !== on) writeMemoryConfig(env.home, { ...r.config, enabled: on })
+      const { pointers, ...rest } = r.config
+      if (rest.enabled !== on || (on && pointers === false))
+        writeMemoryConfig(env.home, on ? { ...rest, enabled: on } : { ...r.config, enabled: on })
       if (!setSwitch(env.home, on, io)) return 1
       io.out(`The memory browser is ${on ? 'on' : 'off'}.`)
       return 0

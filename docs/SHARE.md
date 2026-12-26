@@ -3,8 +3,6 @@
 Send a link, some text, a page or a photo to your agent from any app. It arrives in the thread you pick (or in Inbox,
 from an iPhone Shortcut), and your agent reads it as something to look at, never as an instruction.
 
-Design: [V2-FEATURES.md](V2-FEATURES.md) V4.3 to V4.7.
-
 ## How each device shares
 
 | Device                                       | How                                                   | What you get                                                                                               |
@@ -68,14 +66,7 @@ curl -X POST https://<your relay>/api/share \
   still works against an older relay, which just stores a retry twice.
 - A repeat gets `202` with the same `share_id` as the first time, and nothing else happens: no second row, no second push, no
   files saved again, no upload budget used. It still counts as a request for the per-address and per-link limits.
-- The id belongs to its share link. The relay keeps it for two days (at least one). A refused share (400, 403, 413, 429)
-  or one that failed on the relay (5xx) is not remembered, so the fixed retry goes through.
 - The same id with different content is still the first share: change the id when the share changes.
-- Two copies that arrive together make one share. A copy sent while the first upload stalls or is dropped waits only until
-  the relay gives up on that upload (60 seconds with no data), then goes through.
-- The relay reads a repeat's whole body before it answers, so a retried photo still gets its `202`.
-- One gap remains: your own devices are told about a share a moment before it is queued for the Mac. If the relay fails or
-  stops in between, the retry shows a second row in Inbox on your devices; the Mac still gets the share once.
 - Without the header every post is a new share, as before. The iPhone share sheet sends it; the Shortcut recipe above does
   not need to.
 
@@ -104,8 +95,6 @@ Install Talos (Add to Home Screen, or Install in the address bar). The manifest 
 appears in the share sheet. The service worker keeps the shared text, link and files on your device for up to 24 hours
 and opens the `/share` page. Nothing goes to the relay until you tap Send, and then it is signed by your device like any
 other message.
-
-If the share does not reach the service worker (first run, a hard reload), the page says so and you can share again.
 
 ## Bookmarklet
 
@@ -150,16 +139,10 @@ and no agent judgment.
   stop working.
 - Settings lists each link with when it was last used and from which network (the first three parts of an IPv4 address,
   or the first three groups of an IPv6 one). Use from a network you do not know shows up there.
-- **The URL alone gives away only the relay's host.** The secret travels in the `Authorization` header.
 - **The Shortcut file contains the key.** If you export or forward the Shortcut, you forward the key. Revoke the link in
   Settings if it leaks. A leaked link lets someone drop untrusted rows into your Inbox, and that is all; nothing
   happens without your tap.
 - A relay owner can turn the feature off with `SHARE_ENABLED=0`: every `/api/share` route then answers 404.
-
-## Revoking
-
-Settings, Share from other apps, **Revoke** next to the link, or `talos-app share revoke <id>` on the Mac. The next post
-with that secret gets 401.
 
 ## Troubleshooting
 

@@ -1,6 +1,6 @@
 // The Settings list: its groups, the pages in each, and what every page is called. The screen, the search and the palette read it here.
 import { SETTINGS_PLACES } from '@talos-app/protocol'
-import { IconBell, IconBook, IconChat, IconLink, IconSun, IconTerminal, IconUser } from '../../ui/icons.tsx'
+import { IconBell, IconBook, IconChat, IconLaptop, IconLink, IconSun, IconTerminal, IconUser } from '../../ui/icons.tsx'
 
 // The section IDs are also the old bookmarks. Keep those routes independent of the words in the list.
 export const SETTINGS_GROUPS = [
@@ -10,6 +10,14 @@ export const SETTINGS_GROUPS = [
     task: 'Connect my phone',
     icon: IconUser,
     sections: ['account', 'names'],
+  },
+  {
+    // only in the window of a Mac app that answers for these (settingsGroups): the rows are MAC_SETTINGS_ROWS
+    id: 'this-mac',
+    title: 'This Mac',
+    task: 'Keep working when I close Talos',
+    icon: IconLaptop,
+    sections: ['mac-general', 'mac-agent', 'mac-accounts', 'mac-permissions', 'mac-setup'],
   },
   {
     id: 'notifications-voice',
@@ -30,7 +38,7 @@ export const SETTINGS_GROUPS = [
     title: 'My agent & threads',
     task: 'Keep working when I close Talos',
     icon: IconChat,
-    sections: ['agent', 'thread-sessions'],
+    sections: ['agent', 'thread-sessions', 'other-agents'],
   },
   {
     id: 'privacy-sharing',
@@ -61,12 +69,18 @@ export type SectionId = SettingsGroup['sections'][number]
 export const SECTION_TITLES: Record<SectionId, string> = {
   account: 'Your devices',
   names: 'Names',
+  'mac-general': 'General',
+  'mac-agent': 'Agent',
+  'mac-accounts': 'Accounts',
+  'mac-permissions': 'Permissions',
+  'mac-setup': 'Setup',
   notifications: 'Notifications',
   voice: 'Voice',
   appearance: 'Appearance',
   shortcuts: 'Keyboard shortcuts',
   agent: 'Agent',
   'thread-sessions': 'Thread agents',
+  'other-agents': 'Other agents',
   approvals: SETTINGS_PLACES.alwaysAllowed[1],
   'memory-folders': 'Memory folders',
   storage: 'Chats and attachments',
@@ -87,3 +101,11 @@ export const SECTION_TITLES: Record<SectionId, string> = {
 /** A phone has no shortcuts page, so nothing there promises one. */
 export const groupTitle = (g: SettingsGroup, phone: boolean): string =>
   phone && g.id === 'appearance-shortcuts' ? 'Appearance' : g.title
+
+/** The groups this window shows: This Mac is there only when the Mac app answers for its settings (thismac/available.ts). */
+export const settingsGroups = (thisMac: boolean): readonly SettingsGroup[] =>
+  thisMac ? SETTINGS_GROUPS : SETTINGS_GROUPS.filter((g) => g.id !== 'this-mac')
+
+/** The line under a group. With This Mac beside it, "Keep working" is said there, and My agent & threads says what it does. */
+export const groupTask = (g: SettingsGroup, thisMac: boolean): string =>
+  thisMac && g.id === 'agent-threads' ? 'Restart my agent' : g.task

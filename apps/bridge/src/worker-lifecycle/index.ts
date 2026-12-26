@@ -2,6 +2,7 @@ export {
   compareLaunch,
   folderMoved,
   folderOf,
+  kindMoved,
   type LaunchDebounce,
   lastFolder,
   launchCheck,

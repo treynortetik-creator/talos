@@ -1,0 +1,33 @@
+import Testing
+
+@testable import TalosDesktopCore
+
+/// The seven rows of one Settings that need a person's own press (LOCKED): one press on that very row, in the last two seconds, for one set.
+@Suite("One Settings: the press")
+struct SettingsPressTests {
+  /// A person's click at 10.0 that the script saw on "Automatic updates", then sets of those rows at those times: which were taken.
+  private func taken(_ sets: [(MacSettingKey, Double)], before: (inout SettingsPress) -> Void = { _ in }, clicked: Bool = true) -> [Bool] {
+    var p = SettingsPress()
+    p.began()
+    if clicked { p.reached(at: 10) }
+    p.pressed(.autoUpdate)
+    before(&p)
+    return sets.map { p.take($0.0, now: $0.1) }
+  }
+
+  @Test func onlyAPersonsPressOnThatRowCountsOnceAndNotForLong() {
+    #expect(taken([(.autoUpdate, 12), (.autoUpdate, 12)]) == [true, false], "one press, one set")
+    #expect(taken([(.autoUpdate, 12.1)]) == [false], "too long ago")
+    #expect(taken([(.openAtLogin, 10.1), (.autoUpdate, 10.1)]) == [false, false], "another row, and the press is spent")
+    #expect(taken([(.autoUpdate, 10)], clicked: false) == [false], "the page's word without an event of a person")
+    #expect(taken([(.autoUpdate, 10.1)], before: { _ = $0.take(.autoUpdate, now: 10); $0.pressed(.autoUpdate) }) == [false], "one event, one press")
+    var held = SettingsPress(), none = SettingsPress()
+    held.reached(at: 7)
+    held.released(at: 10)
+    none.released(at: 10)
+    held.pressed(.autoUpdate)
+    none.pressed(.autoUpdate)
+    #expect(held.take(.autoUpdate, now: 10.1) && !none.take(.autoUpdate, now: 10.1), "a held Space counts from its release, and a release alone is no press")
+    #expect(taken([(.autoUpdate, 10.1)], before: { $0.began() }) == [false], "something else was pressed since, by whoever it was")
+  }
+}

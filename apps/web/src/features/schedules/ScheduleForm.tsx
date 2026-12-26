@@ -20,6 +20,8 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input, Textarea } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { useWorkersStatus } from '../thread-sessions/store.ts'
+import { threadAgentOf } from '../thread-sessions/threadAgent.ts'
 import { bothTimes, nextFire } from './clocks.ts'
 import { PROMPT_CAP_BYTES } from './constants.ts'
 import {
@@ -108,6 +110,7 @@ export function ScheduleForm(p: Props) {
   const client = useTalosClient()
   const nav = useNavigate()
   const threads = useTalos((s) => s.threads)
+  const workers = useWorkersStatus()
   const defaultThread = useTalos((s) => s.config?.default_thread ?? 'general')
   const snap = useTalos((s) => s.schedules.snapshot)
   const macOnline = useTalos((s) => s.presence.bridge_online)
@@ -533,7 +536,7 @@ export function ScheduleForm(p: Props) {
                   >
                     <option value="">The default thread</option>
                     {threads
-                      .filter((t) => !t.archived)
+                      .filter((t) => !t.archived && (threadAgentOf(t, workers)?.jobs ?? true))
                       .map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}

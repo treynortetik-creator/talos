@@ -28,6 +28,12 @@ export const IconShare = (p: P) => (
   <Icon d={'M12 15V3M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1'} {...p} />
 )
 export const IconReload = (p: P) => <Icon d={'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6'} {...p} />
+/** Another agent than Claude answers here: a sign of ours, never a maker's logo. */
+export const IconOtherAgent = (p: P) => (
+  <Icon d={'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9-4.3-4.1 5.9-.8z'} {...p} />
+)
+/** What can be set here. */
+export const IconSliders = (p: P) => <Icon d={'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5v5M9 13.5v5'} {...p} />
 export const IconPlus = (p: P) => <Icon d={'M12 5v14M5 12h14'} {...p} />
 export const IconMinus = (p: P) => <Icon d={'M5 12h14'} {...p} />
 export const IconMic = (p: P) => (
@@ -53,6 +59,7 @@ export const IconCheck = (p: P) => <Icon d={'M5 12l5 5 9-10'} {...p} />
 export const IconChecks = (p: P) => <Icon d={'M2 12l5 5 8-9M12 15l2 2 8-9'} {...p} />
 export const IconThreads = (p: P) => <Icon d={'M5 6h14M5 12h14M5 18h9'} {...p} />
 export const IconTurnOutline = (p: P) => <Icon d={'M5 6h.01M5 12h.01M5 18h.01M9 6h10M9 12h8M9 18h10'} {...p} />
+export const IconLaptop = (p: P) => <Icon d={'M5 16V6h14v10M3 19h18'} {...p} />
 export const IconBell = (p: P) => <Icon d={'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0'} {...p} />
 export const IconSettings = (p: P) => (
   <Icon
@@ -106,15 +113,6 @@ export const IconSearch = (p: P) => <Icon d={'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-1
 export const IconTerminal = (p: P) => <Icon d={'M4 5h16v14H4zM8 10l3 2-3 2M13 15h4'} {...p} />
 export const IconBrowser = (p: P) => <Icon d={'M3 5h18v14H3zM3 9h18M6 7h.01M9 7h.01'} {...p} />
 export const IconBook = (p: P) => <Icon d={'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10'} {...p} />
-/** An owl's head: Nyx, the night (the moon already stands for quiet threads). */
-export const IconOwl = (p: P) => (
-  <Icon
-    d={
-      'M4 4c1.6 1.3 3 1.7 4.6 1.4a14 14 0 0 1 6.8 0C17 5.7 18.4 5.3 20 4v9a8 8 0 0 1-16 0zM6.4 11.5a2.3 2.3 0 1 0 4.6 0 2.3 2.3 0 1 0-4.6 0M13 11.5a2.3 2.3 0 1 0 4.6 0 2.3 2.3 0 1 0-4.6 0M11 15.6l1 1.6 1-1.6'
-    }
-    {...p}
-  />
-)
 export const IconBug = (p: P) => (
   <Icon
     d={

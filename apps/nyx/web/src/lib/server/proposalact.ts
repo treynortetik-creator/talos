@@ -1,4 +1,4 @@
-// A write to a proposal (docs/API.md 11.5 to 11.10), or "Still right" (8.2.2), with the browser's own Origin. Everything the core can answer becomes one of the
+// A write to a proposal, or "Still right", with the browser's own Origin. Everything the core can answer becomes one of the
 // kinds below; only "signed out" is thrown, for the caller to answer with the person's words kept. A refusal (any 4xx but 409) and a 409 say nothing was done; a
 // timeout, a connection that drops, or a 5xx may have got through, and is never said to be unsent.
 import type { SuggestCode } from '../suggest.ts';

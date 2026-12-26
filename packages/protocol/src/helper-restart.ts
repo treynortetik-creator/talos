@@ -25,7 +25,7 @@ export const HELPER_RESTART_BUSY_TEXT = 'A restart is already under way. Give it
 export const HELPER_RESTART_TEXT = {
   restarting: 'Your Mac is restarting the agent.',
   not_paired:
-    'Your Mac does not know this device, so nothing was restarted. Pair it again on your Mac, in Mac Permissions & Startup → Phone & Mac.',
+    'Your Mac does not know this device, so nothing was restarted. Pair it again on your Mac, in Settings → This Mac → Accounts.',
   bad_signature:
     'Your Mac could not confirm that this request came from your device. Nothing was restarted. Try again.',
   clock_off:

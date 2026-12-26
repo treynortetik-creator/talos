@@ -89,9 +89,10 @@ const cmd = (line: string, ...typed: string[]) => {
   const ask = typed.length ? async () => typed.shift() ?? '' : undefined
   printed.length = 0
   const quick = { fetch: rail.fetch, pollMs: 1, healthMs: 20 }
-  return run(line.split(' '), { out: (l) => printed.push(l), ask, env: { RAILWAY_API_TOKEN: KEY }, ...quick })
+  const words = line.split(' ').map((w) => w.replace('@/', `${dir}/`)) // @/ is the test's folder, whose path may hold a space
+  return run(words, { out: (l) => printed.push(l), ask, env: { RAILWAY_API_TOKEN: KEY }, ...quick })
 }
-const add = (n: string) => cmd(`add --release 0.1.50 --key-file ${join(dir, n)} ${n}`)
+const add = (n: string) => cmd(`add --release 0.1.50 --key-file @/${n} ${n}`)
 const versions = () => [...rail.projects.values()].map((p) => p.running)
 beforeEach(async () => {
   rail = await standIn()
@@ -100,7 +101,7 @@ beforeEach(async () => {
 })
 
 it('add makes a running server; its keys are only in the private file, never printed and never in a git folder', async () => {
-  expect(await cmd(`add --release 0.1.50 --key-file ${join(dir, 'k')} --reports-to t.example.org`), said()).toBe(0)
+  expect(await cmd(`add --release 0.1.50 --key-file @/k --reports-to t.example.org`), said()).toBe(0)
   const p = [...rail.projects.values()][0]
   const file = readFileSync(join(dir, 'k'), 'utf8')
   expect([p?.name, p?.running, statSync(join(dir, 'k')).mode & 0o777]).toEqual(['talos-server-p01', '0.1.50', 0o600])

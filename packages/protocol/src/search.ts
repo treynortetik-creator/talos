@@ -1,4 +1,4 @@
-// Message search on the Mac (docs/V2-FEATURES.md V3): SQLite FTS5 in history.sqlite behind the signed `search.query`.
+// Message search on the Mac: SQLite FTS5 in history.sqlite behind the signed `search.query`.
 // The relay only forwards; results go to the asking socket only and are never stored.
 import { z } from 'zod'
 import { Marks } from './fts-query.ts'
@@ -18,9 +18,9 @@ export const SearchFilters = z
   })
   .strict()
 
-/** One per FTS column (text, transcript, names, files, card), first column holding a match wins (V3.1). */
+/** One per FTS column (text, transcript, names, files, card), first column holding a match wins. */
 export const SearchMatchIn = z.enum(['text', 'transcript', 'attachment_name', 'attachment_text', 'card'])
-/** The badge each `match_in` gets in the results list (V3.3). */
+/** The badge each `match_in` gets in the results list. */
 export const MATCH_IN_LABEL: Record<z.infer<typeof SearchMatchIn>, string> = {
   text: 'in message',
   transcript: 'in voice note',

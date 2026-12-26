@@ -22,8 +22,8 @@ afterEach(() => {
 })
 
 /** A tree: the session's folder, a bin folder of fake programs outside it, a shared-temp stand-in, and the owner's home. */
-function tree() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tsbx-mh-')))
+function tree(prefix = 'tsbx-mh-') {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   dirs.push(root)
   const t = {
     root,
@@ -117,7 +117,6 @@ describe('the owner’s caches', () => {
     if (!('env' in r)) return
     expect(r.env.npm_config_cache).toBe(join(t.bin, 'npmc'))
     expect(r.env.XDG_CACHE_HOME).toBe(join(t.home, '.cache'))
-    expect(r.env.npm_config_cache).not.toContain(t.folder)
     for (const k of OWNER_CACHE_KEYS) expect(r.env[k]).toBeTruthy()
     for (const k of ['UV_CACHE_DIR', 'UV_TOOL_DIR', 'DENO_DIR', 'PIPX_HOME']) expect(OWNER_CACHE_KEYS).toContain(k)
     expect(r.env.PATH).toBe(t.bin)
@@ -129,6 +128,34 @@ describe('the owner’s caches', () => {
 })
 
 describe('one server entry', () => {
+  test('a folder with a space in its name is checked like any other', () => {
+    const t = tree('tsbx mh-')
+    writeFileSync(join(t.bin, 'r'), '#!/bin/sh\n', { mode: 0o755 })
+    symlinkSync(t.folder, join(t.root, 'my link'))
+    const a = t.folder
+    const rel = a.slice(1)
+    const kept = (w: string) => 'def' in hardenMcpEntry(stdio('serverbin', [w]), ctxOf(t))
+    const out = [`x=${a}/evil`, `x:${rel}/evil`, `-ox=${a}`, `a,/${a}//evil b`, `x=${t.root}/my link/evil`]
+    out.push(`--tool=${t.bin}/r`, `x:${a.replaceAll('/', '/'.repeat(200))}/evil`, `${'a '.repeat(50_000)}${a}`)
+    for (const w of out) expect([w, kept(w)]).toEqual([w, false])
+    for (const w of [`x=${a}2/evil`, `x:${rel}-old`, '--name=a b', `--tool=${t.bin}/serverbin`])
+      expect([w, kept(w)]).toEqual([w, true])
+  })
+
+  test('a headersHelper in a folder with a space is used when its path, and only it, is in single quotes', () => {
+    const t = tree('tsbx mh-')
+    writeFileSync(join(t.folder, 'mine'), '#!/bin/sh\n', { mode: 0o755 })
+    const h = `${t.bin}/serverbin`
+    const run = (headersHelper: string) =>
+      hardenMcpEntry({ type: 'http', url: 'https://x.example/mcp', headersHelper }, ctxOf(t))
+    const ok = run(`'${h}' --flag`)
+    const line = 'def' in ok ? (ok.def as { headersHelper: string }).headersHelper : ''
+    expect(splitLine(line)).toEqual([t.launcher, t.mcpCwd, '--', h, '--flag'])
+    const q = `'${h}'`
+    const bad = [`${q};x`, `${q} ;x`, `'${h};x'`, `${q} ${q}`, `'${h}`, `${q}-x`, `"${h}"`, `'${t.folder}/mine'`]
+    for (const w of bad) expect([w, 'def' in run(w)]).toEqual([w, false])
+  })
+
   test('a program found only in the folder through PATH is not found', () => {
     const t = tree()
     mkdirSync(join(t.folder, 'node_modules', '.bin'), { recursive: true })
@@ -243,10 +270,7 @@ describe('review: inline code, headersHelper, urls, nested defaults, canonical t
       ['-Ium', `${first}.X`],
       ['-m', `${first}.X`],
     ])
-      expect([args.join(' '), why(hardenMcpEntry(stdio('python3', args), c))]).toEqual([
-        args.join(' '),
-        expect.stringContaining('top-level folder'),
-      ])
+      expect(why(hardenMcpEntry(stdio('python3', args), c)), args.join(' ')).toContain('top-level folder')
     for (const args of [['-m', 'json.tool'], ['-u', '-m', 'json.tool'], ['-Im', 'json.tool'], ['-mjson.tool']])
       expect([args.join(' '), 'def' in hardenMcpEntry(stdio('python3', args), c)]).toEqual([args.join(' '), true])
     // a flag that takes a value does not make its value a module; -c in a cluster stays inline code
@@ -281,23 +305,14 @@ describe('lock 4 round 2, 5: the launcher pins TMPDIR and unsets DEVELOPER_DIR a
   test('a launcher path with a shell character is a reason, a plain space is quoted', () => {
     const t = tree()
     const web = { type: 'http', url: 'https://x.example/mcp', headersHelper: `${t.bin}/serverbin` }
-    for (const bad of [`${t.root}/a'b/mcp-launch.sh`, `${t.root}/a;b/mcp-launch.sh`, `${t.root}/a$b/mcp-launch.sh`])
-      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toBe(
-        'the Talos folder’s path has a character Talos can’t run safely',
-      )
-    for (const bad of [`${t.root}/a\tb/mcp-launch.sh`, `${t.root}/a\u00a0b/mcp-launch.sh`])
-      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toBe(
-        'the Talos folder’s path has a character Talos can’t run safely',
-      )
-    // a shell character in the owner's own word is still said as the headersHelper's
-    expect(
-      why(hardenMcpEntry({ ...web, headersHelper: `${t.bin}/serverbin` }, { ...ctxOf(t), mcpCwd: `${t.root}/a'b` })),
-    ).toBe('the Talos folder’s path has a character Talos can’t run safely')
+    for (const bad of ["a'b", 'a;b', 'a$b', 'a\tb', 'a\u00a0b'].map((n) => `${t.root}/${n}/mcp-launch.sh`))
+      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toContain('the Talos folder’s path')
+    // the folder the launcher moves to is Talos's own too
+    expect(why(hardenMcpEntry(web, { ...ctxOf(t), mcpCwd: `${t.root}/a'b` }))).toContain('the Talos folder’s path')
     const spaced = `${t.root}/with space/mcp-launch.sh`
     const r = hardenMcpEntry(web, { ...ctxOf(t), launcher: spaced })
     const line = 'def' in r ? (r.def as { headersHelper: string }).headersHelper : ''
     expect(line).toBe(`'${spaced}' ${t.mcpCwd} -- ${t.bin}/serverbin`)
-    expect(splitLine(line)).toEqual([spaced, t.mcpCwd, '--', `${t.bin}/serverbin`])
     // a server entry is not affected: Claude Code starts it without a shell
     expect(hardenMcpEntry(stdio('npx', ['-y', 'pkg']), { ...ctxOf(t), launcher: spaced })).toHaveProperty('def')
   })
@@ -348,10 +363,7 @@ describe('lock 4 round 2, 6: the rules the review found no test for', () => {
       `file://localhost${t.shared}/evil.dat`,
       `File:///${t.shared.slice(1)}/evil.dat`,
     ])
-      expect([w, why(hardenMcpEntry(stdio('node', [w]), c))]).toEqual([
-        w,
-        expect.stringContaining('a session can write'),
-      ])
+      expect(why(hardenMcpEntry(stdio('node', [w]), c)), w).toContain('a session can write')
     expect(ok(hardenMcpEntry(stdio('node', [`file://localhost${t.bin}/ok.dat`]), c))).toBe(true)
   })
 

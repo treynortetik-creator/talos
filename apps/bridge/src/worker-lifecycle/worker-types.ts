@@ -75,6 +75,7 @@ export type WorkerDeps = {
     mainSettingsUnreadable?: string
     mainRestricted?: string
     hookMissing?: string
+    notClaude?: string
   } | null
   /**
    * Why a running sub-thread's parent folder no longer holds it beyond the fence itself: a parent folder no session may use (the

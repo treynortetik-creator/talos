@@ -1,4 +1,4 @@
-// The PATH of a ci-local.sh that a test starts (repo() in scripts/ci-local-jobs.test.ts and scripts/ci-local-jobs-gates.test.ts): an
+// The PATH of a ci-local.sh that a test starts (the scripts/ci-local-jobs*.test.ts files): an
 // allow-list, one private folder and nothing else. It holds the test's own fake tools, links to the short list of real tools below,
 // and a refusing stub for every tool that would start a VM, a container, an app or the network. Any other name is "command not
 // found" (127): a test that reaches for something unlisted goes red, and nothing real runs. (A deny-list was not enough: a run of

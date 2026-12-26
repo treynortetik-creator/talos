@@ -86,10 +86,13 @@ export function threadSystemPrompt(
   promptToken: string,
   sharedOk = true,
   fence?: string | null,
+  /** A project's commands run in the lock (project-lock.ts). */
+  locked = false,
 ): string {
   const instructions = instructionsText(
     folder,
-    realOrNull(i.userHome) ?? i.userHome,
+    // a project's start at its own folder, never at those above it
+    p.thread.project ? null : (realOrNull(i.userHome) ?? i.userHome),
     INSTRUCTION_FILES_MODE,
     promptToken,
     // what Claude Code loads itself as user memory, from Main's config folder and the owner's ~/.claude
@@ -104,7 +107,8 @@ export function threadSystemPrompt(
     ]),
   )
   // this file is only made outside the agent folder: the preamble names the state file by its absolute path
-  const preamble = workerPreamble(i.agentDir, p.thread.id, folder, sharedOk, fence, p.thread.memory) ?? ''
+  const preamble =
+    workerPreamble(i.agentDir, p.thread.id, folder, sharedOk, fence, p.thread.memory, p.thread.project, locked) ?? ''
   const systemPrompt = [preamble, instructions.text].filter((x) => x !== '').join('\n\n')
   if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), systemPrompt, 0o600)
   return systemPrompt

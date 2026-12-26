@@ -78,6 +78,7 @@ extension WebController {
   /// Called by the window for every key event before anything sees it. Only a bare Ctrl+digit typed while the embedded terminal
   /// holds the keyboard is ours; every other key goes on untouched.
   func interceptKey(_ event: NSEvent) -> Bool {
+    if macPanel.refusesKey(event) { return true }
     guard let n = EmbeddedTerminal.controlDigit(event), terminal.isOpen, terminal.holdsKeyboard(window?.firstResponder) else { return false }
     return terminalControlDigit(n)
   }

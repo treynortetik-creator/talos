@@ -37,8 +37,10 @@ public enum HostChoice {
     // Main on the SDK runs in no host of ours, so a changed tmux has nothing to leave behind (workers, if any, keep their own tmux rule).
     if onSdk { return nil }
     guard usesTmux(choice: saved, tmuxUsable: tmuxUsable) != runningTmux else { return nil }
-    return "You changed where your agent runs. It applies when Talos next opens, so quit and reopen Talos before starting your agent."
+    return reopenFirst
   }
+  public static let reopenFirst =
+    "You changed where your agent runs. It applies when Talos next opens, so quit and reopen Talos before starting your agent."
 
   /// What the running app is actually using, in plain words. `onSdk`: the background helper runs Main, and a plain quit leaves it running
   /// whichever terminal is chosen (`QuitPlan.stopsSdkMain`).

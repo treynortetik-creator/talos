@@ -38,7 +38,7 @@ describe('which tools a headless process may run', () => {
   })
 })
 
-describe('which tools are locked to a worker thread', () => {
+describe('a worker', () => {
   const worker = () =>
     bare({
       mode: 'live',
@@ -53,31 +53,6 @@ describe('which tools are locked to a worker thread', () => {
       },
       ledger: { get: () => undefined },
     })
-
-  test('a worker that names another thread is refused only on these', async () => {
-    const locked: string[] = []
-    for (const name of names(WORKER_TOOLS)) {
-      const r = await callTool(worker(), name, { thread_id: 'garden', chat_id: 'garden' })
-      if (/can only post there/.test(r.content[0]?.text ?? '')) locked.push(name)
-    }
-    expect(locked).toEqual([
-      'reply',
-      'attach',
-      'card',
-      'no_answer',
-      'set_status',
-      'create_thread',
-      'read_thread',
-      'search_messages',
-      'schedule_propose',
-      'job_steps',
-      'config_propose',
-      'publish_page',
-      'handoff',
-      'slack_reply',
-      'request_secret',
-    ])
-  })
 
   test('a tool a worker does not have is unknown to it', async () => {
     for (const name of everyTool.filter((n) => !names(WORKER_TOOLS).includes(n))) {

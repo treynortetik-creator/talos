@@ -1,7 +1,7 @@
 // The Browser screen (features/browser/BrowserScreen.tsx) in a test DOM against the fake client's made-up browser: the way in (the
 // menus list Browser only when the Mac lists it), the states in words, the bar's controls, the page's pointer and keys, the phone's
 // hidden input, and that nothing is stored. The canvas has no pixels in a test DOM; the real picture, letterbox and CSP are
-// test/browser/browser-panel.spec.ts.
+// not covered.
 import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -72,7 +72,7 @@ describe('the way in', () => {
     const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /^More/ }))
     listed(<Sidebar />, oldMac(BROWSER_VIEW_FEATURE))
     openMenu()
-    expect(screen.getByRole('menuitem', { name: 'Nyx' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Memory' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: /Browser/ })).toBeNull()
     cleanup()
     listed(<Sidebar />, setup())

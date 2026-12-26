@@ -157,6 +157,7 @@ describe('hub entry points, app socket', () => {
     expect(checked.sort()).toEqual(
       [
         'agent.recover',
+        'agent.signin',
         'agents_md.read',
         'agents_md.write',
         'app.request',

@@ -1,5 +1,5 @@
-"""_rooted.py: whether this machine is a Talos distro whose kit root keeps (the Windows install), read the way the supervisor's
-apps/bridge/src/supervisor/rooted-kit.ts reads it: root's marker /etc/talos-wsl/marker, a plain file root owns that nobody else
+"""_rooted.py: whether this machine is a Talos distro whose kit root keeps (the Windows install), read from
+root's marker /etc/talos-wsl/marker, a plain file root owns that nobody else
 can write, in a folder root owns that nobody else can write.
 
     mode()  -> "home"    no /etc/talos-wsl at all: the kit is the user's own (plain Linux, a Mac)

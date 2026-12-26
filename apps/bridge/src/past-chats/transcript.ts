@@ -4,7 +4,7 @@
 // records, no files). Pure text in, rows out; every field is somebody else's data, so its type is checked before use.
 
 import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
-import { firstRequestWords, MAIN_FIRST_LINE, MAIN_POINTER } from '../main-wake.ts'
+import { FIRST_LINES, firstRequestWords, MAIN_POINTER } from '../main-wake.ts'
 import { oneLine } from '../owner-words.ts'
 
 export type PastRow = { author: 'owner' | 'agent'; text: string; at: number | undefined }
@@ -107,7 +107,9 @@ export function rowOf(line: string): PastRow | null {
 
 const POINTERS = new Set([WORKER_POINTER_TEXT, MAIN_POINTER])
 const fromTalos = (text: string) =>
-  /^\s*<channel source="talos-app"/.test(text) || POINTERS.has(text.trim()) || text.startsWith(MAIN_FIRST_LINE)
+  /^\s*<channel source="talos-app"/.test(text) ||
+  POINTERS.has(text.trim()) ||
+  FIRST_LINES.some((l) => text.startsWith(l))
 
 /**
  * Whether one line shows the chat to be a session of Talos's own: the agent used Talos's tools in it, or Talos handed it a message.

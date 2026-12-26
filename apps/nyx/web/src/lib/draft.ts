@@ -1,4 +1,4 @@
-// The draft of an edit is kept on this device only (UI-SPEC rule 6), in localStorage, keyed by the person and the page.
+// The draft of an edit is kept on this device only (web/README rule 5), in localStorage, keyed by the person and the page.
 // It is written as the person types, read back when the editor opens again, and cleared when the edit is saved, thrown away, or the person signs out.
 // Storage can be blocked or full: then nothing is kept, and nothing here throws.
 import { isInstant } from './dates.ts';

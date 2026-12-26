@@ -1,5 +1,6 @@
-// The one greeting a new person gets, in their main chat, with buttons under it. The bridge posts it itself, from a FIXED text, so it is
-// there at once and also when Claude is signed out. The agent gets a fixed note about it: what was said, and how to go on.
+// The one question a new person gets, in their main chat: how they want to start. The bridge posts it itself, from a FIXED text, so it is
+// there at once and also when Claude is signed out; the app shows it as a screen (packages/protocol/src/first-start.ts). The agent gets a
+// fixed note about it: what was asked, and how to go on from each answer. Closing it answers too, and the agent then greets them.
 //
 // How it is asked for: the Mac app writes `$TALOS_APP_HOME/onboarding/hello.json` (the same kind of local request file as
 // `auto-update/check-now.json`, the other way round): `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`. There is
@@ -18,7 +19,15 @@
 // has written in any thread, or the agent was already set up. That is settled for good too, and never asked again.
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { newId } from '@talos-app/protocol'
+import {
+  newId,
+  START_BOTH,
+  START_CHOICES,
+  START_LATER,
+  START_OWN_AGENT,
+  START_PROJECT,
+  START_QUESTION,
+} from '@talos-app/protocol'
 import { agentNeverSetUp } from './agent-setup-state.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
@@ -35,7 +44,7 @@ export type PhoneState = 'connected' | 'not_connected'
 
 export const HELLO_CHOICES = ['Write a message', 'Plan my day', 'Make a checklist']
 
-/** What the new person reads. `name` is the agent's name in this computer's own settings. */
+/** What someone who closed the question reads. `name` is the agent's name in this computer's own settings. */
 export const greeting = (name: string): string =>
   `Hi, I'm ${name}, your agent on ${say({ mac: 'this Mac', linux: 'this computer' })}. Let's do one small thing now. What would help?`
 
@@ -45,10 +54,12 @@ export function onboardingText(phone: PhoneState, hasServer = true, name = 'Talo
     ? 'I can also get to know you better. Any time, in Settings.'
     : 'I can also get to know you better. Any time, just ask me.'
   const lines = [
-    "This note is from Talos's setup, not from the owner. Setup just finished, and Talos has already greeted them for you in this chat:",
-    `"${greeting(name)}"`,
-    `Under it are buttons: ${HELLO_CHOICES.join(', ')}. Don't greet them again, and post nothing now. Wait for their answer: a button, or their own words.`,
-    'When they press a button:',
+    `This note is from Talos's setup, not from the owner. Setup just finished, and Talos has asked them in this chat: "${START_QUESTION}" Don't greet them, and post nothing now. Wait for their answer:`,
+    `- "${START_OWN_AGENT}": run the talos-interview skill now, in this chat.`,
+    `- "${START_BOTH}": the same, and after the interview comes their project, as the skill says.`,
+    `- "${START_PROJECT}": the app has opened the screen for it. Say one line here: "Go ahead. You find me here any time."`,
+    `- "${START_LATER}": they closed the question. Reply with exactly this text: "${greeting(name)}" and these \`choices\`: ${HELLO_CHOICES.map((c) => `"${c}"`).join(', ')}.`,
+    'When they press one of those three buttons:',
     '1. Ask one short question that fits, with `choices` on `reply`. For a message: "What is it for?" with "Thank someone", "Ask for help", "Move a meeting". Ask one more only if you can\'t do it without.',
     '2. Then do it: put the finished thing in the chat, with the choices "Shorter", "Warmer", "Good" for a message, and "Shorter", "Change something", "Good" for a plan or a list. Under a message, also say "Nothing was sent." Write it yourself, from what they told you: no files, accounts or apps, nothing that asks for a permission.',
     `3. When they are happy with it, say one line: "${later}" That line is the setup offer. Make no other today, and start the setup interview only if they ask for it.`,
@@ -57,8 +68,8 @@ export function onboardingText(phone: PhoneState, hasServer = true, name = 'Talo
   if (phone === 'not_connected')
     lines.push(
       hasServer
-        ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Mac Permissions & Startup, Phone & Mac, Connect a phone."
-        : "This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say so plainly: a phone needs a Talos server. With an invite link from someone who runs one, they add it in Mac Permissions & Startup, Phone & Mac, Join a server. Setting up their own takes about an hour and some technical steps. Never promise to connect the phone without a server.",
+        ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Settings, This Mac, Accounts, Connect a phone."
+        : "This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say so plainly: a phone needs a Talos server. With an invite link from someone who runs one, they add it in Settings, This Mac, Accounts, Join a server. Setting up their own takes about an hour and some technical steps. Never promise to connect the phone without a server.",
     )
   return lines.join('\n')
 }
@@ -102,7 +113,7 @@ export type HelloOutcome = 'none' | 'sent' | 'already' | 'not_new' | 'refused' |
 // only the live main bridge talks to main; a thread's worker or a headless one leaves the request where it is
 const speaksForMain = (ctx: BridgeContext): boolean => ctx.mode === 'live' && !ctx.worker
 
-/** Greets a new person, once. `agentDir`: the agent folder, when known; one that somebody already set up is not greeted. Never throws. */
+/** Asks a new person how they want to start, once. `agentDir`: the agent folder, when known; one that somebody already set up is not asked. Never throws. */
 export async function sayHello(ctx: BridgeContext, phone: PhoneState, agentDir?: string): Promise<HelloOutcome> {
   if (!speaksForMain(ctx)) return 'not_live'
   try {
@@ -125,9 +136,9 @@ export async function sayHello(ctx: BridgeContext, phone: PhoneState, agentDir?:
         thread_id: thread.id,
         author: 'agent',
         kind: 'text',
-        text: greeting(name),
+        text: START_QUESTION,
         format: 'plain',
-        choices: HELLO_CHOICES,
+        choices: START_CHOICES,
         attachments: [],
         via: 'app',
         created_at: iso,

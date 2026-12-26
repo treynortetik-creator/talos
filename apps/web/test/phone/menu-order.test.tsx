@@ -72,8 +72,10 @@ it('phone menu: bell, search, plus, pencil; then the gear, and the other places 
   expect(menu.queryByRole('link', { name: /Needs you/ })).toBeNull()
   fireEvent.click(more)
   const shown = screen.getAllByRole('menuitem').map((a) => a.textContent?.trim() ?? '')
-  expect(shown[0]).toBe('Schedules')
-  expect(shown).toEqual(['Schedules', 'Driving screen', 'Terminal', 'Browser'].filter((n) => shown.includes(n)))
+  expect(shown[0]).toBe('Memory')
+  expect(shown).toEqual(
+    ['Memory', 'Schedules', 'Driving screen', 'Terminal', 'Browser'].filter((n) => shown.includes(n)),
+  )
 })
 
 it('sidebar: bell, search, plus, pencil, and no Needs you row', () => {

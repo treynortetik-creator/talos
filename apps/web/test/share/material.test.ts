@@ -1,5 +1,5 @@
 // @vitest-environment node
-// WP-V4 (docs/V2-FEATURES.md V4.3, V4.7): what a share becomes on the signed /share page, and the service worker's
+// WP-V4: what a share becomes on the signed /share page, and the service worker's
 // share-target handler. Shared title, text and URL travel in `share_content`; `text` is the typed note only.
 import { OwnerAttachmentRef, ShareContent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'

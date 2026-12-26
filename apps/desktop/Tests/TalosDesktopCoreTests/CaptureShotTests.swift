@@ -100,7 +100,7 @@ struct CaptureFlowTests {
   @Test func aPickerThatFailedSaysSoAndWhereTheReasonIs() async {
     let host = FakeHost()
     await flow(host, FakePicker(.failed("the picker stopped"))).press()
-    #expect(host.told == ["Talos couldn\u{2019}t take the screenshot. Try again. The reason is in Advanced: Show the Mac app\u{2019}s log."])
+    #expect(host.told == ["Talos couldn\u{2019}t take the screenshot. Try again. The reason is in Settings \u{2192} This Mac \u{2192} Setup: Mac app's log."])
     #expect(host.delivered.isEmpty)
   }
 

@@ -18,11 +18,10 @@ import { issueFor } from './chronos-adapter.ts'
 export type ClosedKind = 'off' | 'not_installed' | 'unsupported'
 
 export const NO_SCHEDULER_TEXT =
-  "No scheduler is installed on this Mac. Tell the owner they can install Chronos from the Schedules tab. Don't create cron, launchd or in-session timer jobs yourself."
+  "No scheduler is installed on this Mac. It comes with Talos, so Talos did not finish installing it. Tell the owner to choose Report a bug in Talos so it can be fixed. Don't create cron, launchd or in-session timer jobs yourself."
 
 /**
- * The same refusal off a Mac (Titan, Pantheon-approved): Chronos runs on launchd only, so its install is a dead end there. The
- * Mac's sentence, NO_SCHEDULER_TEXT, is byte for byte as before.
+ * The same refusal off a Mac (Titan, Pantheon-approved): Chronos runs on launchd only, so its install is a dead end there.
  */
 export const noSchedulerText = (): string =>
   say({

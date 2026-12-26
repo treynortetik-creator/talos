@@ -73,6 +73,9 @@ function makeTracker(
   const tracked = new Map<string, ProcessRow>()
   const marked = new Set<string>() // the identities found by the marker, not by the tree
   const exempt = new Set<string>() // identities that are never signalled (marked.ts spared): they do not hold the cleanup open
+  const groups = new Map<number, string>() // groups led by a job seen here, with its identity (`groupJobs`)
+  /** What the child had under it when `keep` was called: its own helpers, which `endJobs` leaves alone. Null: jobs are never ended while it runs. */
+  const kept: { ids: ReadonlySet<string> | null } = { ids: null }
   // After exit the child's pid may belong to an unrelated process, so only tracked jobs are roots then.
   const record = (rows: ProcessRow[], cliRunning: boolean) => {
     const running = new Set(rows.map(identity))
@@ -83,7 +86,23 @@ function makeTracker(
       else tracked.delete(key)
     }
     for (const row of descendantsOf(rows, roots)) tracked.set(identity(row), row)
+    if (kept.ids) for (const row of descendantsOf(rows, groupJobs(rows))) tracked.set(identity(row), row)
     return running
+  }
+  /**
+   * What a job left behind in its own group when it ended (`cmd &`): nothing but the group says whose it is. A group is known by the leader
+   * seen here, and forgotten with its last member or when its number has another leader, so a number used again is never taken for it.
+   */
+  const groupJobs = (rows: ProcessRow[]): number[] => {
+    for (const [pgid, leader] of groups) {
+      const members = rows.filter((r) => r.pgid === pgid)
+      const now = members.find((r) => r.pid === pgid)
+      if (members.length === 0 || (now && identity(now) !== leader)) groups.delete(pgid)
+    }
+    for (const [id, row] of tracked) if (row.pid === row.pgid && !kept.ids?.has(id)) groups.set(row.pgid, id)
+    const left = rows.filter((r) => r.ppid === 1 && groups.has(r.pgid) && !tracked.has(identity(r)))
+    for (const row of left) tracked.set(identity(row), row)
+    return left.map((r) => r.pid)
   }
   return {
     pid: cliPid,
@@ -100,6 +119,7 @@ function makeTracker(
     audit,
     report,
     attempts: 0,
+    kept,
   }
 }
 
@@ -348,6 +368,71 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
         const rows = await read()
         if (live.get(id) === t) t.record(rows, true)
       })
+    },
+    /** What the child has under it now is its own: `endJobs` ends only what it starts from here on. */
+    keep(pid: number, start = ''): Promise<void> {
+      const t = live.get(key(pid, start))
+      if (!t) return Promise.resolve()
+      return serial(async () => {
+        const rows = await read()
+        t.record(rows, true)
+        if (rows.length > 0) t.kept.ids = new Set(t.tracked.keys())
+      })
+    },
+    /**
+     * Ends what the child started since `keep`, and what that started, while the child itself runs on. True: a later read of the table
+     * shows none of it. `helper`: the executable of a direct child that is the program's own and stays.
+     */
+    async endJobs(pid: number, start: string, helper: RegExp): Promise<boolean> {
+      const t = live.get(key(pid, start))
+      const kept = t?.kept.ids
+      if (!t || !kept) return false
+      const deadline = performance.now() + (d.confirmMs ?? 1000)
+      const helpers = new Set<string>()
+      const look = async (): Promise<boolean> => {
+        const rows = await read()
+        if (rows.length === 0) return false
+        t.record(rows, true)
+        const byPid = new Map(rows.map((r) => [r.pid, r] as const))
+        const isKept = (r: ProcessRow | undefined) => r !== undefined && kept.has(identity(r))
+        /** The child, and a kept process with kept ones under it, is the program; any other kept one is a server with its own work. */
+        const programs = new Set([pid, ...rows.filter(isKept).map((r) => r.ppid)])
+        const ofServer = (row: ProcessRow): boolean => {
+          const seen = new Set<number>()
+          for (let up = byPid.get(row.ppid); up && !seen.has(up.pid); up = byPid.get(up.ppid)) {
+            if (isKept(up)) return !programs.has(up.pid)
+            seen.add(up.pid)
+          }
+          return false
+        }
+        const jobs = rows.filter(
+          (r) => t.tracked.has(identity(r)) && !isKept(r) && !helpers.has(identity(r)) && !ofServer(r),
+        )
+        if (jobs.length === 0) return true
+        const direct = jobs.filter((r) => programs.has(r.ppid))
+        const names = direct.length > 0 ? (await marks.psComm(direct.map((r) => r.pid))).stdout : ''
+        for (const line of names.split('\n')) {
+          const [, p, exe] = /^\s*(\d+)\s+(.+)$/.exec(line.trimEnd()) ?? []
+          const row = byPid.get(Number(p))
+          if (row && exe && helper.test(exe)) helpers.add(identity(row))
+        }
+        const todo = jobs.filter((r) => !helpers.has(identity(r)))
+        const spare = await spared(todo, rows, marks, false)
+        const ours = new Set([...t.tracked.values()].map((r) => r.pid))
+        const owner = own(rows)
+        for (const row of todo) {
+          if (spare.has(row.pid)) continue
+          const groupOk = await groupSignalOk(row, rows, ours, marks)
+          if (d.kill) d.kill(row, groupOk)
+          else killRow(row, owner, groupOk)
+        }
+        return todo.length === 0
+      }
+      for (;;) {
+        if (await serial(look)) return true
+        if (performance.now() >= deadline) return false
+        await sleep(25)
+      }
     },
     /**
      * Signal surviving identities and confirm their exit within the wait. Stop and the exit callback share this attempt.

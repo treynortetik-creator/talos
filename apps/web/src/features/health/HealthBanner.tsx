@@ -1,4 +1,4 @@
-// Home banner (docs/V2-FEATURES.md V2.5): `mod_quiet`, a refused key, and `bridge_offline` outside the quiet window, each with
+// Home banner: `mod_quiet`, a refused key, and `bridge_offline` outside the quiet window, each with
 // its cause and next step (rows.ts macMessage). It polls on its own (60 s) so the shell can drop it anywhere. It reports what
 // it shows to its parent so the presence banner next to it does not say the same thing twice (D40).
 import { isQuiet } from '@talos-app/protocol'
@@ -10,7 +10,17 @@ import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Link } from '../../ui/link.tsx'
-import { AGENT_AWAY_CAUSE, AgentAwayNext, RestartLink, useAgentAway, useNetworkBlocked } from './agentAway.tsx'
+import {
+  AGENT_AWAY_CAUSE,
+  AGENT_STOPPED_CAUSE,
+  AgentAwayNext,
+  agentStoppedNext,
+  RestartLink,
+  StartHereLink,
+  useAgentAway,
+  useAgentStoppedHere,
+  useNetworkBlocked,
+} from './agentAway.tsx'
 import { bannerFor, type HealthBannerInfo } from './rows.ts'
 import { fetchStatus } from './useHealthStatus.ts'
 
@@ -103,7 +113,10 @@ export function HealthBanner({ onShowing }: { onShowing?: (kind: HealthBannerInf
     keyRefused: info?.kind === 'key_refused',
     saidGone: info?.kind === 'bridge_offline',
   })
+  const stoppedHere = useAgentStoppedHere()
   const blocked = useNetworkBlocked()
+  if (stoppedHere)
+    return <Notice kind="stopped" cause={AGENT_STOPPED_CAUSE} next={agentStoppedNext()} action={<StartHereLink />} />
   if (agentAway)
     return (
       <Notice kind="agent_disconnected" cause={AGENT_AWAY_CAUSE} next={<AgentAwayNext />} action={<RestartLink />} />

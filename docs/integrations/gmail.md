@@ -16,12 +16,16 @@ What the service reads passes through it on the way to your relay. Each service 
 yours includes the step that sends a web request. For a work account, ask your IT team first; Gmail on a work account has
 [its own setup](gmail_work.md) behind the work switch.
 
-## If you connected Gmail with a script
+To send only mail you pick out, start with the service's trigger for new mail with a label instead. To label mail as it
+arrives, make one Gmail filter: **To** `you+talos@…` (your address with `+talos` before the @) → **Apply the label**
+`Talos/Inbound`. A text up to 4,000 characters reaches the agent in full.
+
+## If you connected Gmail or Forwarded email with a script
 
 It keeps working: the Google Apps Script in your Google account still sends new mail every 5 minutes, and you can still
 change its filters and thread on the connection page. There is nothing to change. If it ever stops, set up one of the
 services above, then run `uninstall` in the script and disconnect the old connection. Do not keep both, or each mail
-shows twice. The rest of this page describes that script.
+shows twice. If you have both scripts, mail with the label shows twice.
 
 ## What it sends
 
@@ -30,12 +34,8 @@ Your own replies in those conversations are not sent, unless your search asks fo
 full address, `in:sent` or `in:anywhere`). Other searches, such as `to:sam@example.com`, do not count as asking. Mail you
 send to yourself is sent.
 Messages carrying the forward label (default `Talos/Inbound`) arrive with up to 4,000 characters and become
-`email.forwarded` items with high priority. Each POST carries at most 50 messages. If more than 200 threads arrive in one
-run (after an outage, say), the newest 200 are sent and the script remembers the rest and reads it over the next runs. Only
-a stretch that has waited longer than the relay's 7 day dedup memory is let go, and then the Inbox shows "Some mail was
-skipped" once, with the dates.
-
-Signing uses the Standard Webhooks scheme over the exact bytes sent, so non-ASCII subjects verify.
+high priority items. After a long outage the script catches up over its next runs; mail that waited longer than 7 days is let
+go, and the Inbox shows "Some mail was skipped" once, with the dates.
 
 ## Filters
 
@@ -46,8 +46,3 @@ Signing uses the Standard Webhooks scheme over the exact bytes sent, so non-ASCI
 | Forwarded     | on      | Mail with the forward label.                                                             |
 
 Mail in a Promotions, Social, Updates or Forums label is low priority.
-
-## Quota
-
-Consumer accounts allow 90 minutes of trigger runtime a day; this script runs about 288 times a day and each run should
-take well under 18 seconds. Uninstall by running `uninstall` in the script, then delete the connection in the app.

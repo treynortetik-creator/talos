@@ -2,8 +2,8 @@
 // when the screen opens. It runs under the relay's real CSP with NO change to it (`style-src 'self'`, never 'unsafe-inline'): the
 // DOM renderer makes two <style> elements, which that policy blocks, so `open()` runs through the adopted-sheets shim below (option
 // (c) of the xterm CSP spike: the two elements become constructed stylesheets, which style-src does not govern). xterm.css is a real
-// file Vite emits. A test (test/terminal/remote-terminal.spec.ts) fails on any CSP violation, so a new <style> after an upgrade
-// shows up there and not as silently missing colours.
+// file Vite emits. No test watches for CSP violations: after an upgrade, look for a new <style>,
+// which shows only as missing colours.
 //
 // A view is read-only: `disableStdin`, no `onData` listener (so nothing xterm would emit, a key or an answer to a query, goes anywhere),
 // and the helper textarea can neither take focus nor show a keyboard. A TYPE view (piece 2, `typing`) listens to xterm and sends only

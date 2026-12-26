@@ -343,7 +343,7 @@ echo
 case "$WRAP_STATE" in
   written)
     echo "put a talos-app command at $WRAP_DIR/talos-app"
-    if "$WRAP_DIR/talos-app" help >/dev/null 2>&1; then echo "checked: $WRAP_DIR/talos-app runs"; else echo "WARNING: $WRAP_DIR/talos-app did not run; try: bun --no-env-file run $BRIDGE_DIR/src/cli.ts help" >&2; fi
+    if "$WRAP_DIR/talos-app" help >/dev/null 2>&1; then echo "checked: $WRAP_DIR/talos-app runs"; else echo "WARNING: $WRAP_DIR/talos-app did not run; try: bun --no-env-file run $(shq_if "$BRIDGE_DIR/src/cli.ts") help" >&2; fi
     if [ "$WRAP_ON_PATH" != 1 ]; then
       echo "$WRAP_DIR is not on your PATH, so a new terminal will say 'command not found'. Add it once:"
       echo "  echo $(shq "$(path_line "$WRAP_DIR")") >> $(shq_if "$(shell_profile)")"
@@ -373,22 +373,22 @@ case "$WRAP_STATE" in
       echo "WARNING: $WRAP_DIR/talos-app already points at a different TALOS_APP_HOME ($WRAP_OLD_HOME), so it was left alone." >&2
     fi
     echo "NOT changed: your talos-app command. This install uses $HOME_DIR from $BRIDGE_DIR. To repoint the command here, run this again with --replace-wrapper."
-    echo "Run the CLI for this install with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $BRIDGE_DIR/src/cli.ts <command>"
+    echo "Run the CLI for this install with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $(shq_if "$BRIDGE_DIR/src/cli.ts") <command>"
     ;;
   unwritable)
     echo "NOT installed: could not write $WRAP_DIR/talos-app (is $WRAP_DIR writable?). Everything else was set up."
-    echo "Run the CLI with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $BRIDGE_DIR/src/cli.ts <command>   or pass --bin-dir <a folder you can write to> and run this again."
+    echo "Run the CLI with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $(shq_if "$BRIDGE_DIR/src/cli.ts") <command>   or pass --bin-dir <a folder you can write to> and run this again."
     ;;
   blocked)
     echo "NOT installed: $WRAP_DIR/talos-app already exists and was not written by this script (left alone)."
-    echo "Run the CLI with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $BRIDGE_DIR/src/cli.ts <command>   or pass --bin-dir <another folder> and run this again."
+    echo "Run the CLI with: TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $(shq_if "$BRIDGE_DIR/src/cli.ts") <command>   or pass --bin-dir <another folder> and run this again."
     ;;
 esac
 
 pin_old_wrappers write
 
 # When the wrapper is not there (blocked or unwritable), the steps below use the long form so they still work.
-if [ "$WRAP_STATE" = written ]; then TA="talos-app"; else TA="TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $BRIDGE_DIR/src/cli.ts"; fi
+if [ "$WRAP_STATE" = written ]; then TA="talos-app"; else TA="TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $(shq_if "$BRIDGE_DIR/src/cli.ts")"; fi
 # A folder without the Talos kit (the kit-marker.ts test: CLAUDE.md with .talos-version, or the kit 1.x shape: the four
 # names with a file only the kit ships, or a VERSION file and hooks/ with one) is a plain
 # Claude Code folder: start refuses it unless told --no-kit once (the bridge then remembers it, and doctor only warns).
@@ -413,7 +413,7 @@ cat <<MSG
 Next:
   1. Put the BRIDGE_PUBKEY line above into the relay's environment and press Deploy in Railway.
   2. Start your agent (keep your existing flags after the --):
-       $TA start --agent-dir $AGENT_DIR$NOKIT -- <your existing claude flags>
+       $TA start --agent-dir $(shq_if "$AGENT_DIR")$NOKIT -- <your existing claude flags>
      That runs: TALOS_APP_BRIDGE=1 MCP_PROTOCOL_NEGOTIATION=legacy claude <your flags> --dangerously-load-development-channels server:talos-app
-  3. Then run: $TA doctor --agent-dir $AGENT_DIR, and $TA enroll to add your phone.
+  3. Then run: $TA doctor --agent-dir $(shq_if "$AGENT_DIR"), and $TA enroll to add your phone.
 MSG

@@ -87,7 +87,7 @@ export class Inbound {
   queue: Promise<void> = Promise.resolve()
   /** Signature checks for schedule frames: a queue of its own, so a slow scheduler never delays a chat message (S3.1). */
   schedQueue: Promise<void> = Promise.resolve()
-  /** Signed v2 reads (search, memory): their own queue, so a search never waits behind chat (docs/V2-FEATURES.md V1.3). */
+  /** Signed v2 reads (search, memory): their own queue, so a search never waits behind chat. */
   readQueue: Promise<void> = Promise.resolve()
   /** Reads wait for `work` (old messages getting their places after a move), at most 5 s: a page read before it shows the old places. */
   readsAfter(work: Promise<void>): void {
@@ -408,7 +408,7 @@ export class Inbound {
 
   // ---- schedule frames (docs/SCHEDULES.md S2.2) -----------------------------------------------------------------
 
-  // ---- signed v2 reads (docs/V2-FEATURES.md V1.3) ------------------------------------------------------------------
+  // ---- signed v2 reads ------------------------------------------------------------------
 
   /** Resolves when every queued read has been answered (tests). */
   readsIdle(): Promise<void> {

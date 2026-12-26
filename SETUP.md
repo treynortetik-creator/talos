@@ -41,18 +41,6 @@ human exactly what to do, wait, then run the CHECKPOINT.
 **End state:** the agent folder `~/talos-agent` and the bridge on the Mac, the relay on Railway, and the web app on the phone's
 Home Screen, with a first message answered. Everything after step 8 is optional.
 
-**What cannot be identical to the maintainer's own setup.** This repository reproduces the architecture, not the maintainer's
-installation. Three things you cannot get from it:
-
-- **His TestFlight build.** It is signed with his Apple developer account, his bundle id and his push key. Nobody else can install
-  it. You get the same web app on your phone (step 7), or a build you sign yourself with your own Apple ID or paid program
-  ([`docs/ios.md`](docs/ios.md), step 9.7).
-- **His own agent's memory and hooks.** The kit gives you a clean agent with the same machinery (memory, wiki, hooks, jobs). It
-  does not contain his notes, his custom hooks, his private tools or a cloned voice. Your agent starts empty and grows from your
-  use.
-- **His CI.** He runs tests on a self-hosted runner. You do not need that to run Talos. `pnpm test` and `scripts/ci-local.sh`
-  run the checks on your own machine ([`docs/CI-LOCAL.md`](docs/CI-LOCAL.md)).
-
 ## 1. Prerequisites
 
 Install what is missing. `./install.sh --dry-run` (step 3) checks most of these and names what it cannot find.
@@ -75,8 +63,7 @@ Install what is missing. `./install.sh --dry-run` (step 3) checks most of these 
 version and prints, for each one that is missing or too old, the way to get it without admin where there is one: Node with
 fnm, pnpm with corepack, Bun and Claude Code with their own installers (all into your home folder), and tmux with micromamba
 and conda-forge's tmux under `~/.local` (no Homebrew needed). The Xcode command line tools (Swift 6.2 or newer) have no such
-route: ask IT for them. The full walk-through, with who does what and the questions for IT, is
-[`docs/MAC-SECOND-USER-RUN-SHEET.md`](docs/MAC-SECOND-USER-RUN-SHEET.md).
+route: ask IT for them.
 
 An iPhone needs iOS 18.4 or newer for notifications from the Home Screen app. An Android phone or a desktop browser works too.
 The agent and the Mac app run on macOS only; the phone side can be any of these.
@@ -91,12 +78,12 @@ Railway builds the relay from your own copy of the repository, so fork it first.
 2. Clone your fork and add the original as `upstream` (you will need it to update, step 10):
 
 ```bash
-git clone https://github.com/you/talos.git
+git clone https://github.com/<you>/talos.git
 cd talos
 git remote add upstream https://github.com/treynortetik-creator/talos.git
 ```
 
-Replace `you` with your GitHub user name. Every later command runs from this folder.
+Replace `<you>` with your GitHub user name. Every later command runs from this folder.
 
 **CHECKPOINT 2:** `git remote -v` shows `origin` as your fork and `upstream` as `treynortetik-creator/talos`.
 
@@ -132,15 +119,13 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
   install gets it (it can fail without failing the carry; `talos-app doctor` then gives the one command; `--no-memory-search`
   and `--no-reranker` apply). CLAUDE.md, `memory/`, `wiki/`, `.learnings/` and `.env`
   are never written. A carry that stopped is finished by the same command. Then run `./install.sh --agent-dir <folder>`
-  again for the rest. The full walk-through is [`docs/MAC-SECOND-USER-RUN-SHEET.md`](docs/MAC-SECOND-USER-RUN-SHEET.md).
+  again for the rest.
 - **`--repoint`**: the agent folder, or the Mac app's settings (`desktop.json`), came from another clone or another Mac. It points
   them at this clone. With `--no-app` too: then only the path to the Talos mod in `desktop.json` changes, and nothing is added
   to that file. A `desktop.json` whose agent folder is another one (a
   Mac with a different user name) is left alone, and the change to make by hand is printed. Quit Talos first; a running app keeps its old settings, and the installer then prints the change to make by hand.
-- **`--no-tmux`**: with the Mac app, do not check for tmux (a terminal install with `--no-app` still checks it and only notes the answer). A missing tmux is only a note in any case. Without it, threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running.
 - **`--with-vault DIR`** makes a private vault. It must be outside this clone (the installer refuses a path in it) and outside any
-  git repository whose remote is GitHub. A vault this installer made earlier is recognised on a re-run, so the same flags can be
-  repeated with the new flag added.
+  git repository whose remote is GitHub.
 - Another folder: `--agent-dir <path>`. Keep it out of `~/Desktop`, `~/Documents`, `~/Downloads` and cloud-synced folders. The
   agent folder name `~/talos-agent` is used everywhere in this guide.
 - **Kit options pass straight through to the kit installer** (`kit/install.sh`): `--with-vault DIR` (a private vault),
@@ -151,7 +136,7 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
   skips it. An agent
   that already exists is not changed. See [`kit/README.md`](kit/README.md), "Optional extras".
 - The scheduler (Chronos) comes with Talos: the installer sets it up from `apps/chronos` in this clone,
-  with its Claude jobs off until you enable them (step 9.1). `--with-chronos` still parses and does nothing.
+  with its Claude jobs off until you enable them (step 9.1).
 - **If you already have the relay address** (a re-install, or step 4 is done), add `--relay-url https://relay.example.com` to
   the command to run the bridge step now. Otherwise leave it out: step 5 does it, and the installer prints the exact command.
 
@@ -216,30 +201,18 @@ Everything here is a click in the Talos app on the Mac. (On Linux, or with `--no
 1. [YOU] Open Talos from the Applications folder in your home folder (in Finder: Go, Home, Applications). If the
    **Set up Talos** window opens, close it: it is for a Mac with no server yet, and steps 3 to 5 already made yours. (It asks for
    an invite, and going on without one sets this Mac up without a server.)
-2. [YOU] Click the Talos icon in the menu bar, choose Mac Permissions & Startup…, go to Advanced and press **Use a folder I already have…**.
+2. [YOU] Click the Talos icon in the menu bar, choose Settings… (the Mac's own settings open while there is no server yet), go to Setup and press **Use a folder I already have…**.
 3. [YOU] If Claude is not signed in, press **Sign in to Claude…** and finish in the browser. If the page shows a code, paste it
    into the box in that window.
 4. [YOU] Press **Choose folder…**, pick `~/talos-agent`, then press **Choose**. Talos remembers the folder and starts the agent.
    If a card asks about the clone, check that it names the folder you cloned in step 2, then press **Use this clone**.
    If a card shows what would change in the folder, read it and press **Connect**.
-5. [YOU] In the Talos menu, choose Mac Permissions & Startup…, go to Phone & Mac and press **Connect this Mac…**. A small window and the Talos window each show four words. Press
+5. [YOU] In the Talos menu, choose Settings…, go to Accounts (under This Mac) and press **Connect this Mac…**. A small window and the Talos window each show four words. Press
    **The words match** only if they are the same.
 
 Talos now keeps the agent running and restarts it if it crashes. On a Mac that is already set up, steps 2 to 4 are one item in the
 Talos menu: **Start Talos**. On a first install you can skip the Settings change `./install.sh` printed: **Choose** makes it. If the
-app was already set up and `./install.sh` printed one, make it in Mac Permissions & Startup, Advanced. The details are in [`docs/desktop.md`](docs/desktop.md).
-
-The agent's screen is an optional extra: a new install starts and works without it, and asks nothing there. An agent from
-before that still runs on the Claude Code CLI may ask you to confirm a start; Talos shows that as a popup
-([`docs/desktop.md`](docs/desktop.md), "Advanced: an agent on the Claude Code CLI").
-
-Three different things are called "the Talos plugin". They do different jobs, and Talos wires all three for you:
-
-| Name                               | Where it lives                                                                  | What it does                                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| The `talos-app` MCP server         | `~/talos-agent/.mcp.json`, written by `talos-app install-mcp` (steps 3 and 5)   | The bridge: your messages in, the agent's answers out.                                        |
-| The Talos mod                      | `plugins/talos-app-mod`, loaded with `--plugin-dir`                             | Live session details in the app: model, context, cost, stop and compact. Optional but wanted. |
-| The kit plugin `talos@talos-local` | `~/talos-agent/.claude/settings.json`, release under `~/.local/share/talos/kit` | The agent's hooks, skills and sub-agents.                                                     |
+app was already set up and `./install.sh` printed one, make it in Settings, This Mac, Accounts. The details are in [`docs/desktop.md`](docs/desktop.md).
 
 ### Without the Mac app
 
@@ -250,7 +223,7 @@ channel flags for you:
 ~/talos-agent/start-talos.sh
 ```
 
-Extra arguments go to `claude`. While the Mac app is running the agent in that folder, it refuses (a second start would stop the app's agent): start it from the app, or run `TALOS_EVEN_WITH_APP=1 ~/talos-agent/start-talos.sh` (`talos-app start --even-with-app`) to start anyway. The agent asks you first before it starts itself. It is the same as `talos-app start --agent-dir ~/talos-agent -- --plugin-dir <this clone>/plugins/talos-app-mod`.
+Extra arguments go to `claude`. While the Mac app is running the agent in that folder, it refuses (a second start would stop the app's agent): start it from the app, or run `TALOS_EVEN_WITH_APP=1 ~/talos-agent/start-talos.sh` (`talos-app start --even-with-app`) to start anyway. The agent asks you first before it starts itself.
 `./install.sh` wrote it; do not hand-assemble the `claude` command unless you know why.
 
 [YOU] The first time, Claude Code asks you to trust the folder, to approve the project MCP server `talos-app`, and then shows a
@@ -266,14 +239,15 @@ talos-app doctor --agent-dir ~/talos-agent
 ```
 
 **CHECKPOINT 6:** `talos-app doctor --agent-dir ~/talos-agent` prints no `FAIL` line, says the relay accepted this Mac's key, and
-Settings → Help & updates → Connection details in the app (once you have it, step 7) shows the Talos mod as "Reporting" (it can take a minute).
+Settings → Help & updates → Connection details in the app (once you have it, step 7) shows **Talos on your Mac** as connected (it can take a minute).
+"Link to your agent: Not in use" there is normal on a new install.
 
 ## 7. [YOU] Add your phone (the web app)
 
 **The web app on the Home Screen is the phone path.** It needs no build and no developer account. The native iPhone app is
 optional (step 9.7).
 
-1. [YOU] On the Mac, with the agent running (step 6), click the Talos icon in the menu bar, choose Mac Permissions & Startup…, go to Phone & Mac and press **Connect a phone…**. A
+1. [YOU] On the Mac, with the agent running (step 6), click the Talos icon in the menu bar, choose Settings…, go to Accounts (under This Mac) and press **Connect a phone…**. A
    small window shows a code to scan. If it says Talos isn't running on this Mac yet, press **Start Talos** there.
 2. [YOU] Scan the code with the phone's camera and open the link, in Safari on iPhone. The page shows the
    steps: tap **Copy link**, add Talos to the Home Screen, open it there and tap **Paste link**. (Android and desktop browsers
@@ -283,7 +257,7 @@ optional (step 9.7).
    same and you started this yourself. Anything else, press **They don't match**: nothing is connected.
 5. [YOU] Open the General thread, type "hello", and turn on notifications in Settings (a button; the app never asks by itself).
 
-More devices: repeat from item 1. The full walkthrough, with what to try when the Mac "has not answered", is in
+More devices: repeat from item 1. What to try when the Mac "has not answered" is in
 [`docs/SETUP.md`](docs/SETUP.md), "Step 5. Add your phone".
 
 ### Without the Mac app
@@ -336,8 +310,7 @@ python3 ~/talos-agent/scripts/talos-jobs.py enable talos-morning-brief --time 07
    the weekly snapshot and the weekly wiki check, plain commands with no Claude usage, run by themselves), registers the session
    hook, and with `--notify talos` sets `notify` so job reports arrive in the app. On an agent that exists it runs
    `kit/install.sh --add-to-existing`: no copy, your `CLAUDE.md` and memory untouched. `--notify talos` needs `talos-app` on your
-   PATH, so do step 5 first. Add `--no-load` to write Chronos's launchd files without starting them. An older install's clone in
-   `~/.local/share/talos/chronos` is no longer used; the installer says so, and you may remove it.
+   PATH, so do step 5 first. Add `--no-load` to write Chronos's launchd files without starting them.
 2. Read the list, then enable only the jobs you want. Shipped jobs are tool-restricted by default.
 3. Restart the agent (step 6): the bridge looks for the scheduler at start.
 4. [YOU] Run `talos-app schedules adopt` and answer the y/N question for each job (`--yes` approves them all as they are). It is what lets the Schedules tab
@@ -365,7 +338,7 @@ The agent still has its own transcription tool for audio files you give it: it n
 `bash ~/talos-agent/scripts/stt.sh note.ogg`.
 
 **CHECKPOINT 9.2:** in the app, Settings, Voice, set Spoken replies to Always, and ask the agent something; the reply plays.
-Settings → Help & updates → Connection details no longer shows "Voice replies need a TTS command".
+Settings → Help & updates → Connection details no longer says "Voice replies aren't set up on your Mac".
 
 ### 9.3 Local speech and voice models
 
@@ -378,8 +351,8 @@ voice-cloning one needs a recording of a voice you have the right to clone.
 
 ### 9.4 Memory folders and search
 
-Nyx pages can be searched and opened in the app's Nyx screen; the app has no browser for the notes folders on your Mac.
-These folders are what the agent's notes lookup reads. [YOU] (or the agent asks you first) `memory init` asks y/N for each folder, and `memory on` turns
+The app's Memory screen shows the notes in these folders, and the agent's notes lookup reads them. A new agent shares `memory/`
+and `wiki/` from the start. [YOU] (or the agent asks you first) `memory init` asks y/N for each folder, and `memory on` turns
 the lookup on:
 
 ```bash
@@ -411,14 +384,14 @@ Read the dry run first: it lists what will start asking. Scheduled jobs cannot a
 
 ### 9.6 Threads with their own agent session (Option C)
 
-Needs the Mac app (it hosts the sessions in tmux) and `tmux` 3.2 or newer. Off by default. Five steps:
+Needs the Mac app and `tmux` 3.2 or newer (threads on the Claude Code CLI run in it). Allowed by default; each thread is off until you switch it on. Five steps:
 
 1. Run the agent from the Mac app (step 6) with tmux installed.
-2. [YOU] In the app: Settings, Thread sessions, switch on the master switch.
-3. [YOU] In Terminal (an agent cannot run this one): `talos-app lead init trip --folder ~/leads/trip --agent-dir ~/talos-agent`.
+2. [YOU] In the app: Settings, My agent & threads, Thread agents, check that **Allow threads to have their own agent** is on.
+3. [YOU] (or the agent, when you asked it to) `talos-app lead init trip --folder ~/leads/trip --agent-dir ~/talos-agent`.
 4. [YOU] (or the agent asks you first) Fill in `~/leads/trip/CLAUDE.md` (Job, Authority, Rules carried from main), then
    `talos-app lead check ~/leads/trip --agent-dir ~/talos-agent`.
-5. [YOU] In the thread's settings sheet, switch the thread to **Own session**.
+5. [YOU] In the thread's settings sheet, switch on **Its own agent**.
 
 Details: [`docs/OPTION-C.md`](docs/OPTION-C.md), [`kit/README.md`](kit/README.md), "Thread leads".
 
@@ -434,7 +407,7 @@ Everything is in [`docs/ios.md`](docs/ios.md); push needs [`docs/IOS-PUSH.md`](d
 
 ### 9.8 Incoming webhooks
 
-In the app: Settings, Webhooks. Each service (GitHub, Slack, Zapier and more) has a guided setup; for Gmail and Google Calendar, pick Zapier, Make or n8n. Everything that arrives is
+In the app: Settings, Privacy & sharing, Integrations, **Add an integration**. Each service (GitHub, Slack, Zapier and more) has a guided setup; for Gmail and Google Calendar, pick Zapier, Make or n8n. Everything that arrives is
 treated as data, not as instructions. [`docs/integrations/`](docs/integrations), [`docs/SETUP.md`](docs/SETUP.md), "Webhooks".
 
 **CHECKPOINT 9.8:** a test event from the service shows up in the app, wrapped and labelled as outside text.
@@ -472,7 +445,8 @@ Order matters: fork first (the relay builds from it), then the Mac, then the age
    own on `main`: rebase or merge them by hand.
 2. [YOU] (the agent asks you first) Update this clone and its packages: `talos-app update`. It runs `git pull --ff-only` and `pnpm install --frozen-lockfile --config.package-import-method=copy`,
    prints the old and new versions, and lists what is left. It changes nothing when you have uncommitted changes.
-3. Update the agent folder from the new kit. First read the plan, then run it:
+3. Update the agent folder. A new install (the plugin layout) uses `talos update --dry-run`, then `talos update`
+   ([`docs/SETUP.md`](docs/SETUP.md), "Upgrading"). An older agent updates from the new kit; first read the plan, then run it:
 
    ```bash
    bash kit/scripts/upgrade.sh --into ~/talos-agent --dry-run

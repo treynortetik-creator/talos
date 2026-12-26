@@ -3,7 +3,7 @@
 // into a running supervisor. A session's state is also set when its entry is first made (`off`) or read back from the last
 // supervisor's workers.json (adoption): enterAt, which refuses a state the table does not know (the file's schema has already said
 // so; this is the second look) but does not judge whether the state is plausible: a schema-valid file that says `starting` is adopted
-// as it says, and probed, as before. No other file assigns `entry.state` (test/worker-lifecycle/transitions.test.ts scans).
+// as it says, and probed, as before. No other file may assign `entry.state`.
 import { WORKER_TRANSITIONS, type WorkerEntryT, type WorkerStateT } from '@talos-app/protocol'
 
 export const legalMove = (from: WorkerStateT, to: WorkerStateT): boolean => WORKER_TRANSITIONS[from].includes(to)

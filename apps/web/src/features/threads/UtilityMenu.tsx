@@ -1,13 +1,13 @@
-// The sidebar's foot: the row "Settings" goes to Settings, and the "..." at its right end opens the other places (Schedules, Nyx,
+// The sidebar's foot: the row "Settings" goes to Settings, and the "..." at its right end opens the other places (Memory, Schedules,
 // Thread files, Terminal, Browser) and Report a bug. In the folded sidebar the "..." stands below the gear.
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import {
+  IconBook,
   IconBrowser,
   IconBug,
   IconFolder,
   IconHourglass,
-  IconOwl,
   IconSettings,
   IconTerminal,
 } from '../../ui/icons.tsx'
@@ -31,8 +31,8 @@ export function UtilityMenu({ collapsed }: { collapsed: boolean }) {
   const browserListed = useBrowserViewListed()
   const panesWide = useMediaQuery(PANES_QUERY)
   const items: MoreItem[] = [
+    { to: '/memory', label: 'Memory', icon: <IconBook {...ICON} /> },
     { to: '/schedules', label: 'Schedules', icon: <IconHourglass {...ICON} />, dot: schedulesDot },
-    { to: '/memory', label: 'Nyx', icon: <IconOwl {...ICON} /> },
     ...(filesOn ? [{ to: '/files', label: THREAD_FILES_TITLE, icon: <IconFolder {...ICON} /> }] : []),
     // The agent's terminal: a native view in the Mac app; in a browser and on the phone the read-only view, once the Mac lists it.
     ...(getShell() || termViewListed ? [{ to: '/terminal', label: 'Terminal', icon: <IconTerminal {...ICON} /> }] : []),

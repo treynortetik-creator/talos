@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// The SDK host's session-id hand-off (docs/desktop-session-handoff.md) applied by the real supervisor: Main's new id reaches desktop.json, and the
+/// The SDK host's session-id hand-off (docs/desktop-settings-handoff.md) applied by the real supervisor: Main's new id reaches desktop.json, and the
 /// two cases that must not apply (a pane running on another id, a file older than the last adopted id) delete the file instead.
 @Suite("Session hand-off (real supervisor)", .serialized)
 struct SessionHandoffSupervisorTests {

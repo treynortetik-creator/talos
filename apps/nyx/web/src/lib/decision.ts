@@ -1,5 +1,5 @@
 // A decision on a suggested change, an answer to a question, and sending it again: what the browser posts, what is checked before anything is sent, and the
-// bodies of POST /api/proposals/:id/decide, /answer and /resubmit (docs/API.md 11.5 to 11.7). A decision always names the revision the person read.
+// bodies of POST /api/proposals/:id/decide, /answer and /resubmit. A decision always names the revision the person read.
 import { unix } from './suggest.ts';
 
 export type Decision = 'approve' | 'ask' | 'reject';

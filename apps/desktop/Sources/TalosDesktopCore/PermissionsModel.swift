@@ -41,6 +41,8 @@ public enum PermissionsModel {
     public var action: Action
     /// macOS itself says the person refused. A missing grant alone does not say that: it may never have been asked for.
     public var saidNo = false
+    /// The names of the folders macOS keeps closed, for the row that stands for all three.
+    public var refused: [String] = []
     /// Always true: nothing on this page blocks (D10).
     public var isWarningOnly: Bool { true }
     public var needsAttention: Bool { state != .granted }
@@ -53,7 +55,11 @@ public enum PermissionsModel {
     }
 
     /// What this state means for the owner, in words. nil when granted. A denial is never worded as a quiet success.
-    public var stateNote: String? { PermissionsModel.stateNote(kind: kind, state: state, action: action, saidNo: saidNo) }
+    public var stateNote: String? {
+      refused.isEmpty
+        ? PermissionsModel.stateNote(kind: kind, state: state, action: action, saidNo: saidNo)
+        : "Not allowed: \(refused.joined(separator: ", ")). You can turn it on in System Settings."
+    }
   }
 
   /// The System Settings pane for rows that have no prompt of their own.
@@ -113,7 +119,7 @@ public enum PermissionsModel {
     return out
   }
 
-  /// Where a row sits on the Privacy & access tab: what is allowed, what is not allowed yet, and what has not come up yet.
+  /// Where a row sits in Permissions: what is allowed, what is not allowed yet, and what has not come up yet.
   public enum Group: Equatable, Sendable { case allowed, notAllowed, notAskedYet }
 
   /// "See and use the screen" is one row for two macOS permissions (the mouse and keyboard, and the screen itself): allowed only when
@@ -179,6 +185,28 @@ public enum PermissionsModel {
   /// Every 4.9 row, with its state from `check`.
   public static func rows(check: (Kind) -> State, saidNo: (Kind) -> Bool = { _ in false }) -> [Row] {
     table.map { kind, title, why, action in Row(kind: kind, title: title, why: why, state: check(kind), action: action, saidNo: saidNo(kind)) }
+  }
+
+  /// Desktop, Documents and Downloads: three questions of macOS, one row in one Settings.
+  public static let folders: Set<Kind> = [.desktopFolder, .documentsFolder, .downloadsFolder]
+
+  /// The rows with the three folders in one: allowed only when all three are. A refused one is named, and macOS asks only once, so its
+  /// button opens System Settings.
+  public static func foldersAsOne(_ rows: [Row]) -> [Row] {
+    let three = rows.filter { folders.contains($0.kind) }
+    guard var one = three.first else { return rows }
+    let refused = three.filter { $0.state == .missing }
+    one.why = ""
+    if three.allSatisfy({ $0.state == .granted }) {
+      one.state = .granted
+    } else if refused.isEmpty {
+      one.state = .askedOnFirstUse
+    } else {
+      one.state = .missing
+      one.refused = refused.map(\.title)
+      one.action = .openSettings(settingsBase + "Privacy_FilesAndFolders")
+    }
+    return rows.compactMap { r in !folders.contains(r.kind) ? r : r.kind == three.first?.kind ? one : nil }
   }
 
   /// One line for the menu or onboarding header. Never "blocked": at most a count of warnings.

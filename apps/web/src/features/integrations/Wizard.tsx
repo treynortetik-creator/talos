@@ -421,6 +421,7 @@ function WizardBody({
       <ConnectScreen
         spec={spec}
         identity={created?.identity ?? 'owner'} // the connection's own, once it exists
+        wasSaved={fieldsSaved}
         onSaved={setFieldsSaved}
         plainValues={plainValues}
         onPlainValue={(key, value) => setPlainValues((cur) => ({ ...cur, [key]: value }))}
@@ -466,6 +467,7 @@ function WizardBody({
 function ConnectScreen({
   spec,
   identity,
+  wasSaved,
   onSaved,
   plainValues,
   onPlainValue,
@@ -477,7 +479,9 @@ function ConnectScreen({
 }: {
   spec: Spec
   identity: SlackIdentity
-  /** true when a save is sent (kept if its answer is lost), false when the relay refused it (nothing was stored) */
+  /** An earlier save may be stored: a refused one after it does not make the connection a draft again. */
+  wasSaved: boolean
+  /** true when a save is sent (kept if its answer is lost), back to `wasSaved` when the relay refused it */
   onSaved: (sent: boolean) => void
   /** The non-secret fields: the parent holds them, so they outlive this screen. A secret stays in here and goes with it. */
   plainValues: Record<string, string>
@@ -505,6 +509,7 @@ function ConnectScreen({
   const values = { ...plainValues, ...secrets }
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(fields.length === 0)
+  const [savedDetail, setSavedDetail] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const validate = (): boolean => {
@@ -540,9 +545,11 @@ function ConnectScreen({
       if (spec.id === 'linear') payload.user_id ??= ''
       onSaved(true) // sent: from here the connection may hold a secret even if the answer is lost
       const res = await client.api.connections.credentials(created.id, payload)
-      if (res.ok) setSaved(true)
-      else {
-        onSaved(false) // refused before anything was stored: still a draft
+      if (res.ok) {
+        setSavedDetail(res.detail ?? null)
+        setSaved(true)
+      } else {
+        onSaved(wasSaved) // refused: still a draft, unless an earlier key is there
         setSaveError(res.detail ?? 'Those did not work.')
       }
     } catch {
@@ -631,7 +638,7 @@ function ConnectScreen({
       ) : null}
       {saved && fields.length > 0 ? (
         <p role="status" className="text-sm text-ok">
-          Saved.
+          Saved.{savedDetail ? ` ${savedDetail}` : ''}
         </p>
       ) : null}
       <div className="flex justify-between">

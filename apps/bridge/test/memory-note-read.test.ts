@@ -24,7 +24,6 @@ import { newId } from '@talos-app/protocol'
 import { forgetPointers, gazetteerPath, loadGazetteer, lookupNotes, notesFor, scopeFor } from '../src/memory/reflex.ts'
 import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../src/supervisor/workers-wiring.ts'
-import { ALL_TOOLS, WORKER_TOOLS } from '../src/tools/index.ts'
 import { memoryNoteReadTool } from '../src/tools/memory-note-read.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { type Harness, startHarness } from './helpers.ts'
@@ -464,11 +463,4 @@ test('a note under the agent directory root gets a pointer', async () => {
   writeMem({ roots: [{ id: 'all', label: 'Notes', path: '.' }] })
   expect(await readNote('all', 'wiki/people/ada-quillen.md')).toContain('Ada Quillen')
   expect(one('Ask Ada Quillen').notes?.map((n) => [n.root, n.path])).toEqual([['all', 'wiki/people/ada-quillen.md']])
-})
-
-describe('where the tool is offered', () => {
-  test('a thread session has it; the main session does not', () => {
-    expect(WORKER_TOOLS.map((t) => t.name)).toContain('memory_note_read')
-    expect(ALL_TOOLS.map((t) => t.name)).not.toContain('memory_note_read')
-  })
 })

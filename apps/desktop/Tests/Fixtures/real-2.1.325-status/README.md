@@ -6,7 +6,7 @@ Claude Code draws in and under its input box in states a thread session goes thr
 
 The same rig as ../real-2.1.325-queued (its README): a private tmux server, a scratch folder under `$TMPDIR`, `claude --settings
 <file>` with every plugin turned off, `disableAllHooks`, permission mode `default` and a fixed status line, `--strict-mcp-config`,
-an emptied environment; each session stopped by its own pid and its tmux server by its socket; the raw copies deleted afterwards.
+an emptied environment.
 Each frame was taken at 120 columns, then the window resized to 60 and to 30 and taken again.
 
 - Session A, `--allowedTools 'TodoWrite,Bash(sleep:*)'`: idle in each permission mode, cycled with shift+tab (`idle-manual`,
@@ -15,8 +15,7 @@ Each frame was taken at 120 columns, then the window resized to 60 and to 30 and
   TodoWrite during a story turn (`todo-busy`).
 - Session B, `--allowedTools 'Task'` only: one general-purpose subagent writing an essay (`subagent-busy` with the agents panel,
   `subagent-later`, `subagent-done`).
-- Session C, `--mcp-config` naming one stdio server that exits at once (`/usr/bin/false`), no other server: `mcp-failed`. Claude Code
-  2.1.325 drew no notice for it under the box.
+- Session C, `--mcp-config` naming one stdio server that exits at once: `mcp-failed`. Claude Code drew no notice for it under the box.
 
 Replaced, each by text of the same width: the working directory in the banner (`/home/alex/proj-xxx…`, also where a narrow pane
 wraps it), the plan name ("Claude Pro"), and the account's usage line above the box (50%, a made-up date, the zone `UTC`).

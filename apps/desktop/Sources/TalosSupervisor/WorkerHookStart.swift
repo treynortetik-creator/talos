@@ -101,8 +101,8 @@ extension WorkerManager {
   /// The thread's live state file in the agent folder (`threads/<id>.state.md`), made when it is missing at a real start (never at a dry
   /// plan; never overwritten, never through a link). A problem is audited and never stops the start. A lead (`cwd` outside the agent
   /// folder with a marker that names it, ThreadStateSeed.stateHome) gets none: its fence denies the edit there, and its state is its own BOARD.md.
-  func seedThreadState(_ id: String, name: String?, cwd: String) {
-    let home = ThreadStateSeed.stateHome(cwd: cwd, agentDir: options.agentDir, threadId: id)
+  func seedThreadState(_ id: String, name: String?, cwd: String, project: Bool = false) {
+    let home = ThreadStateSeed.stateHome(cwd: cwd, agentDir: options.agentDir, threadId: id, project: project)
     if home.kind == .lead { return }
     // another thread in a lead's folder keeps its file in that folder (.talos-threads), outside the fence
     let seeded = home.kind == .shared

@@ -16,15 +16,18 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
+import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { Banners } from './Banners.tsx'
 import { lastLine } from './lastLine.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { newestMessage } from './newestMessage.ts'
+import { ThreadKinds } from './projectGroups.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
 import { StatusWord } from './StatusPill.tsx'
+import { splitProjectGroups } from './splitProjects.ts'
 import { groupSubThreads, type ThreadGroup } from './subThreads.ts'
 import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
@@ -90,6 +93,7 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
               )}
               {status && status.state !== 'idle' ? <StatusWord state={status.state} /> : null}
             </span>
+            <AgentMark thread={t} />
             {t.session === 'dedicated' ? (
               <SessionOrPreview threadId={t.id} preview={lastLine(last)} />
             ) : (
@@ -222,7 +226,9 @@ export function ThreadList() {
           </div>
         ) : (
           <>
-            <ul className="m-0 list-none divide-y divide-line/60 p-0 pt-1">{rows(live)}</ul>
+            <ThreadKinds {...splitProjectGroups(live)} tone="surface" className="pl-[calc(1.875rem+44px)]">
+              {(shown) => <ul className="m-0 list-none divide-y divide-line/60 p-0 pt-1">{rows(shown)}</ul>}
+            </ThreadKinds>
             <QuietGroup groups={quiet} tone="surface">
               {(shown) => <ul className="m-0 list-none divide-y divide-line/60 p-0">{rows(shown)}</ul>}
             </QuietGroup>

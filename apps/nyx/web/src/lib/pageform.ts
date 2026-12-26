@@ -48,7 +48,7 @@ export function whatChanged(fields: Changed[]): string {
 
 const blank = (s: string): boolean => !s.trim();
 
-/** The body of PUT /api/pages/:id (docs/API.md 8.2): the version it started from and every field of the form. */
+/** The body of PUT /api/pages/:id: the version it started from and every field of the form. */
 export function putBody(v: EditValues, baseVersion: number, hadReview: boolean): Record<string, unknown> {
   const source = blank(v.sourceText) && blank(v.sourceDate) ? null : { text: v.sourceText.trim(), link: blank(v.sourceLink) ? null : v.sourceLink.trim(), date: blank(v.sourceDate) ? null : v.sourceDate.trim() };
   return {

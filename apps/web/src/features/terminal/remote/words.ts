@@ -1,4 +1,4 @@
-// Every word the read-only terminal view shows, in one place (docs/CHANGELOG.md, "Watch your agent's terminal"). The card is fixed
+// Every word the read-only terminal view shows, in one place (CHANGELOG.md, "Watch your agent's terminal"). The card is fixed
 // app UI: nothing an agent writes can make, fill in or point at it, and one tap opens one view.
 import type { TermCloseWhy } from '@talos-app/protocol'
 

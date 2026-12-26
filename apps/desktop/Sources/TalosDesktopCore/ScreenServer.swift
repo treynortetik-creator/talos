@@ -57,7 +57,7 @@ extension ScreenAllowListProvider {
 }
 
 /// The owner's allowed list plus the setting "Let my agent use any app", asked again for each request so a switch in Settings counts
-/// at once. `anyApp` reads desktop.json; a file that cannot be read counts as the default (on).
+/// at once. `anyApp` is `anyAppNow` in the app.
 public struct ScreenAllowListWithSetting: ScreenAllowListProvider {
   let base: any ScreenAllowListProvider
   let anyApp: @Sendable () -> Bool
@@ -68,9 +68,24 @@ public struct ScreenAllowListWithSetting: ScreenAllowListProvider {
   public func allowedApps() -> [ScreenAllowedApp] { base.allowedApps() }
   public func anyAppAllowed() -> Bool { anyApp() }
 
-  /// The setting as `desktop.json` says now.
-  public static func anyAppSetting(configPath: String) -> Bool {
-    ((try? ConfigFile.load(configPath)) ?? nil)?.screenAnyApp ?? DesktopConfig.defaults.screenAnyApp
+  /// On only when `desktop.json` says so and the owner's own switch, kept where only Talos writes, is not off. A damaged file is off.
+  public static func anyAppNow(configPath: String, store: ScreenAllowStore) -> Bool {
+    (anyAppInFile(configPath) ?? false) && !store.anyAppOff
+  }
+
+  /// A switch turned off before Talos kept it in the sealed record is kept there from now on. A damaged file is nobody's choice.
+  public static func keepOff(configPath: String, store: ScreenAllowStore) {
+    if anyAppInFile(configPath) == false { store.setAnyAppOff(true) }
+  }
+
+  /// The setting as `desktop.json` says now: the default without a file or without the key, nil when it can't be read.
+  static func anyAppInFile(_ path: String) -> Bool? {
+    guard FileManager.default.fileExists(atPath: path) else { return DesktopConfig.defaults.screenAnyApp }
+    guard let data = FileManager.default.contents(atPath: path), (try? DesktopConfig.decode(data)) != nil,
+      let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else { return nil }
+    guard let v = o[DesktopConfig.CodingKeys.screenAnyApp.rawValue] else { return DesktopConfig.defaults.screenAnyApp }
+    return JSONValue.bool(v)
   }
 }
 

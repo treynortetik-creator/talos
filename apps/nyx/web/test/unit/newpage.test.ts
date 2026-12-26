@@ -6,7 +6,7 @@ import { CoreError } from '#lib/server/core.ts';
 const ok: NewValues = { title: 'Snow days', oneLine: 'What to say when a truck cannot get through.', body: 'Call back by noon.', sourceText: 'Depot meeting', sourceDate: '2026-12-07', section: '', sourceLink: '', reviewBy: '' };
 const TEAM = '7c2a9d10-4b5e-4f0a-9a31-2d6e8b1c5f01';
 
-describe('what POST /api/proposals is sent for a new page (docs/API.md 11.9)', () => {
+describe('what POST /api/proposals is sent for a new page', () => {
   it('a curator publishing: the team, the words, a reason and approve_now', () => {
     expect(proposalBody(ok, 'team', TEAM, 'publish')).toEqual({
       new_page: { place: 'team', team_id: TEAM },

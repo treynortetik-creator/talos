@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { teiStub, type TeiStub } from './tei-stub.ts'
 import { teiModelApi } from '../src/semantic.ts'
 
-// The core's client against a stand-in with TEI's request and response shapes. test/tei-real.test.ts runs the same calls against the real image.
+// The core's client against a stand-in with TEI's request and response shapes.
 const KEY = 'k'.repeat(40);
 const stubs: TeiStub[] = [];
 afterAll(() => { for (const s of stubs) s.close(); });

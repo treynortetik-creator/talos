@@ -48,6 +48,7 @@ import {
   wideFolder,
 } from '@talos-app/protocol'
 import { isPlainLookup, lookupWords, SIGN_IN_CODES } from './lookupWords.ts'
+import { saysItself } from './talosToolWords.ts'
 
 type Input = Record<string, unknown>
 
@@ -571,7 +572,7 @@ function sendsWords(card: CardT): string {
 /** Whether the call names something that reads like a password or a key. What a file is changed to is on the card or in Details. */
 function touchesSecret(card: CardT): boolean {
   const tool = toolOf(card) ?? ''
-  if (FILE_TOOLS.has(tool) || tool === 'ExitPlanMode') return false
+  if (FILE_TOOLS.has(tool) || tool === 'ExitPlanMode' || saysItself(card)) return false
   if (
     isConnector(tool) &&
     /mail/i.test(tool) &&

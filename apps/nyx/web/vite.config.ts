@@ -61,7 +61,7 @@ export default defineConfig(({ command }) => {
           'style-src-attr': ['unsafe-hashes', 'sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo='],
           },
         },
-        // No offline copy in this version: no service worker is built and no page registers one (test/unit/no-service-worker.test.ts).
+        // No offline copy in this version: no service worker is built and no page registers one.
         serviceWorker: { register: false },
       }),
     ],

@@ -3,6 +3,7 @@ import { IconClose } from '../../ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { keepOnOpenerTap } from '../phone/PhoneChrome.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { SessionPanel } from './SessionPanel.tsx'
 
 export function SessionSheet({
@@ -22,6 +23,7 @@ export function SessionSheet({
   drawer?: boolean
   status?: React.ReactNode
 }) {
+  const title = useThreadAgent(threadId)?.name ?? 'Your agent'
   const wide = useMediaQuery('(min-width: 1024px)')
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -40,12 +42,12 @@ export function SessionSheet({
           : {})}
         className={
           drawer
-            ? 'drawer-anim pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]'
+            ? 'w-[min(88vw,18rem)] drawer-anim pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]'
             : 'pb-[max(1rem,env(safe-area-inset-bottom))]'
         }
       >
         <div className="mb-4 flex items-center justify-between">
-          <SheetTitle className="m-0 font-display text-xl font-semibold">Your agent</SheetTitle>
+          <SheetTitle className="m-0 font-display text-xl font-semibold">{title}</SheetTitle>
           <SheetClose aria-label="Close" className="grid size-11 place-items-center rounded-pill hover:bg-surface-2">
             <IconClose />
           </SheetClose>

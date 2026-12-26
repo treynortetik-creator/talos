@@ -27,6 +27,18 @@ struct NativeFixtureTests {
   @Test func nativeToWebMessagesMatchTheSamplesShape() throws {
     let n = try #require(try fixtures()["native_to_web"] as? [String: Any])
     let cases: [(String, NativeToWeb)] = [
+      (
+        "mac_settings",
+        .macSettings(
+          rev: 4,
+          rows: [
+            MacSettingRow(.openAtLogin, .on(true), note: .loginNeedsApproval),
+            MacSettingRow(.keepWorking, .on(true), locked: .lockedWhileAgentAndThreadsRun),
+            MacSettingRow(.sdkDefault, .on(false), locked: .notAvailable), MacSettingRow(.characterSize, .size("mini")),
+            MacSettingRow(.notifyThread, .thread(nil)),
+          ])),
+      ("mac_settings_result", .macSettingsResult(req: "r12", reason: .needsClick)),
+      ("mac_agent_now", .macAgentNow(stopped: true, height: 96)),
       ("compose", .compose(threadId: "general", text: "Hello from the shell.")),
       ("navigate", .navigate(path: "/t/general")),
       ("enroll_code", .enrollCode("0123456789ABCDEFGHJKMNPQRS")),
@@ -54,6 +66,44 @@ struct NativeFixtureTests {
         if let b = ours[k] as? Bool { #expect(b == (v as? Bool), "\(type).\(k)") } else if v is [Any] { #expect(canon(ours[k]) == canon(v), "\(type).\(k)") } else { #expect("\(ours[k] ?? "")" == "\(v)", "\(type).\(k)") }
       }
       #expect(NativeToWeb.validated(msg) == msg)
+    }
+  }
+
+  /// One Settings on the Mac: this app reads and refuses the page's examples as the page does, and asks for the owner's own click on the same rows.
+  @Test func theMacSettingsExamplesAndClickRowsAreTheSharedOnes() throws {
+    let mac = try #require(try fixtures()["mac_settings"] as? [String: [[String: Any]]])
+    for (list, readable) in [("valid", true), ("invalid", false)] {
+      for e in try #require(mac[list]) where e["direction"] as? String == "web_to_native" {
+        #expect((WebToNative.decode(try #require(e["message"])) != nil) == readable, "\(e["name"] ?? e["message"] ?? "")")
+      }
+    }
+    let rows = try #require(mac["rows"])
+    let page = rows.filter { $0["draw"] as? String == "page" }
+    #expect(Set(page.compactMap { $0["id"] as? String }) == Set(MacSettingKey.allCases.map(\.rawValue)))
+    #expect(Set(rows.compactMap { $0["id"] as? String }).subtracting(MacSettingKey.allCases.map(\.rawValue)) == Set(MacSettingsNativeRow.allCases.map(\.rawValue)))
+    for r in page { #expect(r["press"] as? Bool == MacSettingKey(rawValue: r["id"] as? String ?? "")?.needsPress, "\(r)") }
+    for r in rows {  // search finds a row by the words the Mac shows
+      let id = r["id"] as? String ?? "", key = MacSettingKey(rawValue: id), native = MacSettingsNativeRow(rawValue: id)
+      #expect(r["title"] as? String == key?.title ?? native?.title && r["line"] as? String == key?.line ?? native?.line, "\(id)")
+      #expect(native == nil || r["tab"] as? String == native?.section.rawValue, "\(id)")
+    }
+    func offered(_ here: Bool) -> Bool { WebPolicy.userAgentApplicationName(version: "1", agentRunsHere: here).hasSuffix(",mac-settings") }
+    #expect(offered(true) && !offered(false) && !WebPolicy.shellFeatures.contains("mac-settings"), "only on the Mac the agent runs on")
+  }
+
+  /// The Mac's part of Settings inside the page has the page's colours: a palette changed on one side alone would leave a patch in the page.
+  @Test func theMacsCopyOfTheThemesIsThePages() throws {
+    var folder = URL(fileURLWithPath: #filePath)
+    for _ in 0..<5 { folder.deleteLastPathComponent() }
+    for name in MacSettingsLook.ThemeName.allCases {
+      let file = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "packages/protocol/themes/\(name).json"))) as? [String: Any]
+      for mode in [MacSettingsLook.Mode.light, .dark] {
+        let page = try #require(file?[mode.rawValue] as? [String: String])
+        for (token, ours) in Mirror(reflecting: MacTheme.palette(name, mode)).children {
+          let css = "--" + (token ?? "").replacing(/2$/, with: "-2").replacing(/[A-Z]/) { "-" + $0.output.lowercased() }
+          #expect(page[css] == String(format: "#%06x", ours as? UInt32 ?? 0), "\(name) \(mode) \(css)")
+        }
+      }
     }
   }
 

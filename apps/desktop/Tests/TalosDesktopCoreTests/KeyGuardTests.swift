@@ -48,7 +48,7 @@ struct KeyGuardTests {
     var pane_intents: [PaneIntent]
   }
 
-  /// The pane-card rows both guards are checked against (apps/bridge/test/supervisor/pane-key-guard.test.ts walks them too). A row's `number` is
+  /// The pane-card rows both guards are checked against. A row's `number` is
   /// Linux's: the Mac's intent carries the screen only. At the usage limit the Mac's key is its own card's Escape.
   @Test func theSharedPaneIntentRowsAllowExactlyWhatTheTableSays() throws {
     struct Hostile: Decodable { var hostile: [String: [String]] }

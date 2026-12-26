@@ -2,7 +2,13 @@
 // what it is called, other words people use for it, and where it lives. `anchor` is the id of the setting on its page; opening a
 // result goes there. test/settings/settings-index.test.ts fails when a setting on a page is not listed here. Same idea as T3 Code's
 // settings index (labels plus search terms); the entries and code are Talos's own.
-import { DEV_ROWS, OS_SANDBOX_TITLE, SETTINGS_PLACES } from '@talos-app/protocol'
+import {
+  DEV_ROWS,
+  MAC_SETTINGS_ROWS,
+  type MacSettingsTabId,
+  OS_SANDBOX_TITLE,
+  SETTINGS_PLACES,
+} from '@talos-app/protocol'
 import { shareSheetAvailable } from '../../lib/nativeShare.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
 import { hasSeasonalArt } from '../../ui/mascotClips.ts'
@@ -34,7 +40,21 @@ export type SettingEntry = Extra & {
 export const AGENT_TOOLS_ANCHOR = 'agent-tools'
 export const AGENT_TOOLS_LINK = `/settings/advanced?section=session#${AGENT_TOOLS_ANCHOR}`
 
+/** The sign-in to another agent than Claude: where a thread whose sign-in ended leads. */
+export const otherAgentLink = (agent: string) => `/settings/agent-threads?section=other-agents#${agent}`
+
 type Row = [anchor: string, label: string, terms: string, extra?: Extra]
+
+/** The id of a This Mac row on its page. */
+export const macAnchor = (id: string) => `mac-${id}`
+
+/** The rows of one This Mac tab, with the words of the list the Mac app shares. */
+const macRows = (tab: MacSettingsTabId): Row[] =>
+  MAC_SETTINGS_ROWS.filter((r) => r.tab === tab).map((r) => [
+    macAnchor(r.id),
+    r.title,
+    `${r.words.join(' ')} ${r.explanation}`,
+  ])
 
 /** By page: other words for the page, then its settings. */
 const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
@@ -49,6 +69,15 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['agent-name', 'Agent name', 'rename assistant called'],
     ['owner-name', 'Your name', 'rename me my called'],
   ],
+  'mac-general': ['this mac computer', ...macRows('general')],
+  'mac-agent': [
+    // the Mac app draws its state and buttons on top of the tab
+    'this mac computer start stop restart my agent status stuck',
+    ...macRows('agent'),
+  ],
+  'mac-accounts': ['this mac computer', ...macRows('accounts')],
+  'mac-permissions': ['this mac computer allow privacy', ...macRows('permissions')],
+  'mac-setup': ['this mac computer advanced', ...macRows('setup')],
   notifications: [
     'push alerts ping per thread',
     ['chat-sounds', 'Chat sounds', 'sound beep noise tap pluck mute audio volume'],
@@ -94,6 +123,11 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['timezone', 'Timezone', 'time zone clock hour travel'],
   ],
   'thread-sessions': ['', ['thread-sessions-on', 'Allow threads to have their own agent', 'separate helper']],
+  'other-agents': [
+    'chatgpt openai codex astra another agent company',
+    ['chatgpt', 'ChatGPT', 'openai codex astra sign in account plan sign out login'],
+    ['gemini', 'Gemini', 'google antigravity agy sign in account plan sign out login telemetry'],
+  ],
   approvals: [
     'cards permission allow ask questions security',
     ['trust-mode', 'Fewer questions', 'trust mode cards ask permission allow approve'],
@@ -131,9 +165,8 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   ],
   report: [
     'bug feedback broken support',
-    // rows a phone has in place of menu entries
+    // a row a phone has in place of a menu entry
     ['settings-row-report-bug', 'Report a bug', 'feedback problem broken', { needs: 'phone' }],
-    ['settings-nyx', 'Nyx', 'memory nights briefing', { needs: 'phone' }],
   ],
   about: ['version update build which', ['open-source-licenses', 'Open-source licenses', 'licence legal notices']],
   help: ['how to guide manual question support'],

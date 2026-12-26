@@ -27,7 +27,7 @@ describe('the 401 says why the session ended', () => {
   let h: Harness
   afterEach(afterEachReset)
   beforeEach(async () => {
-    // these test the idle and end-record mechanics with the old limits named; the defaults are 90 and 90 (csrf-session.test.ts)
+    // these test the idle and end-record mechanics with the old limits named; the defaults are 90 and 90
     h = await makeHarness({ env: { SESSION_TTL_DAYS: '30', SESSION_IDLE_DAYS: '14' } })
   })
   const me = async (cookie: string) => {

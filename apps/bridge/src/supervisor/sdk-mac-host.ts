@@ -14,19 +14,17 @@ import { realFileSync } from '../real-file.ts'
 import { macGate } from '../sdk-thread/host-gate.ts'
 import { SLOT_STATES } from '../worker-lifecycle/index.ts'
 import { superviseHost } from './host-platform.ts'
+import { LOGIN_ENV_FILE, loginEnvIn, plainModeOf, plainRead, sdkHostDir } from './login-env-file.ts'
 import { isMacAppHome } from './main-config.ts'
 import { startSdkRunner } from './sdk-wiring.ts'
 
 export { superviseHost } from './host-platform.ts'
-export const SDK_HOST_DIR = 'sdk-host'
-export const LOGIN_ENV_FILE = 'login-env.json'
+export { LOGIN_ENV_FILE, SDK_HOST_DIR, sdkHostDir } from './login-env-file.ts'
 export const SEAL_FILE = 'seal-ok'
 /** A seal flag older than this is not ok. */
 export const SEAL_MAX_AGE_S = 120
 /** A seal flag dated further ahead than this is not ok (clock skew between the app and the bridge is a few seconds at most). */
 export const SEAL_MAX_AHEAD_S = 5
-
-export const sdkHostDir = (home: string): string => join(home, SDK_HOST_DIR)
 
 export type MacHostDeps = {
   home: string
@@ -45,13 +43,6 @@ export type MacHostDeps = {
   modeOf?: (p: string) => number | null
 }
 
-const plainRead = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
-}
 const plainIsFile = (p: string): boolean => {
   try {
     return lstatSync(p).isFile()
@@ -59,16 +50,6 @@ const plainIsFile = (p: string): boolean => {
     return false
   }
 }
-/** The file's permission bits (a plain file only, never a link), or null. */
-const plainModeOf = (p: string): number | null => {
-  try {
-    const st = lstatSync(p)
-    return st.isFile() ? st.mode & 0o777 : null
-  } catch {
-    return null
-  }
-}
-
 export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
   const dir = sdkHostDir(d.home)
   const read = d.readFile ?? plainRead
@@ -78,23 +59,8 @@ export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
   return {
     claudePath: d.claudePath,
     loginEnv: () => {
-      // it holds secrets: only the owner may read it (0600), and it is a plain file; else it is as good as not read
-      const mode = modeOf(join(dir, LOGIN_ENV_FILE))
-      if (mode === null || (mode & 0o077) !== 0) {
-        if (mode !== null) d.audit('sdk_host_login_env_mode', { mode: mode.toString(8) })
-        return null
-      }
-      const text = read(join(dir, LOGIN_ENV_FILE))
-      if (text === null) return null
-      try {
-        const o: unknown = JSON.parse(text)
-        if (!o || typeof o !== 'object' || Array.isArray(o)) return null
-        const entries = Object.entries(o)
-        if (!entries.every(([, v]) => typeof v === 'string')) return null
-        return Object.fromEntries(entries) as Record<string, string>
-      } catch {
-        return null
-      }
+      const file = join(dir, LOGIN_ENV_FILE)
+      return loginEnvIn(file, { read, modeOf, wrongMode: (mode) => d.audit('sdk_host_login_env_mode', { mode }) })
     },
     // no single profile: it is per folder (host-gate.ts), so the contract's one path stays unset
     homePaths: { home: d.home, threadsDir: join(d.home, 'threads'), workersFile: join(d.home, 'sdk-workers.json') },

@@ -64,7 +64,7 @@ export function WorkEnableDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose(false)}>
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose(false)}>
       <DialogContent aria-describedby="work-enable-desc">
         <DialogTitle className="text-lg font-medium text-text">
           {mode === 'enable' ? `Turn on ${spec.name}?` : `Turn off ${spec.name}?`}
@@ -94,7 +94,7 @@ export function WorkEnableDialog({
           </p>
         ) : null}
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => onClose(false)}>
+          <Button variant="ghost" disabled={busy} onClick={() => onClose(false)}>
             Cancel
           </Button>
           <Button disabled={busy || readOnly} onClick={confirm}>

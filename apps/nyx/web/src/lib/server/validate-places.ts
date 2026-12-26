@@ -1,4 +1,4 @@
-// GET /api/places/:id (docs/API.md 10) and GET /api/places/:id/pages (8.3), and the answer of POST /api/proposals (11.9), checked by hand like every answer of the core.
+// GET /api/places/:id and GET /api/places/:id/pages, and the answer of POST /api/proposals, checked by hand like every answer of the core.
 // Split from validate.ts to keep that file short; it uses the same checks. A wrong shape is a ShapeError, never a half-drawn screen.
 import { bad, day, id, int, list, nullable, oneOf, pagePerson, placeOf, readReview, rec, str } from './validate.ts';
 import type { PagePerson, PlaceInfo, PlacePages, PlaceRow } from './types.ts';

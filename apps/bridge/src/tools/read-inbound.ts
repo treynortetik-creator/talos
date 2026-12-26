@@ -25,10 +25,13 @@ import { publishOwnerWaiting } from '../router/owner-waiting.ts'
 import { originalId } from '../sent-again-id.ts'
 import { MAIN_LANE, threadLane } from '../session-lane.ts'
 import { noteOutsideText } from '../trust.ts'
+import { giveBackFirstReads } from '../worker/first-reads.ts'
 import { CARD_TAP_LIMIT_MS, WorkerStore } from '../worker/store.ts'
 import { ALWAYS_LOAD, ok } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 
+/** A session's first read tells it what Main took of its messages in this time. */
+export const HANDLED_LOOK_BACK_MS = 10 * 60_000
 /** Per process: main-claimed ids already reported, so each is said once. */
 const reported = new WeakMap<BridgeContext, { since: number; said: Set<string> }>()
 const stores = new WeakMap<BridgeContext, WorkerStore>()
@@ -72,7 +75,7 @@ const ownerWords = (meta: Notification['meta']) => meta.trust === 'owner' && met
 
 /** The notes an owner message names, for the session `lane` (session-lane.ts); none for any other kind of message.
  * Never throws and never logs the words; any failure is a message with no pointers. */
-function pointersFor(ctx: BridgeContext, note: Notification, lane: string): NotePointer[] {
+export function pointersFor(ctx: BridgeContext, note: Notification, lane: string): NotePointer[] {
   return ownerWords(note.meta) ? lookupNotes(ctx, note.content, lane) : []
 }
 
@@ -85,6 +88,7 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
   ctx.config.refresh()
   if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return { messages: [], already_handled_by_main: [] }
   const store = workerStoreOf(ctx)
+  giveBackFirstReads(ctx.store.db, thread) // handed out for a turn it never went into (sdk-thread/first-turn.ts)
   const now = ctx.clock.now()
   const messages: InboundMessage[] = []
   const fleet = isFleetLead(ctx.config.config, thread) ? ledgerOf(ctx) : undefined
@@ -140,7 +144,7 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
   }
   if (messages.length) publishOwnerWaiting(ctx, store) // read now: the Mac must not say these are stuck
-  const cursor = reported.get(ctx) ?? { since: now - 10 * 60_000, said: new Set<string>() }
+  const cursor = reported.get(ctx) ?? { since: now - HANDLED_LOOK_BACK_MS, said: new Set<string>() }
   const claims = store.handledByMainSince(thread, cursor.since)
   const handled = claims.map((c) => c.message_id).filter((id) => !cursor.said.has(id))
   // main may claim again in this same millisecond: the next read starts AT it, past the ids already said there
@@ -148,8 +152,8 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
   return { messages, already_handled_by_main: handled }
 }
 
-// Quote look-alikes a sender could use to fake a closing quote: written as JSON Unicode escapes too (U+2033 as well).
-const QUOTE_ESCAPE_RE = new RegExp(`\\\\\\\\|\\\\"|[${QUOTE_FORGERY_CHARS}\\u2033]`, 'g')
+// Quote look-alikes a sender could use to fake a closing quote: written as JSON Unicode escapes too.
+const QUOTE_ESCAPE_RE = new RegExp(`\\\\\\\\|\\\\"|[${QUOTE_FORGERY_CHARS}]`, 'gu')
 
 // Leave literal quote marks for the envelope. Encode quotes and their look-alikes inside string values as JSON Unicode
 // escapes, consuming escaped backslashes in pairs so paths and already-escaped text still round-trip.
@@ -157,7 +161,11 @@ const QUOTE_ESCAPE_RE = new RegExp(`\\\\\\\\|\\\\"|[${QUOTE_FORGERY_CHARS}\\u203
 export function inboundResult(batch: ReadInboundResult & { note?: string; batch_id?: string }) {
   return ok(
     JSON.stringify(batch).replace(QUOTE_ESCAPE_RE, (m) =>
-      m === '\\\\' ? m : m === '\\"' ? '\\u0022' : `\\u${m.charCodeAt(0).toString(16).padStart(4, '0')}`,
+      m === '\\\\'
+        ? m
+        : m === '\\"'
+          ? '\\u0022'
+          : m.replace(/[\s\S]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`),
     ),
   )
 }
@@ -165,6 +173,15 @@ export function inboundResult(batch: ReadInboundResult & { note?: string; batch_
 /** What the parts of a message mean, for either session. */
 const MESSAGE_WORDS =
   "`file_path*`: open it with Read. `notes`: the owner's own notes the message names; read one with `memory_note_read` unless its excerpt is enough. `memory_path`: a note they attached; read it. `kind=share`: something they shared from another app, already saved (`shared_file`). `kind=bug_report`: `talos-app errors show <id>` has the whole report. `kind=wake`: a timer you set; carry on with its note. `kind=schedule_run`: `schedule_run_start` first. Read a `‹` as `<`."
+
+/** The same words for a project, which has no pointers and opens an attached note with its lookup. */
+export const projectInboundWords = (words: string): string =>
+  words
+    .replace(/ `notes`: .*? is enough\./, '')
+    .replace(
+      '`memory_path`: a note they attached; read it.',
+      '`memory_path`: a note they attached; open it with `memory_lookup`.',
+    )
 
 /** Said with what SDK Main is handed: which messages its answer confirms (main-inbound.ts `handedIn`), and which need `ack_batch`. */
 function confirmWords(messages: readonly Notification[]): { note?: string } {

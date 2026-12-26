@@ -2,7 +2,7 @@
 # Owner-specific strings (names, employer, thread names, timezone, quiet hours) NEVER go in this file: it is public.
 # They live in the private, gitignored scripts/personal-denylist.txt.
 # email addresses other than example.com / example.org / example.net / GitHub noreply / the commit trailer
-# kit/ is the public kit, copied unchanged (kit/SOURCE). Its docs and test fixtures use made-up people at acme.com, e.g. dana@acme.com, and example.com. Only those two domains are let through, and only inside kit/ (the ALLOW_RE below is anchored on a kit/ path); any other address in kit/ is still a hit. kit/ cannot be edited here without breaking scripts/kit-source.test.ts.
+# kit/ is the public kit, copied unchanged (kit/SOURCE). Its docs and test fixtures use made-up people at acme.com, e.g. dana@acme.com, and example.com. Only those two domains are let through, and only inside kit/ (the ALLOW_RE below is anchored on a kit/ path); any other address in kit/ is still a hit.
 # THIRD_PARTY_NOTICES.md keeps upstream licence texts verbatim; two upstream copyright lines carry their author's address (clsx, idb). Only those two exact addresses, only in that file, are let through.
 # apps/desktop/Resources/licenses/python-libraries.txt holds the licence texts that ship with the app, unchanged; the bzip2 and zlib ones carry their authors' addresses. Only those three exact addresses, only in that file, are let through.
 !^third_party/	-	[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}	@(example\.(com|org|net)|users\.noreply\.github\.com|anthropic\.com)$|^kit/[^:]+:[0-9]+:[^:]*@acme\.com$|^THIRD_PARTY_NOTICES\.md:[0-9]+:(luke\.edwards05|jaffathecake)@gmail\.com$|^apps/desktop/Resources/licenses/python-libraries\.txt:[0-9]+:(jseward@bzip\.org|jloup@gzip\.org|madler@alumni\.caltech\.edu)$
@@ -44,8 +44,8 @@
 ^apps/web/src/	i	owner[^.]{0,60}\b(he|she|his|her|him|hers|himself|herself)\b|\b(he|she)\b[^.]{0,40}\bowner\b
 # the committed TEST device id must never appear in app or relay source (it only signs fixtures)
 ^apps/[^/]+/src/	-	d_rjxnk4xufxem5xago5zd
-# Talos message ids (m_ then a ULID) have no place in public docs. docs/SPEC.md keeps made-up ids in its frame examples.
-^docs/	-	m_01[0-9A-Z]{20,}	^docs/SPEC\.md:
+# Talos message ids (m_ then a ULID) have no place in public docs.
+^docs/	-	m_01[0-9A-Z]{20,}
 # Nyx accepts wiki imports. Keep local vault locations and dated journal entries out of the source tree.
 ^apps/nyx/	i	obsidian://(open|advanced-uri)\?|[/\\]([^/\\]*[[:blank:]])?vaults?[/\\]|[/\\]\.obsidian[/\\]
 ^apps/nyx/	i	#{1,6}[[:blank:]]+(daily note|personal journal|daily journal|diary entry)[^[:alnum:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}

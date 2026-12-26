@@ -52,7 +52,7 @@ export const ErrorCode = z.enum([
   'permission_hidden',
   // Subagent panel (docs/SUBAGENTS.md): an agent_stop for a row that is gone, ended or not stoppable
   'agent_not_found',
-  // v2 features (docs/V2-FEATURES.md V1.3)
+  // v2 features
   'search_unavailable', // no FTS5, or the index is empty and building, or the 1.5 s budget ran out
   'bad_query',
   'memory_off',

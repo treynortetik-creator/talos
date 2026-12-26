@@ -62,8 +62,7 @@ Only the file name, path, size and modification time reach the run, never its co
 the file itself if its tool list allows `Read`.
 
 A file that leaves the folder stays remembered, so an unplugged disk or a sync app that empties and refills the folder does not
-start the job again for old files. One trigger remembers at most 5,000 files, counting the ones in the folder now. Past that, the
-files gone longest are forgotten first, so moving thousands of files out and back can still start the job for some of them.
+start the job again for old files. One trigger remembers at most 5,000 files.
 
 ### gmail
 
@@ -93,19 +92,16 @@ Any other tool works as long as it prints that JSON. Mail whose subject contains
 a trigger, so tag any mail Chronos itself sends and it cannot loop. With `"body": true` more outside text
 reaches the run; leave it off unless the job needs the message text.
 
-The number is the most messages to print, newest first. When all 10 are new (and on the first check) Chronos calls the command again with
-`100`, so an adapter must honour the number. The oldest new message runs first. When more came in than one check can read, or the second
-read fails, Chronos runs what it has and says through `notify` how many older ones it skipped. It knows that number from `total`, how many
-messages the search found; without `total` (optional) it only says that some may have been skipped.
+The number is the most messages to print, newest first; Chronos calls again with `100` when all 10 are new, so an adapter must
+honour it. When more came in than one check can read, Chronos runs what it has and says through `notify` that older ones were
+skipped (`total`, how many messages the search found, is optional and lets it say how many).
 
 ### github
 
 Polled with `gh api repos/<repo>/pulls | issues | releases`. It uses whatever account `gh` is logged in as.
 Set `gh_bin` in `config.json` if `gh` is not on the PATH that launchd gives Chronos.
 
-Each check offers the newest 10 items at most. GitHub lists pull requests together with issues; an `issue` trigger skips them and reads
-on past them to where its last good check began (up to 500 rows), so a batch of bot pull requests does not hide a new issue.
-While `event_rate_per_hour` holds an issue back, each check reads back to it (within the same 500 rows), so newer rows do not hide it either.
+Each check offers the newest 10 items at most.
 
 ### webhook
 
@@ -174,7 +170,5 @@ do. Do it per job, for jobs whose input you trust, and prefer a narrow `Bash(/pa
 |---|---|
 | Trigger says "Waiting for the first check" | It has not been polled yet; the first poll only records a baseline |
 | Nothing fires for a new file | It may still be changing (30 s settle), or it does not match the glob; press **Test** |
-| Gmail "no Gmail adapter is configured" | Set `gmail_command`; see above |
-| GitHub "gh command line tool was not found" | Install `gh`, run `gh auth login`, or set `gh_bin` |
 | Events are delayed | 5 minute tick; Gmail/GitHub poll every 10; `event_rate_per_hour` may be used up |
 | An event run keeps failing | `~/.chronos/logs/<id>-<date>-<time>-<hash>.log`, and the "denials" count on the Usage tab: a denied tool means the list is too narrow |

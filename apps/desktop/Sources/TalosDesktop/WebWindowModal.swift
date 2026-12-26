@@ -15,6 +15,7 @@ extension WebController {
       controls = controlRects.compactMap { CompanionPlacement.screenRect(of: $0, in: web) }
     }
     onModalKeepOut?(keepOut, modalIsComposer, controls)
+    applyMacSettings()
   }
 
   /// On screen, and not wholly behind other windows (`isVisible` stays true there): he floats above every app, and must not step
@@ -25,6 +26,7 @@ extension WebController {
 
   /// The page sends the new room a moment after a resize. Until then the terminal is cut to what the window has left.
   func windowDidResize(_ notification: Notification) {
+    macPanel.resized()
     applyTerminal()
     applyShellPane()
     applyModal()
@@ -39,6 +41,8 @@ extension WebController {
     }
   }
 
+  /// The new place may be told only after the edge is let go: the pause counts from here.
+  func windowDidEndLiveResize(_ notification: Notification) { macPanel.resized() }
   func windowDidMiniaturize(_ notification: Notification) { applyModal() }
   func windowDidDeminiaturize(_ notification: Notification) { applyModal() }
   func windowDidMove(_ notification: Notification) { applyModal() }

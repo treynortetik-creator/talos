@@ -1,4 +1,4 @@
-// The shared material, read-only (docs/V2-FEATURES.md V4.3, V4.4). It is DATA: plain text only, never a live link, never
+// The shared material, read-only. It is DATA: plain text only, never a live link, never
 // editable. Used on the /share page and under an Inbox row that came from a share.
 import type { ShareContentT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'

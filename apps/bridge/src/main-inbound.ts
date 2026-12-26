@@ -178,10 +178,10 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
     .immediate()
 }
 
-/** More than this (a long paste) is read by Main itself. */
-const FIRST_REQUEST_MAX_CHARS = 20_000
+/** More than this (a long paste) is read by the session itself. */
+export const FIRST_REQUEST_MAX_CHARS = 20_000
 /** The owner's own words or files and nothing of anybody else's in them: no shared page, no quote of a message the owner did not write. */
-function onlyOwnersWords({ content, meta }: Notification): boolean {
+export function onlyOwnersWords({ content, meta }: Notification): boolean {
   const quoted = meta.reply_quote !== undefined && meta.reply_author !== 'owner'
   return owesAnswer(meta) && !quoted && !meta.share_source && !meta.redelivered && !content.includes(EXTERNAL_START)
 }
@@ -235,12 +235,12 @@ export function firstWentIn(home: string, uuid: string): void {
 }
 /**
  * The supervisor's side of `claimFirst`: every turn that rows were put into and nobody has settled yet. `arrived` says whether the
- * conversation holds that turn's message; undefined: not known here, so its rows stay as they are. If not, no session ever saw the rows:
- * they wait again as if never handed out. Returns how many.
+ * conversation holds that turn's message (`wentIn`: it was put into the turn, `firstWentIn`); undefined: not known here, so its rows stay
+ * as they are. If not, no session ever saw the rows: they wait again as if never handed out. Returns how many.
  */
 export async function settleFirst(
   home: string,
-  arrived: (uuid: string) => boolean | undefined | Promise<boolean>,
+  arrived: (uuid: string, wentIn: boolean) => boolean | undefined | Promise<boolean>,
 ): Promise<number> {
   const file = join(home, 'history.sqlite')
   if (!existsSync(file)) return 0 // the first start: the bridge has not made it yet
@@ -250,10 +250,12 @@ export async function settleFirst(
     db = openInbox(file)
     if (!db.query("SELECT 1 FROM pragma_table_info('main_inbound') WHERE name='direct'").get()) return 0
     const turns = db
-      .query<{ direct: string }, []>('SELECT DISTINCT direct FROM main_inbound WHERE direct IS NOT NULL')
+      .query<{ direct: string; landed: number | null }, []>(
+        'SELECT direct, MAX(landed) AS landed FROM main_inbound WHERE direct IS NOT NULL GROUP BY direct',
+      )
       .all()
-    for (const { direct } of turns) {
-      const there = await arrived(direct)
+    for (const { direct, landed } of turns) {
+      const there = await arrived(direct, landed === 1)
       if (there) db.query('UPDATE main_inbound SET landed=1, direct=NULL WHERE direct=?').run(direct)
       else if (there === false) back += takeBack(db, direct)
     }

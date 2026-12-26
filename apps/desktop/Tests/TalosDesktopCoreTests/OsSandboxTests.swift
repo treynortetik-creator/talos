@@ -518,8 +518,8 @@ struct OsSandboxRefusalTests {
     guard case .ready = t.prepare() else { Issue.record("refused"); return }
   }
 
-  /// The open Mac app keeps a live listening socket at run/shell.sock; the preflight must not take it for a protected name gone wrong
-  /// (the TypeScript twin is apps/bridge/test/os-sandbox-shell-files.test.ts). Made under /tmp: TMPDIR can be too long for sun_path.
+  /// The open Mac app keeps a live listening socket at run/shell.sock; the preflight must not take it for a protected name gone wrong.
+  /// Made under /tmp: TMPDIR can be too long for sun_path.
   @Test func theAppsListeningShellSocketIsNoRefusal() throws {
     let t = try SbxTree(parent: "/tmp")
     defer { t.cleanup() }

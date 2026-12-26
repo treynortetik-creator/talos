@@ -16,5 +16,7 @@ export const SupportedModel = z.strictObject({
   value: ModelValue,
   label: z.string().max(60),
   efforts: z.array(z.string().max(16)).max(8),
+  /** What Claude Code says it is good for. On this Mac only: `wireInventory` leaves it out, because an older relay refuses the whole list. */
+  line: z.string().max(120).optional(),
 })
 export type SupportedModelT = z.infer<typeof SupportedModel>

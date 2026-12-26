@@ -12,8 +12,8 @@ export type RedactOptions = {
    */
   log?: boolean
   /**
-   * TEST ONLY: run without the bare-base64-with-slash rule (#2079). The rule only adds cuts, so this is what redact() did before it;
-   * test/redact-base64-false-cuts.test.ts compares the two over paths and URLs. No caller outside tests sets it.
+   * TEST ONLY: run without the bare-base64-with-slash rule (#2079). The rule only adds cuts, so this is what redact() did before it.
+   * No caller outside tests sets it.
    */
   withoutBase64Slash?: boolean
 }
@@ -23,7 +23,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /**
  * Bounds that keep every rule linear (reviewed against 40,000-character adversarial input): a secret name may have up to 256
  * characters on each side of its keyword; a query parameter name up to 16 dotted groups of up to 32 characters. A longer name is
- * not read as a secret name (pinned in test/redact-overreach.test.ts, "known limits").
+ * not read as a secret name.
  */
 /** Names whose value is a secret: BOT_TOKEN=, client_secret=, "access_token":, x-api-key:, db_password = ... */
 const SECRET_NAME =

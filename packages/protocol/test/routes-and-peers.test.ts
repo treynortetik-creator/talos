@@ -89,7 +89,7 @@ describe('http', () => {
         '/api/auth/login/verify',
         '/api/bridge/attest', // public: a phone asks before it has any session (BYOR phase 4)
       ])
-      // The v2 share bearer has its own auth mode, for exactly one route (docs/V2-FEATURES.md V1.4)
+      // The v2 share bearer has its own auth mode, for exactly one route
       const bearer: Record<string, string> = {
         '/api/share': 'share-token',
         '/api/native/act': 'native-act',
@@ -693,7 +693,7 @@ describe('channel meta', () => {
       for (const trust of CHANNEL_TRUSTS) expect(ChannelMeta.safeParse({ ...ok, trust }).success, trust).toBe(true)
       expect(ChannelMeta.safeParse({ ...ok, kind: 'telepathy' }).success).toBe(false)
       expect(ChannelMeta.safeParse({ ...ok, trust: 'admin' }).success).toBe(false)
-      // 7 of spec 4.3 (voice notes and live calls are archived) + schedule_run, schedule_held, spawn_request, share (V2 V1.3), handoff, wake (wake_me), peer_message, fleet, onboarding
+      // 7 of spec 4.3 (voice notes and live calls are archived) + schedule_run, schedule_held, spawn_request, share, handoff, wake (wake_me), peer_message, fleet, onboarding
       expect(CHANNEL_KINDS).toHaveLength(16)
     })
     it('the setup hello is trust system and nothing else', () => {

@@ -1,9 +1,9 @@
 // memory.graph (src/memory/graph.ts): every visible note and the [[links]] between them, resolved as memory.file resolves
-// them, each pair once, never a note to itself, nothing to a hidden or missing note; titles cleaned; past the cap the most
-// recently changed notes are kept and "Showing N of M" can be said. Neutral note names only.
+// them, each pair once, never a note to itself, nothing to a hidden or missing note; titles cleaned; all of it in
+// pages of one frame each. Neutral note names only.
 import { describe, expect, test } from 'bun:test'
-import { MAX_FRAME_BYTES, MemoryGraphResultFrame } from '@talos-app/protocol'
-import { buildGraph, type GraphInput } from '../src/memory/graph.ts'
+import { MAX_FRAME_BYTES, MEMORY_NOTE_GROUPS, MemoryGraphResultFrame } from '@talos-app/protocol'
+import { buildGraph, type GraphInput, graphPage } from '../src/memory/graph.ts'
 
 const notes = (o: Record<string, string>, root = 'notes') => {
   const files = new Map<string, Map<string, { title: string; mtimeMs: number }>>([[root, new Map()]])
@@ -46,15 +46,29 @@ describe('the graph', () => {
     expect(asFrame(g).success).toBe(true)
   })
 
-  test('past the cap the newest notes are kept, the total says how many there are, and it fits one frame', () => {
+  test('names each note’s group by its type, then its folder, then a day; the agent folder’s own files are no notes', () => {
+    const own = { 'STATE.md': '', 'wiki/README.md': '', 'wiki/_index.md': '', 'wiki/examples/a.md': '' }
+    const typed = { 'cabin.md': '---\ntype: decision\n---\n', 'people/trip.md': '---\ntype: project\n---\n' }
+    const g = buildGraph(notes({ ...own, ...typed, 'wiki/people/ana.md': '', '2026-12-25.md': '', 'odd.md': '' }))
+    const by: Record<string, string | undefined> = Object.fromEntries(
+      g.nodes.map((n, i) => [n.p, MEMORY_NOTE_GROUPS[g.groups?.[i] ?? 9]]),
+    )
+    const rest = { 'wiki/people/ana.md': 'people', '2026-12-25.md': 'days', 'odd.md': 'other' }
+    expect(by).toEqual({ 'cabin.md': 'decisions', 'people/trip.md': 'projects', ...rest })
+  })
+
+  test('thousands of notes go out in pages of one frame each, and nothing is left out', () => {
     const many: Record<string, string> = {}
-    for (let i = 0; i < 2300; i++) many[`n${String(i).padStart(4, '0')}.md`] = `[[n${String(i + 1).padStart(4, '0')}]]`
-    const g = buildGraph(notes(many))
-    expect(g.nodes.length).toBeLessThanOrEqual(2000)
-    expect(g).toMatchObject({ total_nodes: 2300, truncated: true })
-    expect(g.nodes.some((n) => n.p === 'n2299.md')).toBe(true) // the newest
-    expect(g.nodes.some((n) => n.p === 'n0000.md')).toBe(false) // the oldest went
-    expect(Buffer.byteLength(JSON.stringify(g))).toBeLessThan(MAX_FRAME_BYTES)
-    expect(asFrame(g).success).toBe(true)
+    for (let i = 0; i < 5000; i++) many[`notes/some-note-${i}.md`] = `[[some-note-${i + 7}]]`
+    const whole = buildGraph(notes(many))
+    const got = [0, 0]
+    for (let from: number | null = 0; from !== null; ) {
+      const g = graphPage(whole, 'a'.repeat(16), from)
+      expect(asFrame(g).success && g.nodes.length > 0 && JSON.stringify(g).length < MAX_FRAME_BYTES - 1024).toBe(true)
+      got[0] += g.nodes.length
+      got[1] += g.edges.length
+      from = g.next_cursor ? Number(g.next_cursor.split('.')[1]) : null
+    }
+    expect(got).toEqual([5000, 4993])
   })
 })

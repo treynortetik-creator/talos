@@ -10,7 +10,9 @@ import {
   type ErrorCodeT,
   HUB_FEATURE_SCHEDULES,
   leadThreadFor,
+  projectOf,
   type SessionStateT,
+  standsAlone,
   supervisorFresh,
   THREAD_SESSIONS_FEATURE,
   threadSessionMode,
@@ -27,6 +29,7 @@ import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
 import { deadlineWhy } from '../worker/busy-line.ts'
 import { WorkersReader } from '../worker/files.ts'
+import { FIRST_READ_LOOK_MS, inFirstRead } from '../worker/first-reads.ts'
 import {
   cleanHandoffText,
   firstWords,
@@ -219,6 +222,7 @@ export class ThreadRouter {
       mainName,
       leadName: ref.name,
       ts: new Date(row.at).toISOString(),
+      fromProject: row.dir !== 'to_lead' && projectOf(ctx.config.thread(row.source ?? row.lead)) !== undefined,
       ...(source ? { sourceName: source.name, messageId: id } : {}),
     })
     if (row.posted_at === null) {
@@ -314,7 +318,9 @@ export class ThreadRouter {
     const kind = n.meta.kind ?? ''
     let thread = n.meta.thread_id ?? ''
     if (kind === 'card_action') {
-      const raiser = n.meta.card_id ? this.store.cardRaiser(n.meta.card_id) : undefined
+      const id = n.meta.card_id
+      // a job card is the bridge's own: the schedules keep which thread session asked for it
+      const raiser = id ? (this.store.cardRaiser(id) ?? ctx.schedules?.cardProposer(id)) : undefined
       if (!raiser) return { to: 'main' }
       thread = raiser
     } else if (kind === 'schedule_run') {
@@ -322,12 +328,19 @@ export class ThreadRouter {
       if (n.meta.trust !== 'owner' || n.meta.heartbeat !== undefined) return { to: 'main' }
       // only a plain session job: a headless or "both" job, a command and a job nobody can read are main's
       if (!ctx.schedules?.sessionOnly(n.meta.schedule_id ?? '')) return { to: 'main' }
+      // a job is Claude's: it never runs in another agent's thread, and Main's result goes elsewhere (tools/common.ts postThreadArg)
+      if (ctx.config.anotherAgents(thread)) return { to: 'main' }
     } else if (kind === 'wake') {
       // A wake_me timer goes back to the session that set it (starting it if parked); main's is main's. Only the bridge's own wake (trust=agent) is routed to a thread.
       if (n.meta.trust !== 'agent' || n.meta.wake_for !== 'thread') return { to: 'main' }
       // never main's to take: a session that can't have it any more drops it (fallback -> dropWake)
       const t = ctx.config.thread(thread)
-      if (!t || t.archived || threadSessionMode(ctx.config.config, thread) !== 'dedicated')
+      if (
+        !t ||
+        t.archived ||
+        ctx.config.anotherAgents(thread) ||
+        threadSessionMode(ctx.config.config, thread) !== 'dedicated'
+      )
         return fallbackFor(thread, 'wake_no_session')
       return this.reach(thread)
     } else if (kind === 'fleet') {
@@ -349,7 +362,8 @@ export class ThreadRouter {
       return threadSessionMode(ctx.config.config, thread) === 'dedicated' ? this.reach(thread) : { to: 'main' }
     // the thread's own lead, or, for a sub-thread without one, its parent's lead (docs/THREADS.md "Sub-threads")
     const lead = leadThreadFor(ctx.config.config, thread)
-    if (!lead) return { to: 'main' }
+    // another agent's thread is never answered by Main, which is Claude, nor is a project: its message waits (an archived one's too)
+    if (!lead) return standsAlone(ctx.config.thread(thread)) ? fallbackFor(thread, 'other_agent') : { to: 'main' }
     return this.reach(lead)
   }
 
@@ -507,6 +521,8 @@ export class ThreadRouter {
   }
 
   private async onDeadline(row: RouteRow) {
+    // handed to a turn that may still give it back (sdk-thread/first-turn.ts): looked at again until that is settled
+    if (inFirstRead(this.ctx.store.db, row.message_id)) return this.arm(row, FIRST_READ_LOOK_MS)
     if (recheckWake(this, row) || heldDeadline(this, row)) return // a wake is kept for its session (wake-me/drop.ts); a held message (hold.ts)
     // a thread that is changing runtime keeps its message queued until the hold ends (switch-hold.ts)
     const now = this.ctx.clock.now()

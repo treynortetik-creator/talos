@@ -113,7 +113,7 @@ session.
   ported from T3 Code (MIT) keep T3's wording, with a one-line header and a notices row; `CODING_STANDARDS.md`
   ("Copied text") is the one home of that rule. Any other upstream stays own-wording.
 - Put personal data anywhere, tests included: no real names, emails, chat ids, host names, employers or home paths
-  (`AGENTS.md`, "Safety rules that are easy to break").
+  (`docs/AGENT-GUIDE.md`, "Safety rules that are easy to break").
 
 ## 5. Before the gate
 
@@ -141,9 +141,9 @@ session.
   under `apps/desktop`) counts as a failure for you. It is heavy: load checked first, one at a time (the Swift tests take
   the machine's desktop lock themselves). A builder that does not touch Swift may skip it and grep its changed files under
   `apps/desktop` for `/Users/` instead.
-- **Fast checks.** `bash scripts/gate.sh --checks-only` runs typecheck, lint, the personal check and the timing lint
+- **Fast checks.** `bash scripts/gate.sh --checks-only` runs typecheck, lint, the notices, personal, token and retry checks, a few cheap pre-land tests and the timing lint
   (a literal wait or a test whose waits outrun its timeout, on the lines you changed: `// timing-ok: <reason>` allows one; a
-  skipped test needs `// skip: <why>`) in seconds. Run it after your LAST commit and after any rebase, and report its result. A formatter or type error on the
+  skipped test needs `// skip: <why>`), and no suites. Run it after your LAST commit and after any rebase, and report its result. A formatter or type error on the
   final head is the most common refused push. `bash scripts/gate.sh --plan` prints what the full gate would run.
 
 ## 6. Pushing and handing off
@@ -199,13 +199,6 @@ session.
 - **Your report is a claim.** Say what you checked on disk, not what you meant to do: files changed; tests added (name and
   what each proves); each command you ran with its exit code; the sha; what you could not verify.
 - A sub-agent's report is a claim too. Read the artifact and check the sha before calling anything done.
-
-## Getting this skill on any machine
-
-It lives in the repository at `.claude/skills/talos-build/SKILL.md`. Claude Code loads project skills from `.claude/skills/`
-in the folder it starts in and in each parent up to the repository root, so a builder started anywhere inside a checkout
-or worktree of this repo has it: macOS, Linux, and Windows through WSL alike. Nothing to install; pull `main` to get the
-newest copy.
 
 ## Changelog
 

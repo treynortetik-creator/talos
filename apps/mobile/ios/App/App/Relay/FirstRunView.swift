@@ -20,7 +20,7 @@ final class FirstRunView: UIView {
         title.accessibilityTraits = .header
 
         let body = UILabel()
-        body.text = hasMacs ? "No Mac is open. Pick one of your Macs, or add another." : "On your Mac, click Talos in the menu bar, choose Mac Permissions & Startup, then Phone & Mac, and press Connect a phone.\n\nThen scan the code it shows."
+        body.text = hasMacs ? "No Mac is open. Pick one of your Macs, or add another." : "On your Mac, open Talos, choose Settings, then This Mac, then Accounts, and press Connect a phone.\n\nThen scan the code it shows."
         body.font = UIFont.preferredFont(forTextStyle: .body)
         body.adjustsFontForContentSizeCategory = true
         body.textColor = cream.withAlphaComponent(0.75)

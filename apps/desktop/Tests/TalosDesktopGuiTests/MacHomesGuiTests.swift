@@ -464,6 +464,20 @@ struct MacHomesScreensGuiTests {
     return try #require(rep.representation(using: .png, properties: [:]))
   }
 
+  /// What is typed and not saved stays when the page hides the Mac's part or goes to another tab, and hiding saves nothing.
+  @Test func unsavedTextSurvivesATabChange() async throws {
+    let m = try scratchModel()
+    defer { removeScratchConfig() }
+    let (_, h) = host(SettingsView(model: m, part: .setup), size: NSSize(width: 504, height: 600), dark: true)
+    await pump(0.2)
+    m.typed.drafts.relay = "https://relay.example.com/typed"
+    for part in [MacSettingsSection.accounts, .setup] {
+      h.rootView = AnyView(SettingsView(model: m, part: part).id(part))
+      await pump(0.2)
+    }
+    #expect(m.typed.drafts.relay == "https://relay.example.com/typed" && m.configNow.relayUrl == DesktopConfig.defaults.relayUrl)
+  }
+
   /// Every tab draws (a tab that traps takes the run down), and the window follows the Mac's light or dark look (#1748).
   @Test func everyTabRendersAndTheWindowFollowsTheMacsTheme() async throws {
     _ = NSApplication.shared

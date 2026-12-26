@@ -1,4 +1,4 @@
-// Settings -> Share from other apps (docs/V2-FEATURES.md V4.4). Share links are device-bound tokens for an iOS Shortcut
+// Settings -> Share from other apps. Share links are device-bound tokens for an iOS Shortcut
 // (iPhone cannot add web apps to the share sheet, as of October 2026). What a token sends arrives in Inbox as something to
 // look at, not as an instruction. A relay feature: works with the Mac offline.
 import { SHARE_FEATURE, type ShareScopeT, type ShareTokenT } from '@talos-app/protocol'

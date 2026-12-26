@@ -4,7 +4,6 @@ export const PALETTE_TEXT = {
   placeholder: 'Type a thread, a command or a search',
   nothing: 'Nothing matches.',
   searchHint: 'in all messages',
-  memoryHint: 'Memory',
   close: 'Close',
   back: 'Back',
   commands: 'Commands',

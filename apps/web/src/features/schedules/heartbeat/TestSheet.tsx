@@ -1,6 +1,6 @@
 // The Heartbeat test sheet (docs/HEARTBEAT.md "Test run"): sends `heartbeat.test`, waits for the result, and shows what the
-// heartbeat would do. [Turn on] is enabled only by a result that is for THIS config, fresh, and clean (heartbeatTestPassed);
-// a failed, missing, older or other-config result leaves it disabled whatever the screen looks like.
+// heartbeat would do. A result that is for THIS config, fresh, and clean (heartbeatTestPassed) offers [Turn on]; after a
+// failed, missing, older or other-config one the button says "Turn on anyway", under the warning.
 import {
   HEARTBEAT_TEST_WAIT_MS,
   HEARTBEAT_TEST_WINDOWS_H,

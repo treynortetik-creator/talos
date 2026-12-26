@@ -12,6 +12,7 @@ import { sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import type { MacGate } from '../sdk-thread/host-gate.ts'
 import type { Clock, SdkMessage, SdkQueryFn } from '../sdk-thread/port.ts'
 import { createSdkRunner, detachedTick } from '../sdk-thread/wiring.ts'
+import { whoAnswers } from '../thread-agents.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import type { WorkerLifecycle } from '../worker-lifecycle/index.ts'
 
@@ -152,6 +153,8 @@ export function startSdkRunner(d: SdkRunnerPieces) {
       () => `${statKey(join(d.home, 'config.json'))}|${desktop ? statKey(desktop) : ''}`,
       () => Date.now(),
     ),
+    // the name saved with the thread, only while the owner is signed in to it, else what the Mac app's own settings file says for the thread
+    agentOf: (id, saved) => whoAnswers(d.home, desktop, id, saved),
     plan: h ? h.facts.plan : plan,
     loginEnv: h ? h.facts.loginEnv : () => d.port().launch.loginEnv.current(),
     // Linux has no host seal to vouch for (the Mac app's seal is Swift's and crosses as a flag file, sdk-mac-host.ts)

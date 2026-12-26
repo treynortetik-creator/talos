@@ -1,4 +1,5 @@
-// The Memory view's read of Nyx (frames-nyx-read.ts): one signed ask, one answer, with a made-up page, address and names. Kept apart
+// The Memory view's read of Nyx (frames-nyx-read.ts) and the sign-in to another agent (frames-agent-signin.ts): one signed ask, one answer
+// each, with a made-up page, address, code and names. Kept apart
 // from fixtures-reads.ts so that function stays under the size budget. The helpers are gen-fixtures.ts's own, passed in.
 import type { FixtureHelpers } from './fixtures-reads.ts'
 
@@ -9,8 +10,19 @@ export function nyxReadFixtures({ env, ulid, owner }: Pick<FixtureHelpers, 'env'
   signed: Record<string, Frame>
 } {
   return {
-    signed: { 'nyx.read': { ...env('nyx.read', 430), request_id: ulid(431), op: 'search', q: 'juniper', ...owner } },
+    signed: {
+      'nyx.read': { ...env('nyx.read', 430), request_id: ulid(431), op: 'search', q: 'juniper', ...owner },
+      'agent.signin': { ...env('agent.signin', 433), request_id: ulid(434), agent: 'chatgpt', op: 'start', ...owner },
+    },
     unsigned: {
+      'agent.signin_result': {
+        ...env('agent.signin_result', 435),
+        request_id: ulid(434),
+        agent: 'chatgpt',
+        phase: 'code',
+        url: 'https://auth.openai.com/codex/device',
+        code: 'ABCD-1234',
+      },
       'nyx.read_result': {
         ...env('nyx.read_result', 432),
         request_id: ulid(431),

@@ -1,4 +1,4 @@
-// The commands list as data (docs/HOOKS-AND-COMMANDS.md A): the JSON `talos commands --json` prints, version 1. Additive: a new
+// The commands list as data: the JSON `talos commands --json` prints, version 1. Additive: a new
 // optional field does not bump `schema`; renaming or removing one does. Readers ignore keys they do not know.
 import { z } from 'zod'
 

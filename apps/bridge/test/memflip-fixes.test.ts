@@ -1,5 +1,4 @@
-// Memory-flip follow-up fixes: the lower-severity findings that have a seam. The mediums are
-// pinned in review-memflip.test.ts (child processes). Each test fails if its fix is taken out.
+// Memory-flip follow-up fixes: the lower-severity findings that have a seam. Each test fails if its fix is taken out.
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'

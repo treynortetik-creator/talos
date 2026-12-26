@@ -5,8 +5,7 @@
 //  - defineAgentsViewContract: what the app's session store (WP-A2) does with `ready.session_agents`, `session.agents`
 //    and `session.state`. The WP-A2 driver wraps the real store (`features/session/store.ts`).
 //
-// The relay half (last snapshot in memory, `ready.session_agents`, never stored or pushed) is tested on the real relay
-// directly (apps/relay/test/session.test.ts and test/core/session.test.ts).
+// The relay half (last snapshot in memory, `ready.session_agents`, never stored or pushed) is not tested here.
 import {
   AGENT_LIMITS,
   AGENTS_EMIT_INTERVAL_MS,

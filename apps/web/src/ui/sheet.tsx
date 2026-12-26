@@ -99,7 +99,7 @@ export function SheetContent({
           !asked &&
             'md:inset-x-auto md:top-1/2 md:bottom-auto md:left-1/2 md:w-[min(92vw,28rem)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-card md:border',
           side === 'right' && 'inset-y-0 right-0 w-[min(100vw,26rem)] overflow-y-auto border-l',
-          side === 'left' && 'inset-y-0 left-0 w-[min(88vw,22rem)] overflow-y-auto border-r',
+          side === 'left' && 'inset-y-0 left-0 w-[min(88vw,18rem)] overflow-y-auto border-r',
           side === 'top' &&
             'inset-x-2 top-[calc(env(safe-area-inset-top)+3.5rem)] max-h-[75dvh] overflow-y-auto rounded-card border',
           className,

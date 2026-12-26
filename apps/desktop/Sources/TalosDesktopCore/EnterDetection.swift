@@ -2,7 +2,7 @@ import Foundation
 
 /// After a pointer's Enter: did it land on Talos's own line, or may it have answered a prompt that opened in the moment between the key
 /// guard's look and the key? The guard reads the pane right before the Enter (`KeyGuard`), and nothing is awaited between that read and
-/// the send, but a select can still open in that window (docs/SECURITY.md, "The message pointer's Enter in a thread session"). So the
+/// the send, but a select can still open in that window (docs/internal/SECURITY-DETAILS.md, "The message pointer's Enter in a thread session"). So the
 /// pane is read again right after the Enter, `laterDelay` on and, when that still shows Talos's line, `slowDelay` on; each read is one
 /// class, and `judge` decides. An unreadable read is neither. The Linux supervisor's twin is apps/bridge/src/supervisor/enter-check.ts;
 /// both are held to Tests/Fixtures/enter-detection-vectors.json.

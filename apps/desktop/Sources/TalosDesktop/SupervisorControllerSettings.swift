@@ -93,25 +93,29 @@ extension SupervisorController {
 
   /// One settings edit, without waiting on the supervisor's queue (a tick holds it through its tmux calls and the login-shell
   /// read). The edit still runs there, on the config as it is at that moment; `configNow` shows it at once. `bumpRevision`: tell
-  /// the open windows to reload, once `currentConfig()` has it.
+  /// the open windows to reload, once `currentConfig()` has it. `then`: told on the main thread whether it was kept; an edit that could not be
+  /// written is then taken back first, so `configNow` has the old value again.
   func edit(
     _ change: @escaping @Sendable (inout DesktopConfig) -> Void, bumpRevision: Bool = false,
-    through: ((@escaping @Sendable (inout DesktopConfig) -> Void, @escaping @Sendable () -> Void) -> Void)? = nil
+    through: ((@escaping @Sendable (inout DesktopConfig) -> Void, @escaping @Sendable (Bool) -> Void) -> Void)? = nil,
+    then: (@MainActor @Sendable (_ kept: Bool) -> Void)? = nil
   ) {
     var c = configNow
     change(&c)
     pendingConfig = c
     pendingEdits += 1
-    let done: @Sendable () -> Void = { [weak self] in
+    let done: @Sendable (Bool) -> Void = { [weak self] kept in
       Task { @MainActor in
         guard let self else { return }
         self.pendingEdits -= 1
-        if self.pendingEdits == 0 { self.pendingConfig = nil }
-        // a refused edit (the settings file cannot be read) is not in the config: the windows reload and show what is
-        if bumpRevision || self.supervisor.status.configUnreadable { self.configRevision += 1 }
+        let takenBack = !kept && then != nil
+        if self.pendingEdits == 0 || takenBack { self.pendingConfig = nil }
+        // a refused edit (the settings file cannot be read, or not written) is not in the config: the windows reload and show what is
+        if bumpRevision || takenBack || self.supervisor.status.configUnreadable { self.configRevision += 1 }
+        then?(kept)
       }
     }
-    if let through { through(change, done) } else { supervisor.mutateConfig(change, then: done) }
+    if let through { through(change, done) } else { supervisor.mutateConfig(change, undoIfNotSaved: then != nil, then: done) }
   }
 
   /// With `desktop.json` unreadable no setting is saved (the supervisor refuses, whoever asks); this puts the reason in the menu at
@@ -124,10 +128,13 @@ extension SupervisorController {
 
   /// Saves one Mac setting. The edit runs on the supervisor's own queue, so a change the supervisor made meanwhile (the
   /// conversation id) is kept. Before setup the file must not appear, so the values are held for Import or Adopt instead.
-  /// It does not wait for the supervisor: read the result with `configNow`, not `supervisor.currentConfig()`.
-  func saveSetting(_ edit: @escaping @Sendable (inout DesktopConfig) -> Void) {
-    guard !refusedForUnreadableConfig() else { return }
-    self.edit(edit)
+  /// It does not wait for the supervisor: read the result with `configNow`, not `supervisor.currentConfig()`. `then`: whether it was kept.
+  func saveSetting(_ edit: @escaping @Sendable (inout DesktopConfig) -> Void, then: (@MainActor @Sendable (_ kept: Bool) -> Void)? = nil) {
+    guard !refusedForUnreadableConfig() else {
+      then?(false)
+      return
+    }
+    self.edit(edit, then: then)
     if !configured { PreSetup.record(configNow, in: store) }
   }
 
@@ -135,15 +142,30 @@ extension SupervisorController {
   /// toggles call this, and so does the applier below, so a hand-off changes the toggles and everything that follows them as a tap would.
   /// `sdk_default` is written to desktop.json as that one key (`Supervisor.setSdkDefault`), never through the config's own save, so no stale copy
   /// of it can be written back; the other three are config fields saved like any setting. Keep-awake also tells the power assertion.
-  func setSwitch(_ key: DesktopHandoff.Key, _ on: Bool) {
+  /// `then`: whether it was kept.
+  func setSwitch(_ key: DesktopHandoff.Key, _ on: Bool, then: (@MainActor @Sendable (_ kept: Bool) -> Void)? = nil) {
     switch key {
     case .sdkDefault:
       // before setup there is no file and a toggle must not make it (nothing runs to be moved yet); an unreadable file is the supervisor's refusal
-      guard configured, !refusedForUnreadableConfig() else { return }
-      supervisor.setSdkDefault(on) { [weak self] _ in Task { @MainActor in self?.configRevision += 1 } }  // the windows read the file again
+      guard configured, !refusedForUnreadableConfig() else {
+        then?(false)
+        return
+      }
+      supervisor.setSdkDefault(on) { [weak self] result in
+        Task { @MainActor in
+          self?.configRevision += 1  // the windows read the file again
+          then?(result == .written)
+        }
+      }
     case .autoUpdate, .unstickMain, .keepAwakeOnAC:
-      saveSetting { key.apply(on, to: &$0) }
       if key == .keepAwakeOnAC { KeepAwake.shared.setEnabled(on) }
+      let answer = then.map { then -> (@MainActor @Sendable (Bool) -> Void) in
+        { [weak self] kept in
+          if !kept, key == .keepAwakeOnAC, let self { KeepAwake.shared.setEnabled(self.configNow.keepAwakeOnAC) }
+          then(kept)
+        }
+      }
+      saveSetting({ key.apply(on, to: &$0) }, then: answer)
     }
   }
 
@@ -197,7 +219,7 @@ extension SupervisorController {
       { $0.args = MainChannelFlag.ensured(PermissionModeSetting.applying(mode, to: $0.args)) }, bumpRevision: true,
       through: { [supervisor] _, done in
         supervisor.changePermissionMode(mode, restart: go) {
-          done()
+          done(true)
           Task { @MainActor [weak self] in
             guard let self, self.mainOnSdkNow, self.savedModeIs(mode) else { return }
             self.forgetModeFromChat()
@@ -241,6 +263,7 @@ extension SupervisorController {
 
   /// "Restart to apply": a cold restart of an agent that is up, decided again on the supervisor's queue (never starts a stopped one).
   func restartToApply() {
+    if agentPlace.moveWaits { return notice = MacAgentNowText.restartWaits }
     guard prepareToStart() else { return }
     supervisor.startTicking()
     supervisor.restartColdIfLive()

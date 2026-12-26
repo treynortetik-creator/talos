@@ -164,6 +164,8 @@ export type RequestFireDeps = {
   audit(event: string, fields: Record<string, string>): void
   /** The thread's name for the owner's line (its id when it has none). */
   name(thread: string): string
+  /** The agent that did not answer (other-agents/agents.ts). */
+  who(rec: Rec): string
   /** The owner's Stop path (owner-stop.ts) for this turn. */
   stop(rec: Rec, turn: string, how: OwnerStopHow): Promise<OwnerStopResult>
 }
@@ -182,8 +184,7 @@ export function requestFire(d: RequestFireDeps): RequestFire {
       status: String(status ?? 'none'),
     })
     const steerWaits = rec.steer.pending !== null
-    void d
-      .stop(rec, rec.entry.turn_started_at ?? '', { words: requestSilenceLine(d.name(rec.id)), keepSteer: steerWaits })
-      .catch(() => undefined)
+    const words = requestSilenceLine(d.name(rec.id), d.who(rec))
+    void d.stop(rec, rec.entry.turn_started_at ?? '', { words, keepSteer: steerWaits }).catch(() => undefined)
   }
 }

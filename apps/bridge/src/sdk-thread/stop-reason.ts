@@ -5,9 +5,9 @@
 // no result (a crash) has no result to read: it is the runner's exit path (childEnded), not this file.
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import { scrubProblemText } from '@talos-app/protocol'
+import { notSignedInLine } from '../other-agents/whose.ts'
 import { turnCutSentence } from '../owner-words.ts'
-import { title } from '../router/session-error-words.ts'
-import { isUsageLimit, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
+import { isUsageLimit, resetClock, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
 import type { WorkerAsked } from '../worker-lifecycle/index.ts'
 import type { SdkMessage, SdkThreadPort } from './port.ts'
 
@@ -90,6 +90,8 @@ export function terminalStatusFromResult(message: SDKResultMessage, failureHint?
 export const SDK_STOP_LINE = {
   /** A terminal_reason with words of its own (terminalResultError's text, fixed). */
   reason: (agent: string, text: string) => `${agent} stopped early. ${text}`,
+  refusal: (agent: string) =>
+    `${agent} didn't answer: Claude's safeguards stopped your message. Write it differently, or send it again.`,
   overloaded: (agent: string) =>
     `${agent} stopped: Claude's servers are overloaded. That is usually temporary. Send a message to carry on.`,
   usage: (agent: string, hit: UsageLimitHit | undefined, nowMs: number, zone?: string) =>
@@ -103,17 +105,41 @@ export const SDK_STOP_LINE = {
   other: (agent: string) => `${agent} stopped: its last request failed. Send a message to carry on.`,
 } as const
 
-/** The one line a result gets, or null when the turn went well or the owner (or an interrupt) ended it. */
+/** Why a turn of another agent than Claude failed, as its driver says it (chatgpt/driver.ts): a fixed word, and when a used-up plan goes on (in seconds). */
+export type AgentStop = {
+  why: 'limit' | 'signed_out' | 'too_long' | 'busy'
+  resets_at?: number | undefined
+}
+function agentStopLine(s: AgentStop, agent: string, who: string, nowMs: number, zone?: string): string {
+  switch (s.why) {
+    case 'limit': {
+      const at = s.resets_at === undefined ? undefined : resetClock(s.resets_at, nowMs, zone)
+      const when = at ? `It resets ${at}; send a message here then.` : 'Send a message here later to carry on.'
+      return `${who}'s limit is reached. ${when}`
+    }
+    case 'signed_out':
+      return notSignedInLine(who)
+    case 'too_long':
+      return `${agent} stopped early. ${CONTEXT_WINDOW_FULL_ERROR}`
+    case 'busy':
+      return `${agent} stopped: ${who} has too much to do right now. Send a message in a few minutes to carry on.`
+  }
+}
+
+/** The one line a result gets, or null when the turn went well or the owner (or an interrupt) ended it. `who`: who answers in the thread. */
 export function sdkStopLine(
   message: SdkMessage,
   agent: string,
   failureHint?: string,
   limit?: { hit?: UsageLimitHit; nowMs: number; zone?: string },
+  who = 'Claude',
 ): string | null {
   if (message.type !== 'result') return null
   const result = message as unknown as SDKResultMessage
   if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
-  if (result.stop_reason === 'refusal') return title(agent, 'refusal')
+  const other = (message as { agent_stop?: AgentStop }).agent_stop
+  if (other) return agentStopLine(other, agent, who, limit?.nowMs ?? 0, limit?.zone)
+  if (result.stop_reason === 'refusal') return SDK_STOP_LINE.refusal(agent)
   const is429 = 'api_error_status' in result && result.api_error_status === 429
   // A usage limit is told as one whatever the terminal reason: the CLI ends it as `api_error`, which is no "gave up after repeated API errors".
   if (is429 && isUsageLimit(result, limit?.hit))
@@ -162,8 +188,9 @@ export function notedStop(
   m: SdkMessage,
   agent: string,
   limit: Parameters<typeof sdkStopLine>[3],
+  who: string,
 ): string | null {
-  const line = sdkStopLine(m, agent, undefined, limit)
+  const line = sdkStopLine(m, agent, undefined, limit, who)
   if (line) audit('sdk_stop_said', { thread, ...stopFacts(m) })
   return line
 }
@@ -185,9 +212,9 @@ export function emptyTaskNotification(m: SdkMessage): boolean {
 export const steerSilenceLine = (agent: string): string =>
   `${agent} went quiet while your message was waiting, so Talos restarted its session to deliver it.`
 
-/** The line the owner reads when a turn is ended because Claude's request went 10 minutes without an answer (request-watch.ts). */
-export const requestSilenceLine = (agent: string): string =>
-  `${agent}: Claude hadn't answered for 10 minutes, so this turn was ended. Some steps may already have run, so check before you ask again.`
+/** The line the owner reads when a turn is ended because its agent's request went 10 minutes without an answer (request-watch.ts). */
+export const requestSilenceLine = (agent: string, who = 'Claude'): string =>
+  `${agent}: ${who} hadn't answered for 10 minutes, so this turn was ended. Some steps may already have run, so check before you ask again.`
 
 /** The line for a turn cut because a park's wait for it ran out: the pane's own sentence, with no terminal to point at. */
 export const turnCutLine = turnCutSentence

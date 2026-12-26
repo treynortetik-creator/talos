@@ -12,15 +12,22 @@ extension SupervisorController {
   }
 }
 
-/// Opens Mac settings on a tab. The Session, Permissions and Compose hotkey windows (and tabs) are gone: every door lands here.
+/// Opens this Mac's settings: every door lands here.
 @MainActor
 enum SettingsRouter {
-  static func open(_ tab: SettingsNavigator.Tab, via open: (String) -> Void) {
+  /// Opens a window of the app by its id, for a view that is in no SwiftUI scene. Set once the app is up.
+  static var openWindow: ((String) -> Void)?
+
+  /// A tab of this Mac's settings: in the page's Settings where the page has them, else in the Mac's own window.
+  static func open(_ tab: SettingsNavigator.Tab, web: WebController = .shared, via open: (String) -> Void) {
     SettingsNavigator.shared.selected = tab
-    openMacWindow(via: open)
+    guard web.pageHasMacSettings else { return openMacWindow(via: open) }
+    web.show()
+    web.sendWhenReady(.navigate(path: SettingsDoor.path(tab.rawValue)), reveal: false)
   }
 
-  /// The Mac window on the tab used last.
+  /// The Mac's own window on the tab used last. The menu keeps it for everybody the page cannot serve: with VoiceOver, Voice Control or a
+  /// shared screen seven settings change only here.
   static func openMacWindow(via open: (String) -> Void) {
     open("settings")
     NSApp.activate(ignoringOtherApps: true)
@@ -37,10 +44,10 @@ enum SettingsRouter {
     }
   }
 
-  /// "Take over an agent that's already running": the Advanced tab, then the search. The menu bar and the setup checklist both come
+  /// "Take over a running agent": the Setup tab, then the search. The menu bar and the setup checklist both come
   /// through here.
   static func openAdopt(model: SupervisorController, via open: (String) -> Void) {
-    Self.open(.advanced, via: open)
+    Self.open(.setup, via: open)
     model.findSessionToAdopt()
   }
 }
@@ -68,22 +75,7 @@ enum HelpRouter {
       web.sendWhenReady(.navigate(path: path), reveal: false)
     case .needsRelay(let notice):
       model.notice = notice
-      SettingsRouter.open(.advanced, via: open)
-    }
-  }
-}
-
-/// The Voice row in General opens the shared Voice pane in the Talos window (`VoiceSettingsPage`).
-@MainActor
-enum VoiceSettingsRouter {
-  static func open(model: SupervisorController, via open: (String) -> Void, web: WebController = .shared) {
-    switch VoiceSettingsPage.plan(hasRelay: web.hasRelay) {
-    case .showPage(let path):
-      web.show()
-      web.sendWhenReady(.navigate(path: path), reveal: false)
-    case .needsRelay(let notice):
-      model.notice = notice
-      SettingsRouter.open(.advanced, via: open)
+      SettingsRouter.open(.setup, via: open)
     }
   }
 }
@@ -105,7 +97,7 @@ enum AppMenuActions {
     case .macWindow: SettingsRouter.openMacWindow(via: open)
     case .help: HelpRouter.open(model: model, via: open)
     case .setupChecklist:
-      model.setAsideIfStale()  // a file that is no longer good opens the setup screens, not Advanced (#1362)
+      model.setAsideIfStale()  // a file that is no longer good opens the setup screens, not the folder checklist (#1362)
       window(OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())) ? "onboarding" : "advanced-setup")
     case .about: window("about")  // the Talos About window, never the stock panel
     case .checkForUpdates: UpdateController.shared.menuChoice()
@@ -137,6 +129,7 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     PlainFailure.use(logPath: SupervisorController.auditPath)
     MainActor.assumeIsolated { SyntheticInputGuard.installMonitor() }
+    MainActor.assumeIsolated { LoginItemController.shared.follow() }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         let start = SupervisorController.startupConfig(store: DefaultsStore())

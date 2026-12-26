@@ -1,6 +1,6 @@
 // The bridge's log holds no message text after a session: an owner message, the agent's reply and a card go through the real
 // bridge on a fake relay, at debug level, and the lines it logged are searched for the text, the device key and the send
-// signatures. (The relay side of the same rule is apps/relay/test/core/misc.test.ts; this replaces the log half of the old
+// signatures. (The relay side of the same rule is apps/relay/test/core/log-privacy.test.ts; this replaces the log half of the old
 // browser spec "logs hold no message text, tokens, codes or cookies after a full session".)
 import { expect, test } from 'bun:test'
 import { createLogger } from '../src/log.ts'

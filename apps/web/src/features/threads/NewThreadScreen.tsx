@@ -1,10 +1,13 @@
 // What + opens: an empty thread called "New thread", the cursor in the message box (newThread.ts makes it on the first message).
-import { NEW_THREAD_NAME } from '@talos-app/protocol'
+import { CLAUDE_AGENT, NEW_THREAD_NAME, type OfferedAgentT, PROJECTS_FEATURE } from '@talos-app/protocol'
+import { useState } from 'react'
 import { useLocation } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useMacName } from '../../lib/macInfo.ts'
+import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconThreads } from '../../ui/icons.tsx'
+import { IconFolder, IconThreads } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { Composer } from '../composer/Composer.tsx'
@@ -13,10 +16,12 @@ import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { MacNameButton, phoneHeaderHeight } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { useClaudeModelsHere, useReadyAgents } from '../thread-sessions/threadAgent.ts'
 import { Banners } from './Banners.tsx'
 import { EmptyThread } from './EmptyThread.tsx'
-import { NEW_THREAD_BOX, useThreadStarter } from './newThread.ts'
+import { NEW_PROJECT_PATH, NEW_THREAD_BOX, useThreadStarter } from './newThread.ts'
 import { useAgentName } from './useThreads.ts'
+import { WhoAnswers } from './WhoAnswers.tsx'
 
 /** Keyed by the visit: + on this screen puts the cursor back in the box. */
 export function NewThreadScreen() {
@@ -29,7 +34,29 @@ function EmptyNewThread() {
   const phone = useMediaQuery(PHONE_QUERY)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const setPanel = usePhonePanel((s) => s.set)
-  const { starter, note } = useThreadStarter()
+  const ready = useReadyAgents()
+  const projects = useFeature(PROJECTS_FEATURE) !== 'off' // a Mac that starts projects
+  const ownModels = useClaudeModelsHere()
+  // another agent than Claude, once chosen: kept while the Mac's list changes, so a message meant for it never goes to Claude
+  const [picked, setPicked] = useState<{ agent: OfferedAgentT; model?: string | undefined } | null>(null)
+  const chosen = picked && picked.agent.id !== CLAUDE_AGENT ? picked.agent : null
+  const offered = ready.map((a) =>
+    a.id === CLAUDE_AGENT && !ownModels ? { ...a, models: a.models.filter((m) => m.default) } : a,
+  )
+  const agents =
+    !chosen || ready.some((a) => a.id === chosen.id)
+      ? offered
+      : [...offered.filter((a) => a.id === CLAUDE_AGENT), chosen]
+  const agentNow = agents.find((a) => a.id === (chosen?.id ?? CLAUDE_AGENT))
+  // Claude's own default is Main, as in every new thread; only another model needs an agent of the thread's own
+  const model =
+    picked?.model && (chosen || !agentNow?.models.some((m) => m.id === picked.model && m.default))
+      ? picked.model
+      : undefined
+  const { starter, note } = useThreadStarter(
+    chosen && { ...chosen, ready: ready.some((a) => a.id === chosen.id) },
+    model,
+  )
   return (
     <DropZone
       threadId={NEW_THREAD_BOX}
@@ -67,8 +94,32 @@ function EmptyNewThread() {
       <Banners />
       <ScrollRegion label={NEW_THREAD_NAME} className="min-h-0 flex-1 overflow-y-auto">
         <EmptyThread agent={agent} macOnline={macOnline} note={note} />
+        {agentNow && (
+          <WhoAnswers
+            agents={agents}
+            agent={agentNow}
+            model={picked?.model}
+            onPick={(agent, model) => setPicked({ agent, model })}
+          />
+        )}
+        {projects && (
+          <div className="flex justify-center px-6 pb-8">
+            <Link
+              to={NEW_PROJECT_PATH}
+              data-testid="start-project"
+              className="flex min-h-11 items-center gap-2 rounded-button px-3 text-base text-text-2 hover:bg-surface-2 hover:text-text md:text-sm"
+            >
+              <IconFolder width={18} height={18} aria-hidden="true" />
+              Start a project thread
+            </Link>
+          </div>
+        )}
       </ScrollRegion>
-      <Composer threadId={NEW_THREAD_BOX} placeholder={`Message ${macName ?? agent}`} starter={starter} />
+      <Composer
+        threadId={NEW_THREAD_BOX}
+        placeholder={`Message ${chosen?.name ?? macName ?? agent}`}
+        starter={starter}
+      />
     </DropZone>
   )
 }

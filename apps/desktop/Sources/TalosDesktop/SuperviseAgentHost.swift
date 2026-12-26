@@ -151,6 +151,30 @@ final class SuperviseAgentHost: ObservableObject {
     }
   }
 
+  /// "My agent now"'s Stop is on its way to the helper.
+  @Published private(set) var stopping = false
+
+  /// The person's plain Stop, which quits nothing: `talos-app supervise stop` for `home`. The helper keeps it on file, so the agent stays off,
+  /// also after a restart of the Mac, until somebody starts it. Not `askToStopSdkMain`: that one means the app is quitting, and its stop is
+  /// lifted when Talos opens again. `done` hears whether the stop was taken.
+  func stopSdkMain(config: DesktopConfig, home rawHome: String, done: @escaping @MainActor (_ ok: Bool) -> Void) {
+    guard !stopping else { return }
+    let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
+    stopping = true
+    let run = run, resolve = resolve
+    Task.detached { [weak self] in
+      let out = resolve(config).map {
+        SuperviseAgentRunner.run(arguments: SuperviseAgent.stopArguments, command: $0.command, env: $0.env, home: home, timeout: 30, via: run)
+      }
+      let ok = out?.ok == true
+      if !ok { DesktopLog.setup("background helper: the stop was not taken: \(out?.note ?? "talos-app was not found")") }
+      await MainActor.run {
+        self?.stopping = false
+        done(ok)
+      }
+    }
+  }
+
   /// Sends `talos-app supervise start` for `home` (the same word the terminal command writes), off the main thread; `done` hears whether it
   /// went through, on the main actor. Only an owner's press asks this, never the poll above (#1432).
   func askToStartSdkMain(config: DesktopConfig, home rawHome: String, asOwner: Bool = false, done: @escaping @MainActor (_ ok: Bool, _ note: String) -> Void) {
@@ -197,6 +221,7 @@ final class SuperviseAgentHost: ObservableObject {
     sdkStopOutstanding = false
     sdkStopAsked = false
     quitStopping = false
+    stopping = false
     launchAsk = nil
     launchInstall.end()
     ownerPress = nil
@@ -271,10 +296,10 @@ extension SupervisorController {
 }
 
 extension SupervisorController {
-  /// "Quit and stop" on the SDK runtime: nothing of the app's runs Main, so the stop goes to the background helper (#1467). A plain
+  /// "Quit and stop" with Main on the SDK, or on its way there or back: the stop goes to the background helper too (#1467). A plain
   /// quit never does (QuitPlan.stopsSdkMain, #1555).
   func stopSdkMainThroughHelper() {
-    guard QuitPlan.stopsSdkMain(stopRequested: QuitCoordinator.shared.stopRequested, onSdk: mainOnSdkNow) else { return }
+    guard QuitPlan.stopsSdkMain(stopRequested: QuitCoordinator.shared.stopRequested, onSdk: agentPlace.stopsHelper) else { return }
     let cfg = supervisor.currentConfig()
     SuperviseAgentHost.shared.askToStopSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
   }
@@ -282,6 +307,7 @@ extension SupervisorController {
   /// #1655: at launch, starts SDK Main again when the marker holding it off says the app's own "Quit and stop" wrote it and "Start Talos
   /// when Talos opens" is on; any other Stop stands. It runs after the helper's install ask (a reload would drop the request), and counts as
   /// done only when the marker is gone: a start the helper did not take is sent again (3 tries). The marker is the whole memory.
+  /// An agent that runs in its window ends an older Stop of the helper too (`endOldStopInWindow`).
   func startSdkMainAfterQuitStop(relaunch: Bool, tries: Int = 3, poll: Double = 0.5, wait: Double = 12) async {
     await SuperviseAgentHost.shared.whenInstalled()
     let cfg = supervisor.currentConfig()
@@ -289,7 +315,7 @@ extension SupervisorController {
     for _ in 0..<max(1, tries) {
       guard QuitStopMemory.liftsOnLaunch(
         marker: FileManager.default.contents(atPath: marker), startOnOpen: cfg.startSessionOnLaunch, relaunch: relaunch, onSdk: mainOnSdkNow)
-      else { return }
+      else { return await endOldStopInWindow(marker: marker, tries: tries, poll: poll, wait: wait) }
       // one send at a time: the next try starts only when this one has answered (its retries for a helper not yet up take a while)
       await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in startSdkMainThroughHelper(asOwner: true) { done.resume() } }
       var left = wait
@@ -298,6 +324,30 @@ extension SupervisorController {
         left -= poll
       }
       if !FileManager.default.fileExists(atPath: marker) { return }
+    }
+  }
+
+  /// The agent of this launch runs in its window, or comes up there within `wait` for each try: the helper's start then only takes its old Stop away.
+  private func endOldStopInWindow(marker: String, tries: Int, poll: Double, wait: Double) async {
+    var left = wait * Double(max(1, tries)), sent = 0
+    while left > 0, sent < max(1, tries), SdkMainStop.ownerStopMarker(FileManager.default.contents(atPath: marker)) {
+      let now = supervisor.status
+      let up: Bool
+      switch now.phase {
+      case .starting, .running, .cleaningUp, .waitingToRestart: up = true
+      default: up = false  // `.stopping` too: a Stop pressed right now is no old one
+      }
+      if QuitStopMemory.isOverInWindow(
+        marker: FileManager.default.contents(atPath: marker), windowUp: up, fellBack: now.mainFellBack)
+      {
+        sent += 1
+        let cfg = supervisor.currentConfig()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+          SuperviseAgentHost.shared.askToStartSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv), asOwner: true) { _, _ in done.resume() }
+        }
+      }
+      try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+      left -= poll
     }
   }
 

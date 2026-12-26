@@ -40,7 +40,6 @@ async function rig(script: Parameters<typeof scriptedSdkQuery>[0]) {
   const conns: Socket[] = []
   let closed = 0
   const server = createServer((c) => {
-    conns.push(c)
     let buf = ''
     c.setEncoding('utf8')
     c.on('data', (d: string) => {
@@ -48,11 +47,15 @@ async function rig(script: Parameters<typeof scriptedSdkQuery>[0]) {
       for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
         const line = JSON.parse(buf.slice(0, nl)) as Record<string, unknown> & { id: string }
         buf = buf.slice(nl + 1)
+        if (line.t === 'first_read') return void c.end() // nothing handed out: the turn starts with the pointer
         if (line.t === 'perm_ack') acks.push(line)
-        else lines.push(line)
+        else {
+          conns.push(c)
+          lines.push(line)
+        }
       }
     })
-    c.on('close', () => closed++)
+    c.on('close', () => conns.includes(c) && closed++)
     c.on('error', () => undefined)
   })
   servers.push(server)
@@ -87,7 +90,7 @@ async function rig(script: Parameters<typeof scriptedSdkQuery>[0]) {
   })
   await w.runner.restore()
   await w.runner.notify('trip')
-  await flush()
+  await until(() => w.runner.stateOf('trip') === 'running')
   return { w, sdk, lines, acks, conns, audits, closed: () => closed }
 }
 
@@ -160,17 +163,10 @@ describe('AskUserQuestion on an SDK thread', () => {
       updatedInput: { questions: QUESTION.questions, answers: { 'Which colour?': 'Blue' } },
     })
   })
-  it('a hub that gives no answer is a refusal, never an allow', async () => {
+  it.each(['none', 'allow'])('a hub that says %s gave no answer: a refusal, never an allow', async (decision) => {
     const x = await open(ASK)
     await until(() => x.lines.length === 1)
-    reply(x, { decision: 'none' })
-    await until(() => x.sdk.last().asks.length === 1)
-    expect(behaviorOf(x.sdk.last().asks[0]?.result)).toBe('deny')
-  })
-  it('an allow on a question is not an answer', async () => {
-    const x = await open(ASK)
-    await until(() => x.lines.length === 1)
-    reply(x, { decision: 'allow' })
+    reply(x, { decision })
     await until(() => x.sdk.last().asks.length === 1)
     expect(behaviorOf(x.sdk.last().asks[0]?.result)).toBe('deny')
   })

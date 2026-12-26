@@ -5,6 +5,7 @@ import { fixedBuiltinCommands, type InventoryCommandT } from '@talos-app/protoco
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { commandBlock, GROUPS, sdkMainControls } from './logic.ts'
 import { BUILTIN_LINES, searchShort, shortList } from './shortList.ts'
 import { type Outcome, useSessionController } from './store.ts'
@@ -54,7 +55,8 @@ export function useSlashPicker(text: string, threadId: string) {
     if (heldPick !== null && text !== '' && text !== heldPick.words) setHeldPick(null)
   }, [heldPick, text])
   const held = heldPick?.threadId === threadId && heldPick.words === text ? heldPick.item : null
-  const m = SLASH.exec(text)
+  const other = useThreadAgent(threadId) // an agent without commands has no list: "/" is a word like any other
+  const m = other && !other.commands ? null : SLASH.exec(text)
   const query = m?.[1] ?? ''
   const rows = useMemo(() => shortList(commands), [commands])
   const open = m !== null && dismissedFor !== text && held === null

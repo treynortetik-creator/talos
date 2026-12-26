@@ -117,7 +117,7 @@ class SessionRunNow(Base):
 
 
 class WhichDay(Base):
-    """The rule itself. apps/web/test/schedules/logic.test.ts holds the app's text to the same cases."""
+    """The rule itself. apps/web/test/schedules/logic-and-socket.test.ts holds the app's text to the same cases."""
     CASES = (
         # (schedule, now, the date the Run now goes under)
         (dict(days="daily", time="23:50"), "2026-10-06T00:00", "2026-10-05"),

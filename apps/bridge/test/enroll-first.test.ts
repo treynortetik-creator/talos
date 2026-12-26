@@ -12,10 +12,10 @@ import {
   deriveEnrollBind,
   enrollAuthHash,
   enrollCodeId,
+  START_CHOICES,
 } from '@talos-app/protocol'
 import { agentNeverSetUp, DEFAULT_PERSONA } from '../src/agent-setup-state.ts'
 import { runCli } from '../src/cli.ts'
-import { HELLO_CHOICES } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness
@@ -70,7 +70,7 @@ async function pinOne(name = 'iPhone') {
 const greetings = () =>
   h.relay.frames.filter((r) => {
     const m = (r.raw as { message?: { choices?: string[] } }).message
-    return r.direction === 'from_bridge' && m?.choices?.[0] === HELLO_CHOICES[0]
+    return r.direction === 'from_bridge' && m?.choices?.[0] === START_CHOICES[0]
   }).length
 
 describe('the greeting after a pin', () => {

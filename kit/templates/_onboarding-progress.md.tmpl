@@ -4,13 +4,12 @@
 sleeps, they get pulled into a meeting, the context fills — the next session reads this and picks
 up exactly where this one stopped.
 
-🔴 **A wave is `done` only when BOTH are true: they confirmed your read-back of it, AND you wrote
-their answers below.** Marking a wave `done` without recording the answers is the one thing that
+🔴 **A wave is `done` only when their answers are written below.** Marking a wave `done` without recording the answers is the one thing that
 breaks this file, because the next session is told not to re-ask completed waves — so it will
 invent what it cannot find, and nothing downstream will catch it.
 
-This is why the file is exempt from "write nothing before the confirmation gate": a wave is only
-recorded *after* they confirmed it, so nothing unconfirmed lands here. It stays on their machine.
+Every answer lands here the moment it is given. An `answer` entry below is one answer, or a later change:
+the newest one counts. The file stays on their machine.
 
 | Wave | What it covers | Status | Date |
 |---|---|---|---|
@@ -24,7 +23,7 @@ recorded *after* they confirmed it, so nothing unconfirmed lands here. It stays 
 | 8 | Read it all back | not started | |
 | seed | Wiki seed from connectors (`SEED-WIKI.md`) | not started | |
 
-**Waves 1-4 are the minimum viable agent.** Setup stops there. Waves 5-8 are homework day 1.
+**Waves 1-4 are the five questions of setup.** Waves 5-8 come only when the owner says "go on".
 
 🔴 **The `seed` row is not a wave — it is the connector crawl, and it is the one row that can be
 expensive to redo.** If it reads `in progress`, a previous session was interrupted mid-crawl:
@@ -35,7 +34,7 @@ of `declined` means the seed was offered and refused; leave it, and do not re-of
 
 ## Captured answers
 
-Append each wave's confirmed answers here as you finish it, placeholder by placeholder. These are
+Each answer, placeholder by placeholder, as `scripts/onboarding-state.py` writes it. These are
 what the next session renders the config from.
 
 *(nothing captured yet)*

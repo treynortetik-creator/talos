@@ -35,7 +35,7 @@ type Job = {
   env?: Record<string, string>
 }
 type Workflow = { on?: unknown; jobs: Record<string, Job> }
-// The repository has no YAML parser of its own; Bun's reads them (as scripts/silent-ci.test.ts does for one workflow).
+// The repository has no YAML parser of its own; Bun's reads them.
 const parseYaml = (texts: string[]) =>
   JSON.parse(
     execFileSync(

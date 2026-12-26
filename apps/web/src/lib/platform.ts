@@ -103,7 +103,7 @@ export interface Platform {
   openExternal(url: string): boolean
   haptic(kind: HapticKind): void
   installState(): InstallState
-  /** Driving mode (docs/V2-FEATURES.md V4.1-V4.2). Each adapter is a no-op where the API is missing. */
+  /** Driving mode. Each adapter is a no-op where the API is missing. */
   audioSession: {
     /**
      * `navigator.audioSession.type`: 'playback' while listening. In the iPhone app it returns the shell's own call as a promise that

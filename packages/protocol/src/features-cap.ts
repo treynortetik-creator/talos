@@ -10,6 +10,7 @@ import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from './frames-brows
 import { CARD_CODE_FEATURE } from './frames-cards.ts'
 import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
 import { FEATURES_MAX, FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from './models.ts'
+import { CARD_OPENS_FEATURE } from './permission-opens.ts'
 import { PROBLEMS_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
 import { SESSION_THREAD_COMMANDS_FEATURE, SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
@@ -74,10 +75,11 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
   { gate: ACCOUNT_SWITCH_FEATURE, features: [ACCOUNT_SWITCH_FEATURE] },
   { gate: USAGE_SPEND_FEATURE, features: [USAGE_SPEND_FEATURE] },
   { gate: SESSION_TURN_THREAD_FEATURE, features: [SESSION_TURN_THREAD_FEATURE] },
-  // the supported models travel in the same lists, so they need no gate of their own (a bridge's hello is at its FEATURES_MAX)
+  // the supported models travel in the same lists, and what a yes opens in a card's payload, so they need no gate of their own (a bridge's
+  // hello is at its FEATURES_MAX)
   {
     gate: SESSION_THREAD_COMMANDS_FEATURE,
-    features: [SESSION_THREAD_COMMANDS_FEATURE, SESSION_SUPPORTED_MODELS_FEATURE],
+    features: [SESSION_THREAD_COMMANDS_FEATURE, SESSION_SUPPORTED_MODELS_FEATURE, CARD_OPENS_FEATURE],
   },
   { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },

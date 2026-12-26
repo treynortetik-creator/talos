@@ -526,6 +526,7 @@ export class FakeRelay {
       case 'secret.keys_result':
       case 'files.sent_list':
       case 'nyx.read_result':
+      case 'agent.signin_result':
       case 'mcp_added.result':
       case 'waiting.result':
       case 'readiness.response':

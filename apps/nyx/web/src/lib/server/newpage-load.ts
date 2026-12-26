@@ -50,7 +50,7 @@ const stay = (status: number, screen: string, values: NewValues, mode: SendMode 
   fail(status, { screen, values, errors: more.errors ?? {}, missing: more.missing ?? 0, mode, token });
 
 /**
- * One send of the new-page form. The checks come first (nothing is sent for a page without its source and the day of it: UI-SPEC rule 4); then the person is
+ * One send of the new-page form. The checks come first (nothing is sent for a page without its source and the day of it: web/README rule 4); then the person is
  * asked of Nyx and the form's token is spent (a form is sent once); then POST /api/proposals with the browser's own Origin. A published page opens; a suggestion
  * goes to the list with a one-line note. Whatever happens, the words stay with the person: every answer that is not a redirect carries them, and a token
  * that was used before is never a redirect (the first send may have failed: it says so, and the draft stays).

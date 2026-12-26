@@ -135,7 +135,7 @@ export function toolPropose(
 /**
  * 'chat' when the owner spoke in that thread a moment ago (the proposal answers them), else 'background' (S8.2).
  * Two kinds of owner row are NOT the owner speaking: a token share (via 'share') and a signed share sent with no note
- * (shared material only; docs/V2-FEATURES.md V4.7, "the only owner words are a typed note"). And the agent chooses the
+ * (shared material only, "the only owner words are a typed note"). And the agent chooses the
  * thread it proposes into, so the owner's words in `general` must not vouch for a proposal an untrusted share in `inbox`
  * steered: if a share-only row arrived in ANOTHER thread after the owner's last words, the proposal is 'background'.
  */

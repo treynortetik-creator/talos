@@ -1,4 +1,4 @@
-// search.query and the context-view paging (docs/V2-FEATURES.md V3.1 queries, V3.2). Raw owner input never reaches MATCH:
+// search.query and the context-view paging. Raw owner input never reaches MATCH:
 // `planQuery` makes every term a quoted literal or a LIKE pattern, always a bound parameter.
 
 import type { Database } from 'bun:sqlite'

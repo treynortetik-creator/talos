@@ -122,6 +122,6 @@ struct SdkMainStopTests {
     #expect(SupervisorNotice.sdkStartFailure(note: "timed out", marker: owner) == SupervisorNotice.sdkStartNotSent)
     #expect(SupervisorNotice.sdkStartFailure(note: refusal, marker: agent) == SupervisorNotice.sdkStartNotSent)
     #expect(SupervisorNotice.sdkStartFailure(note: refusal, marker: nil) == SupervisorNotice.sdkStartNotSent)
+    #expect([true, false].map { SupervisorNotice.isStale(SupervisorNotice.sdkStartOwnerStopped, phase: .stopped, needsYou: false, agentBack: $0) } == [true, false])
   }
-
 }

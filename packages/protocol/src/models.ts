@@ -23,6 +23,7 @@ import { CardSeen } from './permission-seen.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
 import { ReplyTo } from './slack-reply.ts'
+import { ThreadAgent } from './thread-agent.ts'
 import { ThreadRuntime, ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
 
 /** Thread colour palette keys the app ships (docs/THREADS.md). The schema accepts any short key; see `Thread.color`. */
@@ -80,6 +81,8 @@ export const Thread = z.object({
   handoff_to: ThreadId.optional().catch(undefined),
   /** Option C (docs/OPTION-C.md): `dedicated` = this thread's own worker session. Absent = `shared`. */
   session: ThreadSessionMode.optional().catch(undefined),
+  /** Who answers when it is not Claude (thread-agent.ts): free text, never dropped to none. The Mac's own list says which it offers. */
+  agent: ThreadAgent,
   /** The plugins (name@marketplace) switched on for this thread only, on top of the ones switched on for the whole agent. A list this build can't read is none. */
   plugins: ThreadPluginList.optional().catch(undefined),
   /** Which runtime runs the dedicated session: `cli` (a pane, the default) or `sdk` (specs/sdk-ab-thread.md). A value this build can't read is none (cli). */
@@ -203,7 +206,7 @@ export const Message = z
       .optional(),
     event_id: EventId.optional(),
     card_id: CardId.optional(),
-    // 'share' = a row from share-to-Talos (docs/V2-FEATURES.md V4.3)
+    // 'share' = a row from share-to-Talos
     via: z.enum(['app', 'voice', 'headless', 'hook', 'share']).default('app'),
     call: z
       .object({ voice_session_id: VoiceId, duration_s: z.number().int(), delegations: z.number().int() })
@@ -213,9 +216,9 @@ export const Message = z
     receipt: z.enum(['sent', 'waiting', 'delivered', 'seen', 'not_delivered']).optional().catch(undefined),
     created_at: IsoTs,
     edited_at: IsoTs.optional(),
-    /** Notes the owner attached from the memory browser (docs/V2-FEATURES.md V5.3). */
+    /** Notes the owner attached from the memory browser. */
     refs: z.array(MessageRef).max(5).optional(),
-    /** Shared material (either share path). Always wrapped external by the bridge; never part of `text` (V4.7). */
+    /** Shared material (either share path). Always wrapped external by the bridge; never part of `text`. */
     share_content: ShareContent.optional(),
     /** Which share link a token share arrived through ("iPhone"), for "Shared via {label}". Set by the relay only. */
     share_label: z.string().min(1).max(40).optional(),
@@ -820,7 +823,7 @@ export const Presence = z.object({
   main: MainState.optional().catch(undefined),
   /**
    * When `features` was last heard from a live bridge. While the bridge is offline the relay keeps the LAST-KNOWN list,
-   * so the app shows Search and Memory as "Needs your Mac" instead of hiding them (docs/V2-FEATURES.md V1).
+   * so the app shows Search and Memory as "Needs your Mac" instead of hiding them.
    */
   features_at: IsoTs.optional(),
   /**

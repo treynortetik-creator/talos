@@ -9,15 +9,23 @@ import { MemoryPath, MemoryRootId, Ulid } from './ids.ts'
 
 /** The Mac answers `memory.graph`: Memory shows its Graph view only then. */
 export const MEMORY_GRAPH_FEATURE = 'memory-graph/1'
-/** The most notes one answer carries; past it (or past the frame's bytes) `truncated` says so. */
+/** The most notes one answer carries; past it (or past the frame's bytes) `next_cursor` asks for the rest. */
 export const MEMORY_GRAPH_NODES_MAX = 2000
 /** The most links one answer carries. */
 export const MEMORY_GRAPH_EDGES_MAX = 10_000
 /** A note's title as the graph labels it. */
 export const MEMORY_GRAPH_TITLE_MAX = 120
 
+/** The groups Memory shows, in this order. The Mac names each note's group, so every device agrees. A name may be added at the end. */
+export const MEMORY_NOTE_GROUPS = ['people', 'projects', 'decisions', 'days', 'other'] as const
+export type MemoryNoteGroup = (typeof MEMORY_NOTE_GROUPS)[number]
+
+const MemoryGraphCursor = z.string().regex(/^[0-9a-f]{16}\.\d{1,6}$/)
+
 export const MemoryGraphFrame = ownerFrame('memory.graph', {
   request_id: Ulid,
+  /** The `next_cursor` of the answer before; absent for the first. */
+  cursor: MemoryGraphCursor.optional(),
 })
 
 export const MemoryGraphRoot = z.object({ id: MemoryRootId, label: z.string().max(40) }).strict()
@@ -29,7 +37,7 @@ export const MemoryGraphNode = z
     t: z.string().max(MEMORY_GRAPH_TITLE_MAX),
   })
   .strict()
-/** A link from one note to another, as indexes into `nodes`; each pair once, never a note to itself. */
+/** A link from one note to another, by their places among all notes (`from` and up are in this answer); each pair once, never a note to itself. */
 export const MemoryGraphEdge = z.tuple([z.number().int().min(0), z.number().int().min(0)])
 
 /**
@@ -41,14 +49,25 @@ export const MemoryGraphResultFrame = frame('memory.graph_result', {
   roots: z.array(MemoryGraphRoot).max(20),
   nodes: z.array(MemoryGraphNode).max(MEMORY_GRAPH_NODES_MAX),
   edges: z.array(MemoryGraphEdge).max(MEMORY_GRAPH_EDGES_MAX),
-  /** Every visible note, shown or not: "Showing N of M notes" when `nodes` is fewer. */
+  /** The place of the first of `nodes` among all notes. 0 where the asker wanted more: the notes changed, so it starts over. */
+  from: z.number().int().min(0).optional(),
+  /** More notes follow: asked for with this. */
+  next_cursor: MemoryGraphCursor.nullish(),
+  /** Every visible note, in this answer or not. */
   total_nodes: z.number().int().min(0),
-  /** Some notes or links were left out. Past the cap the most recently changed notes are kept. */
+  /** Some links were left out. */
   truncated: z.boolean(),
+  /** One for each of `nodes`: an index into MEMORY_NOTE_GROUPS (one this app does not know reads as "other"). Absent: an older Mac. */
+  groups: z.array(z.number().int().min(0).max(99)).max(MEMORY_GRAPH_NODES_MAX).optional(),
+  /** One for each of `nodes`: when it last changed, in seconds since 1970. */
+  changed: z.array(z.number().int().min(0)).max(MEMORY_GRAPH_NODES_MAX).optional(),
 }).superRefine((f, ctx) => {
+  const known = (f.from ?? 0) + f.nodes.length
   if (f.nodes.some((n) => n.r >= f.roots.length)) ctx.addIssue({ code: 'custom', message: 'a note in no folder' })
-  if (f.edges.some(([a, b]) => a === b || a >= f.nodes.length || b >= f.nodes.length))
+  if (f.edges.some(([a, b]) => a === b || a >= known || b >= known))
     ctx.addIssue({ code: 'custom', message: 'a link to no note' })
-  if (f.total_nodes < f.nodes.length) ctx.addIssue({ code: 'custom', message: 'fewer notes in all than shown' })
+  if ([f.groups, f.changed].some((l) => l && l.length !== f.nodes.length))
+    ctx.addIssue({ code: 'custom', message: 'a list that does not fit the notes' })
+  if (f.total_nodes < known) ctx.addIssue({ code: 'custom', message: 'fewer notes in all than shown' })
 })
 export type MemoryGraphResultT = z.infer<typeof MemoryGraphResultFrame>

@@ -1,4 +1,4 @@
-// A folder dropped on a thread in the Mac app (docs/SECURITY.md "A dropped folder"): the app names the drop by the
+// A folder dropped on a thread in the Mac app (docs/internal/SECURITY-DETAILS.md "A dropped folder"): the app names the drop by the
 // random id its own Mac app gave it, signed by the owner's device. Only that Mac's app reads the folder; its bridge gets the finished copy. The answer names the folders above it. The Mac first counts it (`op: 'count'`: nothing is copied), and after the owner
 // pressed "Give it to Talos" it copies it (`op: 'copy'`) into a new folder in the thread's folder. No file goes through the
 // relay: the bytes never leave the Mac. The bridge says it can do this in its `workers.status` (`folder_drop`). Like an upload

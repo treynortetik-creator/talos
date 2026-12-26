@@ -10,7 +10,7 @@
   <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
 </p>
 
-<p align="center">You need a paid Claude plan and a Mac with macOS 14 or newer.</p>
+<p align="center">You need a Mac with macOS 14 or newer and a paid Claude plan for your main agent; threads can also run on your ChatGPT plan or your Google account.</p>
 
 1. Press the button. If your browser asks, press Allow.
 2. Open **Talos.dmg** in your Downloads folder, drag Talos onto Applications, and open Talos from there. It walks you through the rest.
@@ -78,18 +78,7 @@ The same relay and Mac serve all three; the web app is all you need to start.
 
 ## What you need to build it yourself
 
-If you downloaded the Mac app, skip this: it needs only the Mac and the paid Claude plan, and fetches the rest itself.
-
-| Needed                                        | Version                                                     | Notes                                                                          |
-| --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| A **Mac**                                     | macOS 14+                                                   | Talos runs on macOS only.                                                      |
-| Homebrew, Xcode command line tools            | any Homebrew; tools with Swift 6.2 or newer                 | `xcode-select --install`; Homebrew for `tmux` and the optional extras.         |
-| **python3**, **git**                          | 3.9+ (3.10+ for the optional search and voice extras)       | Come with the command line tools.                                              |
-| **Node**, **pnpm**, **Bun**                   | Node 24, pnpm 10.33 (`corepack enable`), Bun 1.4.4 or newer | `./install.sh` checks them and says what is missing.                           |
-| [Claude Code](https://claude.com/claude-code) | 2.1.304+ for the Talos mod                                  | Signed in, with a paid Claude plan.                                            |
-| **tmux**                                      | 3.2+                                                        | For the Mac app and thread sessions.                                           |
-| **Railway** and **GitHub** accounts           |                                                             | For the relay, which builds from your fork.                                    |
-| An **iPhone or any browser**                  | iOS 18.4+ for Home Screen notifications                     | The web app is all you need; the iPhone app and Mac menu-bar app are optional. |
+If you downloaded the Mac app, skip this: it needs only the Mac and the paid Claude plan for your main agent, and fetches the rest itself.
 
 The full list, with install and check commands, is in [`SETUP.md`](SETUP.md), step 1.
 
@@ -126,9 +115,7 @@ tuned is never overwritten); `--yes` skips the prompt.
 | Use connector apps in a thread (opt-in)      | [`docs/APPS.md`](docs/APPS.md)                                                              |
 | Build the iPhone app (optional)              | [`docs/ios.md`](docs/ios.md)                                                                |
 | Run the Mac menu-bar app                     | [`docs/desktop.md`](docs/desktop.md)                                                        |
-| Test on a real iPhone                        | [`docs/iphone-checklist.md`](docs/iphone-checklist.md)                                      |
 | Fix something that stopped working           | [`docs/SETUP.md`](docs/SETUP.md) ("Next: turn on the rest", "When something does not work") |
-| Read the design in one screen                | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)                                              |
 | Set up the agent kit on its own              | [`kit/README.md`](kit/README.md)                                                            |
 
 ## What is in the repository
@@ -143,35 +130,16 @@ tuned is never overwritten); `--yes` skips the prompt.
 | `apps/bridge`           | The Mac bridge (Bun, MCP stdio server `talos-app`) and the `talos-app` command.                                   |
 | `apps/desktop`          | The Mac menu-bar app (Swift): runs the agent, shows bridge status. Optional. See `docs/desktop.md`.               |
 | `apps/mobile`           | The iPhone app (Capacitor shell around the web app). See `docs/ios.md`.                                           |
-| `e2e`                   | End-to-end suite: the built relay, the built app and the real bridge together.                                    |
+| `apps/nyx`              | The Nyx memory service (Node, Postgres): its own npm project, outside the pnpm workspace.                         |
+| `plugins/talos-app-mod` | Optional Claude Code plugin that gives the bridge a closer view of the session. See its README.                   |
+| `e2e`                   | `pnpm sandbox`: a throwaway Talos beside your own, for trying things out (`docs/SANDBOX.md`).                     |
 | `.env.example`          | Lists every environment variable the relay reads (its Railway settings: `docs/deploy-railway.md`).                |
 | `examples`              | Generic agent configs.                                                                                            |
 | `kit`                   | The agent kit: config, hooks, rules and scripts for a Claude Code agent folder. See `kit/README.md`.              |
 
 ## Working in the repo
 
-Needs Node 24, pnpm 10.33 and Bun 1.4.4 or newer.
-
-```bash
-pnpm install --frozen-lockfile   # the lockfile is committed; never regenerate it on a feature branch
-pnpm typecheck
-pnpm lint
-pnpm test                        # Vitest: protocol, testkit, integrations, relay, web, mobile, scripts
-pnpm test:bun                    # bridge (bun test)
-pnpm build                       # relay bundle and web app
-pnpm test:browser                # owner-signature round trips in Chromium and WebKit
-pnpm test:e2e                    # Playwright: the web specs and the end-to-end suite (builds first; needs the browsers below)
-pnpm check:personal              # no personal data in the repo
-pnpm dev:all                     # the whole product on this machine, with a stand-in for Claude Code
-```
-
-Playwright needs its browsers once: `pnpm exec playwright install --with-deps chromium webkit`. On a machine where that
-download is blocked, point `PLAYWRIGHT_BROWSERS_PATH` at a folder that holds the matching browser builds (WebKit cannot be
-substituted).
-
-Full CI is `scripts/ci-local.sh`, which runs the same jobs on a Mac (several runs at once, in slots), or in the cloud through the manual `ci.yml` workflow; see `docs/CI-LOCAL.md`.
-
-Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) before changing anything. It holds the size limits and the rules every PR follows.
+Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) before changing anything. It holds the commands and the rules every PR follows. Full CI: [`docs/CI-LOCAL.md`](docs/CI-LOCAL.md).
 
 ## Credits
 

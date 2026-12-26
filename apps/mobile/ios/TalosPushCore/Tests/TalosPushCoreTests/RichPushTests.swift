@@ -3,7 +3,7 @@ import XCTest
 @testable import TalosPushCore
 
 /// Checked against bytes the TypeScript side produced (packages/protocol/fixtures/push-rich/vectors.json), and against a
-/// signature this code produced that the TypeScript side verifies (swift-act.json, checked by push-rich-vectors.test.ts).
+/// signature this code produced for the TypeScript side (swift-act.json).
 final class RichPushTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -137,7 +137,7 @@ final class RichPushTests: XCTestCase {
         XCTAssertEqual(json["v"] as? Int, 1)
         XCTAssertEqual(Set(json.keys), ["v", "id", "ts", "type", "device_id", "grant", "body", "asig"])
         if let out = ProcessInfo.processInfo.environment["TALOS_WRITE_SWIFT_ACT"] {
-            try JSONSerialization.data(withJSONObject: ["note": "Signed by TalosPushCore RichPush.signAct; verified by push-rich-vectors.test.ts", "wire": json], options: [.prettyPrinted, .sortedKeys])
+            try JSONSerialization.data(withJSONObject: ["note": "Signed by TalosPushCore RichPush.signAct", "wire": json], options: [.prettyPrinted, .sortedKeys])
                 .write(to: URL(fileURLWithPath: out))
         }
     }

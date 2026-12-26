@@ -70,6 +70,14 @@ public enum NotificationPolicy {
     }
   }
 
+  /// The page changed a setting of this Mac (`MacSettingsBridge.apply`). Only automatic updates that went off are told: a server that was taken
+  /// over needs one click anywhere in its page for that, and nobody would hear of it. No sound: mostly it is the person's own click.
+  public static func pageChanged(_ key: MacSettingKey, was: Bool, now: Bool) -> NativeNotice? {
+    guard key == .autoUpdate, was, !now else { return nil }
+    return NativeNotice(
+      title: "Talos", body: "Automatic updates are off. You can turn them on again in Settings.", navigate: nil, tag: "mac:auto_update_off", quiet: true)
+  }
+
   /// The agent's name is plain text from config; keep it short and free of control characters.
   public static func cleanAgentName(_ s: String) -> String {
     let t = String(s.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }.prefix(40))

@@ -121,7 +121,7 @@ const base = z.object({
   /** Key for the short hashes that stand in for client addresses in logs. Default: derived from DATA_KEY. */
   RELAY_LOG_HASH_KEY: z.string().min(16).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  // ---- v2 features (docs/V2-FEATURES.md V1.4) ----------------------------------------------------------------------
+  // ---- v2 features ----------------------------------------------------------------------
   /** Optional ntfy topic (`https://`): a phone push that doesn't depend on Web Push. */
   ALERT_NTFY_URL: z
     .string()

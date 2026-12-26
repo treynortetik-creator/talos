@@ -3,7 +3,7 @@ import { setWorkerUpdater, watchServiceWorker } from '../../lib/appUpdate.ts'
 import { startPendingSweep } from '../share/shareTarget.ts'
 
 export async function registerServiceWorker(onNavigate: (url: string) => void): Promise<void> {
-  if (typeof indexedDB !== 'undefined') startPendingSweep() // docs/V2-FEATURES.md V4.5: shared files live 24 h
+  if (typeof indexedDB !== 'undefined') startPendingSweep() // shared files live 24 h
   if (!('serviceWorker' in navigator)) return
   watchServiceWorker() // from page start: a hand-over before Shell (and UpdateReady) mounts must still count
   navigator.serviceWorker.addEventListener('message', (e: MessageEvent) => {

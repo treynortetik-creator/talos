@@ -14,7 +14,7 @@
 #            --full (no job is skipped for lack of affected files; a run with --jobs or --no-status never skips either)
 #            --print-jobs --full <sha> (read-only: print the jobs a full run of that commit would run, one per line, then exit)
 #            --no-status (don't post to GitHub) · --keep (keep the scratch worktree) · --reap (stop what dead runs left, then exit)
-#   env for a run on a shared runner (all optional; docs/CI-LOCAL.md, "On the self-hosted runner"): CI_REPO=owner/name (skip `gh repo view`),
+#   env for a run on a shared runner (all optional; docs/CI-MACHINES.md): CI_REPO=owner/name (skip `gh repo view`),
 #        CI_SETTLE=1 (ci-runner.sh sets it for a main push run only: wait for a quiet head first, scripts/ci-local/settle.sh;
 #        TALOS_CI_SETTLE_S, TALOS_CI_SETTLE_MAX_S, TALOS_CI_SETTLE_POLL_S, TALOS_CI_SETTLE_STALE_S; CI_PUSHED_AT: when the head was
 #        pushed), CI_STATUS_WHERE (the words in a status, default this machine's own name), CI_STATUS_URL (its link), CI_SHA_FILE (the sha tested,
@@ -68,7 +68,7 @@ CI_MAX_SUITES="${CI_MAX_SUITES:-2}"
 case "$CI_MAX_SUITES" in '' | *[!0-9]* | 0) CI_MAX_SUITES=2 ;; esac
 case "$CI_SLOTS" in '' | *[!0-9]*) ;; *) [ "$CI_SLOTS" -le "$CI_MAX_SUITES" ] || CI_SLOTS="$CI_MAX_SUITES" ;; esac
 # The web preview port of slot N is base + step * (N - 1) (ci_slot_env; TALOS_CI_PW_PORT moves the base). The browser tests are cut
-# (ad-hoc live runs now); the numbers stay so a run by hand does not take a port a slot may bind. PORT_SLOTS is the most slots the runners are sized for ("Sizing" in docs/CI-LOCAL.md).
+# (ad-hoc live runs now); the numbers stay so a run by hand does not take a port a slot may bind. PORT_SLOTS is the most slots the runners are sized for ("Several runs at once" in docs/CI-LOCAL.md).
 CI_PW_PORT_BASE=4873
 CI_PW_PORT_STEP=10
 CI_PW_PORT_SLOTS=6
@@ -77,9 +77,9 @@ CI_POLL="${CI_POLL:-5}" CI_LOCK_TIMEOUT="${CI_LOCK_TIMEOUT:-3600}"
 # for it gives up after CI_LOCK_TIMEOUT, so the worst case of the steps must stay under it: 6 simctl calls (the device list,
 # runtime list and create, the check listing, two shutdowns) and 4 boot waits or test runs (the Busy retry doubles them).
 # 6 x 120 + 4 x 600 = 3120 s, under the 3600 s above.
-# scripts/ci-local-runner.test.ts checks the sum against the timeout, so raising a limit without the timeout goes red.
+# Raise a limit only together with that timeout.
 CI_SIMCTL_LIMIT="${CI_SIMCTL_LIMIT:-120}" CI_XCODE_TEST_LIMIT="${CI_XCODE_TEST_LIMIT:-600}"
-CI_LANE_TIMEOUT="${CI_LANE_TIMEOUT:-4500}" # seconds a check or desktop job waits for the heavy lane (lane_run); a dead holder is taken over at once, so only a live, stuck one costs this. It plus the longest job (check, 2400) and setup stays under the run step's 130 min (ci-local-runner.test.ts)
+CI_LANE_TIMEOUT="${CI_LANE_TIMEOUT:-4500}" # seconds a check or desktop job waits for the heavy lane (lane_run); a dead holder is taken over at once, so only a live, stuck one costs this. It plus the longest job (check, 2400) and setup stays under the run step's 130 min
 CI_LOCK_GRACE="${CI_LOCK_GRACE:-30}" # seconds a lock may exist without an owner before a waiter may give it one
 CI_NONCE="$$-$RANDOM$RANDOM-$(date +%s)"
 CI_HELD="" CI_SLOT="" CI_MARKER=""
@@ -111,7 +111,7 @@ LOGS="$(ci_logs_dir "$CACHE")"; mkdir -p "$LOGS" # this kind of run's logs (ci_l
 
 # The slot temp dir lives beside the slot's lock, under $HOME, because holding the lock is what makes it ours to empty. It
 # used to be $TMPDIR/talos-ci-sN: a run under another HOME has other locks and the same $TMPDIR, so every `pnpm test` in a
-# builder's checkout (ci-local-slots.test.ts runs this script with a fake HOME) deleted the live temp dir of real slot 1.
+# builder's checkout (a test ran this script with a fake HOME) deleted the live temp dir of real slot 1.
 # The scratch worktrees go under CI_WT_BASE when set (a runner whose $TMPDIR is wiped between jobs sets it to its cache).
 LOCKS="$CACHE/locks" CI_TMP_BASE="$CACHE/tmp" WT_BASE="${CI_WT_BASE:-${TMPDIR:-/tmp}}"
 CI_RUNS="$CACHE/runs"

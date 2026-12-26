@@ -1,4 +1,4 @@
-// v2 feature routes (docs/V2-FEATURES.md V1.4) that WP-V0 declares before their owners build them. Every route keeps its
+// v2 feature routes that WP-V0 declares before their owners build them. Every route keeps its
 // declared guard, so default-deny holds from day one:
 //   - health (WP-V1): the real handlers below;
 //   - share (WP-V4): mounted from core/share.ts.

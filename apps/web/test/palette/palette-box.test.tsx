@@ -366,7 +366,7 @@ describe('review', () => {
       const opener = screen.getByRole('button', { name: 'Opener' })
       opener.focus()
       open()
-      type('Nyx')
+      type('Memory')
       fireEvent.keyDown(input(), { key: 'Enter' })
       await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
       await new Promise((r) => setTimeout(r, 50))

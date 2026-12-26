@@ -262,7 +262,7 @@ describe('nothing else ever closes it', () => {
     call.close()
     await eventually(() => expect(relayCards(x)).toHaveLength(2))
     expect(expiredReason(x, card.id)).toBe('hook_gone')
-    expect(watching(x)).toBe(1) // the channel card that came back keeps the watch (permission-reraise-watch.test.ts)
+    expect(watching(x)).toBe(1) // the channel card that came back keeps the watch
   })
 
   test('the owner answers the card: the watch is gone, a later result changes nothing', async () => {

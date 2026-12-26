@@ -96,7 +96,7 @@ export type RouteRow = {
 }
 
 /**
- * A message the thread's session did not take, parked for the owner to decide (docs/OPTION-C.md "A message nobody picks up"). One row per
+ * A message the thread's session did not take, parked for the owner to decide (docs/OPTION-C.md "Why a message waits"). One row per
  * parked message; the route row stays unclaimed beside it. `taken_at`: the owner chose Have Main take it (set before anything is done, so a
  * stop at any step is finished by the next start). `kept_at`: the owner chose Keep waiting (or the card ran out): no new card for it,
  * unless its reason is one where waiting can never work (switched off, files).

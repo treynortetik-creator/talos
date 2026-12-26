@@ -1,6 +1,5 @@
-// What apps/bridge/test/preload.ts does for bun tests, for a vitest suite that spawns the real bridge (the contract suites, and the
-// relay's heartbeat end to end): a bridge child must not inherit the session the tests run in, find the owner's real Chronos, or run the
-// owner's real `claude`. Imported by vitest.contract.config.ts (setupFiles) and by heartbeat-bridge-e2e.test.ts.
+// What apps/bridge/test/preload.ts does for bun tests, for a vitest suite that spawns the real bridge (the contract suites): a bridge child must not inherit the session the tests run in, find the owner's real Chronos, or run the
+// owner's real `claude`. Imported by vitest.contract.config.ts (setupFiles).
 //
 // Every Talos app and session variable goes (on 2026-11-15 a kit test run from inside a thread session sent real cards to the owner's
 // phone because the session's app folder and worker proof were still in the environment).

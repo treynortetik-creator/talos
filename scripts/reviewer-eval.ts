@@ -2,7 +2,7 @@
 // each. For every case the change is staged in a fresh repository made from the tree before it (no history, so the review
 // cannot find the fix), a headless Claude Code reviews it with the prompt, and the answer is scored (reviewer-eval-score.ts).
 //
-//   node scripts/reviewer-eval.ts run [--case <id>]... [--model fable] [--prompt <path>] [--max-cases <n>] [--claude <bin>]
+//   node scripts/reviewer-eval.ts run [--case <id>]... [--model opus] [--prompt <path>] [--max-cases <n>] [--claude <bin>]
 //                                     [--select] [--max-turns <n>] [--timeout-s <n>] [--cases <dir>] [--repo <dir>] [--out <dir>]
 //                                     [--claude-args '<JSON array of extra arguments>']   e.g. '["--settings","<file>"]'
 //   The spawned claude runs with --strict-mcp-config (no MCP server of the machine's own) and the extra arguments after it.
@@ -68,7 +68,7 @@ function parseArgs(argv: string[]): { cmd: string; rest: string[]; o: Opts; flag
     repo: ROOT,
     out: join(EVALS, 'results'),
     prompt: join(EVALS, 'prompt.md'),
-    model: 'fable',
+    model: 'opus',
     claude: 'claude',
     maxTurns: 60,
     timeoutS: 1200,

@@ -397,7 +397,8 @@ export class MainSdkHost {
       stage = 'bridge'
       await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
-      await this.first.settle(bridgeHome, cfg.agentDir, id, mainClaudeDir(env, env.HOME ?? this.home))
+      const had = !cfg.session.id || this.seen // a new id replaces an earlier conversation, if any turn is left to settle
+      await this.first.settle(bridgeHome, cfg.agentDir, id, mainClaudeDir(env, env.HOME ?? this.home), had)
       if (this.halted) {
         await this.bridge.close()
         return
@@ -725,7 +726,7 @@ export class MainSdkHost {
           if (!background) this.agents?.turnEnded(this.debt.ownerStopped) // and a foreground subagent cannot outlive it
           const home = this.env?.TALOS_APP_HOME ?? this.home
           const limit = resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), home)
-          const end = background ? msg : this.last.result(msg)
+          const end = background ? msg : this.asked.asks.result(this.last.result(msg))
           const line = mainResultLine(
             end,
             limit,

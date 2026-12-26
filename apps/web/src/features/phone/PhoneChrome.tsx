@@ -10,7 +10,15 @@ import { opensHere } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconBrowser, IconClose, IconHourglass, IconMic, IconSettings, IconTerminal } from '../../ui/icons.tsx'
+import {
+  IconBook,
+  IconBrowser,
+  IconClose,
+  IconHourglass,
+  IconMic,
+  IconSettings,
+  IconTerminal,
+} from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle, sheetJustClosed } from '../../ui/index.ts'
 import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
@@ -25,13 +33,16 @@ import { useSchedulesDot } from '../schedules/sync.ts'
 import { type ParkedListSearch, useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
+import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { type MoreItem, MoreMenu } from '../threads/MoreMenu.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
+import { ThreadKinds } from '../threads/projectGroups.tsx'
 import { QuietGroup } from '../threads/QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from '../threads/quietThreads.ts'
 import { StatusWord } from '../threads/StatusPill.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from '../threads/SubThreadToggle.tsx'
+import { splitProjectGroups } from '../threads/splitProjects.ts'
 import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from '../threads/subThreads.ts'
 import { ThreadFileDrop } from '../threads/ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from '../threads/ThreadMoreButton.tsx'
@@ -154,7 +165,8 @@ export function PhoneChrome() {
           onSwipeClose={() => onMenu(false)}
           // Escape in the search box clears it or puts the thread list back; the menu itself stays
           onEscapeKeyDown={keepEscapeInBox}
-          className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] text-on-chrome"
+          // edit mode is wider: its handle, gear and arrows would leave a name only a few letters
+          className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] text-on-chrome has-data-[testid=thread-manage]:w-[min(88vw,22rem)]"
         >
           <MenuBody
             key={returned.n}
@@ -234,6 +246,7 @@ function MenuBody({
     )
   // Terminal (watch, type, or a shell on the Mac) and Browser (the agent's own, live) are there once the Mac lists them
   const more: MoreItem[] = [
+    { to: '/memory', label: 'Memory', icon: <IconBook width={18} height={18} /> },
     { to: '/schedules', label: 'Schedules', icon: <IconHourglass width={18} height={18} />, dot: schedulesDot },
     ...(driving !== 'off'
       ? [{ to: '/drive', label: 'Driving screen', icon: <IconMic width={18} height={18} />, testid: 'menu-driving' }]
@@ -248,7 +261,7 @@ function MenuBody({
   const count = (n: number, label: string) => (
     <span
       className={cn(
-        'ml-auto min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
+        'ml-auto min-w-5 shrink-0 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
       )}
       role="img"
       aria-label={label}
@@ -270,7 +283,7 @@ function MenuBody({
   return (
     // the sheet scrolls as a whole: on a short landscape phone nothing collapses, only the row at the foot stays in view
     <div className="flex min-h-full flex-col">
-      <div className="flex items-center justify-between px-4 pt-3 pb-2">
+      <div className="flex items-center justify-between px-4 pt-3 pb-1">
         {/* the title element stays an h2 (the drawer dialog takes its name from it); the wordmark sits inside */}
         <SheetTitle className="m-0 text-xl">
           <Wordmark name={agent} className={cn(agent !== 'Talos' && 'font-semibold tracking-wide')} />
@@ -333,8 +346,9 @@ function MenuBody({
                       <WorkingIcon working={busy}>
                         <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
                       </WorkingIcon>
-                      <span className="min-w-0 truncate" title={t.name}>
-                        {t.name}
+                      <span className="min-w-0" title={t.name}>
+                        <span className="block truncate">{t.name}</span>
+                        <AgentMark thread={t} className="font-normal text-on-chrome-2" />
                       </span>
                       {shown > 0 && count(shown, `${shown} unread`)}
                     </NavLink>
@@ -367,7 +381,10 @@ function MenuBody({
                 const { live, quiet } = splitQuiet(groups, quietIds)
                 return (
                   <>
-                    {live.map(groupRows)}
+                    {/* the words start at the names: a row's padding and gap, and its picture */}
+                    <ThreadKinds {...splitProjectGroups(live)} className="pl-[calc(1.5rem+24px)]">
+                      {(shown) => shown.map(groupRows)}
+                    </ThreadKinds>
                     <QuietGroup groups={quiet} current={current} beside={archivedLink}>
                       {(shown) => shown.map(groupRows)}
                     </QuietGroup>

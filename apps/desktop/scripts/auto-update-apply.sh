@@ -531,6 +531,14 @@ chronos_refresh() {
   CHRONOS_OLD_CLONE_UNSEEN=1 "$BASH_BIN" "$script" </dev/null || true
   return 0
 }
+# The same for this Mac's own relay (`talos-app relay-local`), which serves apps/relay/dist and apps/web/dist: the new tree's script builds both again
+# and restarts it, only where one runs from this checkout. One line, always exit 0.
+relay_refresh() {
+  local script="$CHECKOUT/apps/relay/scripts/refresh-local.sh"
+  [ -f "$script" ] && [ ! -L "$script" ] || return 0
+  "$BASH_BIN" "$script" </dev/null || true
+  return 0
+}
 # Whether the new app is in place: known from the bundle itself, so a swap stopped in the middle of install.sh (after its rename,
 # before it returned) is still rolled back, never left as a new app on old code.
 installed_new() {
@@ -723,6 +731,7 @@ if [ "$RESUME" = 1 ]; then
     settled || result true
     [ "$ARCHIVE" != 1 ] || drop_previous || true
     chronos_refresh
+    relay_refresh
     say "updated"
     resume_over 0
   }
@@ -814,6 +823,7 @@ if [ "$rc" = 0 ]; then
   # the folder before this one goes only now, with the new app's healthy report in hand
   [ "$ARCHIVE" != 1 ] || [ -z "$HEALTH" ] || drop_previous || true
   chronos_refresh
+  relay_refresh
   say "updated"
   exit 0
 fi

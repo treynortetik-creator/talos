@@ -1,6 +1,6 @@
 <script lang="ts">
   // The new shared page (boards PageNew*): the editor's fields and "Who it belongs to". A curator publishes, or asks another curator first; anyone else suggests it.
-  // The words are kept on this device as the person types (UI-SPEC rule 6) and go when the page is sent, thrown away, or the person signs out.
+  // The words are kept on this device as the person types (web/README rule 5) and go when the page is sent, thrown away, or the person signs out.
   import { enhance } from '$app/forms';
   import { page } from '$app/state';
   import { onMount, tick, untrack } from 'svelte';

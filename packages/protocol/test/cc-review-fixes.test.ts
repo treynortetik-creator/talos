@@ -1,5 +1,5 @@
 // gate-reads: packages/protocol/fixtures/claude-code/*
-// Fixes for the PR #32 review (R1-R4, L4, L7): failing first against 3d7793d, alongside the reviewer's review-c0.test.ts.
+// Fixes for the PR #32 review (R1-R4, L4, L7): failing first against 3d7793d.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

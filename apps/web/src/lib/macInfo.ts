@@ -1,3 +1,4 @@
+import { ENROLL_FP } from '@talos-app/protocol'
 import { useEffect, useReducer } from 'react'
 import { isNativeShell } from './native.ts'
 
@@ -34,6 +35,15 @@ function readInfo(raw: unknown): MacInfo | null {
   return typeof o?.name === 'string' && o.name !== '' && typeof o.several === 'boolean'
     ? { name: o.name, several: o.several }
     : null
+}
+
+/** The fingerprint of this Mac's key, which the iPhone app pinned at pairing. undefined in a browser and in an older app. */
+export async function macFingerprint(scope: unknown = globalThis): Promise<string | undefined> {
+  const raw = await macPlugin(scope)
+    ?.macInfo?.()
+    .catch(() => null)
+  const fp = (raw as { fp?: unknown } | null | undefined)?.fp
+  return typeof fp === 'string' && ENROLL_FP.test(fp) ? fp : undefined
 }
 
 // One answer per plugin, shared by every screen that asks, so a header does not jump to its name at each thread. The app says

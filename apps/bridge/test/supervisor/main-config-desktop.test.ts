@@ -24,23 +24,28 @@ function setup(desktopBody: string | object) {
   return { home, agent, desktop }
 }
 
-it('an unreadable desktop.json carries no permission mode, says why, and still starts Main', () => {
-  const w = setup('{ not json')
-  const said: string[] = []
-  const cfg = readSupervisorConfig(w.home, w.home, w.desktop, (m) => said.push(m))
-  expect(cfg).not.toHaveProperty('error')
-  expect(cfg).toHaveProperty('args', DEFAULT_ARGS)
-  expect(said.join('\n')).toContain('cannot be read')
+it('a desktop.json that is unreadable or has args that are not all text carries no permission mode, says why, and still starts Main', () => {
+  for (const [body, why] of [
+    ['{ not json', 'cannot be read'],
+    [{ args: ['--permission-mode', 7] }, 'list of text values'],
+  ] as const) {
+    const w = setup(body)
+    const said: string[] = []
+    const cfg = readSupervisorConfig(w.home, w.home, w.desktop, (m) => said.push(m))
+    expect(cfg).toHaveProperty('args', DEFAULT_ARGS)
+    expect(said.join('\n')).toContain(why)
+  }
 })
 
-it('desktop.json args that are not all strings carry no permission mode, say why, and still start Main', () => {
-  const w = setup({ agent_dir: '', args: ['--permission-mode', 7] })
-  writeJsonAtomic(w.desktop, { agent_dir: join(w.home, 'agent'), args: ['--permission-mode', 7] })
-  const said: string[] = []
-  const cfg = readSupervisorConfig(w.home, w.home, w.desktop, (m) => said.push(m))
-  expect(cfg).not.toHaveProperty('error')
-  expect(cfg).toHaveProperty('args', DEFAULT_ARGS)
-  expect(said.join('\n')).toContain('list of text values')
+it("the app's switch decides whether a stopped agent comes back; where the app says nothing, supervisor.json does", () => {
+  for (const [app, restarts] of [
+    [{ auto_restart: true }, true],
+    [{}, false],
+  ] as const) {
+    const w = setup(app)
+    writeJsonAtomic(join(w.home, 'supervisor.json'), { agent_dir: w.agent, auto_restart: false })
+    expect(readSupervisorConfig(w.home, w.home, w.desktop)).toHaveProperty('autoRestart', restarts)
+  }
 })
 
 it('a bad setting costs only that setting and warnings never repeat its value', () => {
@@ -62,6 +67,7 @@ it('a bad setting costs only that setting and warnings never repeat its value', 
     agentDir: undefined,
     args: undefined,
     runtime: undefined,
+    autoRestart: undefined,
     autoUpdate: undefined,
     sdkDefault: true,
     session: { id, previousIds: Array(5).fill(id), conversationSeen: false },

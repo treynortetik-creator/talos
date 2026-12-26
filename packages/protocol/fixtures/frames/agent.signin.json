@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "agent.signin",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4DH",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4DJ",
+  "agent": "chatgpt",
+  "op": "start",
+  "device_id": "d_rjxnk4xufxem5xago5zd",
+  "osig": "2trH8j-j0b5igAfP0o18B1S_lZE0GyfyOzK_XMhP1GgJ-K0AaJklZLt10T4VKk9aiNQvIQ8hDSqzqJ3Ca_Q_wQ"
+}

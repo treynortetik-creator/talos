@@ -136,7 +136,8 @@ export function steerEcho<R extends SteerSeat>(
 }
 
 /** Is this the result of a turn a background job's end started (its origin is the task notification)? */
-const fromJob = (m: SdkMessage): boolean => (m as { origin?: { kind?: unknown } }).origin?.kind === 'task-notification'
+export const fromJob = (m: SdkMessage): boolean =>
+  (m as { origin?: { kind?: unknown } }).origin?.kind === 'task-notification'
 
 /** A root frame that names the message that opened our turn: Claude has taken it, so the turn that runs is ours and its result ends it, also a failed one that names nothing. */
 export function noteTaken(rec: { sentUuid: string | null }, m: SdkMessage): void {

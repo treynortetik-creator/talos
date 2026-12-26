@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cachedSandbox, refusingPath, which } from './root-install-harness.ts'
 import {
   BUNDLED,
@@ -107,6 +108,9 @@ exec "${real}" "$@"`,
   mkdirSync(join(sb.home, '.local', 'bin'), { recursive: true })
   writeFileSync(join(sb.home, '.local', 'bin', 'claude'), '#!/bin/sh\nexit 0\n')
   chmodSync(join(sb.home, '.local', 'bin', 'claude'), 0o755)
+  // and no banner on the desktop of whoever runs the tests: a run that failed tells the owner through osascript (this folder is first in its PATH)
+  writeFileSync(join(sb.home, '.local', 'bin', 'osascript'), `#!/bin/sh\necho "$*" >> "${sb.root}/banners.log"\n`)
+  chmodSync(join(sb.home, '.local', 'bin', 'osascript'), 0o755)
   const env = { ...TEST_ENV, CHRONOS_OLD_CLONE_SETTLE_S: '0' }
   const first = kitRun(sb, ['--agent-dir', sb.agent, '--no-jobs'], env)
   expect(first.code, first.out).toBe(0)
@@ -232,11 +236,24 @@ export const claimsOf = (m: Machine) =>
     ? read(join(chronosHome(m.sb), 'logs', 'chronos.log'))
     : ''
   ).match(/CLAIMED lantern-digest/g)?.length ?? 0
-/** one tick of the NEW Chronos at nine o'clock, as the scheduler would run it */
+/**
+ * One tick of the NEW Chronos at nine o'clock, as the scheduler would run it, and the end of every run it started: a run goes on for
+ * seconds in the background, and the next test puts this same folder back from a copy (cachedSandbox), so a run that outlives its test
+ * writes into the folder while it is removed (ENOTEMPTY). Each process the tick starts inherits fd 3, and spawnSync returns once all of
+ * them have closed it.
+ */
 export function tickNow(m: Machine) {
   const r = spawnSync('bash', [join(BUNDLED, 'bin', 'chronos-tick.sh')], {
     encoding: 'utf8',
-    env: { PATH: m.sb.bin, HOME: m.sb.home, PYTHONDONTWRITEBYTECODE: '1', CHRONOS_NOW: '2026-12-17T09:00' },
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    timeout: scaled(120_000),
+    env: {
+      PATH: m.sb.bin,
+      HOME: m.sb.home,
+      PYTHONDONTWRITEBYTECODE: '1',
+      CHRONOS_NOW: '2026-12-17T09:00',
+      CHRONOS_POLL_S: '1', // the run looks every second whether its claude has ended, not every ten
+    },
   })
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
 }

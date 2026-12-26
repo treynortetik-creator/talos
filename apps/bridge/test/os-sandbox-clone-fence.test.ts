@@ -1,4 +1,4 @@
-// R1256 (docs/FOLLOWUPS.md R3-1): a thread folder that holds the Talos code folder (the clone), or sits inside it, is refused, and the
+// R1256: a thread folder that holds the Talos code folder (the clone), or sits inside it, is refused, and the
 // clone's bridge folder and the pinned bun are never writable from a session, whatever the folder. Real temp folders only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

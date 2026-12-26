@@ -42,6 +42,7 @@ const HOW = {
   list_threads: 'own-lane',
   read_inbound: 'own-inbox',
   memory_note_read: 'own-memory',
+  memory_lookup: 'own-memory',
   talos_help: 'app-help',
   schedules_list: 'via-main',
   schedule_run_start: 'via-main',

@@ -136,7 +136,6 @@ describe('media sweep 90d', () => {
 })
 
 describe('review plaintext', () => {
-  // ---- second file (review-pr5b.test.ts) ----
   it('agent-written status labels and media file names are not stored in plaintext', async () => {
     const relay = await startTestRelay()
     const k = kit(relay)

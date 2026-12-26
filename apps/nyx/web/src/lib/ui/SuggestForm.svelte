@@ -1,6 +1,6 @@
 <script lang="ts">
   // Suggest a change (boards Suggest*, SuggestMember*): the page now beside the page with the person's words, why, where from, and what happens next. The words
-  // are kept on this device as the person types (UI-SPEC rule 6) and go when the suggestion is sent, thrown away, or the person signs out.
+  // are kept on this device as the person types (web/README rule 5) and go when the suggestion is sent, thrown away, or the person signs out.
   import { enhance } from '$app/forms';
   import { page } from '$app/state';
   import { onMount, tick, untrack } from 'svelte';

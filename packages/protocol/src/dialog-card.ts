@@ -358,7 +358,7 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
     return `${what} Its card expired without an answer, so nothing was pressed.`
   // the folder question, the one that has to be answered on the agent's own screen
   return where.kind === 'mac'
-    ? "This thread is waiting for you: should it trust this folder? Answer on your Mac: Mac Permissions & Startup → Advanced → Show my agent's screen, then pick this thread."
+    ? "This thread is waiting for you: should it trust this folder? Answer on your Mac: Settings → This Mac → Setup → Show my agent's screen, then pick this thread."
     : `${what} Attach on ${where.machine} to answer: ${where.attach}`
 }
 

@@ -52,6 +52,10 @@ extension WorkerManager {
         }
       }
     }
+    if s.project != nil, let why = ProjectStart.folderProblem(cwd, agentDir: options.agentDir) {
+      fail(id, "start_failed", why)
+      return nil
+    }
     return (cwd, parent)
   }
 }

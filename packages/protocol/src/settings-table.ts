@@ -15,8 +15,8 @@
 // `agent: false`. A row with `agent: true` and no `agentRule` fails it too.
 //
 // What stays outside: the shape and the load-time leniency of each field (`AgentConfig` in config.ts). `SettingPath` and each
-// row's `default` type are taken from it, so a field added there needs a row here, and `settings-table.test.ts` checks every
-// `default` against what the schema really gives.
+// row's `default` type are taken from it, so a field added there needs a row here, and every
+// `default` must be what the schema really gives.
 
 import { z } from 'zod'
 import { ALWAYS_KINDS } from './always-allow.ts'

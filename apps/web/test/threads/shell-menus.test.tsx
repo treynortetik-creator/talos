@@ -56,7 +56,7 @@ describe('utility menu', () => {
     const u = userEvent.setup()
     render()
     await u.click(trigger())
-    expect(names().slice(0, 2)).toEqual(['Schedules', 'Nyx'])
+    expect(names().slice(0, 2)).toEqual(['Memory', 'Schedules'])
     expect(names()).toContain('Report a bug')
     expect(names()).not.toContain('Inbox')
     expect(names()).not.toContain('Settings')
@@ -133,8 +133,8 @@ describe('ways', () => {
   it.each([
     ['/threads?archived=1', () => screen.findByRole('button', { name: /archived/i, expanded: true })],
     ['/files?t=general&path=a.md', () => screen.findByTestId('thread-files')],
-    ['/memory', () => screen.findByRole('heading', { name: /nyx/i })],
-    ['/settings?section=report#settings-nyx', () => screen.findByTestId('settings-row-report-bug')],
+    ['/memory', () => screen.findByRole('heading', { name: 'Memory' })],
+    ['/settings?section=report#settings-row-report-bug', () => screen.findByTestId('settings-row-report-bug')],
     ['/t/general', () => screen.findByTestId('thread-screen')],
   ])('a tapped notification for %s lands on that screen', async (to, shows) => {
     const client = setup()

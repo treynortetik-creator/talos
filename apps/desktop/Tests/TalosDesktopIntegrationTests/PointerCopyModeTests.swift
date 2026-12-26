@@ -8,7 +8,7 @@ import TalosTestSupport
 /// not to Claude: letters are mode commands, Enter leaves the mode (and was counted as the line delivered), Backspace moves the mode's
 /// cursor (and was counted as a round of clearing). So while `#{pane_in_mode}` is 1 the pointer typer sends nothing at all, and the
 /// same when that value cannot be read: a mode nobody could read is not "no mode". What is owed stays owed, and goes in once the
-/// owner has left the mode. The bridge's port says the same (apps/bridge/src/supervisor/owed-pointer.ts).
+/// owner has left the mode. The bridge's port says the same (apps/bridge/src/worker-lifecycle/owed-pointer.ts).
 ///
 /// Real private tmux; never `-L talos`. The manager's tmux is a wrapper that writes down every `send-keys` it is asked for, so
 /// "nothing was sent" is read off what the manager really ran, not off what the fake happened to show. It writes down every read

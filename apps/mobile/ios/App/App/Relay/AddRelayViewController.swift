@@ -85,7 +85,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         handled = false
         pending = nil
         reset(title: "Scan the code on your Mac")
-        content.addArrangedSubview(label("On your Mac, click Talos in the menu bar, choose Mac Permissions & Startup, then Phone & Mac, and press Connect a phone. Then scan the code it shows.", style: .body, color: .secondaryLabel))
+        content.addArrangedSubview(label("On your Mac, open Talos, choose Settings, then This Mac, then Accounts, and press Connect a phone. Then scan the code it shows.", style: .body, color: .secondaryLabel))
         cameraBox.backgroundColor = .secondarySystemBackground
         cameraBox.layer.cornerRadius = 16
         cameraBox.clipsToBounds = true

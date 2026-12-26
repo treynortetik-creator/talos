@@ -3,7 +3,7 @@
 // does not list term-view/1 and an open is answered `unsupported`. Typing (the 'type' tier, term-type/1) writes with the normal
 // `send-keys -H` on its own tmux invocation after leaving copy mode, aimed at the pane by its id; never through the read-only
 // control client, and not through key-guard.ts (those are the owner's keys, as at the keyboard). The bytes are never logged.
-import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
+import { MAIN_TMUX_SESSION, otherAgent, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
 import { resolveOnPath } from '../claude-path.ts'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
@@ -62,9 +62,11 @@ export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
     mainSdk: () => ctx.env.mainSdk === true,
     mainPaneIsApps: () => isMacAppHome(home, ctx.env.userHome),
     noPanes: () => noPanesMarked(home),
+    anotherAgents: (id) => ctx.config.anotherAgents(id),
     runtime: (id) => {
       ctx.config.reloadIfChanged() // the owner may have edited it by hand
       const t = ctx.config.thread(id)
+      if (otherAgent(t) !== undefined) return null // a terminal is Claude's: its thread is never switched to one
       return t ? configuredRuntime(ctx.config.config, t, ctx.config.sdkDefault) : null
     },
     inherited: (id) => ctx.config.thread(id)?.runtime === undefined,

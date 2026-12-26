@@ -31,7 +31,7 @@ extension WorkerManager {
       // a folder whose setting cannot be read is not known: never compared, so a typo restarts nothing and loses no conversation
       let wanted = LaunchChange.Signature(
         cwd: s.unreadFolderField == nil ? wantedFolder(s) : nil, model: s.model, effort: s.effort, mcpAllow: s.mcpAllow,
-        compactWindow: s.compactWindow, memory: s.memory)
+        compactWindow: s.compactWindow, memory: s.memory, project: s.project?.key)
       var debounce = r.change
       debounce.settle = options.launchChangeSettle
       let change = LaunchChange.compare(
@@ -42,7 +42,7 @@ extension WorkerManager {
       // after 15 minutes; a saved setting does not, so "Saving restarts the session when its current turn ends" stays true.
       switch fire {
       case .fresh(let w)?:
-        rt[id]?.folderChangeTo = w.cwd
+        rt[id]?.folderChangeTo = w.cwd == r.entry.launched?.cwd ? nil : w.cwd  // a thread made a project where it is moved nowhere
         rt[id]?.afterPark = "fresh"
         requestPark(id, reason: "config", byOwner: false)
       case .restart?:

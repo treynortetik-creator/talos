@@ -1,6 +1,6 @@
 import Foundation
 
-/// The bridge's hand-off of Main's new session id to this app (docs/desktop-session-handoff.md). With Main on the SDK there is no pane to report
+/// The bridge's hand-off of Main's new session id to this app (docs/desktop-settings-handoff.md). With Main on the SDK there is no pane to report
 /// the id, so the bridge leaves `<Talos home>/desktop-session-handoff.json` (written whole and atomically, newer replaces older) and the app
 /// adopts it. Like `DesktopHandoff`, the app only reads it: it takes the file aside, reads it, applies it and deletes it; it never writes it.
 public enum DesktopSessionHandoff {

@@ -265,7 +265,8 @@ export function getStockTheme(): AppliedTheme {
   return memoryStock
 }
 
-function currentMode(choice: ThemeChoice): ThemeMode {
+/** Light or dark, as the page is painted now. */
+export function currentThemeMode(choice: ThemeChoice = getTheme()): ThemeMode {
   if (choice !== 'system') return choice
   return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
@@ -283,7 +284,7 @@ function paintStockTheme(choice: ThemeChoice) {
       document.documentElement.style.removeProperty(name)
     return
   }
-  applyThemeTokens(theme, currentMode(choice))
+  applyThemeTokens(theme, currentThemeMode(choice))
 }
 
 /** The owner's pick (or the config's, from another device): applied now and kept for the next launch. */

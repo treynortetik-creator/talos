@@ -1,4 +1,4 @@
-// One search hit (docs/V2-FEATURES.md V3.3). Memory reuses it. The snippet is plain text and `marks` are offsets, so the
+// One search hit. Memory reuses it. The snippet is plain text and `marks` are offsets, so the
 // highlight is built from text nodes only: nothing in a snippet is ever parsed as HTML.
 
 import { revealHidden } from '../cards/util.ts'

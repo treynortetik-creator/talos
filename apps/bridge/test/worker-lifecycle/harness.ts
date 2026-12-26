@@ -1,5 +1,5 @@
 // The module's scenario harness: the thread-session lifecycle on the testkit's fake port and fake clock, with the helpers every
-// scenario file uses (the old workers.test.ts's setup() (split into the scenario files here), kept in shape so a scenario moves over by changing its import). A scenario
+// scenario file uses. A scenario
 // drives it the way a host does: `tick(s)` moves the fake clock s seconds and lets the heartbeat pass that follows end, and the
 // owner's asks go through `submit`. `m` is a thin face over submit and the testing peeks (state, entry, start, park, stop, restart).
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'

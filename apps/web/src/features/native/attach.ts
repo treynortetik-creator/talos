@@ -1,7 +1,7 @@
 // Connects a detected shell to the running app: tells it the page is ready, mirrors the Needs-you count and the thread
 // list, and handles what the shell sends (compose, navigate, enroll_code). Every handler validates again where it matters.
 
-import { WEB_FEATURE_CAPTURE_DROP } from '@talos-app/protocol'
+import { WEB_FEATURE_CAPTURE_DROP, WEB_FEATURE_MAC_SETTINGS } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
 import { folderDropped } from '../../lib/native/folderDrop.ts'
@@ -10,6 +10,9 @@ import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
 import { openPath } from '../../lib/openPath.ts'
 import { useSession } from '../auth/session.ts'
+import { takeMacAgentNow } from '../settings/thismac/agentNow.ts'
+import { macSettingsHere } from '../settings/thismac/available.ts'
+import { takeMacResult, takeMacSettings } from '../settings/thismac/store.ts'
 import { useTerminalSessions } from '../terminal/sessions.ts'
 import { setRunResult, useRunResults } from '../threads/runResults.ts'
 import { handleCaptureDrop } from './capture.ts'
@@ -53,6 +56,16 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
   const signedIn = () => useSession.getState().status === 'authed' && client.store.getState().devicePinned
 
   bridge.setHandlers({
+    // no sign-in needed: these only fill in rows this page asked for, and hold no message or name
+    mac_settings(m) {
+      takeMacSettings(m.rev, m.rows)
+    },
+    mac_settings_result(m) {
+      takeMacResult(m.req, m.reason)
+    },
+    mac_agent_now(m) {
+      takeMacAgentNow(m.stopped, m.height)
+    },
     compose(m) {
       // Only a signed-in, pinned page sends; a shell cannot make a message appear before the Mac trusts this device.
       // Throwing makes `receive` answer false, which is how the Mac app's quick compose learns the message was NOT taken
@@ -121,12 +134,14 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
     },
   })
 
+  // listed only where Settings draws the This Mac group: an app that hears nothing shows its own page for those rows
+  const features = [...NATIVE_FEATURES, ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS] : [])]
   let lastSigned: boolean | null = null
   const ready = () => {
     const now = signedIn()
     if (now === lastSigned) return
     lastSigned = now
-    bridge.send({ type: 'ready', shell_api: 1, features: [...NATIVE_FEATURES], signed_in: now })
+    bridge.send({ type: 'ready', shell_api: 1, features, signed_in: now })
     shellReadySent()
   }
 

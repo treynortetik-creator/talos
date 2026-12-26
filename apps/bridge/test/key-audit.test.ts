@@ -97,6 +97,7 @@ describe('who may load the private key', () => {
       'join-lock.ts', // ensureKeyDirAt only: the takeover gate file lives in join-keys/, and the folder is checked before it is used
       'join-replace.ts', // loadKeyFile only: join --replace signs the replace proof with the key in use (#1420)
       'join-saved-key.ts', // loadKeyFile only: join checks a kept key pair still signs for its public key before restoring it
+      'other-agents/signin.ts', // the type only: the live bridge lends it the key, to sign the link and code of a sign-in
       'relay-client.ts',
       'relay-http.ts',
       'system-post.ts',

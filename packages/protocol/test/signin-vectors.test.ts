@@ -1,6 +1,6 @@
 // gate-reads: packages/protocol/fixtures/signin/vectors.json
 // The sign-in card's shared vectors (fixtures/signin/vectors.json): the TypeScript checks and the Mac app's Swift twin
-// (SignInRulesTests.swift) read the same file and must give the same answers, reason for reason. Signed with the committed test
+// read the same file and must give the same answers, reason for reason. Signed with the committed test
 // device key. The generator that made them is in git at cd08afee5.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

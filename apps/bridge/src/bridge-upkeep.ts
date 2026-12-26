@@ -45,7 +45,7 @@ export function pruneAll(
 
 /**
  * Every notification the agent gets: outside text in a thread cancels the owner's earlier ask there (trust.ts ownerAskedIn),
- * and driving mode (docs/V2-FEATURES.md V4.1.4) stamps owner-trust notes so they say the owner is listening.
+ * and driving mode stamps owner-trust notes so they say the owner is listening.
  */
 export const toAgent =
   (

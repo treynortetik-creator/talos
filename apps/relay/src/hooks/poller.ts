@@ -45,7 +45,8 @@ function scrub(message: string, secrets: Record<string, string>): string {
   return m.replace(/\s+/g, ' ').slice(0, 120)
 }
 
-export type PollOutcome = { ok: true; count: number } | { ok: false; error: string }
+/** `refused`: only the owner can repair it (PollNeedsOwner, a key the vendor turns down); without it the failure passes by itself. */
+export type PollOutcome = { ok: true; count: number } | { ok: false; error: string; refused: boolean }
 
 /**
  * One poll of one connection. Never throws. While a poll of the connection is already running, a second call returns at once
@@ -115,18 +116,19 @@ async function pollOnce(
     return { ok: true, count: stored }
   } catch (err) {
     const msg = scrub(err instanceof Error ? err.message : 'poll failed', secrets)
+    const failed = { ok: false as const, error: msg, refused: err instanceof PollNeedsOwner }
     // Paused while it ran: nothing is saved, but a Test that joined this poll still hears the provider's failure.
-    if (!current()) return owned() ? { ok: false, error: msg } : { ok: true, count: 0 }
+    if (!current()) return owned() ? failed : { ok: true, count: 0 }
     const fails = state.fail_count + 1
     const backoff = Math.min(BACKOFF_CAP_S, 2 ** Math.min(fails, 12) * 30)
     saveState(rt, conn.id, { cursor: state.cursor, next_at: rt.now() + backoff * 1000, fail_count: fails }, msg)
     rt.services.log.warn({ conn: conn.id, integration: conn.integration, fails }, 'poll failed')
     // The same refusal twice: one stray refusal at the end of a long outage does not pause the connection.
     // A stored credential that cannot be opened is the owner's to repair too.
-    if (fails >= POLL_PAUSE_AFTER && (err instanceof PollNeedsOwner || !opened) && state.last_error === msg)
+    if (fails >= POLL_PAUSE_AFTER && (failed.refused || !opened) && state.last_error === msg)
       await pauseAfterFailures(rt, conn, msg)
     else if (fails === POLL_PAUSE_AFTER) await tellKeepsTrying(rt, conn)
-    return { ok: false, error: msg }
+    return failed
   } finally {
     if (active.get(conn.id)?.token === token) active.delete(conn.id)
   }

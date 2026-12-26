@@ -109,7 +109,7 @@ export class Hub implements Bus {
   private config: ReturnType<Store['getConfig']>
   /** `config` as the Mac sent it: only for the apps' `ready` (deviceConfig). The relay itself reads `config`. */
   private sentConfig: object | null
-  /** The shared request router for ephemeral reads (docs/V2-FEATURES.md V1.3); Schedules' request map lives in it. */
+  /** The shared request router for ephemeral reads; Schedules' request map lives in it. */
   readonly ephemeral: EphemeralRouter
   /** MCP Apps request routing (core/apps.ts): app.request to the bridge, app.response back to the asking socket. */
   readonly appRouter: AppRouter

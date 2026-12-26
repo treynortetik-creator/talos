@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The search capture (docs/V2-FEATURES.md V8, WP-V2): `bun run capture:search [--check]`.
+// The search capture: `bun run capture:search [--check]`.
 // It runs the REAL bridge (live, in process) against testkit's FakeRelay and FakeApp, over a fixed generated conversation,
 // sends signed `search.query` and `history.request` frames, and writes every answer the bridge sent as JSON in
 // packages/testkit/fixtures/captured/search/ (ids, timestamps and signatures normalised). The web specs replay these frames

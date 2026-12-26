@@ -172,7 +172,7 @@ export function searchIcons(q: string): GlyphIcon[] {
 }
 
 /**
- * Bright highlight fills. Black ink (the brand's --talos-black) sits on every one at >= 6:1 (apps/web/test/threads/manage.test.ts),
+ * Bright highlight fills. Black ink (the brand's --talos-black) sits on every one at >= 6:1,
  * and the roundel carries a black keyline, so a swatch reads on the cream list, the black sidebar and the dark theme alike.
  */
 export const THREAD_COLOR: Record<ThreadColorKey, { hex: string; label: string }> = {

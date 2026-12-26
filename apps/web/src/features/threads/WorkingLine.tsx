@@ -6,6 +6,7 @@
 // Two quiet lines share the footer slot and look alike (grey dot, role="status", not width-bound, #1784/#1898/#2072): the relay's
 // "Can't reach Claude" row (QueuedLine), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…"
 // (PickupLine) from the message's own receipt. The header folds the status words into a tooltip below 56rem, so these lines carry them.
+
 import { API_UNREACHABLE_LABEL, isSpokenFollowUp, type MessageT, ownValue } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -16,8 +17,8 @@ import { liveActivity } from '../curtain/logic.ts'
 import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
 import { STILL_WORKING_TEXT, useMovedTurn } from '../session/movedTurn.ts'
 import { useMainTurnHere } from '../session/useMainTurnHere.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { offerStopError, offerStopped, useStoppedStrip } from './StoppedStrip.tsx'
-import { useAgentName } from './useThreads.ts'
 import { useDedicated, useThreadState, useWorkingStop } from './WorkingRow.tsx'
 import { useWaitingEditStore } from './waitingEditStore.ts'
 
@@ -163,7 +164,7 @@ function LeftRoom({ onUnseen }: { onUnseen: () => void }) {
  * unreachable Claude, the pickup line in the gap before either. The error goes to the strip above the box.
  */
 export function WorkingLine({ threadId }: { threadId: string }) {
-  const agent = useAgentName()
+  const agent = useAnswererName(threadId)
   const client = useTalosClient()
   const state = useThreadState(threadId)
   const w = useWorkingStop(threadId)

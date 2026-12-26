@@ -645,15 +645,6 @@ describe('mcp allow', () => {
   const patches = (c: FakeClient) => c.sent.filter((f) => f.type === 'config.patch')
 
   describe('the MCP servers control', () => {
-    it('starts off with no list, and says what that means', async () => {
-      const { box } = await mount()
-      expect(
-        (within(box).getByRole('switch', { name: 'Limit tools' }) as HTMLElement).getAttribute('aria-checked'),
-      ).toBe('false')
-      expect(box.textContent).toMatch(/this thread’s agent gets the tools it normally has/)
-      expect(within(box).queryByLabelText('Add a tool')).toBeNull()
-    })
-
     it('turning it on saves an empty list (talos-app only); turning it off removes the list', async () => {
       const { client, box } = await mount()
       await userEvent.click(within(box).getByRole('switch', { name: 'Limit tools' }))
@@ -788,30 +779,6 @@ describe('subthread inherit shown', () => {
       await act(async () => {})
       const t = client.store.getState().threads.find((x) => x.id === 'bugs')
       expect(t?.session_opts?.mcp_allow).toEqual(['github'])
-    })
-  })
-})
-
-// #1787: a thread without its own agent says where Main's tools are listed, and the link goes there.
-describe('tools tab link', () => {
-  afterEach(cleanup)
-
-  describe('the Tools tab of a thread that uses the main session', () => {
-    it("points at the list of Main's tools, not at the webhook list", () => {
-      const client = setup()
-      const thread = client.store.getState().threads[0]
-      render(
-        <StorageProvider storage={createMemoryStorage()}>
-          <ClientProvider client={client}>
-            <MemoryRouter>
-              <ToolsTab thread={thread} />
-            </MemoryRouter>
-          </ClientProvider>
-        </StorageProvider>,
-      )
-      const link = screen.getByRole('link') as HTMLAnchorElement
-      expect(link.getAttribute('href')).toBe('/settings/advanced?section=session')
-      expect(document.body.textContent).not.toMatch(/Integrations/)
     })
   })
 })

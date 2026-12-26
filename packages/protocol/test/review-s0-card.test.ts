@@ -122,7 +122,7 @@ describe('review S0: no field the card hides', () => {
   })
 })
 
-describe('review S0: only the bridge mints kind:schedule (S2.5, S6.1, S8.4)', () => {
+describe('review S0: only the bridge mints kind:schedule (S2.5, S6.1)', () => {
   const card = composeScheduleCard(
     { op: 'delete', id: base.id, base_etag: base.etag },
     preview,

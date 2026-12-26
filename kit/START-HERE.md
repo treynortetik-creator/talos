@@ -1,23 +1,11 @@
 # START HERE
 
-You are about to give yourself a working memory that survives across sessions.
-
 **Setting this up with an agent's help, or want the whole path (phone included) in one place?** Use
 [`SETUP.md`](../SETUP.md) in the repository root: one ordered guide. This page is the kit on its own: the agent's
 memory, no phone.
 
-**Read this whole page before you type anything.** It is short. Talos runs in the Claude Code
-command-line tool, in a Terminal window, on a Mac.
-
----
-
-## What you are building
-
-An AI agent that lives in a folder on your machine, remembers what you told it last week, and gets
-better at your job the longer you use it.
-
-Concretely, after setup you will be able to close your laptop, come back tomorrow, say "where were
-we," and get a real answer instead of a blank stare.
+**Read this whole page before you type anything.** Talos runs in the Claude Code
+command-line tool, in a Terminal window, on a Mac or on Linux.
 
 **Time, honestly: 45-60 minutes, in one sitting or two.** The interview stops at a natural point
 after about 25 minutes and tells you how to resume. If you say yes to the optional pre-fill from
@@ -80,10 +68,12 @@ That does the mechanical parts:
 
 - **Copies** the kit into `~/talos-agent` (change it with `--agent-dir`). Your agent lives in the copy,
   not in the clone, so your memory never sits inside a git checkout that has a remote.
-- Writes `.claude/settings.json` (the hooks) and `.talos-version` in the copy.
+- Writes `.claude/settings.json` (the hooks), a default `CLAUDE.md` and `.talos-version` in the copy.
+- Downloads the memory search models, about 800 to 950 MB in all (`--no-memory-search` skips them), and on a Mac builds the
+  Talos app (`--no-app` skips it).
 - **Installs Chronos**, the scheduler that lets the agent do things on a timer, from `apps/chronos` in the repository. It
   registers the Talos jobs with every Claude job switched off; nothing that uses Claude runs on a timer until you enable it.
-  An agent made before Chronos came with Talos gets it the next time you run `./install.sh`. See the README, "Chronos".
+  See the README, "Chronos".
 
 Run `./install.sh --dry-run` first if you want to see the plan without changing anything.
 
@@ -107,14 +97,13 @@ Read BOOTSTRAP.md and set me up.
 ```
 
 It reads the instructions, interviews you, and builds the agent's config and memory as it goes.
-**You just answer questions.** The interview runs in waves and stops after wave 4; expect about 25
-minutes to get there. You do not have to do it all in one sitting.
+**You just answer questions.** There are five short ones, and you can stop at any of them. Those take a few
+minutes, and the whole setup about 25. You do not have to do it all in one sitting.
 
 Two things that are normal:
 
 - **A permission prompt for every file write.** Approve each, or say: `You can write to the wiki folder
-without asking each time.` Do not blanket-approve everything: the one time it asks to do something
-  surprising is the time you want to be reading.
+without asking each time.` Do not blanket-approve everything.
 - **"Which tools do you have connected?"** Late in setup the agent offers to pre-fill its knowledge
   base from your recent mail, calendar, chat and meetings. It can only use MCP servers your Claude Code
   already has. **This kit installs none.** See what is connected with `/mcp` inside a session. (Do not run `claude mcp list`
@@ -151,7 +140,7 @@ also records the vault for the optional guard in `hooks/check-vault.py`. If you 
 
 If you want to message your agent from your phone instead of sitting at the terminal, use the Talos app (the owner enrolls the phone with `talos-app enroll` in Terminal). Setup is in [SETUP.md](../SETUP.md) (steps 4 to 7). If you want scheduled jobs to deliver there, `./install.sh --notify talos` checks that `talos-app` exists and records where it lives, and warns if it can't find it (do the phone steps first, so `talos-app` is on your PATH). Skip all of this for now if you are not sure; nothing else depends on it.
 
-## Day two — the moment that matters
+## Day two
 
 At the end of your first session, say:
 
@@ -165,13 +154,12 @@ Then **exit, and come back tomorrow.** Run `cd ~/talos-agent && claude` and ask:
 Where did we leave off?
 ```
 
-It will know. That is the whole point of this thing, and it is the moment most people decide whether
-they actually want it. It happens on day two, not day one.
+It will know.
 
 ## What to do next
 
 Open `HOMEWORK.md`. It is a two-week track from "I have an agent" to "my agent runs a real piece of
-my job". That is where the value is; setup is just the cost of entry.
+my job".
 
 ---
 
@@ -203,11 +191,10 @@ It tells you why: a non-empty folder, cloud-synced storage, or a macOS-protected
 fix in the message.
 
 **The installer says this clone has no Chronos, or that the kit has no Chronos beside it**
-Chronos lives in the Talos repository (`apps/chronos`) and is never cloned or fetched. A clone that lacks it is older than
-that: update it (`git pull`), then run `./install.sh` again. Or use a Chronos of your own with `--chronos-path DIR`.
+A clone that lacks `apps/chronos` is too old: update it (`git pull`), then run `./install.sh` again.
 The "no Chronos beside it" message comes from the kit copy inside an agent folder, which carries no `apps/chronos`. Run
-`./install.sh` in the Talos clone instead, or add `--no-chronos`. (Adding to an agent whose Chronos Talos set up keeps using that Chronos.)
+`./install.sh` in the Talos clone instead.
 
 **Something else**
 Tell your agent what happened, in plain language. It has this whole kit available and can usually
-diagnose its own setup. That is the point.
+diagnose its own setup.

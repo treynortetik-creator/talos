@@ -18,15 +18,17 @@ import { downloadProblem } from './os-sandbox-mcp-download.ts'
 import {
   hasNonAscii,
   lc,
+  namesFolder,
   PLAIN_HTTPS_URL,
   PYTHON,
-  pieces,
+  pathStretches,
   RUNNERS,
   runnerLineOption,
   SHELL_META,
   SHELLS,
   startsFromArguments,
   startsProgram,
+  tooManyPaths,
   WRAPPERS,
 } from './os-sandbox-mcp-names.ts'
 
@@ -319,7 +321,15 @@ export function wordPath(a: string, userHome: string): string | null {
 
 /** The reason an argument cannot be allowed, or null: a path where a session can write, a `.` or `..` segment, a flag that loads code. */
 function argProblem(a: string, python: boolean, ctx: HardenCtx): string | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what is looked for
+  if (/[\x00-\x1f\x7f]/.test(a)) return 'an argument has a control character'
+  // a `file://` address that names a host is read only where the word, or a flag's value, starts
+  const value = !/^-(?:[A-Za-z]|.*=)/.test(a) ? 0 : a.includes('=') ? a.indexOf('=') + 1 : 2
+  if ([...a.matchAll(/(?<![A-Za-z])file:\/\/(?=[^/])/gi)].some((m) => m.index !== 0 && m.index !== value))
+    return 'an argument holds a file: address that cannot be checked'
   if (LOADERS.test(a)) return `an argument (${a.split('=')[0]}) loads a file or code`
+  // a `%` stands for another character there, so the folder it names cannot be read
+  if (a.includes('%') && /(^|[^A-Za-z])file:/i.test(a)) return 'an argument is a file: address with a % in it'
   if (python && /^-X/.test(a)) return 'an argument (-X) changes how python runs'
   if (a.includes('/') && a.split('/').some((x) => x === '.' || x === '..'))
     return 'an argument is a path with a . or .. part'
@@ -338,11 +348,13 @@ function argProblem(a: string, python: boolean, ctx: HardenCtx): string | null {
 }
 
 /**
- * The reason a piece of a word (split on spaces, `=`, `:`, `,` and the characters a shell reads) cannot be allowed, or null: an absolute path, or one under `~`, where a
- * session can write; a relative piece that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
+ * The reason a stretch of a word (between spaces, `=`, `:`, `,` and the characters a shell reads: pathStretches) cannot be allowed, or null: an absolute path, or one under `~`, where a
+ * session can write; a relative one that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
  */
 function pieceProblem(word: string, ctx: HardenCtx): string | null {
-  for (const p of pieces(word)) {
+  const stretches = pathStretches(word)
+  if (stretches === null) return 'an argument holds more paths than can be checked'
+  for (const p of stretches) {
     const path = p === '~' || p.startsWith('~/') ? join(ctx.userHome, p.slice(1)) : p
     if (isAbsolute(path) && !outside(path, ctx.writable, ctx.platform))
       return 'an argument is a path where a session can write'
@@ -351,6 +363,11 @@ function pieceProblem(word: string, ctx: HardenCtx): string | null {
       if (!outside(`/${path}`, ctx.writable, ctx.platform)) return 'an argument is a path where a session can write'
     }
   }
+  // a folder whose own path holds such a character is also looked for by itself (also as written without the Mac's `/private`)
+  const text = foldName(word, ctx.platform)
+  const named = (d: string) => namesFolder(text, foldName(d, ctx.platform))
+  if (ctx.writable.some((d) => named(d) || named(d.replace(/^\/private\//, '/'))))
+    return 'an argument is a path where a session can write'
   return null
 }
 
@@ -368,6 +385,7 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   // a whole plain https address is read anyway, because none of its characters hides a name
   if ((args as string[]).some((a) => SHELL_META.test(a) && !PLAIN_HTTPS_URL.test(a)))
     return { why: 'an argument has a character a shell reads' }
+  if (tooManyPaths(args as string[])) return { why: 'its arguments hold more paths than can be checked' }
   const found = resolveProgram(command, ctx)
   if (!found) return { why: 'its command is not an absolute path or a program on a safe PATH' }
   const { real, written } = found
@@ -425,13 +443,22 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   }
 }
 
+/** An absolute path in single quotes as the first word of a line, and a whole word. */
+const QUOTED_PROGRAM = /^'(\/[^']*)'(?=\s|$)/
+
 /** An http or sse server: copied as it is; a `headersHelper` (a program Claude Code runs) must pass the same command rule. */
 function remote(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   if (def.headersHelper === undefined) return { def }
   const line = strOf(def.headersHelper)
-  if (line === null || SHELL_META.test(line)) return { why: 'its headersHelper is not a plain command' }
+  if (line === null) return { why: 'its headersHelper is not a plain command' }
+  // the program's path alone may be in single quotes (a folder with a space), as the shell reads it: it is read without them
+  const quoted = QUOTED_PROGRAM.exec(line)
+  const tail = quoted ? line.slice(quoted[0].length) : line
+  if (SHELL_META.test(`${quoted?.[1] ?? ''}${tail}`)) return { why: 'its headersHelper is not a plain command' }
   if (hasNonAscii(line)) return { why: 'its headersHelper has a character outside plain ASCII' }
-  const [program, ...rest] = line.split(/\s+/).filter(Boolean)
+  const after = tail.split(/\s+/).filter(Boolean)
+  const [program, ...rest] = quoted ? [quoted[1] as string, ...after] : after
+  if (tooManyPaths(rest)) return { why: 'its headersHelper holds more paths than can be checked' }
   // one program by an absolute path (no lookup on the PATH), outside every folder a session can write by the name written and by where it leads
   const found = program?.startsWith('/') ? resolveProgram(program, ctx) : null
   if (

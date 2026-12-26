@@ -113,13 +113,40 @@ struct SdkQuitStopGuiTests {
   @Test func aHelperThatCannotBeAskedDoesNotHoldTheQuit() async throws {
     let calls = Calls()
     let m = try model(sdk: true, live: liveJSON(), calls: calls, status: 1)
-    defer { QuitCoordinator.shared.resetForTests() }
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
     m.installQuitHooks()
     QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
     let hooks = try #require(QuitCoordinator.shared.hooks)
     hooks.stop()
     #expect(await waitFor { calls.list.contains(Self.stopCall) })
     #expect(await waitFor { hooks.isStopped() }, "a failed ask must not hold the quit until the limit")
+  }
+
+  /// "My agent now"'s Stop stands until somebody starts the agent: it is not the quit's stop, and nothing here quits.
+  @Test func thePlainStopIsNotTheQuitsAndIsOverWhetherItWasTakenOrNot() async throws {
+    for (status, sdk) in [(Int32(0), true), (1, true), (0, false)] {  // the last: it still works without a window, and is set to one
+      let calls = Calls()
+      let m = try model(sdk: sdk, live: liveJSON(), calls: calls, status: status)
+      m.stopFromAgentNow()
+      #expect(SuperviseAgentHost.shared.stopping)
+      #expect(await waitFor { !SuperviseAgentHost.shared.stopping })
+      #expect(calls.list.filter { $0.contains("stop") }.map { Array($0.suffix(2)) } == [["supervise", "stop"]])
+      #expect(!SuperviseAgentHost.shared.quitStopping && (m.notice == MacAgentNowText.stopFailed) == (status != 0))
+    }
+  }
+
+  /// A person's Start in the window also ends the older Stop the helper has on file; a start nobody pressed (the app's, a web message's) never does.
+  @Test func onlyAPressEndsTheHelpersOldStopWhenTheAgentStartsInAWindow() async throws {
+    let calls = Calls(), pty = Calls(), m = try model(sdk: false, live: nil, calls: calls)
+    defer { SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty)
+    let marker = m.workersHome + "/" + SdkMainStop.stopMarkerFile
+    try Data("2026-12-16T09:00:00.000Z\n".utf8).write(to: URL(fileURLWithPath: marker))
+    m.endStopAtHelper()
+    try? await Task.sleep(nanoseconds: 200_000_000)  // timing-ok: a window in which no call may come
+    #expect(calls.list.isEmpty && FileManager.default.fileExists(atPath: marker))
+    m.endStopAtHelper(asOwner: true)
+    #expect(await waitFor { pty.list == [Self.startCall] && !FileManager.default.fileExists(atPath: marker) })
   }
 
   // MARK: #1655 quit, reopen, start

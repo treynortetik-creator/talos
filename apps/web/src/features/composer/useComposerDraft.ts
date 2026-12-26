@@ -9,6 +9,7 @@ import {
   composerResets,
   draftUnsaved,
   loadDraft,
+  noteBoxClosed,
   noteBoxOpened,
   noteDraftEdit,
   saveDraft,
@@ -138,6 +139,7 @@ export function useComposerDraft(o: {
     })
     return () => {
       departed = true
+      noteBoxClosed(threadId)
       departingText = textarea?.value ?? latest.current
       // A pending read merges the edit above. Even the first input can reach the box before React records it.
       if (!loaded.current || composerResets() !== reset) return

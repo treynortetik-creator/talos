@@ -75,7 +75,7 @@ describe('discovery (S1.4)', () => {
     expect(snap.health.issues.map((i) => i.code)).toContain('not_installed')
     const list = await h.bridge.callTool('schedules_list', {})
     expect(list.content[0]?.text).toBe(
-      "No scheduler is installed on this Mac. Tell the owner they can install Chronos from the Schedules tab. Don't create cron, launchd or in-session timer jobs yourself.",
+      "No scheduler is installed on this Mac. It comes with Talos, so Talos did not finish installing it. Tell the owner to choose Report a bug in Talos so it can be fixed. Don't create cron, launchd or in-session timer jobs yourself.",
     )
     const propose = await h.bridge.callTool('schedule_propose', {
       op: 'create',

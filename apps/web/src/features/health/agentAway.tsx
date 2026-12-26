@@ -2,11 +2,15 @@
 // wording and one way to the restart for the thread banner, Home and Health (#2414). Never "wake your Mac" for that.
 import { HELPER_RESTART_TEXT } from '@talos-app/protocol'
 import type { ReactNode } from 'react'
+import { useTalos } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { capital, type HostWords, useHostWords } from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
+import { macPlace } from '../../lib/macPlace.ts'
+import { Link } from '../../ui/link.tsx'
 import { isWaitText, useAgentRestart } from '../agent-config/agentRestart.ts'
 import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from '../settings/offline.ts'
+import { useStoppedOnThisMac } from '../settings/thismac/agentNow.ts'
 
 /**
  * This device is connected, the agent is not, and its computer can restart it. `keyRefused`: the server turned the computer's key
@@ -33,6 +37,32 @@ export function useNetworkBlocked(): 'maybe' | 'yes' | false {
 }
 
 export const AGENT_AWAY_CAUSE = 'Your agent is disconnected.'
+
+/**
+ * In the Mac app's own window: the person stopped the agent of this Mac, so it is not "disconnected", and a restart would be refused. An agent in
+ * a window takes its connection along when it stops; one without a window stays connected and says so itself (`presence.main`).
+ */
+export function useAgentStoppedHere(): boolean {
+  const online = useShownConnection() === 'online'
+  const up = useTalos((s) => s.presence.bridge_online)
+  return useStoppedOnThisMac() && online && !up
+}
+
+export const AGENT_STOPPED_CAUSE = 'Your agent is off. You stopped it.'
+export const agentStoppedNext = () => `Start is at the top of ${macPlace('agent')}.`
+
+/** Leads to the Start this Mac draws: a web page never lifts the person's own Stop. */
+export function StartHereLink() {
+  return (
+    <Link
+      to="/settings/this-mac?section=mac-agent"
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center px-1 font-semibold underline"
+    >
+      Start
+    </Link>
+  )
+}
+
 const agentAwayNext = (w: HostWords) =>
   `${capital(w.computer)} is on. If the agent does not come back in a minute, restart it.`
 

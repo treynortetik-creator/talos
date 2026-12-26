@@ -1,5 +1,5 @@
 {
-  "note" : "Signed by TalosPushCore RichPush.signAct; verified by push-rich-vectors.test.ts",
+  "note" : "Signed by TalosPushCore RichPush.signAct",
   "wire" : {
     "asig" : "ofEyMWT_ZUrqZXV-plZ7JFIp9rUCOcn-L8gd_qrsqj-YQzX8rIFmODbofZW5jQa8nsTv4g1uz7K90zRQzOVB-w",
     "body" : "{\"a\":\"reply\",\"text\":\"On my way — \\\"quoted\\\" 🚀\",\"thread_id\":\"general\"}",

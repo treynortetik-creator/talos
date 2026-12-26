@@ -39,6 +39,13 @@ final class NeedsYouPanel: NSPanel {
 /// One answer button: a rounded line in the panel's cream on its dark ground; wraps long labels (the longest real row is 56 characters).
 private final class PopupButtonCell: NSButtonCell {
   override func titleRect(forBounds rect: NSRect) -> NSRect { rect.insetBy(dx: 12, dy: 8) }
+
+  /// AppKit greys a switched-off button's title by itself, in a colour for light windows: dark on this dark ground. The title keeps its own.
+  override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
+    guard !isEnabled else { return super.drawTitle(title, withFrame: frame, in: controlView) }
+    attributedTitle.draw(with: frame, options: [.usesLineFragmentOrigin])
+    return frame
+  }
 }
 
 final class PopupAnswerButton: NSButton {
@@ -60,7 +67,7 @@ final class PopupAnswerButton: NSButton {
     p.alignment = .left
     p.lineBreakMode = .byWordWrapping
     attributedTitle = NSAttributedString(
-      string: text, attributes: [.font: Self.font, .foregroundColor: CompanionColors.cream.withAlphaComponent(enabled ? 1 : 0.5), .paragraphStyle: p])
+      string: text, attributes: [.font: Self.font, .foregroundColor: CompanionColors.cream.withAlphaComponent(enabled ? 1 : 0.7), .paragraphStyle: p])
     setAccessibilityRole(.button)
     setAccessibilityLabel(text)
   }

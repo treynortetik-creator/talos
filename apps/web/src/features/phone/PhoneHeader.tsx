@@ -9,15 +9,17 @@ import { useTalos } from '../../lib/client.ts'
 import { openMacs, useMacName } from '../../lib/macInfo.ts'
 import { TEXT_SIZE_PERCENT, useTextSize } from '../../lib/theme.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconSearch, IconThreads } from '../../ui/icons.tsx'
+import { IconSearch, IconSliders, IconThreads } from '../../ui/icons.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { useBell } from '../bell/useBell.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { CTX_LAST_KNOWN_TEXT, chipParts, usageLabel } from '../session/logic.ts'
-import { useSessionSupported } from '../session/SessionTrigger.tsx'
+import { useAgentPanel } from '../session/SessionTrigger.tsx'
 import { useSessionController } from '../session/store.ts'
 import { useThreadContext } from '../session/threadContext.ts'
+import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { SessionDetails, SessionPill, useSessionDetails } from '../thread-sessions/SessionStatus.tsx'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { headerOpener } from '../threads/headerFold.ts'
 import { overviewPath } from '../threads/overview/paths.ts'
@@ -126,7 +128,9 @@ export function PhoneHeader({
   }, [searching])
   const set = usePhonePanel((s) => s.set)
   const nav = useNavigate()
-  const supported = useSessionSupported()
+  const supported = useAgentPanel(thread.id)
+  const other = useThreadAgent(thread.id)
+  const bare = other !== undefined && !other.limits // no readings of its own: the button is for its model alone
   const ctl = useSessionController()
   const sessionState = useStore(ctl.store, (s) => s.state)
   const phase = useStore(ctl.store, (s) => s.phase)
@@ -215,6 +219,7 @@ export function PhoneHeader({
           <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
             {thread.name}
           </h1>
+          <AgentMark thread={thread} className="text-on-chrome-2" />
           <MacNameButton name={macName} />
         </div>
         {session && !quiet ? (
@@ -250,18 +255,22 @@ export function PhoneHeader({
       {supported && (
         <button
           type="button"
-          aria-label={['Your agent', chat, usage].filter(Boolean).join(', ')}
+          aria-label={bare ? 'Model' : ['Your agent', chat, usage].filter(Boolean).join(', ')}
           aria-haspopup="dialog"
           data-testid="session-trigger"
           data-phone-opener="session"
           onClick={() => set('session')}
           className={cn(
             'grid size-[44px] shrink-0 place-items-center rounded-pill font-mono text-on-chrome hover:bg-chrome-hover',
-            phase === 'offline' && 'italic opacity-80',
-            (view.kind === 'last' || view.kind === 'off') && 'opacity-60',
+            !bare && phase === 'offline' && 'italic opacity-80',
+            !bare && (view.kind === 'last' || view.kind === 'off') && 'opacity-60',
           )}
         >
-          <ContextRing pct={ctx} warn={ctx !== undefined && ctx >= 85} />
+          {bare ? (
+            <IconSliders width={20} height={20} />
+          ) : (
+            <ContextRing pct={ctx} warn={ctx !== undefined && ctx >= 85} />
+          )}
         </button>
       )}
       {/* Search in THIS thread (owner, 2026-11-22: it used to open the command palette). The palette is the keyboard's Cmd/Ctrl+K

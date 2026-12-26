@@ -13,6 +13,7 @@ import {
   heartbeatConfigFromMeta,
   heartbeatConfigHashOf,
   heartbeatMetaOf,
+  otherAgent,
   quoteVisible,
   type ScheduleDraftT,
   type ScheduleLastRunT,
@@ -200,7 +201,11 @@ export function eligibleThreads(
   usedByJobs: readonly string[],
 ): AgentConfigT['threads'] {
   return config.threads.filter(
-    (t) => t.id !== 'general' && !usedByJobs.includes(t.id) && canBeDedicated(config as never, t.id),
+    (t) =>
+      t.id !== 'general' &&
+      !usedByJobs.includes(t.id) &&
+      canBeDedicated(config as never, t.id) &&
+      otherAgent(t) === undefined,
   )
 }
 

@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
+import { macPlace } from '../../lib/macPlace.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { Button } from '../../ui/index.ts'
@@ -19,7 +20,7 @@ export function whereRunning(): Running {
   return detectShell() === 'desktop' ? 'Mac app' : isNativeShell() ? 'iPhone app' : 'Browser'
 }
 
-/** The build identifiers this page can see. The Mac app's own build number is in Mac Permissions & Startup → Advanced; the page cannot read it. */
+/** The build identifiers this page can see. The Mac app's own build number is in its Setup; the page cannot read it. */
 export function buildRows(input: {
   app: string
   running: Running
@@ -94,9 +95,7 @@ export function AboutBuild() {
           ))}
         </dl>
         {running === 'Mac app' && (
-          <p className="m-0 text-text-2">
-            The Mac app&rsquo;s own build number is under Mac Permissions & Startup → Advanced.
-          </p>
+          <p className="m-0 text-text-2">The Mac app&rsquo;s own build number is under {macPlace('setup')}.</p>
         )}
       </details>
       {signedOut && (

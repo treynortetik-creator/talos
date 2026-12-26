@@ -2,38 +2,28 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// The Quick message card on Mac settings → General: the shortcut that opens the little box from any app.
-struct QuickMessageCard: View {
-  @ObservedObject var model: SupervisorController
-  var body: some View {
-    ShortcutCard(
-      model: model, title: "Quick message", caption: "Write to your agent from any app.", hot: .shared,
-      save: { model.saveComposeHotkey($0) })
-  }
-}
-
-/// The Screenshot card under it: the shortcut that picks part of the screen and puts it in a thread's message box.
-struct ScreenshotCard: View {
-  @ObservedObject var model: SupervisorController
-  var body: some View {
-    ShortcutCard(
-      model: model, title: "Screenshot", caption: MacSettingsText.screenshotCaption, hot: .capture,
-      save: { model.saveCaptureHotkey($0) })
-  }
-}
-
 /// Which card is waiting for keys: one at a time.
 @MainActor
 final class ShortcutRecording: ObservableObject {
   static let shared = ShortcutRecording()
   @Published var slot: HotkeySlot?
+  /// What the waiting card does with the keys.
+  var take: ((HotkeySpec) -> Void)?
+
+  /// macOS hands a press of one of Talos's own shortcuts to that shortcut, never to a window. While a card waits and Talos is in
+  /// front, the press is for the card. True: it took the keys.
+  func takes(_ pressed: HotkeySpec?) -> Bool {
+    guard slot != nil, NSApp.isActive, let pressed, let take else { return false }
+    take(pressed)
+    return true
+  }
 }
 
-/// One global shortcut and how to change it (press Change shortcut, then the new keys).
+/// One global shortcut in Setup, and how to change it (press Change shortcut, then the new keys): the one that opens the little message box
+/// from any app, or the one that puts a part of the screen in a thread's message box.
 struct ShortcutCard: View {
   @ObservedObject var model: SupervisorController
-  let title: String
-  let caption: String
+  let row: MacSettingsNativeRow
   @ObservedObject var hot: HotkeyController
   /// Writes the new shortcut into desktop.json.
   let save: (String) -> Void
@@ -44,35 +34,31 @@ struct ShortcutCard: View {
   private var recording: Bool { active.slot == hot.slot }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(OB.body(15, .semibold)).foregroundStyle(SP.ink).accessibilityAddTraits(.isHeader)
-      SettingsCaption(caption)
-      HStack(spacing: 4) {
-        ForEach(Array(keys.enumerated()), id: \.offset) { _, k in
-          Text(k).font(OB.body(15)).foregroundStyle(SP.ink)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(SP.cream))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(SP.line, lineWidth: 1))
-        }
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("\(title) shortcut: \(hot.spec?.display ?? MacWords.shortcutNotSet)")
-      HStack(spacing: 12) {
-        Button(recording ? "Press the new keys\u{2026} (Esc cancels)" : (hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut)) { recording ? stop() : start() }
-          .buttonStyle(SettingsLinkStyle(size: 14))
-        Button("Reset") { rebind(hot.fallback) }.buttonStyle(SettingsLinkStyle())
-      }
-      if let line = shown {
-        SettingsCaption(line, color: SP.orange, size: 12)
+    SettingsMacRow(row) { EmptyView() } below: { controls }
+      .onChange(of: active.slot) { if !recording { removeMonitor() } }
+      .onDisappear { stop() }
+  }
+
+  /// The keys, the way to change them, and what is wrong with them.
+  @ViewBuilder private var controls: some View {
+    HStack(spacing: 4) {
+      ForEach(Array(keys.enumerated()), id: \.offset) { _, k in
+        Text(k).settingsFont(15).foregroundStyle(SP.ink)
+          .padding(.horizontal, 10).padding(.vertical, 6)
+          .background(RoundedRectangle(cornerRadius: 8).fill(SP.cream))
+          .overlay(RoundedRectangle(cornerRadius: 8).stroke(SP.line, lineWidth: 1))
       }
     }
-    .padding(.horizontal, 18).padding(.vertical, 14)
-    .frame(width: 220, alignment: .topLeading)
-    .frame(maxHeight: .infinity, alignment: .topLeading)
-    .background(RoundedRectangle(cornerRadius: 14).fill(SP.card))
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(SP.line, lineWidth: 1))
-    .onChange(of: active.slot) { if !recording { removeMonitor() } }
-    .onDisappear { stop() }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(row.title): \(hot.spec?.display ?? MacWords.shortcutNotSet)")
+    HStack(spacing: 12) {
+      Button(recording ? "Press the new keys\u{2026} (Esc cancels)" : (hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut)) { recording ? stop() : start() }
+        .buttonStyle(SettingsLinkStyle(size: 14))
+      Button("Reset") { rebind(hot.fallback) }.buttonStyle(SettingsLinkStyle())
+    }
+    if let line = shown {
+      SettingsCaption(line, color: SP.orange, size: 12)
+    }
   }
 
   /// The shortcut as one key cap each ("⌃", "⌥", "Space").
@@ -98,20 +84,26 @@ struct ShortcutCard: View {
     active.slot = hot.slot
     note = ""
     removeMonitor()
+    active.take = { s in
+      stop()
+      rebind(s.text)
+    }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
       if e.keyCode == 53 { stop(); return nil }  // Esc
       guard let s = HotkeySpec.from(keyCode: UInt32(e.keyCode), carbonModifiers: e.modifierFlags.carbon) else {
         note = "That combination can't be used. Use two modifiers, for example \u{2303}\u{2325}."
         return nil
       }
-      stop()
-      rebind(s.text)
+      active.take?(s)
       return nil
     }
   }
 
   private func stop() {
-    if recording { active.slot = nil }
+    if recording {
+      active.slot = nil
+      active.take = nil
+    }
     removeMonitor()
   }
 

@@ -88,7 +88,7 @@ export const AgentConfig = z.object({
   voice_notes: z.object({
     // 'when_voice' ("when I send a voice note") is archived with voice input: still accepted, read as 'never' (docs/archived/voice.md).
     reply_with_voice: z.enum(['when_voice', 'always', 'never']).default('never'),
-    /** Driving mode (docs/V2-FEATURES.md V4.1): every reply is spoken until then. The bridge clamps it to now + 12 h. */
+    /** Driving mode: every reply is spoken until then. The bridge clamps it to now + 12 h. */
     driving_until: IsoTs.nullable().default(null),
   }),
   // Claude Code integration (docs/CLAUDE-CODE.md C3, C4.4, C4.6). All default to the closed setting; `talos-app init` writes the relay on for a fresh install.
@@ -97,7 +97,7 @@ export const AgentConfig = z.object({
   /** The model picker's list; a `/model` value outside it is refused (`model_not_allowed`). */
   session_models: z.array(ModelValue).min(1).max(MAX_SESSION_MODELS).default(['default', 'opus', 'sonnet', 'haiku']),
   /**
-   * Memory browser kill switch (docs/V2-FEATURES.md V5.1). The browser is on iff `memory.json.enabled && memory_browser`.
+   * Memory browser kill switch. The browser is on iff `memory.json.enabled && memory_browser`.
    * Over `config.patch` the bridge accepts `false` only; `true` comes from the Mac (`talos-app memory on`).
    */
   memory_browser: z.boolean().default(true),

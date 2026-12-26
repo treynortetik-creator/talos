@@ -47,7 +47,7 @@ extension WebController {
   /// not loaded or not signed in, this Mac is signing out, or what is left of the slot inside the window is too small. Hiding
   /// ends no shell.
   func applyShellPane() {
-    guard !shellPaneBarred, let wv = webView, let slot = shellPaneSlot,
+    guard !shellPaneBarred, !macPanel.isShown, let wv = webView, let slot = shellPaneSlot,
       let frame = TerminalViewRect.placement(
         asked: slot.rect, pageReady: pageReady, signedIn: signedIn,
         windowVisible: windowVisibleForTest ?? (window?.isVisible == true), in: wv.bounds.size, flipped: wv.isFlipped,

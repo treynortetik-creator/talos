@@ -7,5 +7,4 @@ What it shows: after the mode head, a new part `⧉ canvas` (U+29C9 and the text
 component draws `⧉` and the open artifact's name (its file name without the extension, or its title, cut at 24 characters), or `⧉ N` when several
 are open; this capture's artifact is simply named "canvas" (read from the component's own source by Opus review, not from a second capture).
 BoxFrame.swift and box-frame.ts therefore read `⧉ ` and 1 to 24 characters of any printable text as one part, once, on a row that has a mode part
-(never a row of its own), cut or not. Before this capture the row was refused whole (`status_part_refused shape=8:asu`) and the thread's messages
-went to the main session.
+(never a row of its own), cut or not.

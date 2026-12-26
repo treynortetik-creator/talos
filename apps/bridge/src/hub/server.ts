@@ -55,6 +55,7 @@ import { plainPath, projectCheckMissing, readProjectCheck } from '../worker/proj
 import type { WorkerStore } from '../worker/store.ts'
 import { cliParityRefusal } from './cli-parity.ts'
 import { type Conn, sameText } from './conn.ts'
+import { onFirstRead } from './first-read.ts'
 import { type HookHost, onNotify, onPermOver, onRule } from './hook-lines.ts'
 import { LookNudges } from './look-nudge.ts'
 import { peerRefused } from './peer-agent.ts'
@@ -248,6 +249,18 @@ export class HubServer {
     // the Notification hook's one line (a kind and who asks, never the notification's text), before the worker lines
     if (kind === 'notify') return onNotify(this.hooks, c, raw)
     if (kind === 'turn_end') return this.turnEnds.onLine(c, raw) // at the end of a terminal thread's turn: does a message wait?
+    if (kind === 'first_read')
+      // a resting SDK thread's turn is to start with what waits for it (first-read.ts)
+      return onFirstRead(
+        {
+          ctx: this.ctx,
+          store: this.o.store,
+          write: (conn, msg) => this.write(conn, msg),
+          prove: (thread, nonce) => this.proveSdkThread(thread, nonce, c.peer_pid, 'first read'),
+        },
+        c,
+        raw,
+      )
     if (kind === 'cli') return this.onCli(c, raw) // a `talos-app` command asks for one named operation (cli-ops.ts)
     if (kind === 'nyx_header') return this.onNyxHeader(c, raw)
     const m = HubWorkerLine.safeParse(raw)
@@ -489,6 +502,7 @@ export class HubServer {
         reason: reason.slice(0, 300),
         ...(decision === 'deny' && note ? { note } : {}),
         ...(decision === 'allow' && session ? { session: true, session_hash: session.hash } : {}),
+        ...(decision === 'allow' && msg.opens !== undefined ? { opens: true } : {}),
         ...(decision === 'answer' && answers ? { answers, ...(choices ? { choices } : {}) } : {}),
         ...(decision === 'none' && cardId ? { card_id: cardId } : {}),
       })
@@ -515,6 +529,7 @@ export class HubServer {
               ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
               ...(msg.default_to_no ? { default_no: true as const } : {}),
               ...(msg.ask_again ? { ask_again: true as const } : {}),
+              ...(msg.opens !== undefined ? { opens: msg.opens } : {}),
               ...(ack ? { ack: ack.wait } : {}),
             }
           : {}),
@@ -718,14 +733,23 @@ export class HubServer {
    * settings are checked as for a pane session. The card goes to that thread only.
    */
   private proveSdkAsker(msg: { thread_id?: string; nonce?: string }, peer: number | undefined): string | null {
-    const { ctx } = this
     const thread = msg.thread_id
+    const what = 'sdk permission request'
+    if (msg.nonce === undefined) {
+      this.ctx.log.security(`hub: ${what} refused`, { code: 'not_owner', ...(thread ? { thread } : {}) })
+      return 'not_owner'
+    }
+    if (thread === undefined) return this.proveSdkMain(msg.nonce, peer)
+    return this.proveSdkThread(thread, msg.nonce, peer, what) ?? this.settingsRefusal(thread, what, 'sdk')
+  }
+
+  /** The proof itself, for whatever the supervisor asks as this thread's host: null when it stands. */
+  private proveSdkThread(thread: string, given: string, peer: number | undefined, what: string): string | null {
+    const { ctx } = this
     const refuse = (code: string) => {
-      ctx.log.security('hub: sdk permission request refused', { code, ...(thread ? { thread } : {}) })
+      ctx.log.security(`hub: ${what} refused`, { code, thread })
       return code
     }
-    if (msg.nonce === undefined) return refuse('not_owner')
-    if (thread === undefined) return this.proveSdkMain(msg.nonce, peer)
     if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return refuse('not_owner')
     const entry = ctx.config.config.threads.find((t) => t.id === thread)
     if (!entry || configuredRuntime(ctx.config.config, entry, ctx.config.sdkDefault) !== 'sdk')
@@ -735,8 +759,8 @@ export class HubServer {
     if (worker.refusal) return refuse(worker.refusal)
     if (peer === undefined || peer !== worker.supervisor) return refuse('not_owner')
     const nonce = readNonce(ctx.paths.home, thread)
-    if (!nonce || !sameText(nonce, msg.nonce)) return refuse('not_owner')
-    return this.settingsRefusal(thread, 'sdk permission request', 'sdk')
+    if (!nonce || !sameText(nonce, given)) return refuse('not_owner')
+    return null
   }
 
   /**
@@ -853,6 +877,8 @@ export class HubServer {
    * On the Mac the app writes workers.json and the helper (the live holder of supervisor.lock) runs the SDK agents, so a stale file does
    * not mean the agent is gone: an SDK thread's child that is proven to be the helper's (`hostedEntry`) then stands for the recorded pane.
    * A pane hook gets no such way in: an SDK thread's permission requests come from the supervisor (`proveSdkAsker`).
+   *
+   * The process group has one exception, for a `hello` alone: the tool server of an agent that is not Claude (`agentToolServer`).
    */
   private checkWorkerProof(
     h: { thread_id: string; pid: number; nonce: string },
@@ -875,7 +901,9 @@ export class HubServer {
       return { code: 'not_owner', message: `no worker is recorded for thread ${h.thread_id}` }
     const nonce = readNonce(ctx.paths.home, h.thread_id)
     if (!nonce || !sameText(nonce, h.nonce)) return { code: 'not_owner', message: 'wrong nonce' }
-    if (this.pgid(h.pid) !== entry.pane_pid)
+    const grouped = this.pgid(h.pid) === entry.pane_pid
+    const byParents = !grouped && kind === 'hello' && this.agentToolServer(h, peerPid, entry.pane_pid)
+    if (!grouped && !byParents)
       return { code: 'not_owner', message: 'the reported process is outside the recorded pane group' }
     if (kind === 'pane-hook') {
       // Claude Code runs hooks in a separate session. Their socket peer must trace back to the process in the pane.
@@ -888,13 +916,30 @@ export class HubServer {
         configuredRuntime(ctx.config.config, thread, ctx.config.sdkDefault) === 'sdk'
       )
         return { code: 'not_owner', message: 'SDK permission requests must come from the supervisor' }
-    } else if (peerPid === undefined || (peerPid !== h.pid && this.pgid(peerPid) !== entry.pane_pid)) {
+    } else if (!byParents && (peerPid === undefined || (peerPid !== h.pid && this.pgid(peerPid) !== entry.pane_pid))) {
       return { code: 'not_owner', message: 'the socket peer is outside the recorded pane group' }
     }
     // one worker per thread: a second start connects only after the first one's socket closed
     if (kind === 'hello' && this.connectedThreads().includes(h.thread_id))
       return { code: 'worker_unavailable', message: `thread ${h.thread_id} already has a connected session` }
     return null
+  }
+
+  /**
+   * Codex starts each tool server in a process group of its own, so its group never is the agent's. In its place, and only for a thread
+   * whose RECORDED agent is not Claude: the kernel names the caller itself as the process at the other end, the recorded agent process is
+   * alive and proven (its parent, group, start time and state: a dead or reused pid is not), and the caller's parents lead to it.
+   */
+  private agentToolServer(
+    h: { thread_id: string; pid: number },
+    peerPid: number | undefined,
+    agentPid: number,
+  ): boolean {
+    if (peerPid === undefined || peerPid !== h.pid) return false
+    const { entry, raw } = hostedSdkWorker(this.ctx.paths.home, h.thread_id, this.ctx.clock.now())
+    if (entry?.pane_pid !== agentPid) return false
+    const agent = raw?.sdk_agent
+    return typeof agent === 'string' && agent !== '' && agent !== 'claude' && peerInProcessTree(peerPid, agentPid)
   }
 
   /** The SDK child of a thread whose runtime is `sdk` now, proven by its real parent, process group, start time and state; else undefined. */

@@ -240,3 +240,34 @@ export function signJoinMarker(privateKey: CryptoKey, bytes: string) {
 export function verifyJoinMarker(publicKeyB64: string, bytes: string, sigB64: string) {
   return verifyString(publicKeyB64, `${JOIN_MARKER_DOMAIN}\n${bytes}`, sigB64)
 }
+
+// ---- the answer to a sign-in request (frames-agent-signin.ts) -----------------------------------------------------
+
+/** Domain tag of the Mac's signature on a sign-in's link and code. */
+export const AGENT_SIGNIN_DOMAIN = 'talos-agent-signin/v1'
+/** What of the answer is signed. `request_id` is new for every ask, so an older answer fits no other one. */
+type SignedSignIn = {
+  request_id: string
+  agent: string
+  phase: string
+  url?: string | undefined
+  code?: string | undefined
+}
+const signInString = (a: SignedSignIn): string =>
+  `${AGENT_SIGNIN_DOMAIN}\n${JSON.stringify([a.request_id, a.agent, a.phase, a.url ?? null, a.code ?? null])}`
+export function signAgentSignIn(privateKey: CryptoKey, answer: SignedSignIn) {
+  return signString(privateKey, signInString(answer))
+}
+/** Did the Mac whose key has this fingerprint (the setup link's `fp`) write this link and code? */
+export async function agentSignInProven(
+  answer: SignedSignIn & { pubkey?: string | undefined; sig?: string | undefined },
+  fp: string | undefined,
+): Promise<boolean> {
+  const { pubkey, sig } = answer
+  if (!fp || !pubkey || !sig) return false
+  try {
+    return bridgeKeyFingerprintFromB64(pubkey) === fp && (await verifyString(pubkey, signInString(answer), sig))
+  } catch {
+    return false // not a key, or a browser without Ed25519
+  }
+}

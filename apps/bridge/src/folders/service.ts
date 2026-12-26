@@ -1,4 +1,4 @@
-// The folder lister behind the picker (docs/SECURITY.md "Folder listing"). The app asks which FOLDERS are inside a folder on
+// The folder lister behind the picker (docs/internal/SECURITY-DETAILS.md "Folder listing"). The app asks which FOLDERS are inside a folder on
 // this Mac; this answers with their names and nothing else: no files, no sizes, no times, no contents. It is a read for the
 // owner's signed device only (inbound-reads.ts runs the signature check before it is called) and no agent tool reaches it.
 //

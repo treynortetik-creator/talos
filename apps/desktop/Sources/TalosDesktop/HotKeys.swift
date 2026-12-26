@@ -98,6 +98,7 @@ final class HotkeyController: ObservableObject {
 
   /// What a press of each shortcut does.
   static func perform(_ slot: HotkeySlot) {
+    if ShortcutRecording.shared.takes(HotKeys.shared.current(slot)) { return }
     switch slot {
     case .compose: QuickCompose.shared.toggle()
     case .capture: CaptureCoordinator.shared.press()

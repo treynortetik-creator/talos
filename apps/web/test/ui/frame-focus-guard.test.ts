@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The decision rules of the focus guard, with a fake clock and the focus move simulated (jsdom has no cross-frame focus;
-// the real thing is test/relay/frame-guards.spec.ts in Chromium). Each case drives a steal and reads where focus ends up.
+// The decision rules of the focus guard, with a fake clock and the focus move simulated (jsdom has no cross-frame focus).
+// Each case drives a steal and reads where focus ends up.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createFrameFocusGuard,

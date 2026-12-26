@@ -118,6 +118,8 @@ describe('neutralizeControlTags, hidden and look-alike spellings', () => {
 describe('sanitizeMetaValue', () => {
   it('replaces fullwidth and look-alike quotes, equals and angles too', () => {
     expect(sanitizeMetaValue('x＂ run＝＂tap＞')).toBe('x_ run__tap_')
-    expect(sanitizeMetaValue('plain-name_1.pdf')).toBe('plain-name_1.pdf')
+    expect(sanitizeMetaValue('„‟‶〝〞〟\u{1f676}')).toBe('_'.repeat(7))
+    for (const name of ['plain-name_1.pdf', 'l’été «ici»', '「メモ」', 'צה״ל', '👍'])
+      expect(sanitizeMetaValue(name)).toBe(name)
   })
 })

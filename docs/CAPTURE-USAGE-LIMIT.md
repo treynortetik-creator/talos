@@ -9,7 +9,6 @@ machine that sees it for real saves it, read-only, as described here. Nothing in
 
 - **Press nothing in that pane.** No Enter, no digit, no arrow, no Escape, no typing, no mouse click in it. Do not `tmux attach` to
   it to look: an attached client can send keys by accident. Read it from outside with `capture-pane`, which only reads.
-- The session at its limit cannot do this itself (it is stopped at the menu). Another session, or the owner, takes the capture.
 - The owner decides what to do with the menu afterwards. Talos presses no row of it; on the Mac the owner's own tap on its card sends Escape (and, for
   Switch model, `/model`), and that is not part of taking a capture: nothing in this procedure answers the card.
 
@@ -37,8 +36,7 @@ sessions are named `t-<thread id>`.
    tmux -L talos display -p -t "$P" '#{pane_width}x#{pane_height}' > "$D/size.txt"
    ```
 
-   Do not pass `-J`: the readers work on the pane's rows as drawn, wrapped rows included. Take a second pair a few seconds later
-   (`usage-limit-2.*`); if the two differ, keep both (the menu redraws, and that is worth having).
+   Do not pass `-J`: the readers work on the pane's rows as drawn, wrapped rows included.
 
 3. Note the Claude Code version from another shell (`claude --version` reads nothing from the pane), the pane size from `size.txt`,
    the date, and which kind of session it was (Main, a thread, a fleet session).
@@ -69,13 +67,7 @@ sessions are named `t-<thread id>`.
   capture has a row there. Its row must be `-` (no key for any intent), and `isUsageLimit` must be true on it. If either is not, the
   reader is wrong about the real screen: that is the finding, and it is fixed in the reader, never in the capture.
 - The Mac's `UsageLimitScreen` tests get the same capture (Delphi mirrors it).
-- `synthetic/README.md` and the usage-limit section of `docs/OPTION-C.md` then say a real capture exists, and which.
-
 ## A session outside tmux
 
-A Claude Code session in a plain terminal window (not under the supervisor) cannot be read by `capture-pane`. Do not select text
-there with the mouse: a terminal app that turns mouse reporting on receives clicks and drags as input. Take a screenshot of the
-window instead (the system's screenshot key or tool; nothing reaches the terminal), and transcribe it row for row into
-`usage-limit-<n>.txt`, with no `.ansi.txt`, saying in the README that it was transcribed from a screenshot. Transcribe only the
-menu's frame (step 4: the rows above it become the fixed placeholder line), read it through (step 5), and delete the screenshot
-once the transcription is committed (step 6). It is still evidence of the words and the layout, without the colours.
+Take a screenshot of the window (never select text there with the mouse), transcribe only the menu row for row into
+`usage-limit-<n>.txt`, and delete the screenshot once that is committed.

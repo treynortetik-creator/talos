@@ -6,7 +6,7 @@
 //   dirs          the hops it may travel (a frame on a hop not listed is refused as bad_frame)
 //   signed        'owner' = an owner frame (device + osig), 'owner_read' = a signed read the relay checks the device of and the
 //                 Mac verifies, but not an OWNER_FRAME_TYPES member (its Mac handler differs), 'other' = carries some other
-//                 signature (the Mac's hello or attestation, the push action)
+//                 signature (the Mac's hello, attestation or sign-in code, the push action)
 //   durable       the relay stores it, stamps a relay.seq and acks it
 //   consume       'delivery' = the Mac acks `consumed` once it pushed the frame into Claude; 'result' = once it recorded the
 //                 frame's result; either way the relay keeps it until then
@@ -26,7 +26,7 @@
 //    the three results, but the hub stores and acks them (BRIDGE_STORED, CONSUMABLE): durable is true for them.
 //  - SESSION_CONSUMABLE / SESSION_DURABLE listed session.spawn, which the relay and the Mac both ignore (they fail closed):
 //    its row keeps the protocol's rules and says `live: false`; every set the relay and the Mac read leaves it out.
-//  - SIGNED_FRAME_TYPES (read off the schemas) had five that OWNER_FRAME_TYPES lacks: hello, attest.response, native.act
+//  - SIGNED_FRAME_TYPES (read off the schemas) had six that OWNER_FRAME_TYPES lacks: hello, attest.response, native.act, agent.signin_result
 //    ('other') and history.request, media.fetch ('owner_read'). Both exports keep their meaning.
 //  - The test relay's OWNER_FRAMES (4 types) was a short copy of the owner frames the hub dedupes by id; it now follows the
 //    table, and so do its device check (the hub checks only signed frames), its fan-out (session.list reached the apps in the
@@ -256,6 +256,9 @@ export const FRAME_TABLE = {
   'nyx.callback': row({ dirs: [R2B] }),
   'nyx.read': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'nyx.read_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // Settings, Other agents (frames-agent-signin.ts): the answer can hold a sign-in link and code, so it goes to the asking socket alone
+  'agent.signin': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'agent.signin_result': row({ dirs: [R2A, B2R], signed: 'other', ephemeral: 'read', family: 'v2_read' }),
   'memory.folders': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'memory.roots_set': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'mcp_added.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
@@ -373,7 +376,7 @@ export const V2_READ_OWNER_FRAME_TYPES = family('v2_read', true) as readonly Key
 }>[]
 export const V2_READ_RESPONSE_FRAME_TYPES = family('v2_read', false) as readonly KeysWith<{
   family: 'v2_read'
-  signed: null
+  signed: null | 'other'
 }>[]
 export const TERM_OWNER_FRAME_TYPES = family('term', true)
 export const BROWSER_OWNER_FRAME_TYPES = family('browser', true)

@@ -15,7 +15,8 @@
 //   project  the thread folder's `.mcp.json` (both shapes: `{ "mcpServers": {…} }` and the table itself), only once approved
 //   plugin   `plugin:<plugin>:<server>`, from an installed plugin that is switched on in the owner's settings.json
 // Precedence in Claude Code 2.1.337 (checked against the real CLI): local over project over user. A project server of the same name as a
-// user one wins, once approved (headless: approved unless rejected), so approval is judged by the project definition's name.
+// user one wins, once approved (headless: approved unless rejected), so approval is judged by the project definition's name. The file
+// Talos writes keeps the owner's own definition instead: local over user over project (mcpEntries, ownerMcpCatalog, WorkerMcp.swift).
 
 import {
   accessSync,

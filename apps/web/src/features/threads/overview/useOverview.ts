@@ -7,6 +7,7 @@ import { useTalos } from '../../../lib/client.ts'
 import { useShownThread } from '../../../lib/threadWindow.ts'
 import { useSchedTime } from '../../schedules/shared.tsx'
 import { useSessionController } from '../../session/store.ts'
+import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { ago, approvalWords, schedulesCount, threadJobs } from './data.ts'
 
 const NO_MESSAGES: readonly MessageT[] = []
@@ -33,8 +34,13 @@ export function useSummary(thread: ThreadT): string[] {
   const running = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : s.state))
   const messages = useThreadMessages(thread.id)
   const { jobs, known, t } = useThreadJobs(thread.id)
+  const jobsHere = useThreadAgent(thread.id)?.jobs ?? true
   const mode = approvalWords(running?.permission_mode)
   const last = [...messages].reverse().find((m) => m.author === 'owner' || m.author === 'agent')
   const active = last ? ago(last.created_at, t.now) : ''
-  return [mode ?? '', known ? schedulesCount(jobs.length) : '', active ? `last active ${active}` : ''].filter(Boolean)
+  return [
+    mode ?? '',
+    known && jobsHere ? schedulesCount(jobs.length) : '',
+    active ? `last active ${active}` : '',
+  ].filter(Boolean)
 }

@@ -8,4 +8,4 @@
 - Sizes: `talos-icon-1024.png`, 512, 192, 32, 16 (rounded, clear corners), `apple-touch-icon.png` (180, square), `talos-icon-maskable-512.png` (square, the head inside the middle 80%), `favicon.ico` (16, 32, 48).
 - `*-source.png`: the original Codex renders (OpenAI image generation, 2026-10-28).
 - Palette: terracotta `#D9692B`, black-figure `#141110`, cream line `#F3E6CF`, ichor glow `#FFB15C`. The icon uses the shades of the render: cream `#F8F1E4`, eyes `#FDA138`.
-- `thread-icons/`: black-figure thread icons (projects, work, errands, reading, inbox, general), 512 px PNG with alpha, Codex renders 2026-10-28. They replace emoji in the thread list and tabs; keep them readable at 28 px.
+- `thread-icons/`: black-figure thread icons (projects, work, errands, reading, inbox, general), 512 px PNG with alpha, Codex renders 2026-10-28. They replace emoji in the thread list and tabs; keep them readable at 28 px. The app shows the 64 and 128 px copies in `apps/web/public/brand/thread-icons/`.

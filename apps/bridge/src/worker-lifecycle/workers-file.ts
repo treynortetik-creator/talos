@@ -62,6 +62,8 @@ export function buildWorkersFile(o: {
       subthreads_shared_folder: true,
       // and one with a folder of its own under a parent with none: judged against the agent folder, where that parent runs
       subthreads_folderless_parent: true,
+      // and a project starts as one (project-start.ts)
+      projects: true,
       // this supervisor's reader takes `control` before `wake` (wake-reader.ts): the bridge may write the owner's taps there (BSUP-5)
       reads_control: true,
       // and it adds Talos's Nyx entry for the agents the owner approved (nyx-agents/entry.ts)

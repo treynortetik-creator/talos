@@ -14,10 +14,12 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
-import type { SdkApprovalDecisionT, SdkElicitationT, SdkQuestionT } from '@talos-app/protocol'
+import type { PermissionOpensT, SdkApprovalDecisionT, SdkElicitationT, SdkQuestionT } from '@talos-app/protocol'
 import { realFileSync } from '../real-file.ts'
 import { sdkUserInputAnswers, userInputQuestions } from './ask-questions.ts'
 import { permissionResultFromDecision, toSessionPermissionUpdates } from './permissions.ts'
+import type { SdkMessage } from './port.ts'
+import { fromJob } from './steer.ts'
 
 type CallbackOptions = Parameters<CanUseTool>[2]
 
@@ -43,6 +45,8 @@ export type ToolAsk = {
   mode?: string
   /** The owner's own ask rule that stopped the call, when the SDK says one did (the card says so). */
   matchedAskRule?: { source: string; toolName: string; ruleContent?: string }
+  /** What a yes opens for this one call, in Talos's own words (chatgpt/asks.ts): never the agent's. */
+  opens?: PermissionOpensT
   /** What "allow for the session" would add, exactly (the card shows it): the CLI's own suggestions, as T3 passes them. */
   updates: PermissionUpdate[]
   /** Short plain-English notes on `updates` for the card. They block nothing. */
@@ -174,6 +178,11 @@ export type ToolAsks = {
   ): Promise<AskOutcome | null>
   /** Was a question card (AskUserQuestion, a form, a plan) raised since the last call? That is to the owner, so the turn is not silent; a tool approval is not. Reads and clears. */
   takeRaised(): boolean
+  /**
+   * Claude's safeguards stopped the message and the owner chose to stay on the model: the CLI ends that turn as an interrupted one, which
+   * nobody tells. Its result comes back as the refusal it is; every other one as it came.
+   */
+  result<M extends SdkMessage>(m: M): M
   /** Ends every ask that waits as cancelled (a park, a stop, a child that left). Returns how many. */
   withdrawAll(): number
   /** A turn ended: every ask goes but those of background helpers that still run. `stopped` (the owner's Stop): all of them. */
@@ -195,6 +204,11 @@ export const CANCELLED_MESSAGE = 'User cancelled tool execution.'
 export const NO_QUESTIONS_MESSAGE = 'The question had nothing the owner could be asked.'
 const NOT_LISTENED = 'No one is there to approve this tool request.'
 
+/** Claude Code's own question after its safeguards stopped a message: switch the model or stay. An agent's question never has such an id. */
+const asksToSwitch = (toolUseID: string, input: Record<string, unknown>): boolean =>
+  toolUseID.startsWith('confirm_') &&
+  (input.metadata as { source?: unknown } | undefined)?.source === 'refusal_fallback_preference'
+
 type Waiting = {
   ask: ToolAsk
   options: CallbackOptions
@@ -212,6 +226,7 @@ export function createToolAsks(
 ): ToolAsks {
   const waiting = new Map<string, Waiting>()
   let raised = false
+  let stayed = false
   const ofLiveHelper = (w: Waiting): boolean => w.ask.agentId !== undefined && ctx.helperRuns?.(w.ask.agentId) === true
 
   const withdraw = (id: string): boolean => {
@@ -273,11 +288,9 @@ export function createToolAsks(
     if (options.signal.aborted || got === null) return { behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID }
     if (got.decision !== 'accept' || got.answers === undefined)
       return { behavior: 'deny', message: got.feedback ?? CANCELLED_MESSAGE, toolUseID }
-    return {
-      behavior: 'allow',
-      updatedInput: { questions: toolInput.questions, answers: sdkUserInputAnswers(got.answers) },
-      toolUseID,
-    }
+    const answers = sdkUserInputAnswers(got.answers)
+    stayed = asksToSwitch(toolUseID, toolInput) && Object.values(answers).some((a) => a.startsWith('Stay on '))
+    return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers }, toolUseID }
   }
 
   const canUseTool: CanUseTool = (toolName, toolInput, options) => {
@@ -314,6 +327,7 @@ export function createToolAsks(
       const updates = toolName === 'ExitPlanMode' ? [] : toSessionPermissionUpdates(toolName, options.suggestions)
       const fallback = toolName !== 'ExitPlanMode' && (options.suggestions?.length ?? 0) === 0
       const matched = (options as { matchedAskRule?: ToolAsk['matchedAskRule'] }).matchedAskRule
+      const { opens } = options as { opens?: PermissionOpensT }
       const ask: ToolAsk = {
         thread,
         cwd: ctx.cwd(),
@@ -327,6 +341,7 @@ export function createToolAsks(
         ...(options.suppressAlwaysAllowRule === true ? { suppressAlwaysAllowRule: true } : {}),
         ...(options.defaultToNo === true ? { defaultToNo: true } : {}),
         ...(matched ? { matchedAskRule: matched } : {}),
+        ...(opens ? { opens } : {}),
         ...(ctx.mode?.() !== undefined ? { mode: ctx.mode() as string } : {}),
         updates,
         ...(fallback ? { fallbackRule: true as const } : {}),
@@ -385,6 +400,11 @@ export function createToolAsks(
       const was = raised
       raised = false
       return was
+    },
+    result(m) {
+      if (!stayed || m.type !== 'result' || m.parent_tool_use_id != null || fromJob(m)) return m
+      stayed = false
+      return { ...m, stop_reason: 'refusal', terminal_reason: undefined, errors: [] }
     },
     withdrawAll() {
       let n = 0

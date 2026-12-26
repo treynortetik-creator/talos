@@ -1,4 +1,4 @@
-// The service worker's share-target handler and the "pending share" store it writes (docs/V2-FEATURES.md V4.3).
+// The service worker's share-target handler and the "pending share" store it writes.
 // Android and desktop Chrome POST multipart to /share-target. The worker keeps the material (files included) in
 // IndexedDB for 24 h and answers `303 /share?pending=<id>`, so the page can show it in the content box. Any failure
 // lands on `/share?retry=1`: the page says the share did not arrive; the owner never sees an error page.

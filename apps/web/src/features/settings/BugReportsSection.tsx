@@ -10,7 +10,6 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Failure } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
-import { Link } from '../../ui/link.tsx'
 import { reportFromChat } from '../bugreport/fromChat.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
@@ -72,11 +71,6 @@ export function ReportProblem() {
         {BUG_SETTINGS_TEXT.report}
       </Button>
       <span className="text-xs text-text-2">{BUG_SETTINGS_TEXT.reportHint}</span>
-      {phone && (
-        <Link id="settings-nyx" to="/memory" className="inline-flex min-h-11 items-center text-accent-text underline">
-          Nyx
-        </Link>
-      )}
     </div>
   )
 }

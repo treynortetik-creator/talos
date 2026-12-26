@@ -1,10 +1,17 @@
-import { canBeDedicated, leadPostThreads, leadReadThreads, threadSessionMode } from '@talos-app/protocol'
+import {
+  canBeDedicated,
+  leadPostThreads,
+  leadReadThreads,
+  type ProjectSettings,
+  threadSessionMode,
+} from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { fail, type Tool, type ToolResult } from './common.ts'
 import { AGENT_TOOL_GROUPS, type AgentToolGroup, READ_THREAD_TOOLS, SUB_THREAD_POST_TOOLS } from './define.ts'
+import { memoryLookupTool } from './memory-lookup.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { sdkPermissionWords } from './permission-mode.ts'
-import { readInboundTool, workerStoreOf } from './read-inbound.ts'
+import { projectInboundWords, readInboundTool, workerStoreOf } from './read-inbound.ts'
 import { replyWithLast } from './send.ts'
 import { AGENT_TOOLS, HEADLESS_BRIDGE_TOOLS, TOOL_RECORDS, tableProblems, WORKER_THREAD_LOCKED_TOOLS } from './table.ts'
 
@@ -64,6 +71,18 @@ export function toolsFor(env: {
       ...(env.apps ? APPS : []),
     ]
   return env.apps ? [...base, ...APPS] : base
+}
+
+/** A thread session's tools by its kind: a project has memory_lookup, which knows the owner's switch, any other thread has memory_note_read. */
+export function toolsForThread(tools: readonly Tool[], project: ProjectSettings | undefined): Tool[] {
+  if (!project) return tools.filter((t) => t.name !== memoryLookupTool.name)
+  return tools
+    .filter((t) => t.name !== memoryNoteReadTool.name)
+    .map((t) =>
+      t.name === readInboundTool.name
+        ? { ...readInboundTool, instructions: projectInboundWords(readInboundTool.instructions ?? '') }
+        : t,
+    )
 }
 
 const LOCKED = new Set<string>(WORKER_THREAD_LOCKED_TOOLS)

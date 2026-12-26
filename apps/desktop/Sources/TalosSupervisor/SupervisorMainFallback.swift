@@ -24,6 +24,11 @@ extension Supervisor {
     q.async { [self] in mainRuntime.prepareSdkSwitch = check }
   }
 
+  /// How a Stop reaches the background helper (`MainRuntimeState.tellHelperStop`). Safe from any thread.
+  public func setHelperStop(_ tell: @escaping @Sendable (_ quit: Bool) -> Bool) {
+    q.async { [self] in mainRuntime.tellHelperStop = tell }
+  }
+
   /// The owner (or the app for the owner) asks for an SDK start now: a give-up stamped before this belongs to an earlier start. Safe from any thread.
   /// `startId`: the start attempt on file, read by the CALLER before it sends the start (`SdkMainStop.anyStartId(of:)`): read later on the queue it
   /// could already be the new attempt's, and the ask would ignore that attempt's own give-up. The time is the caller's too.
@@ -89,6 +94,29 @@ extension Supervisor {
     mainRuntime.busySince = nil
     mainRuntime.prepBusyTold = false
     mainRuntime.prepRefusedTold = false
+    mainRuntime.stopTold = .idle
+    mainRuntime.stopToldAt = -.infinity
+  }
+
+  /// True when Main may settle on the SDK without being started there by it: nobody stopped it, or the helper has the Stop. Until it has, Main
+  /// stays stopped on the pane's side, which keeps the helper off it (`run/main-app-pane`), and the helper is asked again.
+  func helperHoldsStop(_ now: Double) -> Bool {
+    guard ownerStopped || (phase == .idle && mainRuntime.notStarted), let tell = mainRuntime.tellHelperStop, mainRuntime.stopTold != .ready,
+      !SdkMainStop.ownerStopMarker(probe.readFile(talosAppHome + "/" + SdkMainStop.stopMarkerFile))
+    else { return true }
+    guard mainRuntime.stopTold == .idle, now < mainRuntime.stopToldAt || now - mainRuntime.stopToldAt >= Self.prepRetryRefused else { return false }
+    mainRuntime.stopToldAt = now
+    mainRuntime.stopTold = .asking
+    let quit = !ownerStopped || mainRuntime.stopToQuit
+    options.background { [weak self] in
+      let taken = tell(quit)
+      self?.q.sync {
+        guard let me = self, me.mainRuntime.stopTold == .asking else { return }  // the wish changed meanwhile
+        me.audit("main_sdk_stop_told", ["taken": taken ? "yes" : "no"])
+        me.mainRuntime.stopTold = taken ? .ready : .idle
+      }
+    }
+    return false
   }
 
   /// #1806: true when the background helper is known to run the app's code, so the switch may begin. The check runs at the start of the switch

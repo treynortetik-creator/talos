@@ -35,7 +35,7 @@ import TalosDesktopCore
 /// deadline checked from then on like one read back from the file (`deadlined`), so a line for a message main already has is dropped
 /// (or taken out of the box), never typed late. The hold is not silent: once the pointer is past its deadline, or after
 /// `draftNoticeAfter`, the thread shows as Needs you, with no line in it (`noteCopyModeHold`). The bridge's port has the
-/// first rule (apps/bridge/src/supervisor/owed-pointer.ts).
+/// first rule (apps/bridge/src/worker-lifecycle/owed-pointer.ts).
 
 /// An Enter check under way (`scheduleEnterCheck`): the classes read so far and the pointer's deadline, to hold it by if flagged.
 struct EnterCheckReads {

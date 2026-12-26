@@ -1,5 +1,5 @@
-// Main's state in one line, for a reader with no terminal and no bridge (the Windows tray reads it as root through
-// `talos-wsl.sh status`): `$TALOS_APP_HOME/run/main-state`, rewritten atomically whenever the supervisor publishes Main's
+// Main's state in one line, for a reader with no terminal and no bridge (the Windows tray reads it as
+// root): `$TALOS_APP_HOME/run/main-state`, rewritten atomically whenever the supervisor publishes Main's
 // status. Derived from the same MainStatus the supervisor writes to its status file, so the two never disagree.
 //   main=running            the input box is up
 //   main=no_bridge         Main is up but the supervisor confirmed its bridge is not live (`bridge_not_live`): not pairable, and a

@@ -1,7 +1,6 @@
 import Foundation
 
-/// The deaf-thread alarm (packages/protocol/src/deaf-thread.ts; the Linux supervisor has the same in `deaf-watch.ts`'s place, see
-/// docs/FOLLOWUPS.md). A thread's own session shows something Talos does not recognise (a row under the input box that Claude Code never
+/// The deaf-thread alarm (packages/protocol/src/deaf-thread.ts). A thread's own session shows something Talos does not recognise (a row under the input box that Claude Code never
 /// draws there, no input box, a box not at column 0), so the typing guard (`KeyGuard`) refuses every key; the thread's messages, scheduled
 /// runs and card taps then wait: a scheduled run goes to Main, a message waits for the owner's choice ("Have Main take it"), and the only sign used to be one quiet line. This is the clock behind a louder one: the pane is
 /// read every tick whether or not anything wants to type, so the alarm does not wait for traffic (a thread that only ever gets scheduled

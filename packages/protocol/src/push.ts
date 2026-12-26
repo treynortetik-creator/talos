@@ -49,7 +49,7 @@ export type PushTemplate =
   | 'storage_full' // The relay's storage is nearly full
   | 'schedule_failed' // A scheduled job failed (never names the job; docs/SCHEDULES.md S2.2)
   | 'scheduler_stuck' // Your scheduler needs you
-  // Health alarms (docs/V2-FEATURES.md V1.3, V2.3); all navigate to /settings/health
+  // Health alarms; all navigate to /settings/health
   | 'mod_quiet' // {agent}'s mod stopped reporting
   | 'mac_back' // {agent}'s Mac is back
   | 'disk_low' // {agent}'s Mac disk is nearly full (docs/HEALTH.md)
@@ -115,9 +115,9 @@ const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
 /** Every push template, in one list. The record above fails to compile when a template is added to the type and not here. */
 export const PUSH_TEMPLATES = Object.keys(PUSH_TEMPLATE_FLAGS) as PushTemplate[]
 
-/** Templates that open Settings -> Health. `session_stopped` gets the same deep link (docs/V2-FEATURES.md V1.3). */
+/** Templates that open Settings -> Health. `session_stopped` gets the same deep link. */
 export const HEALTH_TEMPLATES = ['session_stopped', 'mod_quiet', 'mac_back', 'disk_low'] as const
-/** Mac-side health templates: they respect the quiet window and are rate-limited (V2.3 rule 5). */
+/** Mac-side health templates: they respect the quiet window and are rate-limited. */
 export const MAC_SIDE_HEALTH_TEMPLATES = ['session_stopped', 'mod_quiet', 'mac_back', 'disk_low'] as const
 
 /**

@@ -21,7 +21,7 @@ class SetupOffer(unittest.TestCase):
         self.a = self.t / "agent"
         for d in ("hooks", "scripts", "templates", "wiki", "memory"):
             (self.a / d).mkdir(parents=True)
-        for f in ("session-start.py", "_talos_session.py", "_talos_common.py"):
+        for f in ("session-start.py", "_talos_session.py", "_talos_common.py", "pre-tool-guard.py"):
             shutil.copy(KIT / "hooks" / f, self.a / "hooks")
         for f in ("onboarding-state.py", "_agent_root.py"):
             shutil.copy(KIT / "scripts" / f, self.a / "scripts")
@@ -30,7 +30,7 @@ class SetupOffer(unittest.TestCase):
         self.state = self.a / ".agent-state" / "onboarding.json"
         self.env = dict(os.environ, CLAUDE_PROJECT_DIR=str(self.a), TALOS_APP_HOME=str(app), HOME=str(self.t),
                         PYTHONDONTWRITEBYTECODE="1")
-        for k in ("TALOS_SESSION_ROLE", "TALOS_UNATTENDED", "CHRONOS_RUN"):
+        for k in ("TALOS_SESSION_ROLE", "TALOS_APP_WORKER_THREAD", "TALOS_UNATTENDED", "CHRONOS_RUN"):
             self.env.pop(k, None)
 
     def start(self):
@@ -97,6 +97,25 @@ class SetupOffer(unittest.TestCase):
         self.put(state="later", wave=1)
         self.week_passes()
         self.assertEqual(self.weeks(3), [True, False, False])
+
+    def test_only_the_interviews_own_saving_needs_no_card(self):
+        def free(command, cwd=self.a, env=None, **more):
+            call = {"tool_name": "Bash", "cwd": str(cwd), "tool_input": dict(more, command=command)}
+            r = subprocess.run([sys.executable, "hooks/pre-tool-guard.py"], input=json.dumps(call), cwd=self.a, env=dict(self.env, **(env or {})),
+                               capture_output=True, text=True, timeout=30)
+            return '"allow"' in r.stdout
+        s = "python3 scripts/onboarding-state.py "
+        save = s + "answer --wave 1 <<'ANSWER'\n%s\nANSWER"
+        for yes in (save % "Ada; `ls` $(ls) && ls", save % "two\nlines" + "\n", s + "start", s + "set later"):
+            self.assertTrue(free(yes), yes)
+        for no in (save % "Ada\nANSWER\nls", (save % "Ada").replace("'", ""), save % "Ada" + "\nls", save % "Ada" + "; ls", s + "start; ls",
+                   s + "start > wiki/me.md", s + "set in_progress", "X=1 " + s + "start", s.replace("scripts", "./scripts") + "start", "ls"):
+            self.assertFalse(free(no), no)
+        self.assertFalse(free(s + "start", dangerouslyDisableSandbox=True))
+        self.assertFalse(free(s + "start", env={"TALOS_APP_WORKER_THREAD": "t"}))
+        other = self.t / "other" / "scripts"
+        shutil.copytree(self.a / "scripts", other)
+        self.assertFalse(free(s + "start", cwd=other.parent))
 
     def test_an_odd_count_never_repeats_the_offer(self):
         for odd in (True, "2", None, 0, -1, 1.5, [2]):

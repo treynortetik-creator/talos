@@ -17,8 +17,7 @@ let ready: Engine | null = null
 export function loadEngine(): Promise<Engine> {
   chunk ??= import('./engine.ts').then((e) => {
     ready = e
-    // the page's own proof that a switch can use the chunk now (arrived over the network is not enough: it must also be run);
-    // test/look/look.spec.ts waits for it
+    // the page's own proof that a switch can use the chunk now (arrived over the network is not enough: it must also be run)
     try {
       performance.mark('look:engine-ready')
     } catch {}

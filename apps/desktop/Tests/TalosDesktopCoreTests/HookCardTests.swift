@@ -4,7 +4,7 @@ import Testing
 import TalosTestSupport
 
 /// `workers/<id>/hook-card.json` (issue 1890): which prompts on a thread's pane are already on a card its own PermissionRequest hook raised. The
-/// TypeScript twin is apps/bridge/test/worker-lifecycle/hook-card-notice.test.ts. The screens are the real captures; the MCP one is the Bash one
+/// screens are the real captures; the MCP one is the Bash one
 /// with an MCP call's rows.
 @Suite("Hook card file")
 struct HookCardTests {

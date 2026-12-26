@@ -1,5 +1,5 @@
 // What the core expects of the edge in front of it (edge/routes.caddy). The core reports these on its /healthz; the edge reports its own on its
-// /healthz under "edge"; scripts/deploy-check.ts compares the two against a live deployment, and test/edge-limits.test.ts against the files here.
+// /healthz under "edge"; scripts/deploy-check.ts compares the two against a live deployment.
 import { createHash } from 'node:crypto';
 import { UPLOAD_MAX_BYTES } from './import/stage.ts';
 
@@ -14,7 +14,7 @@ export const routesHash = (files: readonly (Uint8Array | string)[]): string => {
   return h.digest('hex');
 };
 /** routesHash of edge/Caddyfile and edge/routes.caddy. The edge works its own out when its image is built and reports it on /healthz; this is the one
- *  the core expects. test/edge-limits.test.ts fails when either file changes and this does not, and prints the new value to set here. */
+ *  the core expects. When either file changes, set the new value here; scripts/stack-e2e.ts compares the two. */
 export const EDGE_ROUTES_HASH = '8b6d6f57a6e29f9acd3388eb60ec7a88ed2ab88426ed344b369b61fba8f0b455';
 /** The edge's body cap for the one-time import upload and the web app's folder or zip upload: the core's own upload limit. */
 export const EDGE_UPLOAD_MAX = UPLOAD_MAX_BYTES;

@@ -129,7 +129,7 @@ export const card: ToolRecord = {
     let claimed: string | null = null
     let replacesPending = false
     try {
-      // Only the bridge's schedule path mints kind:'schedule' (docs/SCHEDULES.md S6.1, S8.4); the agent uses schedule_propose.
+      // Only the bridge's schedule path mints kind:'schedule' (docs/SCHEDULES.md S6.1); the agent uses schedule_propose.
       if (args.kind === 'schedule')
         throw new ToolError("kind 'schedule' cards come from the scheduler only: use schedule_propose, not card")
       // kind:'permission' cards come only from Claude Code's own permission prompts (docs/CLAUDE-CODE.md C3.2). An

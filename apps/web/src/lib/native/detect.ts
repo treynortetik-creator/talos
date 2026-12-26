@@ -1,6 +1,6 @@
 // Whether the Mac app is hosting this page (the iPhone shell is lib/native.ts). Feature detection only; nothing here loads a library or touches the
 // network. A normal browser, an installed PWA, or a page that merely defines a look-alike global stays 'none', so the
-// plain web adapter is used unchanged (docs/SPEC.md, desktop spec 5.1 and WP-W1).
+// plain web adapter is used unchanged.
 export type ShellKind = 'desktop' | 'none'
 
 /** The suffix the Mac app adds to the web view's user agent. A page that only defines the message handler is not a shell. */

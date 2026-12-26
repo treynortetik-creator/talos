@@ -73,7 +73,14 @@ function parseMovedFrom(value: unknown): Conversation | null {
   const r = MovedFrom.safeParse(value)
   const folderUnknown = (value as { folderUnknown?: unknown } | null)?.folderUnknown === true
   if (!r.success || r.data.session_id === null) return null
-  return { ...r.data, session_id: r.data.session_id, launched: r.data.launched, folderUnknown } // `launched` named even when absent
+  const agent = (value as { agent?: unknown }).agent
+  return {
+    ...r.data,
+    session_id: r.data.session_id,
+    launched: r.data.launched, // named even when absent
+    folderUnknown,
+    ...(typeof agent === 'string' ? { agent } : {}),
+  }
 }
 
 export function readRewindResult(home: string, threadId: string): RewindResult | undefined {
@@ -97,6 +104,7 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
   return {
     ...(rewindResult ? { rewindResult } : {}),
     entry: entry.data,
+    ...(typeof raw.sdk_agent === 'string' ? { agent: raw.sdk_agent } : {}),
     owed: raw.sdk_owed === true,
     start: typeof raw.pane_start === 'string' ? raw.pane_start : null,
     switchingUntil: typeof raw.sdk_switching_until === 'number' ? raw.sdk_switching_until : null,
@@ -153,6 +161,7 @@ export function fileSdkStore(home: string): SdkStore {
         if (threads[id] !== undefined && !parses(threads[id]).success) return false // this thread's own entry is kept as it is
         threads[id] = {
           ...s.entry,
+          ...(s.agent ? { sdk_agent: s.agent } : {}),
           ...(s.rewindResult ? { sdk_rewind_result: s.rewindResult } : {}),
           ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
           ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),

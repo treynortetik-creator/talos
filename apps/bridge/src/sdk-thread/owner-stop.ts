@@ -16,6 +16,8 @@ export function ownerStopTurn(text: string | undefined): string | undefined {
 
 /** The one line the thread gets: the words the pane thread's owner stop already uses. */
 export const OWNER_STOP_LINE = 'You stopped your agent'
+/** The same where another agent than Claude answers. */
+export const stoppedLine = (name: string): string => `You stopped ${name}`
 
 /** The line for a stop that came after its turn ended. */
 export const LATE_STOP_LINE = 'That stop came after the turn ended, so nothing was stopped.'
@@ -38,6 +40,8 @@ export type OwnerStopIo = {
   save(rec: Rec): void
   cancelSteer(rec: Rec): void
   say(text: string): void
+  /** The name of the agent that answers in the thread; none: the owner's own (Claude). */
+  who?: string | undefined
 }
 
 /**
@@ -66,7 +70,7 @@ export async function ownerStop(
   rec.stoppedTurn = turn
   io.settle(rec)
   rec.turn = null // a child or bridge exit before the result must not retry this stopped turn
-  io.say(how.words ?? OWNER_STOP_LINE)
+  io.say(how.words ?? (io.who ? stoppedLine(io.who) : OWNER_STOP_LINE))
   if (rec.steer.pending !== null) {
     const queued = !rec.steer.started
     rec.owed = how.keepSteer ? true : rec.steer.after

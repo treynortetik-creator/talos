@@ -241,9 +241,11 @@ export function MemoryTab({ thread }: { thread: ThreadT }) {
             Memory
           </Link>
         )}
-        <Link to="/memory" className="text-accent-text underline">
-          {nyxConnected ? 'Nyx' : 'Connect Nyx'}
-        </Link>
+        {nyxConnected && (
+          <Link to="/memory/nyx" className="text-accent-text underline">
+            Nyx
+          </Link>
+        )}
       </p>
     </Panel>
   )

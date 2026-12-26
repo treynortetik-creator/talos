@@ -1,5 +1,4 @@
-// Every sentence the screen-reader announcer says (lib/announce.ts), in one place. test/lib/announce.test.ts pins each one, so a
-// rewording is a deliberate edit. Short and plain: what happened, and what the owner can do about it.
+// Every sentence the screen-reader announcer says (lib/announce.ts), in one place. Short and plain: what happened, and what the owner can do about it.
 export const ANNOUNCE = {
   copied: 'Copied',
   copyFailed: "Couldn't copy",

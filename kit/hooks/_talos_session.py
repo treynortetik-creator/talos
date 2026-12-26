@@ -301,8 +301,8 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
         return (
             "--- SETUP (offer once) ---\n"
             "The agent already works; setup is optional. Offer the setup interview once, in one sentence, at a natural "
-            "pause (after the first finished task is best; %s): it makes the agent theirs, one short wave at a time%s, "
-            "and they can stop after any wave. "
+            "pause (after the first finished task is best; %s): it makes the agent theirs, a few short questions%s, "
+            "and they can stop at any of them. "
             "This offer is already recorded as `later`. If they say yes, run python3 scripts/onboarding-state.py start "
             "and follow the talos-interview skill; if no thanks, run python3 scripts/onboarding-state.py set declined "
             "and never offer again. " % (

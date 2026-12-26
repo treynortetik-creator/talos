@@ -1,4 +1,4 @@
-// The one registry of named events (docs/HOOKS-AND-COMMANDS.md B2). A lifecycle moment that a hook or a mod may later react to is
+// The one registry of named events. A lifecycle moment that a hook or a mod may later react to is
 // named here, with the shape of what it carries. Names are `<area>.<past_tense_snake>`. A payload is ids and enums only: never
 // free text, a path, a token or a card body. The bridge's `emitEvent` refuses a name or a field set that is not registered.
 import { z } from 'zod'

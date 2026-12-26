@@ -30,6 +30,7 @@ import {
   PERMISSION_TOO_LONG_BODY,
   permissionCallTail,
   permissionCardAllowsPrimary,
+  permissionOpensOf,
   permissionVisibleText,
   type SessionRuleT,
   toolOf,
@@ -41,6 +42,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconAlert, IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { useAnswerDraft } from './answerDrafts.ts'
 import { FileChangeBox } from './FileChangeBox.tsx'
 import { fileChange } from './fileChange.ts'
@@ -77,7 +79,7 @@ import {
   plainWarnings,
   withoutPaths,
 } from './plainCall.ts'
-import { faceWords, talosToolWordsOf } from './talosToolWords.ts'
+import { faceWords, saysItself, talosToolWordsOf } from './talosToolWords.ts'
 import { formatExpiry, revealHidden } from './util.ts'
 
 type Props = {
@@ -121,13 +123,14 @@ function useShowsAll<T extends HTMLElement>() {
 export function PermissionCardLive(props: Props) {
   const { card, header, titleId, rootRef, pulse, hash, now, busy, error, onDeny, alwaysShown } = props
   const allowable = permissionCardAllowsPrimary(card)
-  const mismatch = explainMismatch(card, now)
+  const other = useThreadAgent(card.thread_id)?.name
+  const mismatch = explainMismatch(saysItself(card) ? { ...card, explain: undefined } : card, now)
   const plan = allowable ? proposedPlan(card) : undefined
   // Talos's own tools read in plain words on the face; the whole call stays behind Details
   const raw = allowable && !plan ? talosToolWordsOf(card) : undefined
   const words = raw && faceWords(raw)
   const title = cardShownTitle(card)
-  const shown = explainShown(card.explain, card.created_at, now)
+  const shown = explainShown(saysItself(card) ? undefined : card.explain, card.created_at, now)
   // Talos couldn't read all of the call, or the explanation and Talos (or the agent's own words) contradict each other
   const contradicted = shown.kind === 'ready' && shown.explain.mismatch
   // the plan or the values say it all, unless the explanation does not match or something of the call is not among them
@@ -142,7 +145,11 @@ export function PermissionCardLive(props: Props) {
     sure === 'nothing' ||
     more?.worse === true ||
     (sure === 'explained' && (shown.kind !== 'ready' || unexplained(shown.explain.sentence)))
-  const careful = mismatch || doubt
+  // until the explanation is there neither button is the main one, unless it can't change that: the main button never moves to the other
+  const settling = shown.kind === 'waiting' && !mismatch && sure !== 'nothing'
+  const [wasCareful, setWasCareful] = useState(false)
+  const careful = mismatch || doubt || wasCareful
+  if (careful && !settling && !wasCareful) setWasCareful(true) // an explanation that comes after the give-up time is too late for that
   const face: Face = told
     ? { kind: 'none' }
     : own !== null && sure === 'said'
@@ -160,6 +167,9 @@ export function PermissionCardLive(props: Props) {
   const warnings = plainWarnings(card, shown, doubt || sure === 'explained')
   // the line that Talos can't tell says this already
   const lines = face.kind === 'unknown' ? warnings.filter((w) => w.text !== BLIND_FIND) : warnings
+  // what a yes opens beyond the call comes first, always, in Talos's own words
+  const opens = permissionOpensOf(card)
+  if (opens) lines.unshift({ id: 'opens', text: opens.say })
   if (plan?.hasOtherInputs)
     lines.push({ id: 'plan-more', text: 'There is more in this than the plan you see here. It is in Details.' })
   // the model's words, whatever they say; never among the warnings, which are Talos's
@@ -254,8 +264,8 @@ export function PermissionCardLive(props: Props) {
       <div className="mt-3 space-y-2">
         <ButtonRow>
           <AnswerButton
-            variant={careful ? 'primary' : 'danger'}
-            className={careful ? PHONE_BUTTON : PHONE_BUTTON_OUTLINE}
+            variant={careful && !settling ? 'primary' : 'danger'}
+            className={careful && !settling ? PHONE_BUTTON : PHONE_BUTTON_OUTLINE}
             aria-label={spokenName('Deny', revealHidden(card.kill_label))}
             disabled={busy}
             onClick={onDeny}
@@ -286,6 +296,7 @@ export function PermissionCardLive(props: Props) {
           <Details
             {...props}
             id={detailsId}
+            other={other}
             said={face.kind === 'explained'}
             sessionRules={sessionRules}
             covers={covers}
@@ -307,7 +318,7 @@ export function PermissionCardLive(props: Props) {
             ) : null}
             <AnswerButton
               means={String(careful)}
-              variant={careful ? 'outline' : 'primary'}
+              variant={careful || settling ? 'outline' : 'primary'}
               className={PHONE_BUTTON}
               aria-label={spokenName(primaryWords, revealHidden(title))}
               disabled={busy}
@@ -442,6 +453,7 @@ function callBox(card: CardT) {
 function Details({
   card,
   id,
+  other,
   hash,
   now,
   busy,
@@ -453,6 +465,8 @@ function Details({
   onDenyWithNote,
 }: Props & {
   id: string
+  /** The name of the agent that asks, when it is not Claude. */
+  other: string | undefined
   /** The explanation is the sentence on the face, so it is not said again here. */
   said: boolean
   sessionRules: SessionRuleT[] | null
@@ -463,6 +477,7 @@ function Details({
   useLayoutEffect(() => () => dropTaps(), [])
   const tool = toolOf(card)
   const { command, isCommand, box } = callBox(card)
+  const opens = permissionOpensOf(card)
   const summary = card.fields.find((f) => f.key === 'summary')?.value
   const agent = [summary, command?.description ?? undefined].filter((t): t is string => Boolean(t?.trim()))
   const quotes = [...new Set(agent.map(agentQuote))]
@@ -470,6 +485,17 @@ function Details({
   return (
     <section id={id} aria-label="Details" data-testid="permission-details" className="space-y-2 text-sm">
       <CodeBox testId="permission-call" {...box} />
+      {opens ? (
+        <div data-testid="permission-opens-exact">
+          <p className={LABEL}>What a yes opens, this one time</p>
+          {opens.places.map((p) => (
+            <p key={`${p.how} ${p.path}`} className="mt-1 text-text [overflow-wrap:anywhere]">
+              {p.how === 'write' ? 'Read and change' : 'Read'}:{' '}
+              <code className="font-mono">{revealHidden(p.path)}</code>
+            </p>
+          ))}
+        </div>
+      ) : null}
       {!isCommand && tool !== null ? (
         <p data-testid="permission-tool" className="text-text-2 [overflow-wrap:anywhere]">
           Tool: <code className="font-mono">{revealHidden(permissionVisibleText(tool))}</code>
@@ -480,7 +506,7 @@ function Details({
       ) : null}
       {summary !== undefined || quotes.length > 0 ? (
         <div data-testid="permission-summary">
-          <p className={LABEL}>What your agent says about it</p>
+          <p className={LABEL}>What {other ?? 'your agent'} says about it</p>
           {quotes.length === 0 ? <p className="mt-1 italic text-text-2">{NO_DESCRIPTION_TEXT}</p> : null}
           {quotes.map((q) => (
             <p key={q} className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
@@ -520,7 +546,7 @@ function Details({
         <SessionButton rules={sessionRules} busy={busy} onClick={onAllowSession} />
       ) : null}
       {card.deny_note && onDenyWithNote ? (
-        <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={onDenyWithNote} row={PHONE_CHOICE} />
+        <DenyNote cardId={card.id} hash={hash} other={other} busy={busy} onSend={onDenyWithNote} row={PHONE_CHOICE} />
       ) : null}
       <p className="font-mono text-xs text-text-2" data-testid="card-expiry">
         Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), now)} if untouched
@@ -549,6 +575,7 @@ function Covers({ parts }: { parts: NonNullable<ReturnType<typeof coversParts>> 
 function DenyNote({
   cardId,
   hash,
+  other,
   busy,
   onSend,
   row,
@@ -557,6 +584,7 @@ function DenyNote({
   row?: string
   cardId: string
   hash: string
+  other: string | undefined
   busy: boolean
   onSend: (note: string | undefined) => void
 }) {
@@ -566,15 +594,15 @@ function DenyNote({
     return (
       <div className="mt-2">
         <Button variant="ghost" className={row} disabled={busy} onClick={() => setOpen(true)}>
-          Deny and tell your agent why
+          Deny and tell {other ?? 'your agent'} why
         </Button>
       </div>
     )
   return (
     <div className="mt-2" data-testid="deny-note">
       <Textarea
-        aria-label="Note for Claude"
-        placeholder="Tell Claude what to do instead (optional)"
+        aria-label={`Note for ${other ?? 'Claude'}`}
+        placeholder={`Tell ${other ?? 'Claude'} what to do instead (optional)`}
         className="min-h-16 text-sm"
         value={text}
         disabled={busy}

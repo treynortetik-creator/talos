@@ -2,6 +2,7 @@
 // computer" when the host is not known: an older bridge, or a device not pinned yet (it gets no presence features).
 import { type Host, hostOf } from '@talos-app/protocol'
 import { useTalos } from './client.ts'
+import { macPlace } from './macPlace.ts'
 import { getShell } from './native/shell.ts'
 
 export type HostWords = {
@@ -163,9 +164,9 @@ const MAC_STEPS: HostSteps = {
     "If it doesn't answer you: on your Mac, click the Talos icon at the top of the screen and choose Restart my agent. That stops what it is doing and starts it again.",
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
   answerThere:
-    'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In the window that opens, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
+    'It stopped at a question only the Mac can answer. On your Mac, open Talos and choose Show my agent’s screen… in the Window menu at the top of the screen. In the window that opens, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
   lookThere:
-    "It stopped for a reason this version doesn't know. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen, to see what happened",
+    "It stopped for a reason this version doesn't know. On your Mac, open Talos and choose Show my agent’s screen… in the Window menu at the top of the screen, to see what happened",
   rotate: `If you did not start Talos on a second computer on purpose, this Mac needs a new key. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   dialogHere: "This prompt can't be shown here. Answer it at the Mac.",
   dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at the Mac.',
@@ -186,8 +187,9 @@ export const MAC_APP_CONNECT =
 /** A phone or another browser, for a Mac: the Mac makes the link. */
 export const CONNECT_A_PHONE = 'Connect a phone…'
 /** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, on your Mac, open…"). */
-export const PHONE_LINK_STEP = `on your Mac, open Mac Permissions & Startup, go to Phone & Mac and press ${CONNECT_A_PHONE}`
-export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^on/, 'On')}, which shows a setup link to paste here. On a phone, you can scan the code it shows instead.`
+export const phoneLinkStep = () => `on your Mac, open ${macPlace('accounts')} and press ${CONNECT_A_PHONE}`
+export const macPhoneLink = () =>
+  `${capital(phoneLinkStep())}, which shows a setup link to paste here. On a phone, you can scan the code it shows instead.`
 
 export function hostSteps(host: Host | null): HostSteps {
   if (host === 'mac') return MAC_STEPS

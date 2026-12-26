@@ -66,6 +66,8 @@ export const workerMemoryWords = (dir: string, memory = true): string =>
 export function agentInstructions(o: {
   worker: boolean
   memory?: boolean
+  /** The thread is a project: nothing of the agent's memory or rules is named (its opening text says what it may look up). */
+  project?: boolean
   apps?: boolean
   trust: boolean
   nyxUrl?: string | undefined
@@ -78,7 +80,7 @@ export function agentInstructions(o: {
     o.nyxUrl &&
     `Research for Nyx: save it with \`nyx_remember\`, with its sources and a "Last checked" date, and link the page: ${o.nyxUrl.replace(/\/+$/, '')}/page/<id>.`
   const parts = o.worker
-    ? [WORKER_INSTRUCTIONS, agentDir && workerMemoryWords(agentDir, o.memory), research]
+    ? [WORKER_INSTRUCTIONS, agentDir && !o.project && workerMemoryWords(agentDir, o.memory), research]
     : [mainText(o.env?.TALOS_APP_MAIN_RUNTIME === 'sdk', o.trust), o.apps && APPS_ON_WORDS, research]
   return parts.filter(Boolean).join('\n')
 }

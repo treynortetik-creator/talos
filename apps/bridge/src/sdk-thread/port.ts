@@ -2,8 +2,10 @@
 // wiring, step S2, fills them with the real ones). The runner never reads config, files or the clock any other way.
 import type { Options, SDKControlGetUsageResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { SdkHostPort, WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import type { SaidAgent } from '../other-agents/agents.ts'
 import type { Handoff, WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAskSink } from './can-use-tool.ts'
+import type { FirstTurnPort } from './first-turn.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
 import type { McpSkip } from './mcp-stall.ts'
 import type { SdkOptionDeps } from './options.ts'
@@ -97,6 +99,8 @@ export type RewindResult = { id: string; ok: boolean; text: string }
 export type StoredSdk = {
   rewindResult?: RewindResult
   entry: WorkerEntryT
+  /** The agent whose process and conversation the entry names, when it is not Claude (the hub reads it: hub/server.ts). */
+  agent?: string
   reportedMode?: string
   /** A message waits for a pointer (kept across a park, a stop and a restart: the next start delivers it once). */
   owed: boolean
@@ -161,6 +165,8 @@ export interface SdkThreadPort extends SdkHostPort {
    * reads config.json's `runtime` field behind this; until then it is `cli` for every thread.
    */
   runtime(threadId: string): 'cli' | 'sdk'
+  /** Who answers in this thread (thread-agents.ts); `saved`: the agent saved with it. Absent: only what is saved counts. */
+  agentOf?(threadId: string, saved: string | undefined): SaidAgent | { refused: string }
   /**
    * A reason to wait before this thread's start (the host's seal, or its profile for this folder, is not ready), or null: the start goes on.
    * The runner holds the start for it as for the seal, and asks again after `retryMs` (default: the usual hold). It is asked only while the seal is intact. Absent: nothing to wait for (the Mac host's per-folder sandbox, host-gate.ts).
@@ -189,6 +195,8 @@ export interface SdkThreadPort extends SdkHostPort {
   /** Is a card, a set wake or a job in steps of this thread still open (worker/waiting.ts)? True also when that cannot be told. */
   holdsOpen?(threadId: string): boolean
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */
+  /** Starts a resting session's turn with the message itself (first-turn.ts). None: always with the pointer line. */
+  first?: FirstTurnPort
   handoff?: {
     peek(threadId: string): Handoff | null
     take(threadId: string): Handoff | null

@@ -737,8 +737,8 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
     deps,
     raw,
   )
-  // --json (the Windows tray's "Check Talos"): the rows only, one JSON line, exit 0 whatever they say (the levels carry it).
-  // No key line: the tray copies the relay key from root's own record (talos-wsl.sh relay-key), never from talos's output.
+  // --json (for a program): the rows only, one JSON line, exit 0 whatever they say (the levels carry it).
+  // No key line: the tray copies the relay key from root's own record, never from talos's output.
   if (values.json) {
     io.out(JSON.stringify({ checks: checks.map((c) => ({ level: c.level, name: c.name, detail: c.detail })) }))
     return

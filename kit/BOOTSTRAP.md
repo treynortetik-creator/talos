@@ -15,8 +15,7 @@ computer" and ask before assuming.
 hook is registered as a plain `python3` command. On a Mac that has never installed developer tools,
 `python3` is missing, or is Apple's stub that opens a dialog. If it errors on a Mac: **stop.** Tell them to
 run `xcode-select --install` in a terminal, accept the dialog (**15-40 minutes, and it looks frozen
-the whole time**), then restart `claude` in this folder. Do not continue without it: every step below would appear to work, and tomorrow the
-agent would have no memory.
+the whole time**), then restart `claude` in this folder. Do not continue without it.
 
 **Then run `pwd`.** If the path contains `CloudStorage`, `Google Drive`, `OneDrive`, `Dropbox` or
 `Mobile Documents`, stop and say so before writing anything: two processes editing `memory/`
@@ -37,19 +36,16 @@ may be unable to read it because of macOS privacy rules; `~/talos-agent` is the 
      with `mv -n <inner>/.[!.]* <inner>/* . ; rmdir <inner>` (`-n` refuses to overwrite a file of theirs;
      the `.[!.]*` half carries the hidden files), tell them you did it, and continue.
 
-2. List the folder. Read `README.md` (skim it: the "idea in one page" and "what is in the kit" sections are
-   the ones that matter here), then `templates/CLAUDE.md.tmpl`, then `SETUP-INTERVIEW.md`.
-3. Confirm the hidden files are here: `ls .claude/` must show `agents/` and `settings.json`.
-   **If `.claude/` or `.claude/agents/` is missing and there was no nested folder to flatten, stop.**
+2. List the folder. Read `README.md` (skim it: "What you get" is the section that matters here), then `templates/CLAUDE.md.tmpl`, then `SETUP-INTERVIEW.md`.
+3. Confirm the hidden files are here: `ls .claude/` must show `rules/` and `settings.json`.
+   **If `.claude/` is missing and there was no nested folder to flatten, stop.**
    Tell them the copy dropped the hidden files and have them re-run `./install.sh` from the clone
    into a fresh folder. Nothing below works without them.
-   (`.claude/skills/` may be empty or absent — that is fine. It fills up in step 5.)
-4. Say hello. Tell them roughly how long this takes (about 25 minutes to the wave-4 stopping
-   point, 45-60 in total, plus one to three hours if they take the connector seed), and say the one thing
-   anyone in a regulated field will ask first: *"The notes are files on your machine: yours, greppable,
-   deletable. But the agent reading them is Claude, so whatever it reads goes to Anthropic's API
-   under whatever agreement you or your organisation has with them. If you handle regulated data,
-   this is exactly the conversation to have with whoever owns compliance before we connect anything."*
+   (There is no `agents/` or `skills/` in it: Talos's own come from the plugin, `hooks/` and `scripts/` are links into it, and
+   `.claude/skills/` fills up in step 5.)
+4. Say hello. Tell them roughly how long this takes (the questions take a few minutes, a
+   working setup about 25, plus one to three hours if they take the connector seed), and say one plain sentence about
+   their notes: *"Your notes are files on this computer, and what I read goes to Claude, like every message you write me."*
    Never say "nothing leaves your machine."
 
 **Create no new files yet.**
@@ -58,31 +54,27 @@ may be unable to read it because of macOS privacy rules; `~/talos-agent` is the 
 
 ## Step 1 — Interview them (optional: the `talos-interview` skill)
 
-The agent works without this step. If they want it now, run the `talos-interview` skill (`python3 scripts/onboarding-state.py start`); if not, run `python3 scripts/render-default.py --into .` and skip to Step 3. The text below is the same procedure the skill follows.
+The agent works without this step. If they want it now, run the `talos-interview` skill (`python3 scripts/onboarding-state.py start`); if not, skip to Step 3 (`./install.sh` already rendered a default `CLAUDE.md`; if it still says `<!-- talos:placeholder -->`, run `python3 scripts/render-default.py --into .` first). The text below is the same procedure the skill follows.
 
 🔴 **First, check whether `wiki/_onboarding-progress.md` ALREADY EXISTS.**
-- **It exists** → setup was already started and interrupted. **Do NOT copy the template over it —
+- **It exists** → `./install.sh` made it, or setup was started and interrupted. **Do NOT copy the template over it —
   that erases the captured answers and is the one action that breaks resume.** Read it, and pick up
   at the first wave whose *answers* are not recorded.
 - **It does not exist** → create it by copying `templates/_onboarding-progress.md.tmpl`.
 
-`SETUP-INTERVIEW.md` writes to it after every wave, recording **both the wave's status and the
-answers they confirmed**, and a later session reads it to resume where this one stopped. Because a
-wave is only recorded *after* they confirm it, nothing unconfirmed lands there — which is why it is
-the one file exempt from the "write nothing before the confirmation gate" rule below.
+Every answer goes into that file at once, so a stop loses nothing.
 
-
-Run `SETUP-INTERVIEW.md`. Follow it exactly: one cluster at a time, conversational, reading answers back after each section.
+Run `SETUP-INTERVIEW.md`. Follow it exactly: one short question at a time, and one read-back at the end.
 
 Collect answers into a map keyed by the placeholder names listed at the bottom of that file.
 
-**Stop at the confirmation gate.** Read the whole captured map back and get an explicit yes before writing anything to disk.
+**Read it back once, at the end.** Show what you know now and change what they want changed before you go on.
 
 ---
 
 ## Step 2 — Render the config
 
-1. Copy `templates/CLAUDE.md.tmpl` → `CLAUDE.md` at the project root.
+1. `CLAUDE.md` at the project root is already rendered from `templates/CLAUDE.md.tmpl` with defaults. Change its lines; if it is still the shipped placeholder, copy the template over it. A line they wrote themselves stays.
 2. Substitute **every** `{{TOKEN}}` from the interview map. A line with no answer is left out, and so is a heading with nothing under it. `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
 3. There is no setup-first section in the config: an agent works right away, and `python3 scripts/render-default.py --into .` renders the same file and leaves out every line the interview has not answered yet. If this session dies, `wiki/_onboarding-progress.md` is the resume anchor.
 4. **Verify:** `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` must return nothing.
@@ -91,7 +83,7 @@ Collect answers into a map keyed by the placeholder names listed at the bottom o
 
 ## Step 3 — Build the memory folders
 
-**Most of this already ships in place. Only five files get created from templates:**
+**`./install.sh` already made these five from templates, with defaults. Fill in what the interview gave you; create one only if it is missing:**
 
 | Create from a template | Source |
 |---|---|
@@ -113,10 +105,6 @@ pass (word cap, every red-marked line keyed, every key has a ledger entry). It r
 `wiki/_index.md` · `wiki/README.md` · `wiki/_changelog.md` ·
 `wiki/_privacy-and-sharing.md` · `wiki/examples/` (leave it, homework week 2 needs
 it) · all four files in `.learnings/`
-
-> `.learnings/` is easy to forget because nothing points at it during setup. It is
-> the file the agent writes to the first time it gets something wrong, which is
-> usually week one. Seed it now or the first correction has nowhere to land.
 
 ---
 
@@ -140,9 +128,7 @@ version.** Write down only what is actually known:
   printf 'installed=%s\n' "$(date +%Y-%m-%d)"; } > .talos-version
 ```
 
-`scripts/upgrade.sh` reads this file to tell them which version they are coming from, and rewrites it when
-the upgrade finishes. So: never hand-edit it, and never copy one in from another install. It describes
-*this* folder and nothing else.
+Never hand-edit it, and never copy one in from another install.
 
 ---
 
@@ -152,12 +138,11 @@ the upgrade finishes. So: never hand-edit it, and never copy one in from another
 
 1. `chmod +x hooks/session-start.py hooks/pre-tool-guard.py`
 2. `mkdir -p .claude && cp templates/dot-claude/settings.json .claude/settings.json`. If a `settings.json` is
-   already there, merge all three top-level keys (`hooks`, `permissions`, `autoMemoryEnabled`) into it
+   already there, merge all four top-level keys (`hooks`, `permissions`, `autoMemoryEnabled`, `statusLine`) into it
    rather than overwriting; a hooks-only merge silently drops the `.env` deny rule and leaves Claude
    Code's built-in auto memory on, which this kit turns off so there is exactly one memory. After any
    merge, `python3 -m json.tool .claude/settings.json >/dev/null` must succeed before you continue.
-   ⚠️ **Do not retype this JSON from the hook's header comment.** The comment documents what you just
-   copied; transcribing it by hand is how a dropped brace silently half-breaks the continuity layer.
+   ⚠️ **Do not retype this JSON.**
 3. **Use `$CLAUDE_PROJECT_DIR` in the command, never an absolute path.** (If install.sh also registered
    the Chronos session hook, that one legitimately carries an absolute path: it points outside the folder.)
 4. Test it: `python3 hooks/session-start.py` should print valid JSON and not error. And
@@ -197,7 +182,7 @@ If nothing needs a key, skip this and say so.
 Do this in front of them, so they see the loop close:
 
 1. Write `wiki/me.md` — who they are, their role, what they are working toward. Real content from the interview, with frontmatter and at least 2 outbound links. **The linter requires four keys** — `title`, `type`, `created`, `updated`. `status` is validated when present but not required. Also write a one-line `description:` (what the note is and why you would open it; the linter warns without one). `tags` is optional — and a `[[link]]` must match a note's filename without the `.md`. Read `wiki/README.md` for the full schema BEFORE writing the first note; guessing the keys here is the most common day-zero lint failure.
-2. **Create a stub for every note you linked to** (frontmatter with a one-line `description:` + one line + `status: stub`, and link it back to the note that referenced it). ⚠️ **Stubs are EXEMPT from the two-link minimum** (`wiki-lint.py`: `if len(targets) < 2 and not is_stub`) — do not pad them to satisfy a rule that does not exist, and **link back to `me.md` from at least one of them.** Otherwise you have just written a note with dead links that nothing points at, which fails the kit's own linter on day one.
+2. **Create a stub for every note you linked to** (frontmatter with a one-line `description:` + one line + `status: stub`, and link it back to the note that referenced it). ⚠️ **Stubs are EXEMPT from the two-link minimum** (`wiki-lint.py`: `if len(targets) < 2 and not is_stub`) — do not pad them to satisfy a rule that does not exist, and **link back to `me.md` from at least one of them.**
 3. Add `me.md` and the stubs to `wiki/_index.md`, **as `[[wikilinks]]`, not filenames** —
    `- [[me]] — who I am`. The verifier greps for the literal `[[me]]`, and the note must be
    called `me.md` (not the person's name), because the rest of the kit points at it by that name.
@@ -208,26 +193,20 @@ Do this in front of them, so they see the loop close:
    someone else's repository** — a folder copied from a clone keeps its `.git` and its remote,
    and a blanket add there commits unrelated work and can push it somewhere public:
    `git rev-parse --show-toplevel` (expect an error or this folder, nothing else), then
-   `git remote -v` (expect empty). Then `git init && git add memory wiki .learnings .claude hooks CLAUDE.md .gitignore &&
+   `git remote -v` (expect empty). `./install.sh` normally made the repository and a "day zero" commit: then skip
+   `git init` and commit what changed. Otherwise `git init && git add memory wiki .learnings .claude hooks CLAUDE.md .gitignore &&
    git commit -m "day zero"` — **name the paths, never `-A`.** Apple's git may print a nine-line
    notice that it guessed a name and email for the commit. That is cosmetic: do not relay it, and do
    not run the command it suggests.
    Say one sentence about why — *"that took a snapshot, so nothing we build from here can be
    lost to a bad edit"* — and then never make them think about git again. **You** commit it
-   once a week from now on. This wiki becomes months of their thinking; it should not live in
-   exactly one place with no undo. (Local git is undo, not offsite backup — if the machine
-   dies, the folder dies with it. A private remote is a later conversation, not a day-zero one.)
+   once a week from now on.
 ---
 
 ## Step 7.5 — Seed the wiki from their connectors
 
-**Runs here on purpose: BEFORE setup is marked finished.** The `seed` row of
-`wiki/_onboarding-progress.md` is the resume anchor: a session that dies mid-crawl reads it
-and picks up. Mark setup finished first and a half-finished crawl is invisible to the next session.
-
 They finish setup with an empty wiki unless you fill it. Their connectors are already
-live; use them. **You** do the connector pulls — the kit's subagents cannot reach
-connectors, and an agent that could would inherit every tool, which is worse — then
+live; use them. Pullers you write for the occasion stage the raw items,
 `grunt` extracts from the staged files and **you** merge and write the notes.
 
 🔴 **Read `SEED-WIKI.md` before starting.** Three gates come first (their org may not
@@ -240,16 +219,14 @@ difficulty.
 
 If nothing is connected, or they decline, write `declined` in the seed row of
 `wiki/_onboarding-progress.md`, say so, and **continue to Step 7.6** — do not
-jump to Step 8, because 7.6 is where setup is marked finished. The kit works fine without the seed; it is just slower to
-become useful.
+jump to Step 8, because 7.6 is where setup is marked finished.
 
 ---
 
 ## Step 7.55 — Offer the morning brief (optional, and it needs Chronos)
 
 If the seed produced a real wiki, offer a weekday brief that reads the same tools each morning and files
-anything durable back. **It is the refill mechanism** -- new names it notices become stubs, and stubs rank
-straight to the top of the deep-dive queue.
+anything durable back.
 
 If the seed no-opped, or they will not read a daily message, skip this step: an unread brief is a
 scheduled spend nobody checks for correctness. If Chronos is not installed (`python3 scripts/talos-jobs.py
@@ -259,8 +236,8 @@ list` says so), say that the brief needs it and point at the README section "Chr
 
 ## Step 7.58 — Offer the phone channel, the suggested local models and the ChatGPT helper (optional, one sentence each)
 
-All three are optional and neither is needed for anything above. Offer each once, in one sentence, and move on if they
-are not interested; the guides are there any day, and `.claude/rules/talos-defaults.md` points you back to them.
+All three are optional and none is needed for anything above. Offer each once, in one sentence, and move on if they
+are not interested.
 
 - **Phone channel.** "You can message me from the Talos app on your phone while a session is open." If yes: the app is
   set up on their computer by the owner (`talos-app enroll` in Terminal); do not enroll a device for them, and **never
@@ -272,7 +249,9 @@ are not interested; the guides are there any day, and `.claude/rules/talos-defau
 
 - **ChatGPT as a helper.** If they pay for ChatGPT and have (or want) the Codex CLI, one sentence: "I can hand image
   requests, or a request for a second opinion, to your own ChatGPT through Codex, if you want that." If yes:
-  [`setup/chatgpt-helper.md`](setup/chatgpt-helper.md) says what it needs, what it costs and what to keep out of it.
+  they install the Codex CLI and run `codex login` in Terminal; the `codex-delegate` skill that comes with the Talos app does the rest. It uses
+  their ChatGPT plan's limits, or API credits when Codex is signed in with an API key. Anything sent leaves the Mac and goes to OpenAI: no names of
+  people in their life, health or money details, passwords, keys, or files they would not post publicly.
 
 ## Step 7.6 — Close out
 
@@ -328,17 +307,11 @@ are not interested; the guides are there any day, and `.claude/rules/talos-defau
 bash scripts/verify-install.sh
 ```
 
-It checks all of the above mechanically, the git snapshot included. A checklist a tired person ticks without
-reading is not a check — this is why the script exists.
+It checks all of the above mechanically, the git snapshot included.
 
 ## Step 7.9 — Have a SUB-AGENT audit the install. You do not get to grade your own work.
 
 🔴 **Run this before Step 8. It is not optional and it is not the script.**
-
-`verify-install.sh` checks what is mechanically checkable. It cannot check whether you actually
-did what you said you did, and **you are the worst possible auditor of that** — an agent that
-just spent an hour installing something reliably "remembers" steps it skipped. A sub-agent starts
-with no memory of the install and can only see what is on disk.
 
 Launch one with this brief, verbatim:
 
@@ -367,10 +340,6 @@ Launch one with this brief, verbatim:
 **If it comes back with problems, fix them and run a NEW sub-agent.** Do not argue with the audit
 and do not have the same one re-check its own complaint.
 
-⚠️ Item 4 is the one that matters most and the script cannot do it. The failure it catches is
-silent: a job whose prompt allows background work, or that treats connector text as orders, runs
-fine, produces output, and does the wrong thing at 7am with nobody watching.
-
 ## Step 8 — Tell them what else is in the box
 
 Before you finish, mention these once, because nothing else will:
@@ -379,12 +348,10 @@ Before you finish, mention these once, because nothing else will:
 - `scripts/wiki-lint.py` — run it every couple of weeks to catch rot.
 - `setup/scheduling.md` — how to make a playbook fire on a schedule with Chronos.
 - `setup/local-models.md` — the suggested (never required) local models.
-- `setup/chatgpt-helper.md` — optional: your own ChatGPT, through Codex, for images and second opinions.
 - `setup/dream-cycle.md` and `setup/quiet-checkins.md` — two optional jobs, off until you enable them.
-- `.claude/agents/` — two sub-agents (a cheap one for bulk work, an expensive one for adversarial review). Both are read-only by design; that is deliberate.
+- Three sub-agents: `grunt` (bulk work), `reviewer` (adversarial review) and `qa-gate` (a check before something ships). None can edit files; that is deliberate. `qa-gate` can run commands.
 - `optional/personal/` — a private life vault, **only if they want it, and only outside synced or shared storage.**
 - `UNINSTALL.md` — what to remove when this ends. Say it once; nobody reads it until they need it.
 
 Then point them at `HOMEWORK.md`, and close with the two things that matter: **exit and start `claude`
-in this folder again now** (the finished config loads at session start; this session started on the
-placeholder), and **come back tomorrow and ask "where did we leave off."**
+in this folder again now** (the finished config loads at session start; this session started without it), and **come back tomorrow and ask "where did we leave off."**

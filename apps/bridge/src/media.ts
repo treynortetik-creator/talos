@@ -23,6 +23,7 @@ import { foldName } from './guards/os-sandbox-folder.ts'
 import { withoutCameraData } from './jpeg-metadata.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
+import { realFileOrNull } from './real-file.ts'
 import type { RelayHttp } from './relay-http.ts'
 import { isSameOneNameFile, openResolvedNoFollow, readRegularFile } from './safe-open.ts'
 import { AUDIO_MIME, UPLOAD_COPY_PREFIX } from './tts.ts'
@@ -136,7 +137,7 @@ export type Downloaded = { path: string; mime: string; ref: AttachmentRefT }
 const HEIC_CONVERT_MS = 20_000
 
 /** Whose path is being judged: a thread's own session (`worker`) has the tighter rules `checkUploadable` applies. */
-export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string }
+export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string; closed?: string[] }
 
 export class MediaStore {
   constructor(
@@ -274,6 +275,8 @@ export class MediaStore {
       leadCwd?: string
       leadParentCwd?: string
       thread?: string
+      /** The folders closed to this project (supervisor/project-start.ts). */
+      closed?: string[]
       /** Which system's disk rules to judge by (a test sets it); the running system's by default. */
       platform?: NodeJS.Platform
     } = {},
@@ -305,6 +308,8 @@ export class MediaStore {
       // a lead: nothing inside the protected roots its marker lists
       const why = leadAttachRefusal(opts.leadCwd, realPath, opts.leadParentCwd)
       if (why) throw new MediaError(`${why}: ${basename(path)}`)
+      if (opts.closed?.some((c) => inside(realPath, realFileOrNull(c) ?? c, platform)))
+        throw new MediaError(`this file is closed to this project, so the project can't send it: ${basename(path)}`)
     }
     return { realPath, size: st.size, dev: st.dev, ino: st.ino }
   }

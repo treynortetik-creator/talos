@@ -391,7 +391,7 @@ describe('event body', () => {
 })
 
 describe('events', () => {
-  // The one registry of named events (docs/HOOKS-AND-COMMANDS.md B2). Names, payload shapes and the moved constants.
+  // The one registry of named events. Names, payload shapes and the moved constants.
   const CARD = 'c_01HZX0000000000000000000AA'
 
   describe('the events registry', () => {

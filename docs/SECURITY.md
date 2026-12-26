@@ -167,7 +167,8 @@ second bridge with the same key replaces the first.
 - Browsers sign in with a passkey, with user verification required. There is no password and no email reset. The iPhone and
   Mac apps use a one-time setup code instead.
 - A new passkey needs a live setup code. Five wrong codes from one address lock that address out for 10 minutes. Behind your own proxy this
-  works only if the proxy sets `X-Real-IP` to the visitor's address itself and overwrites whatever the visitor sent.
+  works only if the proxy sets `X-Real-IP` to the visitor's address itself and overwrites whatever the visitor sent. If it only adds to
+  `X-Forwarded-For`, set `IGNORE_X_REAL_IP=1`.
 - A device gets data only after a yes at the Mac. Until then data routes answer `403 device_not_pinned`.
 - You compare four words before that yes, with one exception: in first setup, while no device was ever paired, your click on
   **Connect this Mac** pairs the Mac app's own window without them. The Mac checks that window's whole key instead.
@@ -183,6 +184,9 @@ second bridge with the same key replaces the first.
   The bridge checks it against the devices it trusts before the agent sees it.
 - A card answer is bound to a hash of the card. It counts once, not after the card expires, and for 12 hours at most.
 - What the Mac sends to a device is not signed, neither replies nor history. A hostile relay could change or invent it.
+  One exception: the link and code for signing in to ChatGPT or Gemini. A device that knows the key of its Mac shows them only with that
+  Mac's signature. A device paired before the key was kept doesn't know it and shows them unchecked, until
+  it is paired again.
 - A signed message is accepted for up to 8 days, so a hostile relay could deliver a real one late.
 - In Chrome and similar browsers, a page your agent shows in a chat can catch a few of the keys you type.
 - Messages not sent yet wait in the device's browser storage, not encrypted by Talos.
@@ -220,7 +224,7 @@ second bridge with the same key replaces the first.
 - A settings change is made without a card if you wrote in that thread in the last two hours and nothing from outside arrived there
   since. Kinds you always allow skip the card without that. Setting up a thread's own session has its own rule: no card if nothing from
   outside arrived since your latest message, however long ago. The settings lock (`settings_lock`) turns all of this off.
-- Linking another Talos or removing a device needs no card, unless the settings lock is on or outside text arrived since you last wrote. The device you
+- Linking another Talos or removing a device needs no card. Your agent is refused it while the settings lock is on or when outside text arrived since you last wrote. The device you
   last wrote from can't be removed this way.
 - A tripwire hashes `devices.json` and the security fields of `config.json` and reports changes made outside Talos. It undoes nothing.
 

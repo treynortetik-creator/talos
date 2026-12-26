@@ -880,11 +880,11 @@ export function folderSettingsProblem(
   return null
 }
 
-/** The two refusal lines (the same words on the Mac: docs/FOLLOWUPS.md R3-1). */
+/** The two refusal lines (the same words on the Mac). */
 const CLONE_LINE = 'This folder contains the Talos code, or is inside it. Pick another folder and start again.'
 const BUN_LINE = 'This folder contains the program Talos runs on, or is inside it. Pick another folder and start again.'
 
-/** The clone (`<bridgeDir>/../..`) and the bun, by real path: the two places a session must never be able to write (R3-1). */
+/** The clone (`<bridgeDir>/../..`) and the bun, by real path: the two places a session must never be able to write. */
 export function recordedBridgePaths(trusted: TrustedBridge): {
   clone: string
   bridgeDir: string

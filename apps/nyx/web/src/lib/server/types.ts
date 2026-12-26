@@ -1,4 +1,4 @@
-// What the core sends each screen, as the app reads it. The API's own shapes (docs/API.md) are mapped into these in validate.ts;
+// What the core sends each screen, as the app reads it. The API's own shapes are mapped into these in validate.ts;
 // the page shapes further down are PROVISIONAL (see paths.ts). Day = 'YYYY-MM-DD' in the person's zone; Instant = ISO time with a zone.
 export type Day = string;
 export type Instant = string;
@@ -134,7 +134,7 @@ export type Mine = MineNew | MineSetUp;
 export interface PagePerson extends Person {
   me: boolean;
 }
-/** A page this one disagrees with (docs/API.md 6.3): the other page, its one line, and the dates of its side. */
+/** A page this one disagrees with: the other page, its one line, and the dates of its side. */
 export interface Disagreement {
   id: string;
   title: string;
@@ -231,7 +231,7 @@ export interface SetupStatus {
   truncated: boolean;
 }
 
-/** One result of GET /api/search (docs/API.md 9, as src/rest-search.ts sends it). */
+/** One result of GET /api/search (as src/rest-search.ts sends it). */
 export interface SearchHit {
   id: string;
   title: string;
@@ -253,7 +253,7 @@ export interface SearchResult {
   nextCursor: string | null;
 }
 
-/** One row of a place's list (docs/API.md 6.2, 8.3). */
+/** One row of a place's list. */
 export interface PlaceRow {
   id: string;
   title: string;
@@ -263,7 +263,7 @@ export interface PlaceRow {
   checked: Day;
   review: Review | null;
 }
-/** GET /api/places/:id (docs/API.md 10) for a team or the company. `name` is the team's own name, or the company's. */
+/** GET /api/places/:id for a team or the company. `name` is the team's own name, or the company's. */
 export interface PlaceInfo {
   kind: 'team' | 'company';
   name: string;
@@ -274,7 +274,7 @@ export interface PlaceInfo {
   curators: PagePerson[];
   can: { addPage: boolean; suggestPage: boolean };
 }
-/** GET /api/places/:id/pages (docs/API.md 8.3): counts ignore the filters; `total` is for the filters in force. */
+/** GET /api/places/:id/pages: counts ignore the filters; `total` is for the filters in force. */
 export interface PlacePages {
   counts: { all: number; due: number; yours: number };
   total: number;

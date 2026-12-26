@@ -1,5 +1,5 @@
 // The new shared page's fields, as text, and what both the browser and the server need of them: the form a browser posts, the checks made before anything is sent
-// (a shared page needs an owner, a source and a source date: UI-SPEC rule 4), and the body of POST /api/proposals (docs/API.md 11.9).
+// (a shared page needs an owner, a source and a source date: web/README rule 4), and the body of POST /api/proposals.
 import { isDay } from './dates.ts';
 import { linkCode, reviewByCode } from './proposalfields.ts';
 import type { ListKind } from './places.ts';
@@ -24,7 +24,7 @@ export const emptyNew = (): NewValues => ({ title: '', oneLine: '', body: '', so
 export type NewKey = (typeof NEW_KEYS)[number] | 'reviewer' | 'other';
 export type NewCode = 'required' | 'too_long' | 'bad_format';
 export type NewErrors = Partial<Record<NewKey, NewCode>>;
-/** The core's limits (docs/API.md 3, and the proposals' section of 100). */
+/** The core's limits (a section of 100 is the proposals' own). */
 export const NEW_MAX = { title: 200, oneLine: 500, body: 200_000, sourceText: 500, section: 100, sourceLink: 2_000 } as const;
 
 const text = (fd: FormData, name: string): string => {
@@ -87,7 +87,7 @@ export function newErrorWords(k: Exclude<NewKey, 'other' | 'reviewer'>, code: Ne
 export type SendMode = 'publish' | 'ask' | 'suggest';
 export const isMode = (v: unknown): v is SendMode => v === 'publish' || v === 'ask' || v === 'suggest';
 /**
- * The body of POST /api/proposals for a new page (docs/API.md 11.9). `reason` is required by the core and the form has no box for one: it is the one line
+ * The body of POST /api/proposals for a new page. `reason` is required by the core and the form has no box for one: it is the one line
  * (what the page is for). A curator's "publish now" is `approve_now: true`. "Ask another curator first" and a suggestion are the same call without it: the
  * core picks who is asked (a curator other than the person, when there is one).
  */

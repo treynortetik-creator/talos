@@ -309,7 +309,7 @@ if [ "$PURGE_APP" = 1 ]; then
     echo "  Talos.app is not removed, and opening it sets the background helper up again: quit it, and delete it if you are done with it."
     _login="$AGENTS_DIR/app.talos.desktop.plist"
     if [ -e "$_login" ] || [ -L "$_login" ]; then
-      echo "  Talos.app is set to open at every login: turn off \"Open Talos when I log in\" (Mac Permissions & Startup > General) before you quit it, or delete $_login"
+      echo "  Talos.app is set to open at every login: turn off \"Open Talos when I log in\" (Settings > This Mac > General) before you quit it, or delete $_login"
     fi
     echo "  If Talos is listed in System Settings > General > Login Items, remove it there too."
   fi

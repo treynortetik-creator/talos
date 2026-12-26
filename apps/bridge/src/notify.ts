@@ -153,7 +153,7 @@ export function textNotification(a: {
   run?: boolean
   files?: Array<{ path: string; mime: string; name: string }>
   notes?: string[]
-  /** The signed `/share` page (docs/V2-FEATURES.md V4.3): `text` is the typed note, this is DATA, wrapped external. */
+  /** The signed `/share` page: `text` is the typed note, this is DATA, wrapped external. */
   shareContent?: ShareContentT | undefined
   /** Extra meta from the memory browser's ref check (`memory_root`, `memory_path`, `memory_changed`). */
   extraMeta?: Record<string, string> | undefined
@@ -227,7 +227,7 @@ export function quoteOf(text: string): string {
   return chars.length <= REPLY_QUOTE_MAX ? flat : `${chars.slice(0, REPLY_QUOTE_MAX - 1).join('')}…`
 }
 
-// ---- share to Talos (docs/V2-FEATURES.md V4.3, V4.7) -----------------------------------------------------------
+// ---- share to Talos -----------------------------------------------------------
 
 /** Shares carry up to 32k of text plus a 4k note. */
 const SHARE_WRAP_MAX = 36_500
@@ -307,7 +307,7 @@ export function shareItemNotification(a: {
 }
 
 /**
- * Driving mode (V4.1.4): owner-trust notifications carry `driving="true"` while it is on, so the agent answers in
+ * Driving mode: owner-trust notifications carry `driving="true"` while it is on, so the agent answers in
  * short spoken sentences. External and system rows never get it.
  */
 export function withDrivingMeta(n: Notification, driving: boolean): Notification {

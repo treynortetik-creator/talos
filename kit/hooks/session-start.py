@@ -654,8 +654,8 @@ def refresh_index_in_background():
             return
         idx = os.path.join(PROJECT_DIR, ".index")
         stamp = os.path.join(idx, ".last-index-ok")
-        if not (C.contained(script) and C.contained(idx) and C.contained(os.path.join(idx, "index.log"))):
-            return                            # the script is EXECUTED and the log is WRITTEN: neither may sit behind a link
+        if not (_own_code(script) and C.contained(idx) and C.contained(os.path.join(idx, "index.log"))):
+            return                            # the script is EXECUTED: this release's own; the log is WRITTEN: never behind a link
         try:
             if (time.time() - os.path.getmtime(stamp)) / 3600.0 < INDEX_REFRESH_HOURS:
                 return

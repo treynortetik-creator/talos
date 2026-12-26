@@ -1,12 +1,7 @@
 # UPGRADE — instructions for the agent
 
-**You are a Claude Code agent. The person who started you is already running an agent from
-an older version of this kit, and wants the new one without losing what you remember. This
-file is your procedure.**
-
-Work through it in order. Confirm each step before moving on. Talk to them like a person —
-they have a working agent and something is about to be written over. Say what you are doing
-before you do it.
+**For the agent of somebody who is already running an older version of this kit and wants the new one.** Work through it in order, and say what you
+are doing before you do it.
 
 > **If they have NO agent yet, you are in the wrong file.** That is `BOOTSTRAP.md`, and this
 > procedure will refuse to run against an empty folder.
@@ -15,9 +10,16 @@ before you do it.
 
 ## What an upgrade actually is
 
+**First, which agent is this?**
+
+- `hooks/` in the agent folder is a link (`ls -l`): it runs on the plugin, and `upgrade.sh` refuses it. Use `talos update --dry-run`,
+  then `talos update` (README, "Updating, rolling back, restoring a file"). Stop reading here.
+- `hooks/` is a real folder and there is a `.talos-version`: this procedure.
+- No `.talos-version` at all (kit 1.x): `./install.sh --agent-dir <agent folder>` in the clone shows a plan and changes nothing; the same
+  with `--apply` does all of the steps below, hooks included.
+
 You update the clone (`git pull` in the folder you ran `./install.sh` from), then this procedure carries
-the new code into the agent folder. `./install.sh` is for first installs and refuses a folder that already
-has `.talos-version`. Two halves, and the whole job is keeping them apart:
+the new code into the agent folder. Two halves, and the whole job is keeping them apart:
 
 - **CODE** — hooks, scripts, templates, the docs. Replaced wholesale. This is what they are
   upgrading *for*.
@@ -25,28 +27,16 @@ has `.talos-version`. Two halves, and the whole job is keeping them apart:
   `.claude/settings.json`, `.learnings/`. Never written. Not merged, not
   "carefully updated." Not touched.
 
-The boundary is a file: **`.upgradeignore` at the root of the new kit.** It is the same
-gitignore-style idiom, and it lists what an upgrade must never overwrite.
-Everything it does not name is code. Read it — it explains its own hard cases — and do not
-improvise around it.
-
-🔴 **Both ways of getting this wrong are silent.**
-
-- A plain copy that refuses to overwrite (`cp -n`, which is also the by-hand fallback in a first
-  install; `install.sh` itself uses a tar pipe into an empty folder) keeps any file that already exists. Point an old agent at a new kit that way and they keep every old hook,
-  receive none of the fixes, and are told it worked.
-- "Just copy it all over" destroys months of accumulated notes in about a second.
-
-Neither prints an error. That is why this is a script and a checklist rather than judgement.
+The boundary is a file: **`.upgradeignore` at the root of the new kit.** It lists what an upgrade must never overwrite.
+Everything it does not name is code. Do not improvise around it: a plain `cp -n` keeps every old hook and says it worked, and copying
+everything over destroys their notes.
 
 ---
 
 ## Step 0 — Orient (touch nothing yet)
 
 1. **`python3 --version`.** The hooks and the linter are Python and the upgrade's own tooling
-   is Python. If it errors, stop and send them to `xcode-select --install` (15-40 minutes on a
-   work network, and it looks frozen the whole time). Everything below would appear to work
-   and leave them with a dead hook.
+   is Python. If it errors, stop and send them to `xcode-select --install` (15-40 minutes, and it looks frozen the whole time).
 
 2. **Find the two folders and say them out loud.**
    - the **new kit**: the updated clone (`git pull` first), containing `BOOTSTRAP.md` and
@@ -58,10 +48,7 @@ Neither prints an error. That is why this is a script and a checklist rather tha
    copied over the agent" at the bottom.
 
 3. **`pwd` on the agent folder.** If the path contains `CloudStorage`, `Google Drive`,
-   `OneDrive` or `Dropbox`, say so before writing: a sync client mid-upgrade can resurrect
-   half the old files an hour later. Pausing sync for ten minutes is the fix.
-
-**Write nothing yet.**
+   `OneDrive` or `Dropbox`, say so before writing: have them pause the sync first.
 
 ---
 
@@ -71,16 +58,8 @@ Neither prints an error. That is why this is a script and a checklist rather tha
 cat "<agent folder>/.talos-version"
 ```
 
-- **The file exists** → it names the version, the commit it was installed from (`source_commit`), and
-  when it was installed. Tell them the jump: *"you are on 1.0.0, this is 1.2.0."*
-- 🔴 **The file does not exist** → **this is normal and it is not a fault.** Nothing before
-  1.0.0 stamped a version, so every agent installed before then is unstamped, including the
-  first one anybody outside this project ever ran. Say exactly that, because "your install is
-  missing a file" is the wrong thing for them to hear about their working agent. The upgrade
-  handles it and writes the stamp on the way out.
-
-Do not try to reconstruct the old version from file dates or by diffing. It does not change
-what the upgrade does, and a confident wrong answer is worse than "unstamped, pre-1.0.0."
+It names the version, the commit it was installed from (`source_commit`), and when it was installed. Tell them the jump. No such file: see the
+top; do not guess a version.
 
 ---
 
@@ -102,10 +81,9 @@ This writes nothing. It prints five lists and you must actually read them:
 
 🔴 **If `PROTECTED` is 0, or does not include `memory/` and their wiki notes, STOP.** Either
 `.upgradeignore` is missing from the new kit or you are pointed at the wrong folder. Do not
-continue and do not "fix" it by hand — an upgrade that thinks the user owns nothing is one
-command away from proving it.
+continue and do not "fix" it by hand.
 
-Show them the counts in one line. Do not paste the whole plan into the chat unless they ask.
+Show them the counts in one line.
 
 ---
 
@@ -114,11 +92,8 @@ Show them the counts in one line. Do not paste the whole plan into the chat unle
 The upgrade **never deletes anything** — not one path, ever. So anything the new kit stopped
 shipping stays where it is, and gets listed instead. Two kinds show up:
 
-- **Theirs.** Notes, exports, an archive they downloaded, a folder they made. Leave it. Say
-  nothing beyond "these are yours, untouched."
-- **Ours, from an older release.** Early builds shipped files this kit no longer has, for example
-  `hooks/job-inbox.py` and the `.agent-state/` mailbox from the pre-CLI design (see "Coming from the
-  Desktop-app era" below). They are dead weight now.
+- **Theirs.** Leave it.
+- **Ours, from an older release**, for example `hooks/job-inbox.py` and the `.agent-state/inbox/` mailbox.
 
 🔴 **Order matters for hooks.** If a stale file is one that `.claude/settings.json` still registers as a
 hook, remove that **registration first** and delete the file **second**. A hook whose script is missing makes
@@ -127,20 +102,14 @@ Bash call**. (The hook commands this kit ships now fail open when their file is 
 does not.) `upgrade.sh` lists these under `HOOKS TO RECONCILE` as `STALE`.
 
 **Offer to delete the second kind, one file at a time, and never delete anything without a
-yes.** A pruning step that guesses is how an upgrade eats a file somebody wrote that happens
-to resemble one we stopped shipping.
+yes.**
 
 ---
 
-## Step 4 — Back up. This step is not optional and it is not skippable.
+## Step 4 — The backup
 
-`upgrade.sh` takes a full copy before it writes a single byte, with no flag to turn that off,
-and refuses to continue if the copy comes back short. You do not have to do anything for this
-— but you do have to **tell them where it went and what the undo command is**, in that
-message, before you run the upgrade. A backup nobody can find is not a backup.
-
-If their folder is a git repo, the script also commits a pre-upgrade snapshot. Both, not
-either: git is undo, the copy is what survives a bad git.
+`upgrade.sh` takes a full copy before it writes a single byte, and refuses to continue if the copy comes back short. **Tell them where it
+went and what the undo command is**, in that message.
 
 ---
 
@@ -156,37 +125,20 @@ shares no code with the one that did the writing → stamps `.talos-version` →
 
 If it stops with `PROTECTED FILES WERE CHANGED`, that is a bug in the kit and not in their
 folder. Roll back (step 8), tell them plainly that the upgrade was defective and their data is
-intact, and report it. Do not attempt a repair.
+intact, and report it.
 
 ---
 
 ## Step 6 — Reconcile the hooks by hand
 
-🔴 **This is the step that is easy to skip and expensive to skip.**
+`.claude/settings.json` is protected, so a **new hook can ship and never be registered**. `upgrade.sh` names every such hook under
+`HOOKS TO RECONCILE`. If it lists anything:
 
-`.claude/settings.json` is protected, because it holds permission grants they have built up
-over months and cannot reconstruct. The price of that protection is that a **new hook can ship
-and never be registered** — the silent no-op, back by another door.
-
-So `upgrade.sh` prints a `HOOKS TO RECONCILE` section naming every hook the new kit registers
-that their settings.json does not. If it lists anything:
-
-**The tool for this (1.2.0):** `python3 "<new kit>/scripts/settings-merge.py" --agent-dir "<agent folder>" --template "<new kit>/templates/dot-claude/settings.json"`
+`python3 "<new kit>/scripts/settings-merge.py" --agent-dir "<agent folder>" --template "<new kit>/templates/dot-claude/settings.json"`
 is a dry run that prints which hook registrations it would add; the same command with `--apply` writes them, after
-a timestamped backup next to the file, and touches nothing else (permissions, plugins, their own hooks and the
-Chronos hook stay exactly as they are). It never changes a matcher or rewrites a wrapper you already have: it reports
-those, and the by-hand steps below cover them. Use it, then run step 4 below to check the JSON.
-
-By hand, if you prefer:
-
-1. Open `<new kit>/templates/dot-claude/settings.json` and their `.claude/settings.json`.
-2. Merge the missing **hooks** entries into theirs. **Keep their `permissions` block exactly
-   as it is** — that is the part that is theirs.
-3. ⚠️ **Do not retype the JSON from memory or from a comment.** Copy the block. A dropped
-   brace here half-breaks the continuity layer and nothing says so.
-4. `python3 -m json.tool "<agent folder>/.claude/settings.json" >/dev/null` must succeed.
-5. If the new kit added hook *files* that need to be executable:
-   `chmod +x "<agent folder>"/hooks/*.py`
+a timestamped backup next to the file, and touches nothing else. It never changes a matcher or rewrites a wrapper you already have: it reports
+those; copy such a command from the template by hand (never retype it, keep their `permissions` block), then
+`python3 -m json.tool "<agent folder>/.claude/settings.json" >/dev/null` must succeed.
 
 Then re-run `bash scripts/verify-install.sh` in their folder — it fails if the pre-tool guard is
 unregistered, which is the check that catches a merge you thought you did.
@@ -195,10 +147,6 @@ unregistered, which is the check that catches a merge you thought you did.
 --agent-dir "<agent folder>" --kit-dir "<new kit>"` adds it to Chronos, disabled. Jobs that already exist,
 and any prompt the user edited, are never overwritten. **The upgrade never touches Chronos itself.** Chronos
 lives in the Talos repository (`apps/chronos`) and comes with it: updating the Talos clone updates Chronos.
-
-**A worked example.** An agent installed from a kit that predates the pre-tool guard gets the new code, the
-gate goes green (the new code is sound), and `verify-install.sh` reports exactly one failure: guard
-unregistered. That is this step's work, not a fault of the upgrade. Do the merge, re-run, and it clears.
 
 **`claim-gate` is gone.** Copying files removes nothing, so take it out yourself: the two entries that run
 `hooks/claim-gate.py` (`Stop`, and `UserPromptSubmit` with `inject`) from `.claude/settings.json`, leaving every other
@@ -219,10 +167,7 @@ line.
 
 - **`ALL <n> CHECKS PASSED`** (the number grows as the suite does) → the code you
   just installed works in their folder. Done.
-- **Anything else** → 🔴 **roll back.** Not "investigate first," not "probably fine." They
-  have a working agent and a backup taken four minutes ago; the cost of rolling back is
-  nothing and the cost of leaving a half-upgraded agent in place is a week of strange
-  behaviour they will not connect to today.
+- **Anything else** → 🔴 **roll back.** Not "investigate first."
 
 **One thing this is not:** `verify-install.sh` is a *report*, not the gate. It grades **their
 setup**, which can be legitimately incomplete — an interview that never finished, an empty
@@ -255,40 +200,16 @@ Give them a short, specific summary. Not "the upgrade succeeded":
 - anything left on their plate: hooks merged (or not), stale files they declined to delete,
   `verify-install.sh` failures that are about setup rather than the upgrade
 
-Then two things, in this order:
-
-1. **Skim `.upgradeignore` in the new kit.** If they have put something valuable somewhere it
-   does not name — a folder of their own at the root is fine, since nothing is ever deleted,
-   but a file sitting *inside* a kit directory is not — say so now, while it is cheap.
-2. 🔴 **Tell them to exit `claude` and start it again in the folder.** The new hooks register at
-   session start. Until they do, they are running the new files with the old session, and the
-   thing they upgraded for is not loaded yet.
+🔴 **Tell them to exit `claude` and start it again in the folder.** The new hooks register at session start.
 
 Finally: write one line in `memory/` about the upgrade — version, date, anything you had to
-merge by hand. The next session inherits nothing else about today.
-
----
-
-## Done-criteria — verify each, out loud
-
-- [ ] `.talos-version` exists and names the new version
-- [ ] `bash scripts/self-test.sh` in their folder ends in `ALL <n> CHECKS PASSED`
-- [ ] `python3 -m json.tool .claude/settings.json` succeeds
-- [ ] `bash scripts/verify-install.sh` output has been read to them, failures explained
-- [ ] their `CLAUDE.md` still contains whatever they added to it by hand
-- [ ] `ls memory/` and `ls wiki/` show their notes, at the count they had this morning
-- [ ] the backup folder exists, and they know the path and the undo command
-- [ ] `python3 hooks/session-start.py` prints valid JSON
-- [ ] If a box cannot be checked, **say which and why.** Do not report success you did not
-      verify.
+merge by hand. Do not report success you did not verify.
 
 ---
 
 ## Have a SUB-AGENT audit it. You do not get to grade your own upgrade.
 
-Same reason as BOOTSTRAP step 7.9, and more so: you have just spent twenty minutes moving
-files and you will "remember" merging a hooks block you did not merge. Launch one with this
-brief, verbatim:
+Launch one with this brief, verbatim:
 
 > You are auditing a Talos Agent upgrade another agent just performed. **Assume nothing it
 > claims is true.** The files on disk are your only evidence.
@@ -317,8 +238,6 @@ audit and do not have the same one re-check its own complaint.
 
 ## If the new kit was already copied over the agent
 
-It happens: they ran `cp -R` of the clone into their agent folder. What you have depends on what the copy did.
-
 1. **Stop writing anything.**
 2. If the folder is a git repo — and it should be, BOOTSTRAP step 7 makes one —
    `git status` will show exactly which of their files were overwritten, and
@@ -330,128 +249,30 @@ It happens: they ran `cp -R` of the clone into their agent folder. What you have
 
 ---
 
-## Coming from 1.0.x: the hot-file config, the ledger and the new hooks (1.1.0)
+## What the upgrade does not bring
 
-1.1.0 changes what `CLAUDE.md` is meant to look like, and adds files that an existing agent does not have. The
-upgrade replaces code and adds files, and **never edits their `CLAUDE.md`**, so these are conversations, not
-automatic steps. Offer them, one at a time, and never do one without a yes.
+It never edits their `CLAUDE.md`, never deletes and never touches Chronos. Offer these one at a time, never without a yes.
 
-1. **The hooks (step 6 already covers this).** `HOOKS TO RECONCILE` will list the new ones:
-   `append-only-guard.py`, `timeline-guard.py`, `agent-log.py`, `channel-debt.py`, `check-vault.py`, `hands-free.py` and the `statusLine`. The last one is not a hook
-   but lives in the same file; merge it too. All of them are optional, and `verify-install.sh` reports them as
-   notes rather than failures.
-2. **`memory/rules-ledger.md`.** New agents get it in BOOTSTRAP. For an existing one, render
-   `templates/rules-ledger.md.tmpl` (replace `{{FAMILIAR_NAME}}` with the name in their
-   `CLAUDE.md`). `verify-install.sh` fails without it, because the new lint reads it.
-3. **Their `CLAUDE.md` stays as it is.** Talos's rules now live in `.claude/rules/`, and `templates/CLAUDE.md.tmpl`
+1. **`memory/rules-ledger.md`.** If it is missing, render `templates/rules-ledger.md.tmpl` (replace `{{FAMILIAR_NAME}}` with the name in their
+   `CLAUDE.md`); `verify-install.sh` fails without it.
+2. **Their `CLAUDE.md` stays as it is.** Talos's rules now live in `.claude/rules/`, and `templates/CLAUDE.md.tmpl`
    holds none, so do **not** offer to replace their file with it: that would drop the rules their file holds.
-4. **Memory search is opt-in.** Mention `bash scripts/memory/setup.sh` and `setup/memory-search.md`; do not run it
-   unasked (it downloads about 370 MB).
-5. **Chronos moves to 0.2.1 only if they update it** (the Chronos clone is a detached checkout, so `git pull` does
-   nothing there: see "Moving Chronos" in the 1.1.2 section below). The upgrade never touches Chronos. New jobs arrive with `talos-jobs.py register`, disabled.
-   `talos-memory-index` is now a plain command job and needs Chronos 0.2.1; on an older one `register` skips it
-   and says so. An already-registered `talos-memory-index` that still runs `claude -p` keeps working. To switch it
-   to the command version: remove that one entry from `~/.config/chronos/jobs.json` and delete
-   `~/.config/chronos/jobs/talos-memory-index/`, then run `python3 scripts/talos-jobs.py register --agent-dir .`
-   and `python3 scripts/talos-jobs.py enable talos-memory-index`.
-
----
-
-## Coming from 1.1.1: restricted jobs, symlink containment, fail-closed guards (1.1.2)
-
-1.1.2 is a trust-hardening release. The code (hooks, scripts, docs) arrives with the normal upgrade. Three things
-need a person, because they touch what the upgrade never writes:
-
-1. **Chronos must be 0.2.2 first, and it is the Chronos that launchd RUNS that counts.** Restricted jobs need it; an
-   older Chronos ignores the setting and would run a "restricted" job with permission prompts skipped. `talos-jobs.py`
-   reads the version from the runtime named in `~/Library/LaunchAgents/io.github.chronos.tick.plist` (not from the clone
-   Talos made, which can be newer than what is installed), and refuses to register, enable or harden restricted jobs when
-   that version is older than 0.2.2 **or cannot be determined**. *Moving Chronos:* Chronos now
-   lives in the Talos repository (`apps/chronos`). Run the root `./install.sh` again: when the Chronos it recorded is
-   another one (the older `~/.local/share/talos/chronos` clone), it runs this Chronos's installer, which rewrites the launchd
+3. **Chronos must be 0.2.2 or newer** for the jobs that use Claude, and it is the Chronos the timer RUNS that counts. Run the root
+   `./install.sh` again: when the Chronos it recorded is another one, it runs this Chronos's installer, which rewrites the launchd
    plist and keeps your config and jobs. `./install.sh --reinstall-chronos` runs it again whatever is recorded; do that after
-   pulling a clone that lives under Desktop, Documents or Downloads, where Chronos runs from a copy in `~/.local/share/chronos`
-   that a pull does not change. A Chronos of your own (`--chronos-path`) lasts until the next plain `./install.sh`, which moves
-   Chronos back to `apps/chronos` and says so. Or stay on 1.1.1's behaviour on purpose.
-2. **Jobs already registered keep running exactly as before until you harden them.** Run
-   `python3 scripts/talos-jobs.py harden --agent-dir "<agent folder>" --kit-dir "<new kit>"`. It sets `restricted` and the
-   tool list on each registered `talos-*` Claude job, replaces a job's `prompt.md` / `guard.md` only if it is still
-   byte-for-byte what 1.1.1 shipped (an edited one is kept and reported, and you should check that every command it
-   runs is one the tool list allows), and never touches the index command job, your own jobs or a job that already has
-   a `restricted` key. A job that was armed `in_session` has that switched off (a restricted job cannot run in a live
-   session). Every result is validated first; if any job would end up invalid, nothing is written. To record that you want full access instead, pass `--full-access`. `talos-jobs.py list` then
-   shows RESTRICTED or FULL ACCESS per job. Read the first report of each job after hardening.
-   If the morning brief had MCP tools named in `memory/brief-sources.md`, it has none now: add them with
-   `talos-jobs.py allow talos-morning-brief mcp__<server>__<read tool>` (MORNING-BRIEF.md).
-3. **`.claude/settings.json` (step 6).** The four PreToolUse guard commands changed so that a missing or crashing guard
-   blocks an unattended run. `upgrade.sh` prints a `! ... still has the pre-1.1.2 fail-open wrapper` line for each one that
-   differs. Copy those four commands from `templates/dot-claude/settings.json`; leave the rest of their file alone.
-
-Nothing else changes: the hooks' own fixes (symlink containment, fail-closed guards) are code and arrive with the
-copy. A symlinked `memory/`, `wiki/` or `scripts/` was readable by the 1.1.1 session hook; if they deliberately
-symlink one of those, 1.1.2 refuses it and the continuity digest will be empty; move the real folder in.
+   pulling a clone that lives under Desktop, Documents or Downloads, where Chronos runs from a copy a pull does not change.
+4. **Jobs registered before 1.1.2 run with permission prompts skipped until you harden them:**
+   `python3 scripts/talos-jobs.py harden --agent-dir "<agent folder>" --kit-dir "<new kit>"`. An edited `prompt.md` or `guard.md` is kept and
+   reported: check that every command it runs is one the tool list allows. The morning brief then has no MCP tools: add them with
+   `talos-jobs.py allow talos-morning-brief mcp__<server>__<read tool>` (`MORNING-BRIEF.md`).
+5. **A `talos-memory-index` that still runs `claude -p`:** remove that one entry from `~/.config/chronos/jobs.json` and delete
+   `~/.config/chronos/jobs/talos-memory-index/`, then `talos-jobs.py register --agent-dir .` and `talos-jobs.py enable talos-memory-index`.
+6. **Their own action rules** belong in `~/.config/talos/action-rules.yaml`; `hooks/action-rules.yaml` is replaced on upgrade.
+   `python3 hooks/action-rules.py test` checks both files.
+7. **A symlinked `memory/`, `wiki/` or `scripts/`** is refused by the session hook, and the continuity digest is then empty: move the real folder in.
+8. **An agent from the desktop-app era:** delete its old scheduled tasks in the desktop app, and re-create the brief as a Chronos job (`MORNING-BRIEF.md`).
 
 ---
 
-## Coming from 1.1.2: new hooks, the optional extras, ten jobs (1.2.0)
-
-1.2.0 adds features; every one of them is opt-in or inert until you use it. The code arrives with the normal upgrade.
-What needs a person, because it touches what the upgrade never writes:
-
-1. **Register the new hooks (step 6).** Run `scripts/settings-merge.py` as described there. It adds `action-rules.py`
-   (a PreToolUse safety guard; it fails closed in an unattended run, like the other four), `bsd-sed-guard.py`,
-   `tg-claim-check.py` (Telegram reply tools; inert unless the channel is set up), `memory-reflex.py`
-   (UserPromptSubmit) and `compaction-guard.py` (PreCompact). `session-start.py` and `hands-free.py` are code and arrive
-   with the copy. Until you merge, the new hooks simply do not run; nothing breaks.
-2. **Register the new jobs.** `python3 scripts/talos-jobs.py register --agent-dir "<agent folder>" --kit-dir "<new kit>"` adds
-   `talos-dream-cycle` and the four `talos-watch-*` check-ins, **disabled**. The dream cycle is a restricted Claude job
-   (needs Chronos 0.2.2, like the others) and the check-ins are command jobs (Chronos 0.2.1+); `register` skips what your
-   Chronos cannot run and says so. Enable one only after reading its page: `setup/dream-cycle.md`, `setup/quiet-checkins.md`.
-3. **Your rules.** The starter `hooks/action-rules.yaml` is code and is replaced on upgrade. Put your own rules in
-   `~/.config/talos/action-rules.yaml` (read first, first match wins, so it can also override a starter rule); upgrades never
-   touch that file. Check both parse: `python3 hooks/action-rules.py test`. A file the hook cannot read (a typo, a bad regex) makes it ask about every call (deny, unattended) until it is fixed.
-4. **CLAUDE.md is yours and is not changed.** To adopt `[R-39]` (do not route around an action rule), add one line to
-   your `CLAUDE.md`, its matching entry from `templates/rules-ledger.md.tmpl` to `memory/rules-ledger.md`, and run
-   `bash scripts/claude-md-lint.sh`.
-5. **Optional, and only if you want them:** `bash scripts/memory/setup.sh --rerank` (reranker, about 571 MB),
-   `bash scripts/voice/setup.sh --qwen | --parakeet | --diarize` (the suggested local models, `setup/local-models.md`).
-   The Telegram guide in `setup/telegram.md` is rewritten as a full step-by-step with a failure table; nothing to do
-   if your channel already works.
-6. **Check.** `bash scripts/verify-install.sh` and `bash scripts/self-test.sh` in the clone. `python3 scripts/talos-jobs.py list`
-   should show ten `talos-*` jobs.
-
-A name list for the memory reflex builds itself at the next session start (in the background, from `wiki/`); to build it
-now: `python3 scripts/wiki-gazetteer.py`. Nothing else moves: no data file is written by the upgrade.
-
----
-
-## Coming from the Desktop-app era
-
-Early builds of this kit (before the CLI port, 1.0.0-cli) were written for the Claude desktop app: scheduled
-work went through the app's scheduled-tasks feature and a job mailbox (`.agent-state/inbox/`,
-`hooks/job-inbox.py`). The mailbox is gone. If an agent comes from one of those, after the upgrade:
-
-1. Delete the old scheduled tasks in the desktop app (or their `~/.claude/scheduled-tasks/<task>/` folders).
-2. 🔴 `.claude/settings.json` still registers `job-inbox.py` on `UserPromptSubmit`. **Remove that entry
-   FIRST, before deleting the file.** The old command was `python3 "$CLAUDE_PROJECT_DIR/hooks/job-inbox.py"`;
-   with the file gone, `python3` exits 2 and a `UserPromptSubmit` hook that exits 2 **blocks every prompt you
-   type**. It does not fail open. (If it has already happened: the prompt is refused with a hook error;
-   edit `.claude/settings.json` from a plain terminal and delete the entry.)
-3. Only then delete `.agent-state/` (once it is empty) and the stale `hooks/job-inbox.py` if the upgrade
-   listed it.
-4. Install Chronos (`./install.sh --agent-dir` refuses an existing install, so run Chronos's own installer, then
-   `talos-jobs.py register`) and re-create the brief as a Chronos job (`MORNING-BRIEF.md`).
-
----
-
-## What the recipient can read
-
-Everything above is written for you, the agent. If they want to understand the boundary
-themselves, `.upgradeignore` is the file to point them at — it is commented, it is short, and
-it explains every hard call. They can also interrogate it directly:
-
-```bash
-bash "<new kit>/scripts/upgrade.sh" --explain memory/STATE.md wiki/me.md hooks/session-start.py
-```
-
-which prints `PROTECT` or `CODE` for each path, with the pattern that decided it.
+`bash "<new kit>/scripts/upgrade.sh" --explain memory/STATE.md wiki/me.md hooks/session-start.py`
+prints `PROTECT` or `CODE` for each path, with the pattern that decided it.

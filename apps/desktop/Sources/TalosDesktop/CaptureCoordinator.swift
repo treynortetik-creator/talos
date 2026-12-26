@@ -7,9 +7,9 @@ import TalosDesktopCore
 final class CaptureCoordinator: ObservableObject, CaptureHost {
   static let shared = CaptureCoordinator()
 
-  /// A press found no Screen Recording permission: Privacy & access says why it opened.
+  /// A press found no Screen Recording permission: Permissions says why it opened.
   @Published private(set) var wantsScreenRecording = false
-  /// Opens Settings → Privacy & access (`openWindow` is a SwiftUI value, so the app hands it over).
+  /// Opens Settings → Permissions (`openWindow` is a SwiftUI value, so the app hands it over).
   var openAccess: (() -> Void)?
   private let web: WebController
   private let permissions: any ScreenPermissionProbe

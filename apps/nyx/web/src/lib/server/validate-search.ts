@@ -1,4 +1,4 @@
-// GET /api/search (docs/API.md 9, and src/rest-search.ts, which wins where they differ), checked by hand like every answer of the core.
+// GET /api/search (and src/rest-search.ts, which wins where they differ), checked by hand like every answer of the core.
 // Split from validate.ts to keep that file short; it uses the same checks. A wrong shape is a ShapeError, never a half-drawn screen.
 import { bad, day, id, int, list, nullable, pagePerson, placeOf, readReview, rec, str } from './validate.ts';
 import type { SearchHit, SearchResult } from './types.ts';

@@ -1,5 +1,5 @@
 {
-  "_comment": "Made by packages/protocol/scripts/gen-bridge-attest-vectors.ts from fixed TEST seeds (never real keys). Read by packages/protocol/test/bridge-attest.test.ts (under Node and Bun) and the iPhone app (TalosRelayCore). Every case is checked with nonce, origin and relay_id below; body_hex is the answer as received (body, when present, is the same as text); verdicts are pass, repin (new_fp) or fail (reason). k2 is the bridge key that signs; k0 -> k1 -> k2 are its rotations.",
+  "_comment": "Made by packages/protocol/scripts/gen-bridge-attest-vectors.ts from fixed TEST seeds (never real keys). Read by the iPhone app (TalosRelayCore). Every case is checked with nonce, origin and relay_id below; body_hex is the answer as received (body, when present, is the same as text); verdicts are pass, repin (new_fp) or fail (reason). k2 is the bridge key that signs; k0 -> k1 -> k2 are its rotations.",
   "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
   "origin": "https://relay.example.com:8443",
   "relay_id": "r_abcdefghijklmnopqrst",

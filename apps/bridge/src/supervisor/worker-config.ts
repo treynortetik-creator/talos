@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, dedicatedSettings, type MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
+import { AGENT_UNREAD_LINE, outOfPanes, whoseThreads } from '../other-agents/whose.ts'
 import { DefaultMoveAudit } from '../sdk-thread/default-move-audit.ts'
 import { readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import { postSystemRow } from '../system-post.ts'
@@ -115,8 +116,9 @@ export function workerConfigReaders(
         }
         if (droppedThreadEntries(raw).length === 0 || tell) droppedSaid = tell ? tell.said : ''
         const on = readSdkDefault(raw, desktop)
-        const list = c.workers === false ? [] : dedicatedThreads(raw, c.agentDir, on)
-        if (list) moves.observe(on, list, () => dedicatedThreads(raw, c.agentDir, !on) ?? [])
+        const configured = c.workers === false ? [] : dedicatedThreads(raw, c.agentDir, on)
+        if (configured) moves.observe(on, configured, () => dedicatedThreads(raw, c.agentDir, !on) ?? [])
+        const list = configured && outOfPanes(configured, whoseThreads(home, desktop))
         if (c.workers === false) return []
         // the plugins switched on in the config folder Main runs under: part of each session's launch (a change restarts it after its turn)
         const claudeDir = mainClaudeDir(mainEnv(), userHome)
@@ -179,6 +181,10 @@ export function workerConfigReaders(
       return mainNarrowedMode(c.args, env)
     },
     preflight: (id: string, baseEnv: Record<string, string>) => {
+      if (whoseThreads(home, desktop)(id) === 'other') {
+        audit('worker_not_claude', { thread: id })
+        return { code: 'start_failed' as const, detail: AGENT_UNREAD_LINE, notClaude: AGENT_UNREAD_LINE }
+      }
       const c = launchCfg()
       if (!c) return null
       // a hook that cannot run refuses every start: found before a slot is taken, so no session is parked for it; the same

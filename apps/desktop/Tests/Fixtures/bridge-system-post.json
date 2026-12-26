@@ -1,5 +1,5 @@
 {
-  "note": "RFC 8032 TEST 1 key (public test vector). Regenerate only from packages/protocol (bridge-system-post-fixture.test.ts checks it).",
+  "note": "RFC 8032 TEST 1 key (public test vector). Regenerate only from packages/protocol.",
   "key_file": {
     "v": 1,
     "pkcs8": "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g",

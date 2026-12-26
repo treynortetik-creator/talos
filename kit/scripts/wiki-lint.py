@@ -811,7 +811,7 @@ def main():
                 log_order.append((dates[i - 1].isoformat(), dates[i].isoformat()))
 
     # 2026-08-25: indexes are now GENERATED per directory by
-    # scripts/claude-code/wiki-index.py, and the root _index.md is a compact
+    # a script, and the root _index.md is a compact
     # directory map that no longer lists individual notes. Reading only the root
     # file made all 1,162 notes report as unindexed. Read every index.md plus the
     # root, so this check follows the format instead of dictating it.

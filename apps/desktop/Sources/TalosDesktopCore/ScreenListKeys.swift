@@ -15,6 +15,9 @@ public struct ScreenListState: Sendable {
   /// Wall-clock ms when this list was started (a new key). Every tap signed before it is refused, on every read and every add, so no
   /// older tap passes once the list is new. 0: an older record that kept none.
   public var since: Double
+  /// The owner switched "Let my agent use any app" off: kept here, so only Talos can switch it on again. false: never switched off
+  /// (or switched on since), and desktop.json says how it is.
+  public var anyAppOff = false
   public init(key: SymmetricKey, generation: UInt64, removed: [String] = [], scopedToSigner: Bool = false, since: Double = 0) {
     self.key = key
     self.generation = generation
@@ -119,10 +122,11 @@ public struct KeychainListKeyStore: ScreenListKeyStore, @unchecked Sendable {
   }
 
   static func encode(_ s: ScreenListState) -> Data {
-    let o: [String: Any] = [
+    var o: [String: Any] = [
       "v": 1, "key": s.key.withUnsafeBytes { Data($0) }.base64EncodedString(), "generation": NSNumber(value: s.generation),
       "removed": s.removed, "since": s.since,
     ]
+    if s.anyAppOff { o["any_app_off"] = true }
     return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
   }
 
@@ -132,7 +136,9 @@ public struct KeychainListKeyStore: ScreenListKeyStore, @unchecked Sendable {
     else { return nil }
     let removed = ((o["removed"] as? [Any]) ?? []).compactMap { $0 as? String }
     let since = (o["since"] as? NSNumber)?.doubleValue ?? 0
-    return ScreenListState(key: SymmetricKey(data: k), generation: UInt64(g), removed: removed, since: since.isFinite && since > 0 ? since : 0)
+    var s = ScreenListState(key: SymmetricKey(data: k), generation: UInt64(g), removed: removed, since: since.isFinite && since > 0 ? since : 0)
+    s.anyAppOff = JSONValue.bool(o["any_app_off"]) ?? false
+    return s
   }
 
   static func text(_ st: OSStatus) -> String {

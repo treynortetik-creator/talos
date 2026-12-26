@@ -1,4 +1,4 @@
-// Shared by gate-push.lease.test.ts, gate-push.handoff.test.ts, gate-push.rebase.test.ts, gate-push.rest.test.ts: the helpers and fixtures of what was gate-push.test.ts, split by describe block so the parts run side by side.
+// Shared by gate-push.lease.test.ts, gate-push.handoff.test.ts, gate-push.rebase.test.ts, gate-push.rest.test.ts: their helpers and fixtures.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

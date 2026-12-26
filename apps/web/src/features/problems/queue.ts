@@ -35,6 +35,8 @@ export type FlushResult = {
   rejected: number
   /** Which reports those were, so a caller can tell whether its own was one of them. */
   rejectedIds: string[]
+  /** Reports that went without their picture, because the picture can never go. */
+  pictureLeftOffIds: string[]
   stopped?: 'offline' | 'rate' | 'auth' | 'server'
 }
 
@@ -45,6 +47,7 @@ const merge = (a: FlushResult, b: FlushResult): FlushResult => ({
   kept: b.kept,
   rejected: a.rejected + b.rejected,
   rejectedIds: [...a.rejectedIds, ...b.rejectedIds],
+  pictureLeftOffIds: [...a.pictureLeftOffIds, ...b.pictureLeftOffIds],
   ...(b.stopped ? { stopped: b.stopped } : {}),
 })
 
@@ -123,7 +126,7 @@ export class ProblemQueue {
   }
 
   private async run(deps: FlushDeps): Promise<FlushResult> {
-    const out: FlushResult = { sent: 0, kept: 0, rejected: 0, rejectedIds: [] }
+    const out: FlushResult = { sent: 0, kept: 0, rejected: 0, rejectedIds: [], pictureLeftOffIds: [] }
     const rows = await this.rows()
     for (const [i, row] of rows.entries()) {
       let problem = row.problem
@@ -148,6 +151,7 @@ export class ProblemQueue {
       if (r.ok) {
         await this.storage.del('problems', KEY(row.problem))
         out.sent++
+        if (row.shot && !problem.screenshot) out.pictureLeftOffIds.push(row.problem.id)
         continue
       }
       if ('network' in r) {

@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { type Failure, failure } from '../../lib/failure.ts'
 import { hostWords, useHost } from '../../lib/hostWords.ts'
+import { macPlace } from '../../lib/macPlace.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
@@ -150,7 +151,7 @@ export function AgentSettingsSection({
 
           {page === 'agent' && host === 'mac' && (
             <p className="text-sm text-text-2">
-              On your Mac, open Mac Permissions & Startup → Your agent → Keep it working when I quit Talos.
+              On your Mac, open {macPlace('agent')} → Keep it working when I quit Talos.
             </p>
           )}
           <Group title="If the agent is stuck">

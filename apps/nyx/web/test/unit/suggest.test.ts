@@ -3,7 +3,7 @@ import { checkNote, decideBody } from '#lib/decision.ts'
 import { suggestBody, type SuggestValues } from '#lib/suggest.ts'
 const ok: SuggestValues = { body: 'New words.', reason: 'Finance changed the limit.', sourceText: 'Finance meeting', sourceDate: '2026-12-07', sourceLink: '', reviewBy: '' };
 
-describe('a change to a shared page needs its reason, its source and the day of it (UI-SPEC rule 4)', () => {
+describe('a change to a shared page needs its reason, its source and the day of it (rule 4)', () => {
   it("is the body of POST /api/proposals: the version it started from, only the words, the reason and the source; approve_now only when asked", () => {
     // a change that began as an older version of the page says so (History); one that did not never has the key
     expect(suggestBody(ok, 'p-1', 4, false, 2)).toMatchObject({ brought_back_from: 2 });

@@ -168,6 +168,14 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
   if (cs.display === 'none') return null
   // text the owner would not want in a bug picture (the name of a Mac, often the owner's own): a plain block takes its place
   if (src.hasAttribute('data-private')) return placeholder(src, ctx.token)
+  // this Mac's settings: neither their values nor what the Mac app draws over the page is in the picture, and it says so
+  const leftOut = src.getAttribute('data-left-out')
+  if (leftOut) {
+    const box = placeholder(src, ctx.token)
+    box.style.padding = '12px'
+    box.textContent = leftOut
+    return box
+  }
   if (tag === 'video' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'audio') {
     ctx.skipped++
     return placeholder(src, ctx.token)

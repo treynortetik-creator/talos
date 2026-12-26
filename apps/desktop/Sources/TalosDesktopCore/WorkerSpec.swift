@@ -24,6 +24,8 @@ public struct WorkerSpec: Equatable, Sendable {
   /// The delimiter token drawn for the instruction files in `--append-system-prompt` (nil: none were given): the launch spec hashes
   /// argv with it replaced (`LaunchSpecHash`), so the same files are the same spec at every start.
   public var promptToken: String?
+  /// What keeps a project's commands out of the folders closed to it; written and tried before the start. nil: none for this session.
+  public var projectLock: ProjectLock?
 
   public var tmuxSession: String { WorkerSpec.tmuxName(threadId) }
   public var argv: [String] { [program] + args }
@@ -107,6 +109,8 @@ public struct WorkerSpec: Equatable, Sendable {
     case relativeCwd(String)
     /// A sub-thread's folder is not inside its parent thread's folder (`SubThreadFolder`).
     case subThreadFolder(String)
+    /// A project's folder is the agent's, inside it or around it, or a folder closed to it has a name no rule can carry (`ProjectStart`).
+    case projectFolder(String)
     /// `talos-app install-guards` ran but its settings file cannot be read, so a session cannot be started under it.
     case guardsUnreadable
     /// The settings' `permissions` (or its `deny`) have a shape the Talos-home deny cannot be added to.
@@ -117,6 +121,8 @@ public struct WorkerSpec: Equatable, Sendable {
     case fenceMissing
     /// The settings lack the write deny on the session's own hook copy, settings or MCP config (`WorkerFence.workerFilesDeny`).
     case workerFilesOpen
+    /// A project's commands would not run in their lock, or the lock does not hold on this Mac (`ProjectLock`).
+    case projectLockOpen
     /// The OS sandbox switch is on and the settings do not carry the sandbox the supervisor built (`OsSandbox.carries`).
     case sandboxMissing
     /// The Talos home has a character Claude Code reads as a glob, so no deny rule can name it.
@@ -138,11 +144,13 @@ public struct WorkerSpec: Equatable, Sendable {
       case .forbiddenEnv(let k): return "a thread session never gets \(k)"
       case .relativeCwd(let c): return "the folder must be absolute: \(c)"
       case .subThreadFolder(let why): return "sub-thread folder: \(why)"
+      case .projectFolder(let why): return why
       case .guardsUnreadable: return "the guards settings file is installed but unreadable; run talos-app install-guards again"
       case .fenceUnmergeable: return "the settings' permissions can't take the Talos home deny: they are not an object with a list of deny rules"
       case .allowChanged(let why): return why
       case .fenceMissing: return "the worker's settings lack the Talos home deny"
       case .workerFilesOpen: return "the worker's settings don't deny editing its own permission hook, settings or MCP config"
+      case .projectLockOpen: return ProjectLock.problem
       case .sandboxMissing: return "the OS sandbox block is not in the settings as the supervisor built it"
       case .unsafeTalosHome(let h): return "the Talos home can't be named in a deny rule: \(h)"
       case .escalation(let d): return "\(PrivilegeCeiling.code) (\(d.axis.rawValue)): \(d.detail)"
@@ -206,6 +214,8 @@ public struct WorkerSpec: Equatable, Sendable {
     public var alwaysAllow: [String] = []
     /// The thread's shared memory switch: off writes the memory-off settings and leaves the state file out.
     public var memory = true
+    /// The thread is a project, and what it may open (`ProjectStart`); nil: an agent's thread.
+    public var project: ProjectStart.Settings?
     /// Main's auto-memory, mirrored into the settings (`MainAutoMemory`, the twin of main-auto-memory.ts); nil when it could not be told:
     /// the keys are left out and Claude Code's own default stands.
     public var autoMemory: MainAutoMemory?
@@ -313,7 +323,7 @@ public struct WorkerSpec: Equatable, Sendable {
     env["TALOS_SESSION_ROLE"] = "worker"
     // the kit's session-start and compaction-guard leave Main's state to Main only for a session whose own state hook is registered
     // (`addingThreadState` below): a worker without it (an app built without the hook) keeps today's behaviour exactly
-    if !i.memory { env["TALOS_MEMORY_REFLEX_OFF"] = "1" }
+    if !i.memory || i.project != nil { env["TALOS_MEMORY_REFLEX_OFF"] = "1" }
     if i.permissionHook.stateBytes != nil { env[WorkerHook.threadStateEnv] = "1" }
     env["TALOS_APP_HOME"] = i.talosHome
     env["TALOS_APP_WORKER_NONCE"] = i.nonce
@@ -323,12 +333,17 @@ public struct WorkerSpec: Equatable, Sendable {
     env["TELEGRAM_STATE_DIR"] = noChannel
     env["IMESSAGE_STATE_DIR"] = noChannel
     for (k, v) in compactWindowEnv(i.compactWindow) { env[k] = v }
+    let home = i.baseEnv["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
+    let closed = Self.closedToProject(i, home: home)
+    // the same folders, closed to its commands: with the extra lock on by Claude Code itself
+    let lock = closed.isEmpty || i.osSandbox != nil
+      ? nil : ProjectLock(talosHome: i.talosHome, threadId: i.threadId, closed: closed, env: i.baseEnv)
+    if let lock { env[ProjectLock.shellEnv] = lock.shell }
     // with a list, claude.ai connectors are not fetched (the setting below says the same; some versions read only one of them)
     // (a locked plan with no list holds every server the owner has: its strict file already drops the connectors, so there is no switch to set)
     let connectorsOff = i.mcp.map { !$0.all } ?? false
     if connectorsOff { env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false" }
 
-    let home = i.baseEnv["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
     var args: [String] = []
     if let p = i.permissionFlag, !p.isEmpty { args.append(p) }
     args += ["--settings", settingsPath(talosHome: i.talosHome, threadId: i.threadId)]
@@ -355,11 +370,12 @@ public struct WorkerSpec: Equatable, Sendable {
     args.append(Self.snapshotOff)
     args += ["--name", sessionName(i.threadId)]
     if i.model != "inherit" { args += ["--model", i.model] }
+    // a project's start at its own folder, never at those above it
     // the instruction files the session no longer loads itself, after the thread's own preamble (WorkerInstructions.swift)
     // the whole argument stays under `appendCap` (R1-7): the files get what the preamble leaves
     let token = WorkerInstructions.newToken()
     let projectText = ownFolder ? WorkerInstructions.collect(
-      folder: cwd, home: home, configDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), mode: Self.instructionMode, token: token,
+      folder: cwd, home: i.project == nil ? home : cwd, configDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), mode: Self.instructionMode, token: token,
       budget: Self.appendCap - (i.preamble?.utf8.count ?? 0) - 2).text : nil
     let appended = [i.preamble, projectText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     if !appended.isEmpty { args += ["--append-system-prompt", promptValue(appended)] }
@@ -378,7 +394,7 @@ public struct WorkerSpec: Equatable, Sendable {
     var settings = InstructionFiles.merged(["enabledPlugins": plugins])
     if let e = i.effort { settings["effortLevel"] = e }
     settings[AutoContinueAtLimit.settingsKey] = i.autoContinueAtLimit  // always written: a missing key reads as on
-    if !i.memory {
+    if !i.memory || i.project != nil {
       settings["autoMemoryEnabled"] = false
     } else if let m = i.autoMemory {
       settings.merge(m.settingsKeys) { _, new in new }
@@ -387,8 +403,10 @@ public struct WorkerSpec: Equatable, Sendable {
       settings["autoMemoryEnabled"] = false
     }
     // the compact point rides in the settings env too: the owner's user settings env would otherwise win over the one in the process env
-    let compact = compactWindowEnv(i.compactWindow)
-    if !compact.isEmpty { settings["env"] = compact }
+    // and so does the shell that locks a project's commands
+    var ownEnv = compactWindowEnv(i.compactWindow)
+    if let lock { ownEnv[ProjectLock.shellEnv] = lock.shell }
+    if !ownEnv.isEmpty { settings["env"] = ownEnv }
     // no auto mode (a subagent's or a setting's `auto` would let a classifier answer the prompts this hook raises), and no inline
     // shell from skills or custom commands, which runs with no prompt at all (Hestia's third review, F2 and F3)
     settings["disableAutoMode"] = "disable"
@@ -422,11 +440,16 @@ public struct WorkerSpec: Equatable, Sendable {
       // and every .claude below the agent folder: a nested one loads when the session reads a file beside it (Hestia's M1)
       nested: [i.agentDir])
     let carried = ownFolder ? Self.folderRules(cwd: cwd, home: home, parentCwd: i.parentCwd) : (deny: [], ask: [])
+    if i.project != nil, let why = ProjectStart.folderProblem(cwd, agentDir: i.agentDir) { throw BuildError.projectFolder(why) }
+    // never started with a part of it open because no rule can name it
+    if let bad = closed.first(where: { !WorkerFence.isSafe(talosHome: $0) }) {
+      throw BuildError.projectFolder("the folder \(bad) has a character that can't be used here ( * ? [ ] { } ( ) ), so it can't be closed to this project")
+    }
     // with the developer thread fence off the session gets main's access: no Talos-home deny, and nothing else dropped
     // and the files the session runs under in the Talos home (its hook copy, settings, MCP config), denied to writers either way
     let fenceRules = (i.threadFence ? WorkerFence.denyRules(talosHome: i.talosHome) : []) + WorkerFence.workerFilesDeny(talosHome: i.talosHome)
       + WorkerFence.extraDeny + settingsDeny + WorkerFence.deniedTools + i.mainDenyRules
-      + (i.mcp?.denyRules ?? []) + carried.deny
+      + (i.mcp?.denyRules ?? []) + carried.deny + closed.flatMap { WorkerFence.denyRules(talosHome: $0) }
     // the hook's home is the session's own, as the hook read it before; its Talos home and thread are this start's, as text
     let hookSession = WorkerHook.Session(
       home: WorkerHook.hookHome(home), talosHome: i.talosHome, threadId: i.threadId, folder: cwd,
@@ -459,7 +482,7 @@ public struct WorkerSpec: Equatable, Sendable {
     // a lead (a marker in its own folder that names it, read by the supervisor here) has its BOARD.md as the state file: named in the
     // hook's command environment, and no allow or deny rule is written for a state file. A thread sharing a lead's folder keeps its file
     // in <folder>/.talos-threads (named the same way, with its own rules): the lead's fence denies the agent folder.
-    let stateAt = ThreadStateSeed.stateHome(cwd: cwd, agentDir: i.agentDir, threadId: i.threadId)
+    let stateAt = ThreadStateSeed.stateHome(cwd: cwd, agentDir: i.agentDir, threadId: i.threadId, project: i.project != nil)
     let board = stateAt.hookFile
     if i.permissionHook.stateBytes != nil {
       guard let added = addingThreadState(
@@ -470,7 +493,9 @@ public struct WorkerSpec: Equatable, Sendable {
     }
     // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover
     // with the extra lock on, an edit rule that names a path is left out (it would make that path a sandbox write root); the check below expects the same list
+    // and a project's own lookup, which knows the owner's switch, and the search of its own chat: never a card (the bridge's PROJECT_TOOLS)
     let always = GuardsSettings.lockedAlwaysRules(i.alwaysAllow, lockOn: i.osSandbox != nil)
+      + (i.project != nil ? ["mcp__talos-app__memory_lookup", "mcp__talos-app__search_messages"] : [])
     guard let allowed = WorkerAlwaysRules.adding(always, to: fenced) else { throw BuildError.fenceUnmergeable }
     fenced = allowed
     // the allow rules are the supervisor's own, exactly: the state file's, the thread's stored ones and the guards'
@@ -486,13 +511,21 @@ public struct WorkerSpec: Equatable, Sendable {
     if let sb = i.osSandbox { fenced = OsSandbox.with(fenced, sb) }
     settings = fenced
     let data = try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
-    let spec = WorkerSpec(
+    var spec = WorkerSpec(
       threadId: i.threadId, program: i.claudePath, args: args, env: env, cwd: cwd,
       settingsJSON: String(decoding: data, as: UTF8.self), mcpAllowed: i.mcp?.allowed ?? [],
       mcpOwnFolder: i.mcp.map { Array($0.ownFolder.keys) } ?? [], main: main, foldersSettingsOff: ownFolder, mainSources: mainSources,
       promptToken: projectText == nil ? nil : token)
+    spec.projectLock = lock
     try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox, allow: allow, stateBoard: board)
     return spec
+  }
+
+  /// The folders closed to a project while it may not open the agent's folder; none for any other session.
+  private static func closedToProject(_ i: Inputs, home: String) -> [String] {
+    guard let p = i.project, !p.agentFolder else { return [] }
+    let dirs = Array(Set([home + "/.claude", WorkerMcp.claudeDir(home: home, env: i.baseEnv)])).sorted()
+    return ProjectStart.closed(agentDir: i.agentDir, claudeDirs: dirs, memory: i.autoMemory)
   }
 
   /// `settings` with the session's permission hook (`WorkerHook.command`) added under `hooks.PermissionRequest`, next to whatever hooks are already there (the
@@ -579,6 +612,9 @@ public struct WorkerSpec: Equatable, Sendable {
     let settings = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] ?? [:]
     // the switch is on (the supervisor's own read, never the spec's): the settings carry the sandbox it built, locked, and its environment
     if let sb = osSandbox, !OsSandbox.carries(settings, sb) { throw BuildError.sandboxMissing }
+    if let shell = projectLock?.shell, env[ProjectLock.shellEnv] != shell || (settings["env"] as? [String: Any])?[ProjectLock.shellEnv] as? String != shell {
+      throw BuildError.projectLockOpen
+    }
     if let allow, let why = WorkerAlwaysRules.allowProblem(settings, expected: allow) { throw BuildError.allowChanged(why) }
     // TALOS_APP_THREAD_STATE=1 exactly when the settings run both thread-state commands (the kit's session-start and compaction-guard
     // leave Main's state to Main only then): neither without the other

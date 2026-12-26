@@ -103,12 +103,12 @@ export const ROUTES = {
       await page.getByRole('radio', { name: 'Dark' }).waitFor({ state: 'visible', timeout: 20_000 })
     },
   },
-  nyx: {
-    name: 'nyx',
-    path: '/memory',
-    proves: 'the Nyx screen draws with its address field and Connect button',
+  memory: {
+    name: 'memory',
+    path: '/memory?fake_memory=full',
+    proves: 'the Memory screen draws its groups and notes',
     ready: async (page) => {
-      await page.getByRole('button', { name: 'Connect' }).waitFor({ state: 'visible', timeout: 20_000 })
+      await page.getByRole('button', { name: 'Lake trip', exact: true }).waitFor({ state: 'visible', timeout: 20_000 })
     },
   },
 }

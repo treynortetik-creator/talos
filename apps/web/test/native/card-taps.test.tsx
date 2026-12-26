@@ -9,7 +9,7 @@ import { cardSend, makeCard } from '../cards/helpers.tsx'
 
 // Second round of push regression tests, web side. Each test pins a bug that was found and fixed, unless its name says
 // "control". These mount the real
-// App and its real routes, because arm.test.tsx mounts CardDeepLink on a private route and production never reaches that.
+// App and its real routes.
 describe('i5 review 2', () => {
   async function open(url: string, card: ReturnType<typeof makeCard>, arm = false) {
     window.history.pushState({}, '', url)

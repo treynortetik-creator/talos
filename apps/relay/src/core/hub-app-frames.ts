@@ -155,7 +155,7 @@ export const appFrames = {
         return this.history(a, frame, raw)
       case 'media.fetch':
         return historyFrames.onMediaFetch.call(this.historyCtx, a, frame, raw)
-      // docs/V2-FEATURES.md V1.3: signed reads, never stored, routed back to this socket only
+      // signed reads, never stored, routed back to this socket only
       case 'search.query':
       case 'memory.tree':
       case 'memory.read':
@@ -190,6 +190,8 @@ export const appFrames = {
       case 'mcp_added.request':
       // the Memory view's read of Nyx (frames-nyx-read.ts): the ask and the answer go to the Mac and back, snippets never stored here
       case 'nyx.read':
+      // Settings -> Other agents (frames-agent-signin.ts): a sign-in's start, its link and code go to the Mac and back, never stored here
+      case 'agent.signin':
       // a message the agent has not read yet (frames-waiting.ts): listed, edited or withdrawn on the Mac, never stored here
       case 'waiting.request':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return

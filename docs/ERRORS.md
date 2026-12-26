@@ -28,15 +28,11 @@ folder, in the same shape. Today that is one kind: the thread sessions' heartbea
   `problems/1` (a report from another install, until it lists `problems-install/1`). The owner's own "Report a problem"
   carries his error lines, cleaned log, thread and screen, and the messages he chose to attach in `attached` (capped and
   scrubbed as a report from another install is) when the Mac's hello lists `problems-own/1`; to an older Mac it goes without
-  them, because that Mac refuses `attached` on a report that is not from another install. That is decided at each send and
-  resend, so a report queued for a newer Mac still reaches one downgraded since. Only the relay builds `attached`:
+  them, because that Mac refuses `attached` on a report that is not from another install. Only the relay builds `attached`:
   `POST /api/problems` refuses a report that carries it. The frame id is the problem id, so a retried
   POST is stored once. A report the Mac has not taken outlives the relay's buffer (`BUFFER_DAYS`, 7 by default): it and its
   screenshot stay for up to 30 days, the newest 500 of them, and past that backstop they go with a `bug reports dropped`
-  warning in the relay log. From the day the oldest held report is 5 days old, the owner's default thread gets one plain
-  line, "Bug reports are waiting for a newer Talos on your computer. Update Talos there and they will arrive.", sent by the
-  relay itself (a system `message.stored`, which any Mac and app already show); once nothing is held, a later episode is
-  told again.
+  warning in the relay log.
 - **One folder.** `$TALOS_APP_HOME/problems/open/<fingerprint>.json` (0600, written atomically) with `count`, `first_seen`,
   `last_seen` and the versions seen; a screenshot sits beside it. `closed/` holds what was dealt with.
 
@@ -54,28 +50,6 @@ it from the scrubbed content and uses only its own answer (it is a file name).
 
 A screenshot can show messages. The form says so, shows the report before it is sent, and the owner chooses to attach it.
 
-### Audio trace
-
-A failed or stalled audio start leaves one extra `auto` report named `Audio trace: <event>` (`apps/web/src/features/problems/audioTrace.ts`).
-Events: `play-rejected` (the error name), `restart` and `give-up` (the stall self-heal), `media-error` (the MediaError code),
-`stalled-long` (`stalled` or `waiting` past 8 seconds), `interrupted` (a pause nobody asked for: a call, Siri, another app),
-`session-interrupted` (WebKit's audio session API says `interrupted`, detail `interrupted`; or the iPhone shell says an
-interruption began while a clip plays, detail `native`) and `resumed` (detail `native`: the interruption ended and the clip it
-paused was started again). The message is `key=value` pairs: the event, readyState, networkState, paused,
-the rounded position and speed, the restart count, for `interrupted`, `restart` and `give-up` the order in which the audio-route call
-and play() happened (`order=r-812/a-640/p-640`: milliseconds since the route was asked for, since the phone answered it or `cap` when
-play() went ahead without an answer or `none`, and since play() was called), the screen kind (thread, card or other: never an id), the file's MIME type and a
-size bucket, the platform and engine version from the user agent, and native or web. No file name, URL, message text or thread
-name is ever passed in, and the same scrubber runs over it. At most one per event a minute and five a minute in all, plus the
-session cap; held ones count in Health's "held back". The last three lines also go after the note in "Report a problem", where
-the preview shows them. The iPhone shell's TalosAudio plugin passes AVAudioSession interruptions to the page as `interruption` events
-(`began`, then `ended` with iOS's `shouldResume`). The player starts the clip again only when the system paused it within two seconds
-of the `began`, iOS says `shouldResume`, the same clip is still loaded and nothing the owner did (play, pause, another clip, stop)
-came in between; an owner's pause is never undone. A `play()` refused on that restart is a `play-rejected` trace and the row's
-refused line, as any refusal. Headphones out (`routeLost`, or a `began` with iOS's reason `routeDisconnected`) stops the clip for good,
-also a start still being tried or a Listen the Mac is still making: only a tap starts it again, and no report is filed. When neither
-comes, that pause stays an `interrupted` pause and waits for Play. A browser and an older shell send no events, and a paused clip waits for Play there.
-
 ### A frozen bridge or relay
 
 The bridge and the relay each watch their own event loop with a one-second timer (`packages/protocol/src/event-loop-stall.ts`). When the
@@ -87,12 +61,12 @@ timer comes 2 seconds late or more, the process answered nothing for that time:
   two apart by itself, so there (the relay) this is sleep or a paused container. Bun does not, so a bridge that waited on a slow child process or disk also
   lands here.
 
-The line is written once the process runs again: one that is killed while frozen leaves none. A thread session's own process has no watch.
-
 ## Reports from another install
 
-A beta user's relay can send her bug reports to the team relay's bug inbox (`POST /api/bug-inbox`; set-up in
-`docs/MAC-SECOND-USER-RUN-SHEET.md`, step B4; see "Services and other installs" in `docs/SECURITY.md`). Each one becomes a problem with
+A beta user's relay can send her bug reports to the team relay's bug inbox (`POST /api/bug-inbox`; see
+"Services and other installs" in `docs/SECURITY.md`). Set-up: make one secret per install (`echo "whsec_$(openssl rand -base64 32)"`).
+The team relay gets `BUG_INBOX_SECRETS=<name>=<secret>`, the other relay `BUG_WEBHOOK_SECRET=<secret>` and
+`BUG_TEAM_INBOX_URL=https://<team relay>/api/bug-inbox`; redeploy both. The name shows in your list, so never a real name. Each one becomes a problem with
 `source: install`, `install: <name>` (the name of the secret that signed it) and `kind: owner` (one file per report, never
 merged), filed through the same `problem.item` frame. What she typed in full, the error lines, the cleaned log, the thread and
 screen, and the messages she chose to attach are in `attached`; the screenshot sits beside the file as usual. Its versions are
@@ -136,8 +110,6 @@ and that nothing has been started. It has no `toAgent`, so it wakes nobody.
 
 - Web: `apps/web/src/features/problems/` (handlers, queue, form). The boundaries call `reportCaught`. Skipped on purpose:
   stale-chunk errors (the page reloads), aborts, `ResizeObserver` noise and errors whose whole stack is another origin.
-  `HealthScreen` and the crash screen show "Report a problem"; `gatherDiagnostics` is shared with "Copy diagnostics".
-  Sign-out and revoke wipe the `problems` store (`discardUnsent`, `clearLocalData`); it is not counted by `countUnsent`.
 - Relay: `apps/relay/src/core/problems.ts`. `app.onError` keeps hono's answer (a plain 500) and tells the Mac once per
   fingerprint. A fatal error (`uncaughtException`, `unhandledRejection`) writes one row to `fatal-problem.json` in the data
   folder, still exits 1, and the next boot files it. The relay never serves `.map` files.
@@ -145,9 +117,3 @@ and that nothing has been started. It has no `toAgent`, so it wakes nobody.
   trouble is logged with `warn`, and a guard refuses a report made while another is being made.
 - iPhone: `apps/mobile/ios/TalosCrashCore` parses MetricKit payloads; the app's `TalosCrash` plugin keeps them until the page
   drains them. Offsets in a crash stack need the build's dSYM to become function names.
-
-## Known limits
-
-- A minified build renames functions, so a fingerprint changes with each deploy. Accepted.
-- Source maps are built (`sourcemap: 'hidden'`) for a fixer working from the same commit; the relay does not serve them.
-- Whether a system row in the main thread pushes or respects quiet hours was not tested.

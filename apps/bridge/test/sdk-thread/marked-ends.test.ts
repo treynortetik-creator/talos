@@ -58,6 +58,8 @@ function spyWatch(inner?: DescendantWatch) {
       return inner ? inner.sweep(pid, start) : 'gone'
     },
     poll: () => inner?.poll() ?? Promise.resolve(),
+    keep: (pid, start = '') => inner?.keep(pid, start) ?? Promise.resolve(),
+    endJobs: async () => true,
     tracking: (pid, start = '') => inner?.tracking(pid, start) ?? false,
   }
   return { watch, tracks, sweeps }

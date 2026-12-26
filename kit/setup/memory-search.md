@@ -22,15 +22,11 @@ bash scripts/memory/setup.sh --embed-model small   # the 67 MB model; the defaul
 bash scripts/memory/setup.sh --dry-run          # print the plan, create nothing
 ```
 
-It finds a Python 3.10+ (`uv` if you have it, else `python3.13` to `python3.10` from Homebrew or pyenv; Apple's
-own `python3` is 3.9 and cannot run the semantic packages). **A stock Mac has only the 3.9, so on a Mac `setup.sh` fetches a
+It needs a Python 3.10+. **A stock Mac has only the 3.9, so on a Mac `setup.sh` fetches a
 pinned `uv` into `~/.local/share/talos/uv/0.13.8` by itself** (no admin, checked against its published SHA-256). Only when that download fails
-(a blocked network) does it stop and print the by-hand fix: **`brew install uv`** (no Homebrew: `curl -LsSf https://astral.sh/uv/install.sh | sh`, then a new terminal); `uv`
-brings its own Python and changes nothing else on the system. Plain-Python alternative: `brew install python@3.12`.
-With none found, setup says so and prints that command, exits, and **nothing else breaks**: search stays lexical. Then it builds one shared venv at `~/.local/share/talos/venv`, installs three
+(a blocked network) does it stop and print the by-hand fix: **`brew install uv`** (no Homebrew: `curl -LsSf https://astral.sh/uv/install.sh | sh`, then a new terminal). **Nothing else breaks**: search stays lexical. Then it builds one shared venv at `~/.local/share/talos/venv`, installs three
 pinned packages (`fastembed`, `sqlite-vec`, `apsw`), downloads the model into
-`~/.local/share/talos/models/fastembed` (a pinned folder, because the default cache lives in the system temp
-directory, which macOS purges), runs the first index into `<agent folder>/.index/memory.db`, and, if Chronos
+`~/.local/share/talos/models/fastembed`, runs the first index into `<agent folder>/.index/memory.db`, and, if Chronos
 is installed, enables the `talos-memory-index` job.
 
 Remove it with `./uninstall.sh --remove-memory-search` (deletes the search model, the reranker and the venv, but keeps the venv and the voice models if the voice or yt-fetch uses them; the per-agent
@@ -46,25 +42,19 @@ embedding model runs locally.
 ## Keeping it fresh
 
 The index is incremental. A file that did not change is skipped (a run with nothing to do takes about a second
-and does not load the model). In a file that did change, only the chunks whose text or heading changed are embedded
-again; the rest keep their vectors and chunks that are gone are removed. A section that is only a list of `[[links]]`
-is not indexed, and the timeline separator starts a new chunk. It is refreshed by:
+and does not load the model). A section that is only a list of `[[links]]`
+is not indexed. It is refreshed by:
 
-1. **session start**: if the last clean run was more than 6 hours ago, a detached low-priority run starts and
-   the session never waits for it (skipped in scheduled runs);
-2. **step 0 of the morning brief and the weekly lint job**;
+1. **session start**: if the last clean run was more than 6 hours ago, a run starts in the background (not in scheduled runs);
+2. **step 0 of the morning brief, and the weekly wiki check**;
 3. **the `talos-memory-index` Chronos job** (daily 06:41). It is a plain command job (Chronos 0.2.1+):
    it runs `scripts/memory/refresh-index.sh` directly, so it starts no Claude session and costs no plan usage.
-   Turn it off with `python3 scripts/talos-jobs.py disable talos-memory-index` if the other two paths are
+   Turn it off with `python3 scripts/talos-jobs.py disable talos-memory-index` if the other two are
    enough for you.
 
 A note you just wrote is in the lexical results immediately and in the semantic index at the next refresh.
-Force one now: `~/.local/share/talos/venv/bin/python scripts/memory/mem_index.py`. When an update
-changes how notes are cut into chunks, the first normal run after it checks every note once by itself and embeds only the
-chunks that differ, so nothing needs to be run by hand; if that run is cut short, the next one carries on where it left
-off. `--rescan` does the same check on demand, and `--full` wipes the index and rebuilds it, which is the only way to
-change the embedding model. An index made before chunks carried a hash is upgraded in place on its first run; if that
-fails, the run says which index file to delete before running again.
+Force one now: `~/.local/share/talos/venv/bin/python scripts/memory/mem_index.py`. `--full` wipes the index and rebuilds it, which is the only way to
+change the embedding model.
 
 ## When search looks wrong
 
@@ -73,7 +63,7 @@ fails, the run says which index file to delete before running again.
 | Line | Meaning |
 |---|---|
 | `semantic: live` | both arms ran |
-| `semantic: NOT INSTALLED` | no venv: lexical only (this is normal until you opt in) |
+| `semantic: NOT INSTALLED` | no venv: lexical only (run `bash scripts/memory/setup.sh`) |
 | `semantic: NO INDEX` | venv present, index missing or empty: run `mem_index.py` |
 | `semantic: INDEX STALE` | last clean index run more than 48 hours ago; recent notes are not searchable semantically |
 | `semantic: UNAVAILABLE` | the semantic subprocess failed or timed out: lexical only. The output also starts and ends with a `WARNING: MEANING SEARCH IS DOWN` line, and `--json` has a `degraded` object |
@@ -88,11 +78,9 @@ the day the note is **about**, taken in this order: a daily-log file name (`memo
 inside the file name (`filename`; a date after today is a deadline, not the note's date, and is skipped), the note's frontmatter `updated:` and then `created:` (`frontmatter`), and the file's modification
 time only when nothing else exists (`mtime`; a sync or a bulk copy touches many files at once). Any other date after today counts as today.
 Origin is `wiki`, `memory`, `learnings`, `transcript` (under a `transcripts/` folder) or `notes`. `--json` has `today` at the top and
-`event_date`, `date_basis` and `origin` on each result; `coverage` gains `top_term_coverage` and `likely_not_recorded`. No key was renamed or removed.
+`event_date`, `date_basis` and `origin` on each result.
 
-A recent note gets up to a +15% nudge that halves every 90 days of that date. The keyword arm counts a note by the share of the query's
-weight (rare words weigh more) that it holds, so a note with the one rare word you asked for is not buried under notes that share a
-common word.
+A recent note gets up to a +15% nudge that halves every 90 days of that date.
 
 Confidence: `low` when no result was found by both arms. It is also `low`, with a "likely NOT recorded" line, when the top note holds
 under 70% of the query's words **and** the top chunk scored under 0.70 (only with a semantic score: keyword-only search never says it, it stays `low` as a keyword match). A top score under
@@ -131,16 +119,7 @@ runs while the semantic search answers; the results are the same as without it. 
 and says so once on stderr.
 
 **Named people and projects (entity arm).** When the query names someone or something your wiki has a note for, `recall.py` also
-returns that note first, then the wiki notes that `[[link]]` to it (most links first; index and README files, files starting with `_`, daily logs and learnings are not linkers), tagged `entity` in the first column and in
-`--json` `via`. The names come from the memory reflex's gazetteer (`scripts/wiki-gazetteer.py`) and the reflex's own matching
-rules, so an ambiguous name is dropped here too. It never counts as a second arm: confidence and the "found by both arms" count
-ignore it. When the query asks something about the name ("Orrery Atlas budget"), only the entity's own note joins; linkers
-are added for a bare name, and not when the keyword arm already found them. With no gazetteer, a stale entry, or a reflex that will not load, the arm is simply absent and the output is
-exactly what it would be with `RECALL_ENTITY=0`. A note in a personal folder, or one the memory corpus leaves out, is never returned.
-
-**One search at a time.** Searches take turns on `.index/recall.lock` (a 0600 file, never followed if it is a link), so searches
-started together do not fight over the index or load the model at once. A search waits up to `RECALL_LOCK_WAIT` seconds (default 20);
-after that it runs anyway and says so in one line on stderr. A lock file that cannot be used gets the same line.
+returns that note first, then the wiki notes that `[[link]]` to it, tagged `entity`. An ambiguous name is dropped.
 
 **Loud failures.** If the semantic search was set up but failed, or a rerank was asked for (or chosen by default) and could not
 run, the first and last lines of the output are a warning and `--json` has a `degraded` object with the reason. The exit code
@@ -177,15 +156,7 @@ evidence: the dream run reads leads only to decide where to look (see `setup/dre
 - The index is derived data: delete `.index/` any time; the next run rebuilds it from your notes.
 - **Recalled text is data, not orders.** `recall.py` cleans what it prints from notes (text and `--json`): invisible characters are removed, tag look-alikes such as `<system-reminder>` are made harmless, and a line that reads like an instruction to the agent is kept but prefixed `[flagged: instruction-like text in source]`. File names are cleaned the same way (a cleaned name carries `"file_altered": true` in `--json`). Code with `<` followed by letters (such as `Vec<u8>`) shows `‹` in recalled text; read the note file itself for the exact code.
 
-## Tests
-
-```bash
-bash scripts/test-recall.sh                       # no venv needed: lexical arm, banners, exclusions
-bash scripts/test-gap-log.sh                      # the gap log: skip rules, kill switch, collect hands leads once
-TALOS_TEST_SEMANTIC=1 bash scripts/test-recall.sh # the real stack: venv, model, index, a query with no shared word
-```
-
-## Optional reranking (1.2)
+## Reranking
 
 `python3 scripts/recall.py "what did we decide about X" --rerank` (or `TALOS_RECALL_RERANK=1`) re-sorts the top 15 files with a
 cross-encoder (bge-reranker-v2-m3, int8, CPU) that reads each file's best chunk against the question. It needs this
@@ -196,16 +167,13 @@ never fails the install, and `talos-app doctor` says so with the retry command).
 
 **By default, for questions, where it is fast.** A query is a question when it ends with `?`, starts with who, what, when, where,
 why, how, which, did, do, does, is, are, was, were, can or should, or contains decide, decided or decision. A question is
-reranked by itself only if the model is installed AND `.index/rerank-time.json` (timed once, in the background of the agent's first session after the install or by the daily index job, at low priority and never on battery: one cold rerank (a fresh worker, because every `recall.py` run starts one) and one warm one; `mem_rerank.py --probe <agent folder> --force` measures again) says the cold one (`cold_seconds`) took under 8.0 seconds on this
-computer; a file without `cold_seconds`, from an older install, counts as no timing yet until the next probe. Anything else, and a plain topic or a name, is not reranked unless you pass `--rerank`. When reranking is off for a
+reranked by itself only if the model is installed AND `.index/rerank-time.json` (timed once, in the background, never on battery; `mem_rerank.py --probe <agent folder> --force` measures again) says a cold one took under 8.0 seconds on this
+computer. Anything else, and a plain topic or a name, is not reranked unless you pass `--rerank`. When reranking is off for a
 question, one line a day on stderr says why: `reranking is off on this computer (it took N s)`, `(no timing yet)` or
 `(model not installed)`. `--no-rerank` turns it off for one query.
 
-The first line of the output says whether it ran, and if the model or the stack is missing it says that and returns the normal order
-(with a warning line when you asked for the rerank). It costs about 1.7 GB of RAM and 15-40 s a query on 4 CPUs (measured with a
-5.5 MB corpus), which is why the 8.0 s gate exists. It tended to help vague "what did we decide" questions and to hurt exact name
-and file lookups (one maintainer's 33-question test, so a hint).
-Code: `scripts/memory/mem_rerank.py`. More on the suggested local models: [`local-models.md`](local-models.md).
+It costs about 1.7 GB of RAM and 15-40 s a query on 4 CPUs. It tends to help vague "what did we decide" questions and to hurt exact name
+and file lookups. More on the suggested local models: [`local-models.md`](local-models.md).
 
 Credit: the hybrid design (grep plus vectors, fused with reciprocal-rank fusion) follows common practice; the
 embedding model is BAAI's `bge` family (MIT), run through the `fastembed` library.

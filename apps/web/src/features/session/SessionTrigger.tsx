@@ -8,6 +8,7 @@ import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { toggleSessionDock, useSessionDockOpen } from './dockPref.ts'
 import { CTX_LAST_KNOWN_TEXT, CTX_NOT_RUNNING_TEXT, chipParts } from './logic.ts'
 import { spendChip, spendWords } from './spend.ts'
@@ -22,14 +23,22 @@ export function useSessionSupported(): boolean {
   return !features || features.includes(SESSION_FEATURE)
 }
 
+/** Whether a thread has the agent panel and its chip: its model, limits and usage. An agent with nothing of these has none. */
+export function useAgentPanel(threadId: string | undefined): boolean {
+  const supported = useSessionSupported()
+  const other = useThreadAgent(threadId)
+  return supported && (!other || other.models.length > 0 || other.limits)
+}
+
 /** `threadId`: the open thread. A thread with its own session shows that session's context; weekly is always main's. */
 export function SessionChip({ threadId }: { threadId?: string }) {
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const phase = useStore(ctl.store, (s) => s.phase)
   const view = useThreadContext(threadId)
+  const other = useThreadAgent(threadId)
   const parts = chipParts(state, view)
-  if (!parts) return null
+  if (!parts || (other && !other.limits)) return null // the readings are Claude's
   // No role or label of its own: the button's name is built from the text on screen, so it can never disagree with it. Text
   // that CSS hides at this width (display: none) is left out of the name too.
   return (
@@ -83,16 +92,20 @@ export const DOCK_QUERY = '(min-width: 1024px)'
 
 /** The chip, pinned to the top-right corner of the box it sits in (the shell's centre column). */
 export function SessionTrigger({ threadId }: { threadId: string }) {
-  const supported = useSessionSupported()
+  const supported = useAgentPanel(threadId)
   const docked = useMediaQuery(DOCK_QUERY)
   const dockOpen = useSessionDockOpen()
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const phase = useStore(ctl.store, (s) => s.phase)
   const view = useThreadContext(threadId)
-  const parts = chipParts(state, view)
+  const other = useThreadAgent(threadId)
+  // another agent without readings of its own: the button says what is behind it, and Claude's connection is not its own
+  const bare = other !== undefined && !other.limits
+  const parts = bare ? undefined : chipParts(state, view)
   const hasChip = parts !== undefined
-  const offline = phase === 'offline'
+  const offline = phase === 'offline' && !bare
+  const name = bare ? 'Model' : 'Your agent'
   // What the chip shows, as words, for the name of the button when the mod has lapsed (a dot alone says nothing aloud).
   const reading = [
     parts?.week !== undefined ? `wk ${parts.week}% used` : null,
@@ -129,7 +142,7 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
                 ? `Your agent: ${reading}, not connected`
                 : offline
                   ? 'Your agent, not connected'
-                  : 'Your agent',
+                  : name,
             })}
         {...(offline ? { title: 'Your agent: not connected' } : {})}
         {...(docked ? { 'aria-expanded': dockOpen, 'aria-controls': 'session-dock' } : { 'aria-haspopup': 'dialog' })}
@@ -145,7 +158,7 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
         {hasChip && <span className="sr-only">Your agent: </span>}
         <SessionChip threadId={threadId} />
         {/* No reading yet: the trigger still needs something visible to tap. */}
-        {!hasChip && <span className="text-[11px] text-text-2">Your agent</span>}
+        {!hasChip && <span className="text-[11px] text-text-2">{name}</span>}
       </button>
       {seen && !docked && (
         <Suspense fallback={null}>

@@ -1,4 +1,4 @@
-// Seams between the bridge's hot files (WP-V0) and the v2 feature folders (docs/V2-FEATURES.md V8). Inbound answers the
+// Seams between the bridge's hot files (WP-V0) and the v2 feature folders. Inbound answers the
 // signed reads through these on its readQueue; a missing service answers with a fixed error code. Builders implement
 // them in their own folders (src/search/**, src/memory/**, src/health/**) and set them on the context in bridge.ts.
 import type { ErrorCodeT, FrameOf, MessageRefT } from '@talos-app/protocol'
@@ -23,6 +23,7 @@ type Body<
     | 'memory.graph_result'
     | 'speak.result'
     | 'voice.local_result'
+    | 'agent.signin_result'
     | 'thread.trace.response',
 > = Omit<FrameOf<T>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
 
@@ -32,6 +33,9 @@ export type SpeakBody = Body<'speak.result'>
 /** The answer the local-voice service builds (src/voice/service.ts). */
 export type VoiceLocalBody = Body<'voice.local_result'>
 
+/** The answer to a sign-in to another agent (src/other-agents/signin.ts). */
+export type AgentSignInBody = Body<'agent.signin_result'>
+
 /** Settings, Voice on this Mac (src/voice/**). */
 export interface VoiceLocalSeam {
   readonly available: boolean
@@ -40,12 +44,12 @@ export interface VoiceLocalSeam {
 
 /** WP-V2 (src/search/**). */
 export interface SearchService {
-  /** FTS5 probe passed: advertise `search/1` (V3.1). */
+  /** FTS5 probe passed: advertise `search/1`. */
   readonly available: boolean
-  /** Byte-fit results (V1.3). Throws ReadError(`bad_query` | `search_unavailable`). */
+  /** Byte-fit results. Throws ReadError(`bad_query` | `search_unavailable`). */
   query(f: FrameOf<'search.query'>): Promise<Body<'search.results'>>
   /**
-   * `history.request` with `before_id` / `after_id` / `around_id` (the context view, V3.2), paged on `ord`. Null = not
+   * `history.request` with `before_id` / `after_id` / `around_id` (the context view), paged on `ord`. Null = not
    * handled (the bridge falls back to the plain page).
    */
   history?(
@@ -55,17 +59,17 @@ export interface SearchService {
 
 /** WP-V5 (src/memory/**). */
 export interface MemoryService {
-  /** FTS5 probe passed (V5.2). The browser can still be switched off: see `enabled()`. */
+  /** FTS5 probe passed. The browser can still be switched off: see `enabled()`. */
   readonly available: boolean
-  /** `memory.json.enabled && config.memory_browser` (V5.1). */
+  /** `memory.json.enabled && config.memory_browser`. */
   enabled(): boolean
   tree(f: FrameOf<'memory.tree'>): Promise<Body<'memory.listing'>>
   read(f: FrameOf<'memory.read'>): Promise<Body<'memory.file'>>
   search(f: FrameOf<'memory.search'>): Promise<Body<'memory.results'>>
   /** Every visible note and the links between them, for the 3D graph (memory/graph.ts). */
-  graph?(): Body<'memory.graph_result'>
+  graph?(cursor?: string): Body<'memory.graph_result'>
   /**
-   * Re-checks the notes an owner message refers to (V5.2): meta `memory_root`, `memory_path` (absolute), and
+   * Re-checks the notes an owner message refers to: meta `memory_root`, `memory_path` (absolute), and
    * `memory_changed` when the sha differs; a ref no longer allowed is dropped with a note.
    */
   checkRefs(refs: MessageRefT[]): { meta: Record<string, string>; notes: string[] }

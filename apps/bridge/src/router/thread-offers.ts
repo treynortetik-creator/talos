@@ -23,6 +23,7 @@ import {
   newId,
   payloadHash,
   type StatusWaitingT,
+  standsAlone,
   supervisorFresh,
   ThreadId,
   validateCard,
@@ -479,7 +480,7 @@ export class ThreadOffers {
    * has not seen. The pending card of the old list is then retired by the next look.
    */
   takeFromLine(lead: string, idsHash: string): { ok: boolean; text: string; done?: Promise<void> } {
-    const now = this.waitingLists().get(lead)
+    const now = this.notMains(lead) ? undefined : this.waitingLists().get(lead)
     if (!now || now.ids_hash !== idsHash) return { ok: false, text: W.RESULT.listChanged }
     // Accepted once the stamp is written (one synchronous step, crash-safe: the next start finishes a stamped take). The hand-overs wait for
     // Main in the background, so the app's wait for an answer never depends on how slow Main is. `done` never rejects.
@@ -602,6 +603,11 @@ export class ThreadOffers {
     let missing = false // a card that could not be made now: the cards it replaces stay until it is
     const waiting = new Set<string>() // messages whose next card waits after a refusal: only an older card that lists one of them stays
     for (const g of this.groups(store.allOffers())) {
+      // Main is Claude and never answers in another agent's thread, nor in a project: the messages wait, and a line in the thread says so
+      if (this.notMains(g.lead)) {
+        this.plainOnce(g, threadRef(ctx, g.lead).name)
+        continue
+      }
       // a card whose lines are not the messages as they are now (the owner edited one, waiting-messages.ts) is replaced: what is read is what goes
       const lines = g.cardTap ? undefined : this.fields(g).map((f) => f.value)
       const match = pending.find(
@@ -660,6 +666,11 @@ export class ThreadOffers {
     const tries = Math.max(0, ...ids.map((id) => this.refusals.get(id)?.tries ?? 0)) + 1
     const next = this.ctx.clock.now() + Math.min(REFUSED_WAIT_MS * 2 ** (tries - 1), REFUSED_WAIT_MAX_MS)
     for (const id of ids) this.refusals.set(id, { tries, next })
+  }
+
+  /** Another agent's thread, or a project: never Main's to answer. */
+  private notMains(lead: string): boolean {
+    return standsAlone(this.ctx.config.thread(lead))
   }
 
   /** Parked and nobody's yet: the card's tap can still act on it. */

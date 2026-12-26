@@ -238,7 +238,7 @@ export const historyPageFrame = (
   },
 ): Of<'history.page'> => ({ ...env(now), type: 'history.page', ...a })
 
-/** The answers to the signed v2 reads (docs/V2-FEATURES.md V1.3): routed by request_id, never stored. */
+/** The answers to the signed v2 reads: routed by request_id, never stored. */
 type ReadAnswer =
   | 'search.results'
   | 'memory.listing'
@@ -262,6 +262,7 @@ type ReadAnswer =
   | 'mcp_added.result'
   | 'waiting.result'
   | 'nyx.read_result'
+  | 'agent.signin_result'
   | 'voice.local_result'
   | 'secret.result'
   | 'secret.keys_result'
@@ -304,11 +305,14 @@ export const sessionMcpServersFrame = (now: number, servers: McpServerEntryT[]):
   servers,
   at: new Date(now).toISOString(),
 })
-/** An inventory as this relay reads it: `supported_models` only for one that lists SESSION_SUPPORTED_MODELS_FEATURE (an older one refuses the whole list). */
+/**
+ * An inventory as this relay reads it: `supported_models` only for one that lists SESSION_SUPPORTED_MODELS_FEATURE, and never a model's
+ * `line` (an older one refuses the whole list).
+ */
 export function wireInventory(inventory: SessionInventoryT, relayFeatures: readonly string[]): SessionInventoryT {
-  if (relayFeatures.includes(SESSION_SUPPORTED_MODELS_FEATURE)) return inventory
-  const { supported_models: _models, ...rest } = inventory
-  return rest
+  const { supported_models: models, ...rest } = inventory
+  if (!models || !relayFeatures.includes(SESSION_SUPPORTED_MODELS_FEATURE)) return rest
+  return { ...rest, supported_models: models.map(({ line: _line, ...m }) => m) }
 }
 export const sessionInventoryFrame = (now: number, inventory: SessionInventoryT): Of<'session.inventory'> => ({
   ...env(now),

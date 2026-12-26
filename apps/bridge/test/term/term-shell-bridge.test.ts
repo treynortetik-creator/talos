@@ -288,8 +288,7 @@ describe('every way out reaches the app', () => {
   })
 })
 
-// ---- the canary: what is typed into a shell is kept nowhere (the TS half of the spec's test; the page's own storage is in
-// apps/web/test/terminal/remote-shell.spec.ts, the Mac app's and the relay database are other builds'/tests) ---------------------------
+// ---- the canary: what is typed into a shell is kept nowhere (the bridge's half: its files, databases and logs) ----
 
 /** Every byte under `dir` (databases, their write-ahead logs, every log), searched for each needle. */
 function scan(dir: string, needles: string[]): string[] {

@@ -1,6 +1,6 @@
 // `talos-app enroll`: a one-use setup link for a new device, then the owner's y/N on the four words the device shows.
 //   - Text mode (a person at a terminal): the link, a QR of it, and the question `Pin "<name>" [four words]? [y/N]`.
-//   - `--json` (a program in front of a person, e.g. the Windows tray): one JSON object per line on stdout, each with an
+//   - `--json` (a program in front of a person): one JSON object per line on stdout, each with an
 //     `event`, and exactly one answer line read from stdin, `y` for yes; anything else, or stdin closing, is no. The four
 //     words still come from the live bridge's record of the device, never from the program. The events and their order
 //     are a contract (docs/bridge.md, "Enroll from a program").

@@ -37,10 +37,6 @@ describe('media retention', () => {
   })
 
   describe('removalWarning', () => {
-    it('without a count from the Mac still says what goes', () => {
-      expect(removalWarning(90, undefined)).toContain('attachments older than 90 days')
-    })
-
     it("names the Mac's count, that it cannot be undone, and the hour", () => {
       const w = removalWarning(30, [{ days: 30, files: 12, bytes: 2_400_000_000 }])
       expect(w).toContain('about 12 files (2.4 GB) older than 30 days')

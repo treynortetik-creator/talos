@@ -49,7 +49,7 @@ public enum OnboardingText {
   // First start
   public static let firstStartTitle = "Start Talos"
   public static let firstStartIdle = "Not started. Finish the steps above, then choose \(MacWords.startMyAgent) in the menu bar item."
-  public static let firstStartWarning = "Claude is asking about the development channel. Answer in the Talos popup."
+  public static let firstStartWarning = "Claude is asking whether it may start with Talos. Press the first button in the Talos popup."
   public static let firstStartWaiting = "Waiting for the Talos bridge to come up\u{2026}"
   public static let firstStartDone = "Done. Your agent is running and its Talos bridge is live."
   public static let firstStartStalled = "Claude has not finished starting. Choose \(MacWords.restartMyAgent) in the menu bar item to try again."
@@ -60,7 +60,7 @@ public enum OnboardingText {
   public static let firstStartSignIn = "Claude is signed out. Choose Sign in to Claude in the menu bar item, then follow the steps in that window."
   public static let firstStartApiKey = "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup."
   public static let firstStartBlocked = "Another agent is already using this account, so yours did not start. Close it, then choose See what to do in the menu bar item."
-  /// The start was blocked by another agent in this folder (or a leftover one the app can end): the buttons are in Advanced.
+  /// The start was blocked by another agent in this folder (or a leftover one the app can end): the buttons are in Setup.
   public static let firstStartFolderBusy =
     "Another Talos agent is already running in this folder, so yours did not start. Choose \u{201C}" + BlockedText.stopItButton + "\u{201D} to end it, or Cancel."
   /// The same for a leftover Telegram connector: its own sentence, not "in this folder".
@@ -72,7 +72,7 @@ public enum OnboardingText {
   /// A session Talos cannot tell is its own is still running at its terminal: the one answer is Start anyway.
   public static let firstStartEarlierSession =
     "An earlier Talos agent is still running, so yours did not start. If it is the one you started, choose \u{201C}" + BlockedText.startAnywayButton + "\u{201D} to use it."
-  public static let firstStartStopped = "Your agent stopped before it finished starting. Open \(MacSettingsText.agentPath) and choose Try again."
+  public static let firstStartStopped = "Your agent stopped before it finished starting. Open \(MacSettingsText.agentPath) and choose \(MacAgentNowText.start)."
 
   // Rules
   public static let rulesTitle = "Rules for your agent"

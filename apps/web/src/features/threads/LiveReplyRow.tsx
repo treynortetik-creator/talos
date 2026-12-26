@@ -4,15 +4,16 @@
 // the newest block is worked out again as the text grows, and only what is new in it is put in (patchMarkup.ts; a list is one block,
 // however long). No fade: the paragraph being written changes on every update, and a fade would start over each time. Mermaid and other
 // heavy blocks are plain code here and become diagrams only in the finished message.
+
 import { type MessageT, ownValue } from '@talos-app/protocol'
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { renderMarkdown } from '../../lib/markdown.ts'
 import { patchMarkup } from '../../lib/patchMarkup.ts'
+import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { LIVE_REPLY_STALE_MS, useLiveReply } from './liveReply.ts'
 import { tidyTail } from './liveTail.ts'
 import { UnderRow } from './MessageView.tsx'
 import { splitMarkdownBlocks } from './markdownStreamBlocks.ts'
-import { useAgentName } from './useThreads.ts'
 
 const Block = memo(function Block({ text }: { text: string }) {
   const box = useRef<HTMLDivElement>(null)
@@ -44,7 +45,7 @@ function LiveText({ text }: { text: string }) {
 
 export function LiveReplyRow({ threadId }: { threadId: string }) {
   const live = useLiveReply((s) => ownValue(s.byThread, threadId))
-  const agent = useAgentName()
+  const agent = useAnswererName(threadId)
   const at = live?.at
   // nothing for 20 s, counted from the last update: the writing stopped without a word, so the row goes (and one that is already
   // that old when the thread is opened is not drawn at all)

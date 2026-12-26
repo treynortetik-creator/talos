@@ -56,9 +56,9 @@ public enum PermissionModeSetting {
   }
 
   public static let bypassLine = "Bypass never asks you, on this Mac or on your phone."
-  public static let customLabel = "Custom (set in Advanced)"
-  public static let customLine = "Your agent starts with its own custom setting (see Advanced). Choosing one of the three above replaces it."
-  public static let title = "How much your agent asks before it acts"
+  public static let customLabel = "Custom (set in Setup)"
+  public static let customLine = "Your agent starts with its own custom setting (see Setup). Choosing one of the three above replaces it."
+  public static let title = MacSettingsNativeRow.permissionMode.title
   public static let applies = "Applies now: Talos restarts your agent for you."
   public static let askFirstTitle = "Your agent is working on something"
   public static let askFirstBody = "Changing this restarts your agent and ends what it is doing. Restart it now?"
@@ -82,11 +82,11 @@ public enum PermissionModeSetting {
     switch apply {
     case .nextStart: tail = "It applies the next time the agent starts."
     case .whenIdle:
-      tail = "It takes effect when the agent finishes what it is doing. \(rightAway) The new start then waits for you to confirm the development-channel dialog at the Mac (\"Start with \(mode.label)?\")."
+      tail = "It takes effect when the agent finishes what it is doing. \(rightAway) The new start then waits for your yes in the Talos popup on the Mac (\"Start with \(mode.label)?\")."
     }
     // Bypass all is said plainly and with the way back: a row the owner sees, so an injected switch cannot go unseen
     if mode == .bypass {
-      return "Your agent asked to switch itself to \(mode.label), and the setting is saved. No permission cards reach your phone in this mode. If you did not ask for this, change it back in \(MacSettingsText.agentPath). \(tail)"
+      return "Your agent asked to switch itself to \(mode.label), and the setting is saved. No permission cards reach your phone in this mode. If you did not ask for this, change it back in \(MacSettingsText.permissionsPath). \(tail)"
     }
     return "The agent asked to switch the permission mode to \(mode.label), and the setting is saved. \(tail)"
   }
@@ -132,7 +132,7 @@ public enum PermissionModeSetting {
     case .locked: return "The agent asked to change the permission mode, but Talos settings are locked. Nothing changed."
     case .ownerStopped: return "The agent asked to change the permission mode, but you stopped it at the Mac. Nothing changed."
     case .tooSoon: return "The agent asked to change the permission mode again within two minutes. Nothing changed."
-    case .custom: return "The agent asked to change the permission mode, but your agent starts with its own custom setting (\(MacSettingsText.connectionPath)). Nothing changed. Choose a mode in \(MacSettingsText.agentPath) to replace them."
+    case .custom: return "The agent asked to change the permission mode, but your agent starts with its own custom setting (\(MacSettingsText.setupPath)). Nothing changed. Choose a mode in \(MacSettingsText.agentPath) to replace them."
     }
   }
 
@@ -141,7 +141,7 @@ public enum PermissionModeSetting {
     [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote]
   }
   public static let restartingNote = "Restarting your agent. If Claude asks a question, answer it in the Talos window."
-  public static let unsavedNote = "There are changes in Advanced that are not saved. Save or undo them first, then choose again."
+  public static let unsavedNote = "There are changes in Setup that are not saved. Save or undo them first, then choose again."
 
   static let bypassFlag = "--dangerously-skip-permissions"
   static let allowFlag = "--allow-dangerously-skip-permissions"
@@ -344,7 +344,7 @@ public enum PermissionModeRequestFile: Equatable, Sendable {
 public enum LaunchPending {
   public static let button = "Restart to apply"
   public static let line =
-    "The saved launch command is not the one the agent is running with. Restarting stops it and starts it again with the saved command and the same conversation. You confirm the development-channel dialog once."
+    "The saved launch command is not the one the agent is running with. Restarting stops it and starts it again with the saved command and the same conversation. Claude then asks once whether it may start with Talos: press the first button in the Talos popup."
 
   /// `running`: the pieces of the launch the agent was started with (`launchParts`); empty when it was found already running with some
   /// other command (the app reopened on an agent started before). `saved`: the config now. The program is left out: it is resolved at

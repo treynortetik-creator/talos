@@ -47,7 +47,7 @@ import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
 export const SPEAK_MAX_PARALLEL = 2
 /** The text of a reply is out: its tool call stays this long, so the agent hears at once when there is no voice at all. */
 export const VOICE_REFUSAL_WAIT_MS = 250
-/** The same for a one-shot command, whose process ends with the call: as long as the audio may take. */
+/** The same for a one-shot command, whose process ends with the call, and while spoken replies fail: as long as the audio may take. */
 export const VOICE_ONE_SHOT_WAIT_MS = 20_000
 /** Jobs that may wait for a free slot behind the running ones. One more is refused with 'busy' instead of queueing for ever. */
 export const SPEAK_MAX_WAITING = 6

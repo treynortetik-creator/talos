@@ -219,11 +219,12 @@ export function UpdateMacNote({ form }: { form: ThreadForm }) {
   )
 }
 
-export function NotifyField({ form }: { form: ThreadForm }) {
+/** `named`: something above it says Notifications already. */
+export function NotifyField({ form, named = false }: { form: ThreadForm; named?: boolean }) {
   const { notify, pickNotify, notifyErr } = form
   return (
     <fieldset className="m-0 border-0 p-0">
-      <legend className="mb-1 text-sm font-medium">Notifications</legend>
+      <legend className={named ? 'sr-only' : 'mb-1 text-sm font-medium'}>Notifications</legend>
       <div className="flex flex-wrap gap-1.5">
         {(Object.keys(NOTIFY_LABEL) as Notify[]).map((n) => (
           <button

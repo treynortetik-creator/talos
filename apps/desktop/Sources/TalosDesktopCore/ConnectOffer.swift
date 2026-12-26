@@ -25,7 +25,7 @@ public enum PinnedDevices {
   }
 }
 
-/// When the menu (and Phone & Mac) offers Connect this Mac.
+/// When the menu (and Accounts) offers Connect this Mac.
 public enum ConnectOffer {
   /// A signed-out window always; a signed-in one only when its device is known not to be pinned on this Mac. Loading and unreachable never:
   /// the page has not said who it is.

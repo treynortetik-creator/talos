@@ -1,4 +1,4 @@
-// SQLite FTS5 query building for search (docs/V2-FEATURES.md V3.1) and the memory browser (V5.2). Pure: the bridge passes
+// SQLite FTS5 query building for search and the memory browser. Pure: the bridge passes
 // the result to `MATCH ?` as a bound parameter, and raw owner input never reaches MATCH. Every term becomes an FTS5 string
 // literal ("..." with `"` doubled), so operators, column filters, NEAR(), `*` and `^` typed by the owner are plain text.
 import { z } from 'zod'
@@ -118,7 +118,7 @@ export function parseQueryTerms(input: string): QueryTerm[] {
   return terms
 }
 
-/** Case- and accent-folded substring test, for the app's offline fallback over cached messages (V3.2). */
+/** Case- and accent-folded substring test, for the app's offline fallback over cached messages. */
 export function foldForSearch(s: string): string {
   return s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 }

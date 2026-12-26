@@ -99,7 +99,7 @@ onNativePushAction((path, opts) => {
   openTappedPath(path, openPath)
 })
 
-// Driving mode (V4.1): the controller follows the config from app start, so a relaunch mid-drive still speaks.
+// Driving mode: the controller follows the config from app start, so a relaunch mid-drive still speaks.
 getDrive(client)
 
 // The first screen's code comes in beside the sign-in check, not after it; the thread screens' once the app is idle.
