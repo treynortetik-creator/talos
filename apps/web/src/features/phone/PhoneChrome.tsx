@@ -2,6 +2,7 @@
 // drawer on the right, and the edge swipes that open them. Renders nothing at tablet width and up.
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
+import { Archive } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
@@ -9,12 +10,10 @@ import { opensHere } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
-import { GreekIcon } from '../../ui/GreekIcon.tsx'
-import { IconBrowser, IconClose, IconMic } from '../../ui/icons.tsx'
+import { IconBrowser, IconClose, IconHourglass, IconMic, IconSettings, IconTerminal } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle, sheetJustClosed } from '../../ui/index.ts'
 import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { BellMenuButton } from '../bell/BellMenuButton.tsx'
 import { BellPhonePanel } from '../bell/BellPhonePanel.tsx'
@@ -26,6 +25,7 @@ import { useSchedulesDot } from '../schedules/sync.ts'
 import { type ParkedListSearch, useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
+import { type MoreItem, MoreMenu } from '../threads/MoreMenu.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
 import { QuietGroup } from '../threads/QuietGroup.tsx'
@@ -129,17 +129,16 @@ export function PhoneChrome() {
     if (open === 'session') setSessionSeen(true)
   }, [open])
 
+  const onMenu = (o: boolean) => {
+    closeFrom('menu', o)
+    // closing the menu on the results it came back with closes that search
+    if (!o && returned.search) returned.search.run.ended = true
+  }
+
   if (!phone) return null
   return (
     <>
-      <Sheet
-        open={open === 'menu'}
-        onOpenChange={(o) => {
-          closeFrom('menu', o)
-          // closing the menu on the results it came back with closes that search
-          if (!o && returned.search) returned.search.run.ended = true
-        }}
-      >
+      <Sheet open={open === 'menu'} onOpenChange={onMenu}>
         <SheetContent
           side="left"
           aria-describedby={undefined}
@@ -152,9 +151,10 @@ export function PhoneChrome() {
             box.focus()
           }}
           onPointerDownOutside={keepOnOpenerTap}
+          onSwipeClose={() => onMenu(false)}
           // Escape in the search box clears it or puts the thread list back; the menu itself stays
           onEscapeKeyDown={keepEscapeInBox}
-          className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-on-chrome"
+          className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] text-on-chrome"
         >
           <MenuBody
             key={returned.n}
@@ -232,6 +232,19 @@ function MenuBody({
       'flex min-h-11 items-center gap-3 rounded-button px-3 text-sm',
       isActive ? 'bg-chrome-active font-semibold text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
     )
+  // Terminal (watch, type, or a shell on the Mac) and Browser (the agent's own, live) are there once the Mac lists them
+  const more: MoreItem[] = [
+    { to: '/schedules', label: 'Schedules', icon: <IconHourglass width={18} height={18} />, dot: schedulesDot },
+    ...(driving !== 'off'
+      ? [{ to: '/drive', label: 'Driving screen', icon: <IconMic width={18} height={18} />, testid: 'menu-driving' }]
+      : []),
+    ...(termViewListed
+      ? [{ to: '/terminal', label: 'Terminal', icon: <IconTerminal width={18} height={18} />, testid: 'menu-terminal' }]
+      : []),
+    ...(browserListed
+      ? [{ to: '/browser', label: 'Browser', icon: <IconBrowser width={18} height={18} />, testid: 'menu-browser' }]
+      : []),
+  ].map((item) => ({ ...item, onPick: onClose }))
   const count = (n: number, label: string) => (
     <span
       className={cn(
@@ -243,8 +256,19 @@ function MenuBody({
       {n}
     </span>
   )
+  const archivedLink = archived > 0 && (
+    <NavLink
+      to="/threads?archived=1"
+      aria-label={`Archived (${archived})`}
+      className="flex min-h-11 w-fit items-center gap-2 rounded-button px-3 text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
+      onClick={onClose}
+    >
+      <Archive size={18} strokeWidth={1.8} aria-hidden="true" className="ml-[3px] shrink-0" />
+      <span className="font-mono text-xs tabular-nums">{archived}</span>
+    </NavLink>
+  )
   return (
-    // the sheet scrolls as a whole: on a short landscape phone nothing collapses, the footer links simply sit below
+    // the sheet scrolls as a whole: on a short landscape phone nothing collapses, only the row at the foot stays in view
     <div className="flex min-h-full flex-col">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
         {/* the title element stays an h2 (the drawer dialog takes its name from it); the wordmark sits inside */}
@@ -344,59 +368,33 @@ function MenuBody({
                 return (
                   <>
                     {live.map(groupRows)}
-                    <QuietGroup groups={quiet} current={current}>
+                    <QuietGroup groups={quiet} current={current} beside={archivedLink}>
                       {(shown) => shown.map(groupRows)}
                     </QuietGroup>
                   </>
                 )
               })()}
-            {archived > 0 && (
-              <NavLink to="/threads?archived=1" className={() => link({ isActive: false })} onClick={onClose}>
-                <span className="w-6" />
-                Archived ({archived})
-              </NavLink>
-            )}
+            {managing && archivedLink}
           </>
         )}
       </nav>
-      <div className="mt-auto border-t border-chrome-line p-2">
-        <NavLink to="/schedules" className={link} onClick={onClose}>
-          <span className="relative">
-            <TileGlyph glyph="hourglass" size={20} />
-            {schedulesDot && (
-              <span
-                role="img"
-                aria-label="Needs a look"
-                className="absolute -top-0.5 -right-1 size-2.5 rounded-pill bg-danger"
-              />
-            )}
-          </span>
-          Schedules
+      {/* it stays at the foot while a long list scrolls under it, and holds the phone's bottom inset itself; the gear and the
+          dots stand under the threads' icons and "..." */}
+      <div className="sticky bottom-0 z-10 mt-auto flex justify-between border-t border-chrome-line bg-chrome pt-1 pr-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-2.5">
+        <NavLink
+          to="/settings"
+          aria-label="Settings"
+          className={({ isActive }) =>
+            cn(
+              'grid size-11 place-items-center rounded-button',
+              isActive ? 'bg-chrome-active text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
+            )
+          }
+          onClick={onClose}
+        >
+          <IconSettings width={18} height={18} />
         </NavLink>
-        {driving !== 'off' && (
-          <NavLink to="/drive" className={link} onClick={onClose} data-testid="menu-driving">
-            <IconMic width={20} height={20} />
-            Driving screen
-          </NavLink>
-        )}
-        {/* the remote terminal (watch, type, or a shell on the Mac), once the Mac lists it: as in the computer's sidebar */}
-        {termViewListed && (
-          <NavLink to="/terminal" className={link} onClick={onClose} data-testid="menu-terminal">
-            <GreekIcon name="terminal" />
-            Terminal
-          </NavLink>
-        )}
-        {/* the agent's own browser on the Mac, live, once the Mac lists it */}
-        {browserListed && (
-          <NavLink to="/browser" className={link} onClick={onClose} data-testid="menu-browser">
-            <IconBrowser width={20} height={20} />
-            Browser
-          </NavLink>
-        )}
-        <NavLink to="/settings" className={link} onClick={onClose}>
-          <GreekIcon name="settings" />
-          Settings
-        </NavLink>
+        <MoreMenu modal items={more} className="size-11" />
       </div>
     </div>
   )

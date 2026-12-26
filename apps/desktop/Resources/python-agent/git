@@ -1,0 +1,17 @@
+#!/bin/sh
+# What `git` is on a Mac without Apple's developer tools, where /usr/bin/git is a stub that opens an install window. This folder is first
+# on the PATH of everything the Talos app starts. A real git further on (Homebrew's, or Apple's once the tools are there) gets the call,
+# handed over with exec; with none it says so in one line and ends like a command that is not found. TALOS_TEST_SHIM_GIT: tests only.
+stub=${TALOS_TEST_SHIM_GIT:-/usr/bin/git}
+set -f
+IFS=:
+for d in $PATH; do
+  case $d in */agent-bin | */agent-bin/) continue ;; /*) ;; *) continue ;; esac
+  g=$d/git
+  [ -f "$g" ] && [ -x "$g" ] || continue
+  if [ "$g" -ef "$stub" ]; then xcode-select -p >/dev/null 2>&1 || continue; fi
+  # shellcheck disable=SC2093 # the first one takes over
+  exec "$g" "$@"
+done
+echo "git isn't installed on this Mac." >&2
+exit 127

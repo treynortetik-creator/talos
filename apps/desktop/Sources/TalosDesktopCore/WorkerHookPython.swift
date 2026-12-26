@@ -22,10 +22,11 @@ extension WorkerHook {
     /// (`developerPythons`).
     public var developer: [String]?
     /// The Talos home: the app's own python (`BundledPython`, `<Talos home>/python`) is the one python3 let in from inside `home`, and
-    /// only while every folder on its way is owner-only. Every other rule still applies to it. nil: none is.
+    /// only while every folder on its way is owner-only. Every other rule still applies to it. nil: none is. It has no default: forgotten,
+    /// a Mac without Apple's developer tools has no python3 for the hook, and nothing starts there.
     public var appHome: String?
 
-    public init(folders: [String] = [], home: String? = NSHomeDirectory(), developer: [String]? = nil, appHome: String? = nil) {
+    public init(folders: [String] = [], home: String? = NSHomeDirectory(), developer: [String]? = nil, appHome: String?) {
       self.folders = folders
       self.home = home
       self.developer = developer
@@ -48,7 +49,7 @@ extension WorkerHook {
   /// file is returned (what the command runs). An empty or relative entry is the thread folder at run time, so it is never used
   /// either. When the PATH's only python3 is Apple's launcher, the developer tools' real interpreter is returned in its place, or
   /// nothing when there is none (the launcher would only offer to install them).
-  public static func findPython3(path: String?, fenced: [String] = [], rules: PythonRules = .init()) -> String? {
+  public static func findPython3(path: String?, fenced: [String] = [], rules: PythonRules = .init(appHome: nil)) -> String? {
     let walls = (fenced + rules.folders).filter { $0.hasPrefix("/") }.compactMap { resolved($0)?.lowercased() }
     let homeWall = rules.home.flatMap { $0.hasPrefix("/") ? resolved($0)?.lowercased() : nil }
     // compared without case, as the Mac's file system is: `/Home/Alex/x` and `/home/alex/x` are one folder

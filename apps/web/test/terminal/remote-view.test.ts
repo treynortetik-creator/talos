@@ -2,6 +2,7 @@ import { b64urlEncode } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bufferedSink } from '../../src/features/terminal/remote/buffered.ts'
 import { INPUT_ACK_MS } from '../../src/features/terminal/remote/input.ts'
+import { handOver, ShellRun, takeOver } from '../../src/features/terminal/remote/runOnMac.ts'
 import { HEARTBEAT_MS, TermSession, type TermView } from '../../src/features/terminal/remote/session.ts'
 import { terminalTargets } from '../../src/features/terminal/remote/targets.ts'
 import { endedWords, maybeWords, notSentWords, TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
@@ -624,5 +625,56 @@ describe('terminal targets', () => {
       const sdk = t('trip', { session: 'dedicated', runtime: 'sdk', archived: true })
       expect(terminalTargets(status(), [sdk], 'Main').map((x) => x.id)).toEqual(['main'])
     })
+  })
+})
+
+describe('a play button command in the shell', () => {
+  it('runs for its own tap only, once: no other visit, no second one, no hidden characters', () => {
+    const token = handOver('ls\n')
+    expect(takeOver(token)).toBe('ls\n')
+    expect(takeOver(token)).toBeNull()
+    const next = handOver('ls\n')
+    expect(takeOver(undefined)).toBeNull() // the menu's Terminal entry, a link
+    expect(takeOver(next)).toBeNull()
+    expect(handOver('ls\x1b[201~\n')).toBeNull()
+  })
+
+  it('writes nothing before the prompt, then clears the line, and pastes whole only after the shell answered', () => {
+    let now = 0
+    let atPrompt = false
+    const out = { count: 1, at: 0 }
+    const keys = { waiting: 0, notSent: 0, output: 1 }
+    const sent: string[] = []
+    const run = new ShellRun({
+      script: 'cd /tmp\nls\n',
+      atPrompt: () => atPrompt,
+      output: () => out,
+      keys: () => keys,
+      send: (b) => {
+        keys.waiting += b.length
+        return sent.push(new TextDecoder().decode(b)) > 0
+      },
+      onPhase: () => {},
+      now: () => now,
+    })
+    const wait = (ms: number) => {
+      for (const end = now + ms; now < end; now += 50) run.tick()
+    }
+    wait(10_000) // the profile is still being read
+    expect(sent).toEqual([])
+    atPrompt = true
+    wait(100)
+    expect(sent).toEqual(['\x03'])
+    run.type(Uint8Array.of(0x78)) // a key now would land in front of the command: it waits
+    keys.waiting = 0
+    wait(1000) // taken, but the shell has printed nothing since
+    expect(sent).toEqual(['\x03'])
+    Object.assign(out, { count: 2, at: now }) // its answer
+    wait(400)
+    expect(sent).toEqual(['\x03', '\x1b[200~cd /tmp\nls\x1b[201~\r'])
+    keys.notSent = 5 // a piece was lost on the way: not run, and the waiting key is not sent into the open paste
+    wait(100)
+    expect(run.phase).toBe('cut')
+    expect(sent).toHaveLength(2)
   })
 })

@@ -32,6 +32,8 @@ chronos_old_clone_dir() { printf '%s\n' "${TALOS_VENDOR_DIR:-$HOME/.local/share/
 chronos_old_clone_state() {
   local d="$1" pins p head origin st lv n_edit=0 n_new=0 n_commits parts="" pinned=0 l rel
   [ -d "$d" ] || { echo none; return 0; }
+  # a Mac without Apple's developer tools: /usr/bin/git only opens an install window (`xcode-select -p` never does)
+  if [ "$(command -v git)" -ef /usr/bin/git ] && [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then echo "unknown: git was not found"; return 0; fi
   command -v git >/dev/null 2>&1 || { echo "unknown: git was not found"; return 0; }
   [ -e "$d/.git" ] || { echo "changed: it is not a git copy of the scheduler"; return 0; }
   head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || { echo "unknown: its git data could not be read"; return 0; }

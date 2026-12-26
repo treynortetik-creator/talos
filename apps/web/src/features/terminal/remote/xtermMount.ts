@@ -59,6 +59,8 @@ export interface MountedTerminal {
   sink: TermSink
   /** Application cursor keys mode is on in the terminal (the arrows are then SS3). */
   applicationCursorKeys(): boolean
+  /** A shell's line editor has asked for bracketed paste, on the normal screen: it waits for a command (runOnMac.ts). */
+  atPrompt(): boolean
   /** Puts the keyboard focus in the terminal (a type view on a pointer device). */
   focus(): void
   /** Scrolls `box` (the terminal's scrolling box) so the cursor's line is the last one in view; the bottom when there is no cursor yet. */
@@ -192,6 +194,7 @@ export async function mountTerminal(
       },
     },
     applicationCursorKeys: () => term.modes.applicationCursorKeysMode,
+    atPrompt: () => term.modes.bracketedPasteMode && term.buffer.active.type === 'normal',
     focus: () => term.focus(),
     onSelection: (cb) => void term.onSelectionChange(() => cb(term.getSelection())),
     revealCursor(box) {

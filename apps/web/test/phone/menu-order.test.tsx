@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The owner's order for the phone menu and the sidebar: four icons at the top, threads in the middle, places at the foot.
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useBellStore } from '../../src/features/bell/store.ts'
@@ -56,7 +56,7 @@ const top = (scope: ReturnType<typeof within>) => [
   scope.getByRole('button', { name: 'Manage threads' }),
 ]
 
-it('phone menu: bell, search, plus, pencil; then Schedules to Settings', () => {
+it('phone menu: bell, search, plus, pencil; then the gear, and the other places behind the dots', () => {
   media(true)
   usePhonePanel.getState().set('menu')
   draw(<PhoneChrome />)
@@ -64,17 +64,16 @@ it('phone menu: bell, search, plus, pencil; then Schedules to Settings', () => {
   const icons = top(menu)
   inOrder(icons)
   expect(new Set(icons.map((b) => b.parentElement)).size).toBeLessThanOrEqual(2)
-  const foot = [/^Schedules/, /Settings/].map((name) => menu.getByRole('link', { name }))
-  inOrder([icons[3] as HTMLElement, ...foot])
+  const more = menu.getByRole('button', { name: /^More/ })
+  inOrder([icons[3] as HTMLElement, menu.getByRole('link', { name: 'Settings' }), more])
   expect(menu.queryByRole('button', { name: 'Mark all read' })).toBeNull() // at the foot of the bell
-  const block = (foot[1] as HTMLElement).parentElement as HTMLElement
-  expect(block.contains(foot[0] as HTMLElement)).toBe(true)
-  const shown = [...block.querySelectorAll('a')].map((a) => a.textContent?.trim())
-  const order = ['Schedules', 'Driving screen', 'Terminal', 'Browser', 'Settings']
-  expect(shown).toEqual(order.filter((n) => shown.includes(n)))
   // no row for either: the bell is an icon only
   expect(menu.queryByText('Needs you')).toBeNull()
   expect(menu.queryByRole('link', { name: /Needs you/ })).toBeNull()
+  fireEvent.click(more)
+  const shown = screen.getAllByRole('menuitem').map((a) => a.textContent?.trim() ?? '')
+  expect(shown[0]).toBe('Schedules')
+  expect(shown).toEqual(['Schedules', 'Driving screen', 'Terminal', 'Browser'].filter((n) => shown.includes(n)))
 })
 
 it('sidebar: bell, search, plus, pencil, and no Needs you row', () => {

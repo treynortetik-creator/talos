@@ -1,13 +1,15 @@
 // The accordion button on a parent thread's row: opens and closes its sub-threads (subThreads.ts keeps the choice). It sits at
-// the right end of the row, just left of the "..." (ThreadRowWithSettings `controls`), so rows without sub-threads keep their
-// place. The touch is 44 x 44 px everywhere; the parent's link leaves room for it on the right (SUB_TOGGLE_PAD).
+// the right end of the row (ThreadRowWithSettings `controls`), so rows without sub-threads keep their place. The "..." is
+// beside it: on touch at its right, on a mouse at its left, so the chevron stays put when the "..." comes on hover. The touch
+// is 44 x 44 px everywhere; the parent's link leaves room for it on the right (SUB_TOGGLE_PAD).
 import type { ThreadT } from '@talos-app/protocol'
 import { cn } from '../../ui/cn.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { setSubThreadsOpen } from './subThreads.ts'
 
-/** The right padding of a parent's link: the "..." (up to 44 px at right 4 px) and this 44 px chevron beside it. */
-export const SUB_TOGGLE_PAD = 'pr-24'
+/** The right padding of a parent's link: this 44 px chevron, and the "..." beside it whenever that shows (as Nav's ROW_PAD). */
+export const SUB_TOGGLE_PAD =
+  'pr-12 group-focus-within:pr-24 group-hover:pr-24 pointer-coarse:pr-24 [@media(hover:none)]:pr-24'
 
 export function SubThreadToggle({
   parent,
@@ -31,8 +33,8 @@ export function SubThreadToggle({
       title={label}
       onClick={() => setSubThreadsOpen(parent.id, !open)}
       className={cn(
-        // left of the "...": it is 36 px wide on a mouse and 44 px on touch, from 4 px off the right edge
-        'absolute top-1/2 right-10 grid size-11 -translate-y-1/2 place-items-center rounded-button pointer-coarse:right-12',
+        // on touch it is left of the "...", which is 44 px wide from 4 px off the right edge
+        'absolute top-1/2 right-1 grid size-11 -translate-y-1/2 place-items-center rounded-button pointer-coarse:right-12',
         tone === 'chrome'
           ? 'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome'
           : 'text-text-2 hover:bg-surface-2 hover:text-text',

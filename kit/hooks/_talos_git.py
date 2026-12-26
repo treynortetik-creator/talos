@@ -12,7 +12,8 @@ import sys
 
 def real_git(env=None):
     env = os.environ if env is None else env
-    g = shutil.which("git", path=env.get("PATH"))
+    path = env.get("PATH")   # less the app's stand-in for git (agent-bin/git), which is no git itself
+    g = shutil.which("git", path=path and os.pathsep.join(d for d in path.split(os.pathsep) if not d.endswith("/agent-bin")))
     if not g:
         return None
     stub = env.get("TALOS_TEST_SHIM_GIT") or env.get("TALOS_TEST_SHIM_PYTHON")

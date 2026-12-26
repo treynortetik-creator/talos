@@ -16,6 +16,7 @@ import {
   type McpAddedServerT,
   type MemoryEntryT,
   type MemoryHitT,
+  type MemoryIndexInfoT,
   type MemoryLinkT,
   type MemoryRootInfoT,
   type MessageT,
@@ -259,6 +260,8 @@ export type MemoryFolders = {
   chosen: string[]
   /** Memory browsing is on at the Mac. */
   enabled: boolean
+  /** The Mac's list of notes to bring up; absent when none is expected, or from an older Mac. */
+  index?: MemoryIndexInfoT
   /** Answers a save that was written. */
   saved: boolean
   /** The Mac's plain line when it could not list or save. */

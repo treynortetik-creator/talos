@@ -14,8 +14,9 @@ Atlassian email and the token. Every 3 minutes the relay:
 
 The window is relative, so no timezone is involved. The first poll only records the cursor (no backlog). The cursor never
 moves backward, and a 5 minute overlap is absorbed by the dedup keys (`jira:<KEY>:cl<history id>`, `…:c<comment id>`).
-Your own changes and comments are skipped. Only `*.atlassian.net` sites are accepted. Ten failures in a row pause the
-connection with a note in your main thread.
+Your own changes and comments are skipped. Only `*.atlassian.net` sites are accepted. Ten failures in a row leave a
+note in your main thread. The connection is paused only when Jira refuses the token (401 or 403) or a field is missing;
+otherwise the relay keeps trying about once an hour.
 
 Kinds: `jira.assigned` (high), `jira.comment`, `jira.status`.
 

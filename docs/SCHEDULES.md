@@ -989,8 +989,8 @@ The existing look, tokens, components, motion and copy rules apply (SPEC 8.1, 8.
   (`features/threads/Nav.tsx:28-50`).
   - It gets a dot in `--danger` when health is `stuck`/`error`, a job failed in the last 24 h, or a job is waiting with
     `no_session`.
-- **Desktop/tablet:** a sidebar item, **Schedules**, below **Inbox** and above **Settings** (`Nav.tsx:111-122`), with the
-  same dot.
+- **Desktop/tablet:** **Schedules** in the menu behind the three dots beside **Settings**, at the foot of the sidebar
+  (`features/threads/UtilityMenu.tsx`), with the same dot.
 - **Routes** (`App.tsx`, next to `settings`): `/schedules`, `/schedules/:id`, `/schedules/new`.
 
 ### S5.2 List

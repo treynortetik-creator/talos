@@ -1,7 +1,8 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { type ComponentProps, type MutableRefObject, useEffect, useRef, useState } from 'react'
+import { type ComponentProps, type MutableRefObject, type RefObject, useEffect, useRef, useState } from 'react'
 import { cn } from './cn.ts'
 import { OVERLAY_LAYER } from './layers.ts'
+import { attachSwipeClose } from './swipeClose.ts'
 
 let lastClosedAt = -Infinity
 /** A tap this soon after a sheet closed is probably a double tap's second half, landing on what was under the sheet. */
@@ -50,24 +51,47 @@ function NoteOpener({ into }: { into: MutableRefObject<Opener> }) {
   return null
 }
 
+type SwipeProps = {
+  panel: RefObject<HTMLElement | null>
+  overlay: RefObject<HTMLElement | null>
+  side: 'left' | 'right'
+  onClose: () => void
+}
+
+/** Mounts with the sheet's content: a swipe back to the side it came from closes it. */
+function SwipeClose({ panel, overlay, side, onClose }: SwipeProps) {
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    if (panel.current) return attachSwipeClose(panel.current, overlay.current, side, () => close.current())
+  }, [panel, overlay, side])
+  return null
+}
+
 export function SheetContent({
   className,
   children,
   side: asked,
   onCloseAutoFocus,
   fallbackFocus,
+  onSwipeClose,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & {
   side?: 'bottom' | 'right' | 'left' | 'top'
   /** What takes the focus on close when the opener is gone from the page (a menu row, a button its header folded away). */
   fallbackFocus?: (() => HTMLElement | null | undefined) | undefined
+  /** For a sheet at the left or right: a swipe back to that side closes it, by calling this. */
+  onSwipeClose?: () => void
 }) {
   const opener = useRef<Opener>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const overlay = useRef<HTMLDivElement>(null)
   const side = asked ?? 'bottom'
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className={cn('fixed inset-0 bg-black/50', OVERLAY_LAYER)} />
+      <DialogPrimitive.Overlay ref={overlay} className={cn('fixed inset-0 bg-black/50', OVERLAY_LAYER)} />
       <DialogPrimitive.Content
+        ref={panel}
         className={cn(
           'fixed border-line bg-surface p-4 text-text focus-visible:outline-2 focus-visible:outline-focus',
           OVERLAY_LAYER,
@@ -97,6 +121,9 @@ export function SheetContent({
       >
         <NoteOpener into={opener} />
         <MarkClosed />
+        {onSwipeClose && (side === 'left' || side === 'right') && (
+          <SwipeClose panel={panel} overlay={overlay} side={side} onClose={onSwipeClose} />
+        )}
         {children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

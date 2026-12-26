@@ -9,7 +9,6 @@ import { cn } from '../../ui/cn.ts'
 import { IconClose, IconPencil, IconSearch } from '../../ui/icons.tsx'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
-import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { type ListSearchRun, type ParkedListSearch, useParkListSearch } from '../search/listSearch.ts'
 import { MIN_CHARS, segments } from '../search/logic.ts'
 import { useSearchHits } from '../search/useSearchHits.ts'
@@ -134,7 +133,7 @@ export function ThreadTools({
         }}
         className={tool}
       >
-        <TileGlyph glyph="search" />
+        <IconSearch width={18} height={18} />
       </button>
       <NewThread compact tone="chrome" />
       <button

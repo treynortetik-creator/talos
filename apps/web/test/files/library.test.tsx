@@ -543,7 +543,7 @@ describe('thread files entry', () => {
       expect(view.queryByRole('button', { name: 'Thread files' })).toBeNull()
       cleanup()
       renderWith(<Sidebar />, withoutFiles(setup()), '/', '/')
-      fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the sidebar's menu
+      fireEvent.click(screen.getByRole('button', { name: /^More/ })) // opens the sidebar's menu
       await screen.findByRole('menuitem', { name: 'Nyx' })
       expect(screen.queryByRole('menuitem', { name: 'Thread files' })).toBeNull()
     })

@@ -10,7 +10,7 @@ import { opensHere } from '../../lib/threadOpens.ts'
 import { freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
-import { IconSidebar, IconThreads } from '../../ui/icons.tsx'
+import { IconSearch, IconSidebar, IconThreads } from '../../ui/icons.tsx'
 import { NavLink } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
@@ -40,9 +40,6 @@ import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearc
 import { UtilityMenu } from './UtilityMenu.tsx'
 import { hasRow, useAgentName, useVisibleThreads } from './useThreads.ts'
 import { atWork, useWorkingThreads, WorkingIcon } from './workingThreads.tsx'
-
-/** The sidebar's bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
-export const NAV_ICON_PX = 23
 
 // A row's right padding. The "..." only shows while the pointer or focus is on the row, so until then the name and the numbers
 // have its place; on touch it always shows, so the place stays its own (the same conditions as ThreadMoreButton's).
@@ -283,7 +280,7 @@ export function Sidebar() {
                 }}
                 className="grid min-h-11 w-full place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
               >
-                <TileGlyph glyph="search" />
+                <IconSearch width={18} height={18} />
               </button>
             </div>
           ) : (
@@ -384,7 +381,7 @@ export function Sidebar() {
           })()}
       </nav>
       <div className={cn('border-t border-chrome-line p-2', collapsed ? 'pr-2.5 pl-1' : 'pr-3')}>
-        <UtilityMenu collapsed={collapsed} iconPx={NAV_ICON_PX} />
+        <UtilityMenu collapsed={collapsed} />
       </div>
     </aside>
   )

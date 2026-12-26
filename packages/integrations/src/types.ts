@@ -60,6 +60,12 @@ export type PollResult = {
   truncated?: boolean
 }
 
+/**
+ * A poll only the owner can repair: the other side refuses the access, or something they must fill in is missing. The relay
+ * pauses the connection when it lasts; after every other error it keeps trying.
+ */
+export class PollNeedsOwner extends Error {}
+
 export interface IntegrationModule {
   id: IntegrationIdT
   /** Drives the 5-screen wizard (7.7) and `GET /api/integrations/catalog`. */

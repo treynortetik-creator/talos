@@ -77,7 +77,14 @@ import * as retry from './start-retry.ts'
 import { moveTo, type SdkState } from './states.ts'
 import { holdAgain, jobResult, noteTaken, releaseSteer, steerEcho, steerResult } from './steer.ts'
 import { noteSteerMoves, steerIn } from './steer-move.ts'
-import { emptyTaskNotification, notedStop, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
+import {
+  emptyTaskNotification,
+  loopStoppedLine,
+  notedStop,
+  sdkStopLine,
+  steerSilenceLine,
+  turnCutLine,
+} from './stop-reason.ts'
 import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 import { forStop, markWarm, mayWarm, overLimit, useWarm, WARM_IDLE_MS } from './warm.ts'
 
@@ -315,7 +322,10 @@ export class SdkThreadRunner {
 
   private async parkForUpdate(rec: Rec): Promise<void> {
     if (rec.state === 'running' && !rec.parkAfterTurn) this.waitToPark(rec, 'update')
-    else if (rec.state === 'idle') await this.endChild(rec, 'update', 'parked')
+    else if (rec.state === 'idle') {
+      this.sayLoopStopped(rec, 'update')
+      await this.endChild(rec, 'update', 'parked')
+    }
   }
 
   /** Starts (once) or ends the switch hold the router reads (`sdk_switching_until`), bounded by SDK_HOLD_S. */
@@ -343,8 +353,10 @@ export class SdkThreadRunner {
       if (why === 'owner') this.save(rec) // its background work is not told of after a restart
       return
     }
-    if (rec.state === 'idle') await this.endChild(rec, why, 'parked')
-    else if (rec.state === 'stopping') await rec.ending?.done
+    if (rec.state === 'idle') {
+      this.sayLoopStopped(rec, why)
+      await this.endChild(rec, why, 'parked')
+    } else if (rec.state === 'stopping') await rec.ending?.done
   }
 
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
@@ -767,10 +779,18 @@ export class SdkThreadRunner {
     if (rec.parkAfterTurn === 'restart' && !this.draining && this.p.runtime(rec.id) === 'sdk')
       // the thread was told that it restarts after this turn: a start that does not come up is told too
       void this.restart(rec.id, false).then((r) => {
-        const late = notStartedLine(RESTART, r, rec.holdWhy)
+        const late = notStartedLine(RESTART, r, rec.holdWhy, true, rec.state === 'failed')
         if (late) this.p.notice ? this.p.notice(rec.id, 'restart', late) : this.say(rec.id, late)
       })
-    else void this.endChild(rec, why, 'parked')
+    else {
+      this.sayLoopStopped(rec, why)
+      void this.endChild(rec, why, 'parked')
+    }
+  }
+
+  /** Before an end the owner did not ask for: a /loop or scheduled job lives only in the child. A park for room says its own line (cap-room.ts). */
+  private sayLoopStopped(rec: Rec, why: WorkerAsked): void {
+    this.say(rec.id, loopStoppedLine(this.nameOf(rec.id), why, rec.hasCrons))
   }
 
   private readonly late = (rec: Rec): void => this.steerLate(rec, true)

@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { forgetIndexState, gazetteerPath, lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
+import { memoryRootsFor } from '../src/memory/roots.ts'
 
 const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME']
 const saved: Record<string, string | undefined> = {}
@@ -181,4 +183,16 @@ describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
     expect(existsSync(off(s))).toBe(false)
     expect(found(s, 'Ada Quill')).toHaveLength(1)
   })
+})
+
+test('an unticked folder leaves nothing in the index, a folder that was away works once it is back, and Settings is told', async () => {
+  const s = setup({ ...base, 'bare/plain.txt': 'words' })
+  const roots = memoryRootsFor(s.ctx)
+  renameSync(join(s.agent, 'notes'), join(s.agent, 'away'))
+  roots.list()
+  renameSync(join(s.agent, 'away'), join(s.agent, 'notes'))
+  expect(roots.list().index).toEqual({ state: 'ok', notes: 1 })
+  expect(await roots.set(['bare'])).toMatchObject({ saved: true, index: { state: 'empty', notes: 0 } })
+  expect(readFileSync(s.file, 'utf8')).not.toContain('ada-quill')
+  expect((await roots.set([])).index).toBeUndefined()
 })

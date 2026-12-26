@@ -12,4 +12,5 @@ unchanged feed costs almost nothing.
   **Recent deliveries**.
 - **Safety:** the relay will not fetch loopback, private-range, link-local or `.internal` / `.local` hosts, nor follow a
   redirect to one. (A hostname that resolves to a private address is not caught; see the PR notes.)
-- **Failures:** ten failed checks in a row pause the connection and leave a note in your main thread.
+- **Failures:** ten failed checks in a row leave a note in your main thread. The connection is paused only when the site
+  refuses access (401 or 403); otherwise the relay keeps trying about once an hour.

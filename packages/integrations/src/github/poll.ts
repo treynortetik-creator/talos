@@ -1,6 +1,6 @@
 // GitHub notifications poller (spec 7.5): classic PAT with `notifications`, honours X-Poll-Interval, sends
 // If-Modified-Since so an unchanged poll is a free 304.
-import type { PollContext, PollResult, RawDelivery } from '../types.ts'
+import { type PollContext, PollNeedsOwner, type PollResult, type RawDelivery } from '../types.ts'
 
 const API = 'https://api.github.com/notifications'
 const MIN_INTERVAL_S = 60
@@ -25,9 +25,21 @@ function parseCursor(c: string | null): Cursor | null {
   }
 }
 
+/** GitHub also answers 403 for "too many requests" (its headers or its message say so): that passes by itself. */
+async function failed(res: Response): Promise<Error> {
+  const said = `GitHub answered ${res.status}`
+  if (res.status === 401) return new PollNeedsOwner(said)
+  if (res.status !== 403) return new Error(said)
+  const tooMany =
+    res.headers.has('retry-after') ||
+    res.headers.get('x-ratelimit-remaining') === '0' ||
+    /rate limit/i.test(await res.text().catch(() => ''))
+  return tooMany ? new Error(`${said}, too many requests`) : new PollNeedsOwner(said)
+}
+
 export async function pollGithub(ctx: PollContext): Promise<PollResult> {
   const token = ctx.secrets.token
-  if (!token) throw new Error('no token set')
+  if (!token) throw new PollNeedsOwner('no token set')
   const prev = parseCursor(ctx.cursor)
   // First poll: only the last hour, so connecting does not replay a backlog of old unread notifications.
   const since = prev?.since ?? new Date(ctx.now - 3_600_000).toISOString()
@@ -43,8 +55,7 @@ export async function pollGithub(ctx: PollContext): Promise<PollResult> {
   const res = await ctx.fetch(url, { headers, signal: AbortSignal.timeout(15_000) })
   const nextInS = intervalOf(res)
   if (res.status === 304) return { deliveries: [], cursor: ctx.cursor, nextInS }
-  if (res.status === 401 || res.status === 403) throw new Error(`GitHub answered ${res.status}`)
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}`)
+  if (!res.ok) throw await failed(res)
   const first: unknown = await res.json()
   if (!Array.isArray(first)) throw new Error('GitHub answered with something unexpected')
   // More than one page since the last poll (RELAY-7): every page is read before the cursor moves, or the older ones would be
@@ -62,7 +73,7 @@ export async function pollGithub(ctx: PollContext): Promise<PollResult> {
       break
     }
     const r = await ctx.fetch(next, { headers: pageHeaders, signal: AbortSignal.timeout(15_000) })
-    if (!r.ok) throw new Error(`GitHub answered ${r.status}`)
+    if (!r.ok) throw await failed(r)
     const more: unknown = await r.json()
     if (!Array.isArray(more)) throw new Error('GitHub answered with something unexpected')
     body.push(...more)

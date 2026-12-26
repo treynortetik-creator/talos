@@ -16,7 +16,9 @@ export function withCronWatch(options: Options, rec: Rec, live: () => boolean): 
         {
           hooks: [
             async (input) => {
-              if (live() && input.hook_event_name === 'Stop') rec.hasCrons = (input.session_crons?.length ?? 0) > 0
+              // a report without the field says nothing about the jobs: what was known stays
+              if (live() && input.hook_event_name === 'Stop' && input.session_crons)
+                rec.hasCrons = input.session_crons.length > 0
               return {}
             },
           ],

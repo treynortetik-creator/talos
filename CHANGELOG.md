@@ -1,8 +1,89 @@
 # Changelog
 
-## The Mac app says version 0.1.55
+## The Mac app says version 0.1.56
 
-- The entries below, down to version 0.1.54, are new in this version.
+- The entries below, down to version 0.1.54, are new in this version. Version 0.1.55 was never released; everything in it came with this one.
+
+## A new Mac no longer needs Apple's developer tools
+
+- You can now set up and use Talos on a Mac without them. Talos brings its own Python and downloads itself without git, so the app is about 60 MB bigger.
+- Setup no longer opens Apple's window asking you to install them. If your agent needs git for something, it hears that git isn't installed.
+- A Mac that already has Apple's tools works as before.
+
+## A tidier menu on your phone
+
+- On your phone, the bottom of the menu is now just a gear for Settings and three dots. Tap the dots for Schedules, the driving screen, Terminal and Browser. Archived is now a small icon with its number next to the moon.
+
+## Settings is one click on your computer
+
+- At the bottom of the thread list on your computer, Settings now opens right away. The three dots beside it open the rest: Schedules, Nyx, Thread files, Terminal and Report a bug. They all have plain line icons, and Nyx is an owl.
+
+## Swipe a photo away
+
+- On your phone, you can now close a photo by swiping it up or down. The X still works, and a photo you have zoomed in on moves with your finger and stays open.
+
+## Swipe the side panels closed
+
+- On your phone, you can now close the thread list by swiping it to the left, and "Your agent" by swiping it to the right.
+
+## Search and new thread match the icons beside them
+
+- At the top of the thread list, search and the + for a new thread are now plain line icons like the bell and the pencil, without the orange square. On a computer, the search in the narrow column of the folded thread list is one too.
+
+## When your shell ends, the page says so
+
+- When a shell you opened on your Mac ends, for example after you type "exit", the page now says "The shell ended." Before, it said that the agent's terminal had ended.
+
+## Your agent is back online sooner
+
+- When your Mac is slow with its files, Talos now shows your agent as online right after a restart. Before, it could show it as offline for ten seconds or more.
+
+## The play button on a command works on your phone too
+
+- In a chat with its own agent, the play button is now also there on your iPhone and in the browser. It opens a shell on your Mac, runs the command there and shows you what it says, and you can type on, for example a sign-in code. The Talos app must be open on your Mac.
+
+## Videos from your agent that your iPhone can't play
+
+- Your agent now hears before it sends a video that an iPhone can't play, and how to make one that plays; if one still won't play, "Ask for a copy" under it writes the message to your agent for you.
+
+## Memory folders says when Talos found no notes
+
+- Settings, Memory folders now tells you when Talos found no notes in the folders you picked, or when your Mac couldn't make its list of them. Before, everything looked normal and your notes just never came up.
+- A folder you untick no longer leaves its notes in that list. A folder on a drive that was away when Talos started works again once the drive is back.
+
+## A thread says when its repeating job stops
+
+- When Talos puts a thread to sleep because your plan's limit is close, or restarts it because its settings changed, the thread now says that its repeating or scheduled job stopped and what to do. Before, the job stopped without a word.
+- A mistake that could put a thread to sleep while its repeating job was still on is fixed.
+
+## Help shows the easy way to Gmail and Google Calendar
+
+- Help now says how to let your agent read Gmail and Google Calendar: connect them in your Claude account, with no other service in between. Zapier, Make and n8n are for when new mail or events should come in by themselves.
+
+## You can read more of a thread's name
+
+- With larger text on a phone, a thread's name in Edit no longer shrinks to its first letter. The name has its own line, and the gear and the arrows are below it.
+- On a computer, the name of a thread with side threads now uses the empty space beside it in the sidebar. The "..." still comes when you point at the thread.
+
+## Pasted commands stay as you pasted them
+
+- In the Mac app, quotes, dashes and dots you paste into a card, a schedule, a thread's topic, the share box or a problem report no longer turn curly. Spell check and macOS text replacements are off in those boxes too, because macOS switches them together.
+
+## Pressing Stop doesn't move the text
+
+- When you press Stop, the text you are reading stays where it is. It also stays when the "Stopped" note goes away. Before, it jumped a little both times.
+
+## Connected apps pick up again after an outage
+
+- When GitHub, Jira or a news feed can't be reached for hours, Talos now keeps trying about once an hour and picks up again by itself. It tells you once. Before, it stopped for good until you turned the connection on again.
+
+## A thread that can't start says so
+
+- When a thread's agent can't start and Talos stops trying, the thread now says so and tells you where to press Restart. Before, it stayed silent.
+
+## "The agent is back." only when it is
+
+- After you restart your agent, Talos now says "The agent is back." only once the agent really runs. Before, it could say so while the agent was still starting.
 
 ## A command only you can run comes with a button
 
@@ -12,11 +93,6 @@
 ## Nothing is missing after you come back to an earlier server
 
 - When you come back to an earlier server, a chat you had opened there but not written in now also shows what you wrote on the other server. Before, those messages were missing.
-
-## A new Mac no longer needs Apple's developer tools
-
-- Setting up Talos on a Mac without them no longer shows Apple's "command line developer tools" window. Talos brings its own Python and downloads itself without git.
-- A Mac that already has Apple's tools works as before. The app is about 60 MB bigger.
 
 ## Macs without git update themselves
 

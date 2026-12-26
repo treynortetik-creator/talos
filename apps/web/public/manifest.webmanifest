@@ -2,7 +2,7 @@
   "name": "Talos",
   "short_name": "Talos",
   "id": "/",
-  "description": "Your Claude Code agent, in your pocket.",
+  "description": "Your agents, in your pocket.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

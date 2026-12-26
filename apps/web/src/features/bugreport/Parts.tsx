@@ -1,6 +1,7 @@
 // Pieces of the bug reporter that the desktop and phone layouts share.
 import { BUG_REPORT_LIMITS } from '@talos-app/protocol'
 import { useRef, useState } from 'react'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button, Textarea } from '../../ui/index.ts'
@@ -19,6 +20,7 @@ export function WentWrong({ r, rows, className }: { r: Reporter; rows: number; c
       </label>
       <Textarea
         id={r.ids.w}
+        spellCheck={macSpellCheck()}
         rows={rows}
         value={r.wentWrong}
         maxLength={BUG_REPORT_LIMITS.whatChars}

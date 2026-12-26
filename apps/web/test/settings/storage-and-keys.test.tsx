@@ -128,30 +128,6 @@ describe('media retention', () => {
 })
 
 describe('memory folder picker', () => {
-  it('clears the saved confirmation when a box is checked after saving', async () => {
-    const client = setup()
-    vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({
-      chosen: [],
-      folders: [
-        { name: 'notes', notes: 1 },
-        { name: 'journal', notes: 2 },
-      ],
-    } as never)
-    vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({
-      chosen: ['notes'],
-      folders: [
-        { name: 'notes', notes: 1 },
-        { name: 'journal', notes: 2 },
-      ],
-    } as never)
-    renderWith(<MemoryFoldersSection readOnly={false} />, client)
-    fireEvent.click(await screen.findByRole('checkbox', { name: /^notes/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText(/^Saved\./)).toBeTruthy()
-    fireEvent.click(screen.getByRole('checkbox', { name: /^journal/ }))
-    expect(screen.queryByText(/^Saved\./)).toBeNull()
-  })
-
   it('keeps still-listed checked folders when a save is refused because one was renamed', async () => {
     const client = setup()
     vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({

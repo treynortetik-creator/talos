@@ -21,6 +21,7 @@
 # Everything lands under ~/.local/share/talos (XDG_DATA_HOME moves it). Remove it by deleting
 # ~/.local/share/talos/models/kokoro and models/ggml-*.bin (and the venv if nothing else uses it).
 set -u
+UVSH="$(cd "$(dirname "$0")" && pwd)/../uv.sh"   # how uv is run: never into Apple's stubs
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/talos"
 VENV="$DATA/venv"; PYV="$VENV/bin/python"
 KOKORO=0; STT=0; STT_MODEL=base.en; DRY=0; QWEN=0; PARAKEET=0; DIARIZE=0
@@ -95,7 +96,7 @@ uvbin() {
 mkvenv() { # path -- a dedicated venv under the Talos data folder, never system-wide
   local v="$1" py="" UV
   [ -x "$v/bin/python" ] && return 0
-  UV="$(uvbin)"; if [ -n "$UV" ]; then "$UV" venv --quiet --python 3.13 "$v" && return 0; fi
+  UV="$(uvbin)"; if [ -n "$UV" ]; then bash "$UVSH" "$UV" venv --quiet --python 3.13 "$v" && return 0; fi
   for c in python3.13 python3.12 python3.11 python3.10; do command -v "$c" >/dev/null 2>&1 && { py="$c"; break; }; done
   if [ -z "$py" ]; then echo "no Python 3.10+ found. One command fixes it: brew install uv   (then run this again)" >&2; return 3; fi
   "$py" -m venv "$v"
@@ -103,7 +104,7 @@ mkvenv() { # path -- a dedicated venv under the Talos data folder, never system-
 pipin() { # venv pkg...
   local v="$1"; shift
   local UV; UV="$(uvbin)"
-  if [ -n "$UV" ]; then "$UV" pip install --quiet --python "$v/bin/python" "$@"
+  if [ -n "$UV" ]; then bash "$UVSH" "$UV" pip install --quiet --python "$v/bin/python" "$@"
   else "$v/bin/python" -m pip install --quiet --disable-pip-version-check "$@"; fi
 }
 prefetch() { # venv repo-id -- download model weights into the Talos HF cache
@@ -166,7 +167,7 @@ if [ "$KOKORO" = 1 ]; then
       bash "$(cd "$(dirname "$0")" && pwd)/../memory/setup.sh" --venv-only || { echo "could not create the venv. Install Python 3.10+ with one command (brew install uv) and run this again." >&2; exit 3; }
     fi
     UV="$(uvbin)"
-    if [ -n "$UV" ]; then "$UV" pip install --quiet --python "$PYV" kokoro-onnx soundfile || exit 1
+    if [ -n "$UV" ]; then bash "$UVSH" "$UV" pip install --quiet --python "$PYV" kokoro-onnx soundfile || exit 1
     else "$PYV" -m pip install --quiet --disable-pip-version-check kokoro-onnx soundfile || exit 1; fi
     fetch "$KOKORO_BASE/kokoro-v1.0.onnx" "$DATA/models/kokoro/kokoro-v1.0.onnx" || exit 1
     fetch "$KOKORO_BASE/voices-v1.0.bin" "$DATA/models/kokoro/voices-v1.0.bin" || exit 1

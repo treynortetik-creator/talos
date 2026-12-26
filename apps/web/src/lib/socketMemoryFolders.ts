@@ -3,7 +3,13 @@
 // an offline Mac rejects `mac_offline`, so a save that did not reach it is never shown as saved. The relay carries the answer
 // and could write anything into it, so it is checked: names are plain folder names, picked ones are among those listed,
 // and a save must come back saved with exactly what was sent.
-import { MEMORY_FOLDERS_LIST_MAX, MEMORY_ROOTS_MAX, MEMORY_ROOTS_WORDING, newUlid } from '@talos-app/protocol'
+import {
+  MEMORY_FOLDERS_LIST_MAX,
+  MEMORY_ROOTS_MAX,
+  MEMORY_ROOTS_WORDING,
+  MemoryIndexInfo,
+  newUlid,
+} from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { MemoryFolders, MemoryFoldersClient } from './v2Client.ts'
 
@@ -37,10 +43,13 @@ export function toMemoryFolders(f: Record<string, unknown>, sent?: readonly stri
     // a refused save comes back with the Mac's own line; a save must come back exactly as sent
     if (!error && (f.saved !== true || got.length !== want.length || got.some((n, i) => n !== want[i]))) refuse()
   }
+  // only a hint beside the folders: one that makes no sense is left out
+  const index = MemoryIndexInfo.safeParse(f.index)
   return {
     folders: list,
     chosen: once,
     enabled: f.enabled === true,
+    ...(index.success ? { index: index.data } : {}),
     saved: f.saved === true,
     ...(error ? { error } : {}),
   }

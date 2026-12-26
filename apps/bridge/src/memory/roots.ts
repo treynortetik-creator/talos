@@ -10,6 +10,7 @@ import {
   MEMORY_ROOTS_MAX,
   MEMORY_ROOTS_WORDING,
   type MemoryFoldersResultFrame,
+  type MemoryIndexInfoT,
 } from '@talos-app/protocol'
 import type { z } from 'zod'
 import type { BridgeContext } from '../context.ts'
@@ -25,6 +26,7 @@ import {
   parseMemoryConfig,
   writeMemoryConfig,
 } from './config.ts'
+import { refreshIndex } from './reflex.ts'
 import { MemoryScope } from './scope.ts'
 
 type Body = Omit<z.infer<typeof MemoryFoldersResultFrame>, 'v' | 'id' | 'ts' | 'type' | 'request_id'>
@@ -37,6 +39,8 @@ export type MemoryRootsDeps = {
   switchOn: () => Promise<void> | void
   /** The app's Memory switch now. */
   switchIsOn: () => boolean
+  /** Brings the list of notes in line and says its state; undefined when no lookup is expected. */
+  index?: () => MemoryIndexInfoT | undefined
 }
 
 const realDir = (p: string | undefined): string | null => {
@@ -108,6 +112,7 @@ export class MemoryRoots {
     const listed = new Set(names)
     // picked: the plain top-level roots that are in the list (a link, a nested path or `.` is kept but never shown)
     const chosen = (cfg?.roots ?? []).map((r) => r.path).filter((p) => plain(p) && listed.has(p))
+    const index = this.d.index?.()
     return {
       folders: names.map((name) => ({
         name,
@@ -120,6 +125,7 @@ export class MemoryRoots {
       })),
       chosen: chosen.slice(0, MEMORY_ROOTS_MAX),
       enabled: Boolean(cfg?.enabled && this.d.switchIsOn()),
+      ...(index ? { index } : {}),
       ...(broken ? { error: MEMORY_ROOTS_WORDING.broken } : agentDir ? {} : { error: MEMORY_ROOTS_WORDING.notSetUp }),
       ...extra,
     }
@@ -184,6 +190,7 @@ export function memoryRootsFor(ctx: BridgeContext, agentDir?: string): MemoryRoo
     home: ctx.env.home,
     agentDir: () => agentDir ?? agentDirFromEnv(process.env),
     switchIsOn: () => ctx.config.config.memory_browser,
+    index: () => refreshIndex(ctx),
     switchOn: async () => {
       if (ctx.config.config.memory_browser) return
       const after = ctx.config.update((c) => ({ ...c, memory_browser: true }))

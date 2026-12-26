@@ -23,6 +23,8 @@ export const WAIT_MS = 30_000
 export const BACK_WAIT_MS = 150_000
 /** A connected agent that drops this soon after the Mac took a restart is being restarted; later, it dropped for another reason. */
 export const DROP_WAIT_MS = 120_000
+/** A reconnected agent says how it is a moment later; one in a terminal window on a Mac never does, and counts as back after this. */
+const BACK_SETTLE_MS = 5_000
 export const BACK_TEXT = 'The agent is back.'
 export const NOT_THERE_TEXT = 'This build cannot send that.'
 
@@ -58,6 +60,8 @@ class AgentRestart {
   /** The restart the Mac took while the agent was connected (stuck): its id, and when. Its drop is then the restart; its refusal, no restart. */
   private sent: { id: string; at: number } | null = null
   private backTimer: unknown = null
+  /** Runs while the agent is connected and has not said how it is (see `followBack`). */
+  private settleTimer: unknown = null
   /** The restart the Mac last took: a refusal it sends later (the bridge follows the Mac's own check) still ends the wait. */
   private lastSent: string | null = null
   private words: HostWords | null = null
@@ -81,9 +85,11 @@ class AgentRestart {
     for (const o of this.off.splice(0)) o()
     if (this.waiting) this.clear(this.waiting.timer)
     this.clear(this.backTimer)
+    this.clear(this.settleTimer)
     this.clear(this.tooSoonTimer)
     this.waiting = null
     this.backTimer = null
+    this.settleTimer = null
     this.tooSoonTimer = null
     this.sent = null
     this.lastSent = null
@@ -105,15 +111,36 @@ class AgentRestart {
     this.tooSoonTimer = o && isWaitText(o.text) ? setTimeout(() => this.set({ outcome: null }), DROP_WAIT_MS) : null
   }
 
-  /** Connected again, and not only to say that it is stopped or needs a sign-in. */
+  /** Connected again, and not only to say that it is stopped, still starting, or waiting for something. */
   private back(): boolean {
     const s = this.client.store.getState()
     return (
       s.connection === 'online' &&
       s.presence.bridge_online &&
       s.presence.main !== 'stopped' &&
-      s.presence.main !== 'signin'
+      s.presence.main !== 'signin' &&
+      s.presence.main !== 'starting' &&
+      s.presence.main !== 'waiting'
     )
+  }
+
+  /** Says that the agent is back once it is: at once when it says it runs, after a moment when it says nothing about itself. */
+  private followBack(): void {
+    const follows = this.waiting?.disconnected || this.view.getState().restarting
+    const back = follows && this.back()
+    if (back && this.client.store.getState().presence.main === undefined) {
+      this.settleTimer ??= setTimeout(() => this.sayBack(), BACK_SETTLE_MS)
+      return
+    }
+    this.clear(this.settleTimer)
+    this.settleTimer = null
+    if (back) this.sayBack()
+  }
+
+  private sayBack(): void {
+    this.settleTimer = null
+    if (this.waiting?.disconnected) this.finish({ ok: true, text: BACK_TEXT }) // it came back by itself while the request was still on its way
+    if (this.view.getState().restarting) this.endRestarting({ ok: true, text: BACK_TEXT })
   }
 
   private finish(o: RestartOutcome): void {
@@ -133,19 +160,15 @@ class AgentRestart {
     this.sent = null
     this.set({ outcome: null, restarting: true })
     this.clear(this.backTimer)
-    if (this.back()) {
-      this.endRestarting({ ok: true, text: BACK_TEXT })
-      return
-    }
     const w = this.words
     const slow = `The agent has not come back yet. Open Talos on ${w?.computer ?? 'your computer'} to see what it is waiting for, or try again.`
     this.backTimer = setTimeout(() => this.endRestarting({ ok: false, text: slow }), BACK_WAIT_MS)
+    this.followBack()
   }
 
   private presence(): void {
     const s = this.client.store.getState()
-    if (this.waiting?.disconnected && this.back()) this.finish({ ok: true, text: BACK_TEXT }) // it came back by itself while the request was still on its way
-    if (this.view.getState().restarting && this.back()) this.endRestarting({ ok: true, text: BACK_TEXT })
+    this.followBack()
     if (!s.presence.bridge_online && this.sent !== null) {
       if (Date.now() - this.sent.at < DROP_WAIT_MS) this.startRestarting()
       this.sent = null

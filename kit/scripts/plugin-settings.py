@@ -221,7 +221,8 @@ def stands_alone(agent, release, rel):
     for base in (agent, release):
         for d in ("hooks", "scripts"):
             for _, dirs, files in os.walk(os.path.join(base, d)):
-                if any(n != own and mentions(text, n) for n in files if n != ".DS_Store") or \
+                dirs[:] = [n for n in dirs if n != "uv-stand-ins"]      # its files are called python3, git, cc: any script may hold those words
+                if any(n != own and mentions(text, n) for n in files if n not in (".DS_Store", "uv.sh")) or \
                         any(mentions(text, n, False) for n in dirs if n != "__pycache__"):
                     return False
     return True

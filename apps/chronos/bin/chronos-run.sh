@@ -43,7 +43,8 @@ ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || exit 1      # (not `ev
 eval "$ENVOUT"
 chx() { ch_step "${CH_STEP_DEADLINE_S:-60}" "$1" "$PYBIN" "$DIR/chronos" "$@"; }
 [ -n "$CH_PATH_EXTRA" ] && export PATH="$CH_PATH_EXTRA:$PATH"
-[ -f "${TALOS_PYTHON:-}" ] && export PATH="$(dirname "$TALOS_PYTHON"):$PATH"   # the config's PATH extras came first: the app's python goes before them
+# the config's PATH extras came first: the app's python goes before them, then its stand-in for git (agent-bin; claude itself runs git)
+[ -f "${TALOS_PYTHON:-}" ] && _py="$(dirname "$TALOS_PYTHON")" && export PATH="$_py:$(dirname "$_py")/agent-bin:$PATH"
 export CHRONOS_RUN=1            # tells the optional SessionStart hook to stay silent inside this run
 
 id="${1:-}"; D="${2:-$(date +%Y-%m-%d)}"

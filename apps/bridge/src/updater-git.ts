@@ -9,10 +9,11 @@
 // signed updater) still keep their older, stricter allowlist.
 // This is a TRIPWIRE for the git path: the main protection is the write guard on the checkout's folder (kit/hooks/pre-tool-guard.py,
 // apps/bridge/src/guards/rules.ts); the real fix is the sha256-pinned release tarball (the archive checkout, which has no .git).
-// Node builtins and run-command.ts only: rollback.ts must load when the rest of the CLI cannot.
+// Node builtins, run-command.ts and talos-python.ts (node builtins itself) only: rollback.ts must load when the rest of the CLI cannot.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Run, RunResult } from './run-command.ts'
+import { gitWord } from './talos-python.ts'
 
 /**
  * The `-c` options in front of every updater git command. An empty core.fsmonitor is "off" (proved by updater-trust.test.ts). The
@@ -98,7 +99,7 @@ function realOr(p: string): string {
 export function updaterGitArgv(repo: string, ...args: string[]): string[] {
   const r = realOr(repo)
   return [
-    'git',
+    gitWord(),
     ...UPDATER_GIT_OPTS,
     '-c',
     `safe.directory=${r}`,

@@ -1,5 +1,6 @@
 // The bug reporter on a computer: the tools down the left, the picture in the middle, the words and what is attached on the right.
 import { BUG_REPORT_LIMITS } from '@talos-app/protocol'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { IconBug, IconClose, IconShield } from '../../ui/icons.tsx'
 import { Button, DialogDescription, DialogTitle, Textarea } from '../../ui/index.ts'
 import { CheckRow, PicturePane, PreviewBox, SendStatus, WentWrong } from './Parts.tsx'
@@ -55,6 +56,7 @@ export function DesktopLayout({ r }: { r: Reporter }) {
               </label>
               <Textarea
                 id={r.ids.e}
+                spellCheck={macSpellCheck()}
                 rows={2}
                 value={r.expected}
                 maxLength={BUG_REPORT_LIMITS.expectedChars}

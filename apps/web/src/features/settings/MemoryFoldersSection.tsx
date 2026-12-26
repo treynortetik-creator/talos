@@ -41,6 +41,9 @@ export const MEMORY_FOLDERS_TEXT = {
   limit: `You can share up to ${MEMORY_ROOTS_MAX} folders. Untick one to pick another.`,
   saving: 'Saving…',
   none: 'Your agent folder has no folders to show.',
+  indexEmpty: 'Talos found no notes it can use in the folders you picked. Pick a folder with notes in it.',
+  indexMissing:
+    "Your Mac couldn't make its list of your notes, so Talos can't bring them up. Restart Talos on your Mac.",
   // the Mac counts only up to MEMORY_FOLDER_NOTES_MAX, so a count at the cap is a floor, not a total
   notes: (n: number) => (n >= MEMORY_FOLDER_NOTES_MAX ? `${n}+ notes` : `${n} ${n === 1 ? 'note' : 'notes'}`),
 } as const
@@ -223,6 +226,13 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
             </Button>
           </div>
         </>
+      )}
+      {data?.index && data.index.state !== 'ok' && (
+        <FailureNote
+          said={data.index.state === 'empty' ? MEMORY_FOLDERS_TEXT.indexEmpty : MEMORY_FOLDERS_TEXT.indexMissing}
+          role="status"
+          className="m-0 text-sm text-warn"
+        />
       )}
       {listError && <FailureNote said={listError} className="m-0 text-sm text-danger" />}
       {note && (

@@ -9,17 +9,7 @@ import { GREEK_TILES, type GreekTile, greekThreadIcon } from '@talos-app/protoco
 import { useSyncExternalStore } from 'react'
 
 /** The nav icons, one per place. */
-export const GREEK_NAV_ICONS = [
-  'mascot',
-  'needs',
-  'search',
-  'newthread',
-  'terminal',
-  'files',
-  'settings',
-  'bug',
-  'nyx',
-] as const
+export const GREEK_NAV_ICONS = ['mascot', 'needs', 'terminal', 'files', 'settings', 'bug', 'nyx'] as const
 export type GreekNavIcon = (typeof GREEK_NAV_ICONS)[number]
 
 /** Every name that has art on disk: the nav icons, the gallery figures. */
@@ -38,7 +28,6 @@ export const GREEK_ART_NAMES: readonly string[] = [
   'helios',
   'mascot',
   'needs',
-  'newthread',
   'nike',
   'nyx',
   'owl',
@@ -46,7 +35,6 @@ export const GREEK_ART_NAMES: readonly string[] = [
   'poseidon',
   'prometheus',
   'runner',
-  'search',
   'settings',
   'terminal',
   'zeus',

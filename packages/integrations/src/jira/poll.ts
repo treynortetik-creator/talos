@@ -3,7 +3,7 @@
 //   GET  /rest/api/3/myself
 //   POST /rest/api/3/search/jql   (enhanced search; `nextPageToken` paging, `expand: "changelog"`)
 // The JQL window is relative (`updated >= -Nm`), so no timezone is involved. The first poll only records the cursor.
-import type { PollContext, PollResult, RawDelivery } from '../types.ts'
+import { type PollContext, PollNeedsOwner, type PollResult, type RawDelivery } from '../types.ts'
 
 const GATEWAY = 'https://api.atlassian.com/ex/jira'
 export const POLL_EVERY_S = 180
@@ -63,13 +63,13 @@ export async function pollJira(ctx: PollContext): Promise<PollResult> {
     .replace(/\/+$/, '')
   const email = (ctx.extra.email ?? '').trim()
   const token = ctx.secrets.token
-  if (!validSite(site)) throw new Error('site must look like yourteam.atlassian.net')
-  if (!email || !token) throw new Error('email or token missing')
+  if (!validSite(site)) throw new PollNeedsOwner('site must look like yourteam.atlassian.net')
+  if (!email || !token) throw new PollNeedsOwner('email or token missing')
   const auth = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`
   const headers = { authorization: auth, accept: 'application/json', 'user-agent': 'talos-app-jira/1' }
   const get = async <T>(url: string, init?: RequestInit): Promise<T> => {
     const res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(20_000) })
-    if (res.status === 401 || res.status === 403) throw new Error(`Jira answered ${res.status}`)
+    if (res.status === 401 || res.status === 403) throw new PollNeedsOwner(`Jira answered ${res.status}`)
     if (!res.ok) throw new Error(`Jira answered ${res.status}`)
     return (await res.json()) as T
   }

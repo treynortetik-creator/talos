@@ -32,13 +32,13 @@ final class WorkerHookTests {
 
   let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
   /// No home rule and no developer tools: the python3 rules of one PATH alone.
-  let bare = WorkerHook.PythonRules(home: nil, developer: [])
+  let bare = WorkerHook.PythonRules(home: nil, developer: [], appHome: nil)
   /// This Mac's own rules, as a start uses them, except on a machine whose temp folder is inside the owner's home (a CI runner's
   /// TMPDIR under ~/.cache): there the home rule would refuse every python3 these tests make, so it is left out.
   var mac: WorkerHook.PythonRules {
     let home = (try? URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path) ?? NSHomeDirectory()
     let here = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
-    return here.lowercased().hasPrefix(home.lowercased() + "/") ? .init(home: nil) : .init()
+    return here.lowercased().hasPrefix(home.lowercased() + "/") ? .init(home: nil, appHome: nil) : .init(appHome: nil)
   }
 
   /// A python3 that records how it was run: its arguments, the marker, and the PYTHON* it was handed.
@@ -460,7 +460,7 @@ final class WorkerHookTests {
     #expect(
       WorkerHook.findPython3(path: threadB + "/.venv/bin", fenced: fenced, rules: bare) == inB,
       "control: with only the starting thread's folders named, B's python3 is taken (what the review found)")
-    let allThreads = WorkerHook.PythonRules(folders: [threadA, threadB], home: nil, developer: [])
+    let allThreads = WorkerHook.PythonRules(folders: [threadA, threadB], home: nil, developer: [], appHome: nil)
     #expect(WorkerHook.findPython3(path: threadB + "/.venv/bin", fenced: fenced, rules: allThreads) == nil)
     #expect(WorkerHook.findPython3(path: "\(threadB)/.venv/bin:\(bin)", fenced: fenced, rules: allThreads) == good, "passed over for the next entry")
     #expect(WorkerHook.problem(source: source, path: threadB + "/.venv/bin", fenced: fenced, python: allThreads) == WorkerHook.noPython)
@@ -474,14 +474,14 @@ final class WorkerHookTests {
     let pyenv = try interpreter(at: home + "/.pyenv/versions/3.13/bin", named: "python3")
     #expect(WorkerHook.findPython3(path: home + "/.pyenv/versions/3.13/bin", rules: bare) == pyenv, "control: without the home named it is taken")
     for named in [home, home.uppercased()] where FileManager.default.fileExists(atPath: named) {
-      let inHome = WorkerHook.PythonRules(home: named, developer: [])
+      let inHome = WorkerHook.PythonRules(home: named, developer: [], appHome: nil)
       #expect(WorkerHook.findPython3(path: home + "/.pyenv/versions/3.13/bin", rules: inHome) == nil, "\(named)")
       #expect(WorkerHook.findPython3(path: "\(home)/.pyenv/versions/3.13/bin:\(bin)", rules: inHome) == good)
     }
     // re-checked at every start: a python3 that was taken at one start is refused at the next once its folder is a thread's
     let later = try interpreter(at: root + "/later/bin")
     #expect(WorkerHook.install(talosHome: talosHome, source: source, path: root + "/later/bin", fenced: fenced, python: allThreads) == .installed(.init(script: talosHome + "/workers/_hook/permission-relay.py", python: later)))
-    let withLater = WorkerHook.PythonRules(folders: [threadA, threadB, root + "/later"], home: nil, developer: [])
+    let withLater = WorkerHook.PythonRules(folders: [threadA, threadB, root + "/later"], home: nil, developer: [], appHome: nil)
     #expect(WorkerHook.install(talosHome: talosHome, source: source, path: root + "/later/bin", fenced: fenced, python: withLater) == .problem(WorkerHook.noPython))
   }
 

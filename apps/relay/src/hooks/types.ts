@@ -108,6 +108,7 @@ export const GITHUB_DEDUP_TTL_MS = 90 * DAY_MS
 /** Creds keys that hold the previous vendor signing secret after a re-paste, and when it stops being accepted. */
 export const PREV_SECRET = '_prev_verify_secret'
 export const PREV_SECRET_UNTIL = '_prev_verify_secret_until'
+/** Failed polls in a row before the owner hears of it, and before a connection only they can repair is paused. */
 export const POLL_PAUSE_AFTER = 10
 export const MAX_CONNECTIONS = 50
 /** Verified, accepted deliveries per connection per hour. Past it the sender gets 429 and retries (never 2xx-and-drop). */

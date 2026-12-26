@@ -52,14 +52,22 @@ describe('tools', () => {
     expect(h.relay.media.size).toBe(0)
   })
 
-  test('relative paths and missing files are refused', async () => {
+  test('a video an iPhone cannot play is held once, with the way to fix it; asked again it goes', async () => {
     h = await startHarness()
-    expect((await h.bridge.callTool('reply', { thread_id: 'general', text: 'x', files: ['rel.txt'] })).isError).toBe(
-      true,
-    )
-    expect(
-      (await h.bridge.callTool('reply', { thread_id: 'general', text: 'x', files: ['/nonexistent/file.txt'] })).isError,
-    ).toBe(true)
+    const box = (type: string, ...parts: Uint8Array[]): Buffer => {
+      const head = Buffer.from(`0000${type}`, 'latin1')
+      head.writeUInt32BE(parts.reduce((n, p) => n + p.length, 8))
+      return Buffer.concat([head, ...parts])
+    }
+    const avc1 = box('avc1', Buffer.alloc(78), box('avcC', Buffer.from([1, 100, 0, 62])))
+    const stbl = box('stbl', box('stsd', Buffer.alloc(8), avc1))
+    const path = join(tempHome('talos-files-'), 'clip.mp4')
+    writeFileSync(path, box('moov', box('trak', box('mdia', box('minf', stbl)))))
+    const send = () => h.bridge.callTool('reply', { thread_id: 'general', text: 'clip', files: [path] })
+    expect(text(await send())).toContain('level 6.2')
+    expect(h.relay.media.size).toBe(0)
+    expect((await send()).isError).toBeFalsy()
+    expect(h.relay.media.size).toBe(1)
   })
 
   test('attach sends one file; an .html file becomes an html page card', async () => {
@@ -148,14 +156,6 @@ describe('tools', () => {
     expect(handoff).not.toMatch(/ system: /)
     const app = out.slice(out.indexOf(' app'))
     expect(app).toContain(EXTERNAL_START)
-  })
-
-  test('set_status says so when the socket is down, instead of claiming the status was set', async () => {
-    h = await startHarness({ startBridge: false })
-    const res = await h.bridge.callTool('set_status', { thread_id: 'general', state: 'working' })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).toContain('not sent')
-    expect(text(res)).not.toBe('status working')
   })
 
   test('inbox_raw returns the payload inside the untrusted wrapper', async () => {

@@ -66,7 +66,7 @@ def main(argv):
             return 3
         r = subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "youtube-transcript-api"])
         if r.returncode != 0 and subprocess.run(["uv", "--version"], capture_output=True).returncode == 0:
-            r = subprocess.run(["uv", "pip", "install", "--quiet", "--python", py, "youtube-transcript-api"])
+            r = subprocess.run(["bash", os.path.join(os.path.dirname(os.path.abspath(__file__)), "uv.sh"), "uv", "pip", "install", "--quiet", "--python", py, "youtube-transcript-api"])
         return r.returncode
     if not a.url:
         ap.print_help()

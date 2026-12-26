@@ -473,7 +473,9 @@ export class MainSdkHost {
       this.cancelInit = cancelled.resolve
       const { clock, ms } = this.initWait
       const init = bounded(clock, Promise.race([child.initializationResult(), cancelled.promise]), ms)
-      const info = (await beatWhile(clock, MAIN_LIVE_REFRESH_MS, () => this.writeLive(), init)) as
+      this.publish() // still starting, and again while it loads: Health expires run/main-state after 15 s, and the phone would take Main for back
+      const loading = beatWhile(clock, 5_000, () => this.publish(), init)
+      const info = (await beatWhile(clock, MAIN_LIVE_REFRESH_MS, () => this.writeLive(), loading)) as
         | { account?: unknown }
         | undefined
       if (child !== this.child || this.halted || this.pendingStops) return
@@ -808,8 +810,10 @@ export class MainSdkHost {
       () => this.watch,
       () => this.publish(),
     )
-    // Health expires run/main-state after 15 s, and the Mac reads a stuck's stamp: republish while signed out, down or stuck (#1786)
-    const hold = this.signedOut() || this.watch.apiDown || this.state.needsYou?.kind === 'stuck'
+    // Health expires run/main-state after 15 s, and the Mac reads a stuck's stamp: republish while signed out, down or stuck (#1786), or not started yet
+    const { phase } = this.state
+    const starts = phase === 'starting' || phase === 'waiting_to_restart'
+    const hold = starts || this.signedOut() || this.watch.apiDown || this.state.needsYou?.kind === 'stuck'
     if (republishDue(this.d, this.ownWaits, hold, this.publishedAt)) this.publish()
     if (this.process && this.d.wallMs() - this.liveAt >= MAIN_LIVE_REFRESH_MS) this.writeLive()
     if (this.heldWhy && this.state.phase === 'starting' && this.d.now() >= this.due) await this.launch()

@@ -339,7 +339,7 @@ def agent_python_path():
     """On a Mac without Apple's developer tools, the Talos app runs its own python and sets TALOS_PYTHON. Its python3 for the
     agent (agent-bin, beside that python's bin) is first on the PATH Claude Code starts with, but the Bash tool's shell puts
     /usr/bin in front again, where python3 is Apple's install dialog. So one line goes into CLAUDE_ENV_FILE, which every Bash
-    command runs first. Once per file (resume and compact run this again). No app python, or no variable: nothing. Never throws."""
+    command runs first. `git` there is the stand-in beside it: one line instead of that dialog. Once per file (resume and compact run this again). No app python, or no variable: nothing. Never throws."""
     try:
         python = os.environ.get("TALOS_PYTHON") or ""
         env_file = os.environ.get("CLAUDE_ENV_FILE") or ""

@@ -105,22 +105,26 @@ struct SdkHostFactsTickTests {
     #expect(seal(r) == nil, "the app sits in a folder a session works in: \(String(describing: seal(r)))")
   }
 
-  /// R1-4: and in the folder of a thread the config says is an SDK thread.
-  @Test func theAppInsideAnSdkThreadFolderWithholdsTheSeal() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
+  /// A Mac without Apple's developer tools: the app's own python is the only one on the PATH, and it is inside the owner's home. One of the
+  /// owner's or a thread's is still refused, and so is (R1-4) an app inside the folder of a thread the config says is an SDK thread.
+  @Test func theAppsOwnPythonRunsTheHookAndNoOtherInTheHomeOrAThreadsFolder() throws {
+    let r = try factsRig(wall: WallBox(0))
     defer { r.teardown() }
-    let folder = r.root + "/sdkfolder"
-    let inside = try bundleSource(in: folder + "/app")
-    let config = #"{"agent":{"name":"Testagent"},"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"sdkt","kind":"agent","session":"dedicated","runtime":"sdk","session_opts":{"cwd":"\#(folder)"}}]}"#
-    try Data(config.utf8).write(to: URL(fileURLWithPath: r.talosHome + "/config.json"))
-    r.tuneOptions = { o in
-      o.sdkHostHook = inside
-      o.wallClock = { wall.ms }
+    let folder = try makeFolder(r, "sdkfolder"), inside = try bundleSource(in: folder + "/app")
+    try writeConfig(r, threads: [("sdkt", true, folder)])
+    chmod(r.talosHome, 0o700)
+    let app = r.talosHome + "/python/bin", own = r.root + "/.pyenv/bin", thread = folder + "/bin"
+    for d in [app, own, thread] {
+      try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try FileManager.default.copyItem(atPath: "/bin/echo", toPath: d + "/python3")
     }
-    _ = r.makeSupervisor()
-    startMain(r)
-    #expect(seal(r) == nil, "\(String(describing: seal(r)))")
+    func why(_ path: String, _ hook: WorkerHook.BundleSource? = Rig.hookSource) -> String? {
+      r.tuneOptions = { $0.home = r.root; $0.sdkHostHook = hook }  // the home that holds all three
+      return r.makeSupervisor().sdkHostHookProblem(env: ["PATH": path])
+    }
+    #expect(why(app) == nil)
+    #expect(why(own) == WorkerHook.noPython && why(thread) == WorkerHook.noPython)
+    #expect(why(app, inside) != nil, "the app sits in a thread's folder")
   }
 
   /// #240 R1-3: the switch is the file's, read on each check: an SDK thread that only inherits it is fenced after a hand edit, with no restart.

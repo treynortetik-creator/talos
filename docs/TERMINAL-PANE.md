@@ -208,5 +208,5 @@ What this does not claim:
 
 The claim above is about THIS pane (`OwnerShellPane`) and is unchanged: it keeps no remote path. A shell opened from the phone or the web ("Open a shell on your Mac",
 `docs/SECURITY.md`, "The remote shell") is another class in the Mac app, `RemoteShellHost`, with its own rules: its own pty and login shell (not this pane's, not tmux, no `send-keys` socket),
-reached only over `run/shell.sock` by a signed `term.open` the app verifies itself, always with an indicator on the Mac and a Close that only a real click can press. Nothing in it can put a byte into
+reached only over `run/shell.sock` by a signed `term.open` the app verifies itself, always with an indicator on the Mac and a Close that only a real click can press. The play button on a phone or in a browser goes there too, never into this pane (`docs/internal/SECURITY-DETAILS.md`, "A command from the play button"). Nothing in it can put a byte into
 this pane, and nothing about this pane changes: `ShellPaneReachTests` must show that only `RemoteShellHost` may hold a remote path and that `OwnerShellPane` still holds none.

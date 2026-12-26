@@ -30,7 +30,7 @@ export XDG_DATA_HOME="$SB/xdg"          # recall.py and the hooks look for the v
 
 mkfixture() {   # $1 = dir. A tiny agent folder with the search scripts and a handful of notes
   local F="$1"; rm -rf "$F"; mkdir -p "$F/scripts/memory" "$F/wiki/people" "$F/wiki/concepts" "$F/wiki/examples" "$F/wiki/personal" "$F/memory"
-  cp "$KIT/scripts/recall.py" "$F/scripts/"; cp "$KIT"/scripts/memory/*.py "$KIT"/scripts/memory/setup.sh "$F/scripts/memory/"
+  cp -R "$KIT/scripts/recall.py" "$KIT/scripts/uv.sh" "$KIT/scripts/uv-stand-ins" "$KIT/scripts/_talos_py.sh" "$F/scripts/"; cp "$KIT"/scripts/memory/*.py "$KIT"/scripts/memory/setup.sh "$F/scripts/memory/"
   printf -- '---\ntitle: Alex Rivera\ntype: person\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: living\n---\n# Alex Rivera\nOwner of this agent. See [[dana-ruiz]] and [[fleet-vehicles]].\n' > "$F/wiki/me.md"
   printf -- '---\ntitle: Dana Ruiz\ntype: person\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: living\n---\n# Dana Ruiz\nDana leads vendor procurement and approves contracts over ten thousand dollars. See [[alex-rivera]].\n' > "$F/wiki/people/dana-ruiz.md"
   printf -- '---\ntitle: Fleet vehicles\ntype: concept\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: living\n---\n# Fleet vehicles\nThe delivery van needed new brake pads and an oil change at the shop in March 2026. See [[dana-ruiz]].\n' > "$F/wiki/concepts/fleet-vehicles.md"

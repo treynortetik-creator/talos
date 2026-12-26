@@ -1,6 +1,6 @@
-// Pollers (Jira later, GitHub notifications, RSS): a jittered schedule with persisted cursors. Ten failures in a row pause
-// the connection and drop a system item in the Inbox (spec 7.1).
-import type { PollContext } from '@talos-app/integrations'
+// Pollers (Jira later, GitHub notifications, RSS): a jittered schedule with persisted cursors. Ten failures in a row
+// drop a system item in the Inbox (spec 7.1). Only a poll the owner must repair (PollNeedsOwner) then pauses the connection.
+import { type PollContext, PollNeedsOwner } from '@talos-app/integrations'
 import { newId } from '@talos-app/protocol'
 import { ingestPolled, integrationEnabled } from './ingest.ts'
 import { type RouteInput, routeEvents } from './route.ts'
@@ -13,11 +13,11 @@ const BACKOFF_CAP_S = 3600
 
 type PollState = { cursor: string | null; next_at: number; fail_count: number }
 
-export function stateOf(rt: HooksRuntime, id: string): PollState {
+export function stateOf(rt: HooksRuntime, id: string): PollState & { last_error: string | null } {
   const r = rt.services.db
-    .prepare('select cursor, next_at, fail_count from hooks_poll_state where conn_id = ?')
-    .get(id) as PollState | undefined
-  return r ?? { cursor: null, next_at: 0, fail_count: 0 }
+    .prepare('select cursor, next_at, fail_count, last_error from hooks_poll_state where conn_id = ?')
+    .get(id) as ReturnType<typeof stateOf> | undefined
+  return r ?? { cursor: null, next_at: 0, fail_count: 0, last_error: null }
 }
 
 /** Writes the schedule for a connection that still exists; a deleted one gets no row back. */
@@ -83,11 +83,13 @@ async function pollOnce(
   const owned = () => active.get(conn.id)?.token === token && getConn(rt, conn.id) !== null
   const current = () => owned() && (!scheduled || getConn(rt, conn.id)?.status === 'active')
   let secrets: Record<string, string> = {}
-  let state: PollState = { cursor: null, next_at: 0, fail_count: 0 }
+  let opened = false
+  let state: ReturnType<typeof stateOf> = { cursor: null, next_at: 0, fail_count: 0, last_error: null }
   try {
     // Read inside the try: a stored credential that cannot be opened is a failed poll, and the connection must leave the running set.
     state = stateOf(rt, conn.id)
     secrets = credsFor(rt, conn.id)
+    opened = true
     const ctx: PollContext = {
       cursor: state.cursor,
       secrets,
@@ -119,7 +121,11 @@ async function pollOnce(
     const backoff = Math.min(BACKOFF_CAP_S, 2 ** Math.min(fails, 12) * 30)
     saveState(rt, conn.id, { cursor: state.cursor, next_at: rt.now() + backoff * 1000, fail_count: fails }, msg)
     rt.services.log.warn({ conn: conn.id, integration: conn.integration, fails }, 'poll failed')
-    if (fails >= POLL_PAUSE_AFTER) await pauseAfterFailures(rt, conn, msg)
+    // The same refusal twice: one stray refusal at the end of a long outage does not pause the connection.
+    // A stored credential that cannot be opened is the owner's to repair too.
+    if (fails >= POLL_PAUSE_AFTER && (err instanceof PollNeedsOwner || !opened) && state.last_error === msg)
+      await pauseAfterFailures(rt, conn, msg)
+    else if (fails === POLL_PAUSE_AFTER) await tellKeepsTrying(rt, conn)
     return { ok: false, error: msg }
   } finally {
     if (active.get(conn.id)?.token === token) active.delete(conn.id)
@@ -127,23 +133,33 @@ async function pollOnce(
 }
 
 async function pauseAfterFailures(rt: HooksRuntime, conn: ConnRow, msg: string): Promise<void> {
-  const mod = rt.module(conn.integration)
   const hint = /\b40[13]\b/.test(msg) ? 'Re-paste the token.' : 'Open the connection to fix it.'
   updateConn(rt, conn.id, { status: 'paused', paused_reason: `poll_failed: ${msg}` })
-  const work = mod.setup.category === 'work'
-  const title = `${mod.setup.name} polling paused`
+  const title = `${rt.module(conn.integration).setup.name} polling paused`
+  await tellOwner(rt, conn, title, `${title}: ${msg}. ${hint}`)
+}
+
+/** Told once per outage: the count passes POLL_PAUSE_AFTER only once until a poll works again. */
+async function tellKeepsTrying(rt: HooksRuntime, conn: ConnRow): Promise<void> {
+  const title = `${rt.module(conn.integration).setup.name} can't be reached right now`
+  const rest = "Talos keeps trying about once an hour, so you don't have to turn it on again."
+  await tellOwner(rt, conn, title, `${title}. ${rest}`)
+}
+
+async function tellOwner(rt: HooksRuntime, conn: ConnRow, title: string, summary: string): Promise<void> {
   const event = {
     id: newId('e'),
     source: conn.integration,
     connection: conn.id,
     kind: 'generic.event',
     title,
-    summary: `${title}: ${msg}. ${hint}`.slice(0, 280),
+    summary: summary.slice(0, 280),
     actor: { name: 'Talos' },
     ts: rt.iso(rt.now()),
     thread: conn.thread,
-    work,
+    work: rt.module(conn.integration).setup.category === 'work',
     priority: 'high' as const,
+    // The Mac shows an event with this mark in the main thread (apps/bridge/src/inbound-events.ts).
     dedup_key: `system:poll_paused:${conn.id}:${rt.now()}`,
   }
   await routeEvents(rt, [{ event, rawId: null } satisfies RouteInput])

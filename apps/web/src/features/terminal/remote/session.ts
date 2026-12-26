@@ -71,6 +71,8 @@ export class TermSession {
   private input: TermInput | null = null
   private inputState: InputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
   private wantTier: 'view' | 'type' | 'shell' = 'view'
+  /** Why the last view ended (a close word or an error code), null when it was neither. */
+  why: string | null = null
   /** Keys typed while the view was opening: Not sent, and carried into the input so the next acked key clears them. */
   private openingLost = 0
 
@@ -97,6 +99,7 @@ export class TermSession {
     if (this.view.phase === 'opening' || this.view.phase === 'watching') return
     this.switchUntil = 0
     this.openingLost = 0
+    this.why = null
     this.set({ phase: 'opening', target })
     await this.openAttempt(target, tier)
   }
@@ -113,7 +116,7 @@ export class TermSession {
     this.wantTier = tier
     this.inputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
     this.input = null
-    if (!term) return this.fail(target, TERM_WORDS.needsUpdate)
+    if (!term) return this.fail(target, endedWords('unsupported', tier === 'shell') as string)
     const on = this.d.client.onFrame.bind(this.d.client)
     this.offs = [
       on('term.opened', (f) => f.term_id === termId && this.onOpened(target, f)),
@@ -128,7 +131,8 @@ export class TermSession {
       if (gen !== this.gen) return
       if (e instanceof TalosClientError && e.code === 'mac_offline' && this.switchUntil && this.retrySwitch(target))
         return
-      this.fail(target, openErrorWords(e))
+      this.why = e instanceof TalosClientError ? e.code : null
+      this.fail(target, openErrorWords(e, tier === 'shell'))
     }
   }
 
@@ -214,8 +218,8 @@ export class TermSession {
         onState: (s) => {
           this.setInput(s)
         },
-        onStalled: () => this.abort(TERM_WORDS.stalled),
-        onBroken: () => this.abort(TERM_WORDS.outOfStep),
+        onStalled: () => this.abort(this.wantTier === 'shell' ? TERM_WORDS.shellStalled : TERM_WORDS.stalled),
+        onBroken: () => this.abort(this.wantTier === 'shell' ? TERM_WORDS.shellOutOfStep : TERM_WORDS.outOfStep),
         setTimer: (f, ms) => setTimeout(f, ms),
         clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       },
@@ -319,6 +323,7 @@ export class TermSession {
     const lost = this.stopInput()
     this.teardown()
     this.termId = null
+    this.why = why
     this.set(
       why === 'closed' && lost.notSent + lost.maybe === 0
         ? { phase: 'idle' }
@@ -380,9 +385,9 @@ export const secondsLeft = (v: Extract<TermView, { phase: 'watching' }>, now: nu
 
 export const IDLE_MINUTES = TERM_IDLE_S / 60
 
-function openErrorWords(e: unknown): string {
+function openErrorWords(e: unknown, shell: boolean): string {
   if (e instanceof TalosClientError) {
-    if (e.code === 'mac_offline') return TERM_WORDS.macAway
+    if (e.code === 'mac_offline') return shell ? TERM_WORDS.shellMacAway : TERM_WORDS.macAway
     if (e.code === 'rate_limited') return endedWords('too_many') as string
     if (e.code === 'device_not_pinned') return TERM_WORDS.unpinned
     if (e.code === 'stale') return endedWords('refused') as string

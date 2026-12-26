@@ -179,7 +179,7 @@ if [ "$VENV_ONLY" = 1 ]; then
   [ "$DRY" = 1 ] && { echo "would create the shared venv at $VENV"; exit 0; }
   if [ ! -x "$PYV" ]; then
     mkdir -p "$DATA" || exit 1
-    if [ -n "$UVBIN" ]; then "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || exit 1; else "$PYSRC" -m venv "$VENV" || exit 1; fi
+    if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || exit 1; else "$PYSRC" -m venv "$VENV" || exit 1; fi
   fi
   echo "shared venv ready at $VENV"; exit 0
 fi
@@ -224,13 +224,13 @@ if [ -x "$PYV" ] && have_pkgs; then
 else
   mkdir -p "$DATA" || { echo "cannot create $DATA" >&2; exit 1; }
   if [ ! -x "$PYV" ]; then
-    if [ -n "$UVBIN" ]; then "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || { echo "uv could not create the venv" >&2; exit 1; }
+    if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || { echo "uv could not create the venv" >&2; exit 1; }
     else "$PYSRC" -m venv "$VENV" || { echo "could not create the venv with $PYSRC" >&2; exit 1; }; fi
   fi
   "$PYV" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
     || { echo "the existing venv at $VENV uses a Python older than 3.10. Remove it (rm -rf \"$VENV\") and run this again." >&2; exit 1; }
   say "   installing the pinned packages (about 160 MB)"
-  if [ -n "$UVBIN" ]; then "$UVBIN" pip install --quiet --python "$PYV" $PKGS || { echo "package install failed" >&2; exit 1; }
+  if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" pip install --quiet --python "$PYV" $PKGS || { echo "package install failed" >&2; exit 1; }
   else "$PYV" -m pip install --quiet --disable-pip-version-check $PKGS || { echo "package install failed" >&2; exit 1; }; fi
   have_pkgs || { echo "installed, but the packages do not import; look above" >&2; exit 1; }
   # a marker that THIS venv has the memory-search packages: the venv is shared, and a voice-only venv has none of

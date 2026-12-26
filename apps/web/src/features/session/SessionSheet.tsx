@@ -29,7 +29,7 @@ export function SessionSheet({
         side={drawer || wide ? 'right' : 'bottom'}
         aria-describedby={undefined}
         data-testid="session-sheet"
-        {...(drawer ? { onPointerDownOutside: keepOnOpenerTap } : {})}
+        {...(drawer ? { onPointerDownOutside: keepOnOpenerTap, onSwipeClose: () => onOpenChange(false) } : {})}
         {...(returnFocus
           ? {
               onCloseAutoFocus: (e: Event) => {

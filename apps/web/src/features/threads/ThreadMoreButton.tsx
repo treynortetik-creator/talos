@@ -59,7 +59,7 @@ export function ThreadRowWithSettings({
   onOpenSettings?: (thread: ThreadT) => void
   /** Wraps the link and the button (the Threads list puts its press and swipe menu around both). */
   wrap?: (inner: ReactNode) => ReactNode
-  /** More controls at the right end, left of the "..." (a parent's sub-thread chevron): in the group, so hovering them keeps it. */
+  /** One more control at the right end, beside the "..." (a parent's sub-thread chevron): in the group, so hovering it keeps the "...". */
   controls?: ReactNode
   children: ReactNode
 }) {
@@ -71,6 +71,8 @@ export function ThreadRowWithSettings({
       <ThreadMoreButton
         thread={thread}
         tone={tone}
+        // on a mouse the chevron has the row's end and never moves; this one comes in at its left (SubThreadToggle)
+        className={controls ? 'right-12 pointer-coarse:right-1' : undefined}
         onOpen={() => (onOpenSettings ? onOpenSettings(thread) : nav(overviewPath(thread.id)))}
       />
     </div>

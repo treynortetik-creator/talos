@@ -2,7 +2,7 @@
 import { isBlockedHost, isBlockedHostname, normalizeHost } from '@talos-app/protocol'
 import Parser from 'rss-parser'
 import { sha256Hex } from '../standard-webhooks.ts'
-import type { PollContext, PollResult, RawDelivery } from '../types.ts'
+import { type PollContext, PollNeedsOwner, type PollResult, type RawDelivery } from '../types.ts'
 import { itemKey, type RssItem } from './normalize.ts'
 import { assertPublicAddresses, guardedFetch } from './ssrf.ts'
 
@@ -127,11 +127,12 @@ function unseen(entries: Entry[], prev: Cursor): Entry[] {
 
 export async function pollRss(ctx: PollContext): Promise<PollResult> {
   const feedUrl = ctx.extra.feed_url
-  if (!feedUrl) throw new Error('no feed address set')
+  if (!feedUrl) throw new PollNeedsOwner('no feed address set')
   const url = assertPublicFeedUrl(feedUrl)
   const prev = parseCursor(ctx.cursor)
   const res = await fetchFeed(ctx, url, prev)
   if (res.status === 304 && prev) return { deliveries: [], cursor: ctx.cursor, nextInS: EVERY_S }
+  if (res.status === 401 || res.status === 403) throw new PollNeedsOwner(`feed answered ${res.status}`)
   if (!res.ok) throw new Error(`feed answered ${res.status}`)
   const xml = await readCapped(res)
   const feed = await new Parser().parseString(xml)

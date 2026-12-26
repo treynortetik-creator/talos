@@ -83,12 +83,12 @@ public enum WorkerHook {
   /// Why a session started with this `path` could not run the hook from `source`, or nil (the start's preflight: nothing is written).
   /// With `talosHome`, the copy's folder is looked at too, as far as it exists: a start that `install` would refuse for it takes no slot.
   /// `fenced`: the starting thread's folder and the agent folder. Neither the app nor the python3 may be inside one. `python`:
-  /// where else a python3 may not be (every other thread's folder, the owner's home).
+  /// where else a python3 may not be (every other thread's folder, the owner's home); nil: the owner's home, but for the app's own.
   public static func problem(
-    source: BundleSource, path: String?, talosHome: String? = nil, fenced: [String] = [], python: PythonRules = .init()
+    source: BundleSource, path: String?, talosHome: String? = nil, fenced: [String] = [], python: PythonRules? = nil
   ) -> String? {
     if case .problem(let why) = source.verified(outside: fenced) { return why }
-    if findPython3(path: path, fenced: fenced, rules: python) == nil { return noPython }
+    if findPython3(path: path, fenced: fenced, rules: python ?? .init(appHome: talosHome)) == nil { return noPython }
     guard let talosHome, let unsafe = folderProblem(talosHome: talosHome, dir: dir(talosHome: talosHome), existingOnly: true) else { return nil }
     return "the permission hook's folder \(unsafe)"
   }
@@ -105,7 +105,7 @@ public enum WorkerHook {
   /// written into the command. Or why not: then the start is refused. A source with no helper leaves none in the copy's folder
   /// either: an old one would be imported in its place.
   public static func install(
-    talosHome: String, source: BundleSource, path: String?, fenced: [String] = [], python rules: PythonRules = .init(),
+    talosHome: String, source: BundleSource, path: String?, fenced: [String] = [], python rules: PythonRules? = nil,
     resolvePython: ((String?) -> String?)? = nil, dry: Bool = false
   ) -> Outcome {
     let checked: BundleSource.Verified
@@ -118,7 +118,7 @@ public enum WorkerHook {
       guard let given = resolvePython(path), given.hasPrefix("/") else { return .problem(noPython) }
       python = given
     } else {
-      guard let found = findPython3(path: path, fenced: fenced, rules: rules) else { return .problem(noPython) }
+      guard let found = findPython3(path: path, fenced: fenced, rules: rules ?? .init(appHome: talosHome)) else { return .problem(noPython) }
       python = found
     }
     let dir = dir(talosHome: talosHome)

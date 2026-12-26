@@ -21,6 +21,7 @@ import {
   codexReplyText,
   wrapExternal,
 } from '@talos-app/protocol'
+import { gitWord } from './talos-python.ts'
 
 const MAX_FILES = 10
 const MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -238,7 +239,7 @@ function splitRefused(paths: string[]) {
 }
 
 async function inGitRepo(dir: string): Promise<boolean> {
-  const r = await capture(['git', '-C', dir, 'rev-parse', '--is-inside-work-tree'])
+  const r = await capture([gitWord(), '-C', dir, 'rev-parse', '--is-inside-work-tree'])
   return r?.code === 0
 }
 
@@ -254,7 +255,7 @@ export async function runCodex(a: CodexRunArgs, deps: CodexRunDeps): Promise<Cod
     // Codex refuses to run outside a git repo; a throwaway one keeps image and scratch work out of the owner's folders.
     dir = join(scratch, 'work')
     mkdirSync(dir)
-    await capture(['git', '-C', dir, 'init', '-q'])
+    await capture([gitWord(), '-C', dir, 'init', '-q'])
   } else if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`--dir ${dir} is not a directory`)
   else if (!(await inGitRepo(dir)))
     throw new Error(

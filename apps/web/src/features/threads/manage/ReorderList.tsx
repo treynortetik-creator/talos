@@ -21,7 +21,9 @@ export function ReorderList<T extends Item>({
   items,
   onCommit,
   renderRow,
+  renderEnd,
   moveButtons = false,
+  stacked = false,
   disabled = false,
   tone = 'surface',
   label,
@@ -32,7 +34,11 @@ export function ReorderList<T extends Item>({
   /** Resolves true when saved; false snaps the list back. */
   onCommit: (ids: string[]) => Promise<boolean>
   renderRow: (item: T) => ReactNode
+  /** The row's own button, before the Move up / Move down buttons. */
+  renderEnd?: (item: T) => ReactNode
   moveButtons?: boolean
+  /** Puts the buttons at the end on a line below the row's content (large text). */
+  stacked?: boolean
   disabled?: boolean
   tone?: 'surface' | 'chrome'
   label: string
@@ -253,42 +259,56 @@ export function ReorderList<T extends Item>({
               >
                 <Grip />
               </button>
-              <div className="flex min-w-0 flex-1 items-center gap-2">{renderRow(item)}</div>
-              {drag?.onto === item.id && nest && (
-                <span
-                  data-testid="nest-label"
+              <div className={cn('flex min-w-0 flex-1', stacked ? 'relative flex-col' : 'items-center gap-1')}>
+                <div className={cn('flex min-w-0 items-center gap-2', stacked ? 'min-h-11 pr-2' : 'flex-1')}>
+                  {renderRow(item)}
+                </div>
+                {drag?.onto === item.id && nest && (
+                  <span
+                    data-testid="nest-label"
+                    className={cn(
+                      'shrink-0 rounded-pill px-2 py-0.5 text-xs font-semibold',
+                      // in the buttons' place, so the row keeps its height while another is held over it
+                      stacked && 'absolute right-1 bottom-2 max-w-full truncate',
+                      chrome ? 'bg-chrome-active text-on-chrome' : 'bg-accent/15 text-text',
+                    )}
+                  >
+                    {nest.label(name(drag.id))}
+                  </span>
+                )}
+                <div
                   className={cn(
-                    'shrink-0 rounded-pill px-2 py-0.5 text-xs font-semibold',
-                    chrome ? 'bg-chrome-active text-on-chrome' : 'bg-accent/15 text-text',
+                    'flex shrink-0 items-center gap-1 self-end',
+                    stacked && drag?.onto === item.id && 'invisible',
                   )}
                 >
-                  {nest.label(name(drag.id))}
-                </span>
-              )}
-              {moveButtons && (
-                <>
-                  <button
-                    type="button"
-                    ref={btnRef(item.id, -1)}
-                    aria-label={`Move ${item.label} up`}
-                    disabled={disabled || i === 0}
-                    onClick={() => step(item.id, -1)}
-                    className={iconBtn}
-                  >
-                    <Arrow up />
-                  </button>
-                  <button
-                    type="button"
-                    ref={btnRef(item.id, 1)}
-                    aria-label={`Move ${item.label} down`}
-                    disabled={disabled || i === shown.length - 1}
-                    onClick={() => step(item.id, 1)}
-                    className={iconBtn}
-                  >
-                    <Arrow />
-                  </button>
-                </>
-              )}
+                  {renderEnd?.(item)}
+                  {moveButtons && (
+                    <>
+                      <button
+                        type="button"
+                        ref={btnRef(item.id, -1)}
+                        aria-label={`Move ${item.label} up`}
+                        disabled={disabled || i === 0}
+                        onClick={() => step(item.id, -1)}
+                        className={iconBtn}
+                      >
+                        <Arrow up />
+                      </button>
+                      <button
+                        type="button"
+                        ref={btnRef(item.id, 1)}
+                        aria-label={`Move ${item.label} down`}
+                        disabled={disabled || i === shown.length - 1}
+                        onClick={() => step(item.id, 1)}
+                        className={iconBtn}
+                      >
+                        <Arrow />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
             </li>
           )
         })}

@@ -9,7 +9,8 @@ import Foundation
 ///  - `TALOS_PYTHON`: the real interpreter file (not a link, not a script) in that copy;
 ///  - the copy's `agent-bin`, then its `bin`, first on `PATH` (`LoginShellEnv.build`). A plain `python3` is then the small script in
 ///    `agent-bin` (`Resources/python-agent`): it runs scripts on this python and refuses venv, ensurepip and pip with the uv line to use
-///    instead. The worker hook's own lookup passes over a script and takes the real one in `bin`.
+///    instead. The worker hook's own lookup passes over a script and takes the real one in `bin`. A plain `git` is the script beside it:
+///    a real git gets the call, Apple's stub never does (it opens the same window).
 /// Pure decisions are here; the copy and the run are `PythonInstaller` (TalosSupervisor).
 public enum BundledPython {
   public static let envKey = "TALOS_PYTHON"

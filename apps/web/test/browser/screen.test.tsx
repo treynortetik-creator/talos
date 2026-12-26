@@ -68,11 +68,11 @@ describe('the way in', () => {
       </ClientProvider>,
     )
   it('is a Browser entry in the sidebar only when the Mac lists the browser view', () => {
-    // an entry of the sidebar's menu, which opens when an arrow key is pressed on the Settings row
-    const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' })
+    // an entry of the menu behind the sidebar's "..."
+    const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /^More/ }))
     listed(<Sidebar />, oldMac(BROWSER_VIEW_FEATURE))
     openMenu()
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Nyx' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: /Browser/ })).toBeNull()
     cleanup()
     listed(<Sidebar />, setup())

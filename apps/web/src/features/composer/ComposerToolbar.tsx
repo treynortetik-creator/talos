@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react'
 import { chordLabel, isMacPlatform } from '../../lib/keymap.ts'
-import { getShell } from '../../lib/native/shell.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { composerRequiresModifier, useSendShortcut } from '../../lib/sendShortcut.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBug, IconCamera, IconClock, IconFile, IconImage, IconPlus, IconSend, IconStop } from '../../ui/icons.tsx'
@@ -147,9 +147,7 @@ export function ComposerToolbar(p: {
             ? { 'aria-controls': MENTION_LIST, 'aria-activedescendant': mentionOptionId(mentioned) }
             : {})}
         enterKeyHint="send"
-        // In the Mac app, macOS rewrites quotes, dashes and dots ('x' to ‘x’, --- to —), which breaks commands and tables.
-        // WebKit leaves a box alone only when its spellcheck is off (#1624).
-        spellCheck={getShell() ? false : undefined}
+        spellCheck={macSpellCheck()}
         className="composer-box mt-2 mb-1 block min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-2.5 text-text placeholder:text-text-2 focus-visible:outline-none"
       />
 

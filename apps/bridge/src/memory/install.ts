@@ -9,6 +9,7 @@ export function installMemory(ctx: BridgeContext, opts: { watch?: boolean } = {}
     home: ctx.env.home,
     clock: ctx.clock,
     log: ctx.log,
+    watches: ctx.watches,
     switchOn: () => ctx.config.config.memory_browser,
     watch: opts.watch ?? process.env.TALOS_APP_MEMORY_WATCH !== '0',
   })

@@ -3,6 +3,7 @@
 import { SUBTHREADS_FEATURE } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
+import { TEXT_SIZE_PERCENT, useTextSize } from '../../../lib/theme.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { FailureNote } from '../../../ui/FailureNote.tsx'
@@ -35,6 +36,9 @@ export function ThreadManageList({
     }
   }, [threads])
   const chrome = tone === 'chrome'
+  // at a larger text size a name may take two lines, and the arrows and the gear drop below it; else it shrinks to a letter
+  const bigText = TEXT_SIZE_PERCENT[useTextSize()] > 100
+  const nameClass = cn('min-w-0 flex-1 text-sm', bigText ? 'line-clamp-2 break-words' : 'truncate')
   const items = active.map((t) => ({ id: t.id, label: t.name, t }))
   const gear = cn(
     'grid size-11 shrink-0 place-items-center rounded-button',
@@ -47,6 +51,7 @@ export function ThreadManageList({
         testId="thread-order"
         tone={tone}
         moveButtons={moveButtons}
+        stacked={bigText && moveButtons}
         disabled={!macOnline}
         items={items}
         onCommit={(ids) => apply((latest) => reorderThreads(latest, ids))}
@@ -73,22 +78,22 @@ export function ThreadManageList({
         renderRow={({ t }) => (
           <>
             <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={28} framed />
-            <span className={cn('min-w-0 flex-1 truncate text-sm', chrome ? 'text-on-chrome' : 'text-text')}>
-              {t.name}
-            </span>
-            <button
-              type="button"
-              aria-label={`Settings for ${t.name}`}
-              data-testid={`thread-edit-${t.id}`}
-              onClick={() => {
-                onOpen?.()
-                nav(overviewPath(t.id, true))
-              }}
-              className={gear}
-            >
-              <IconSettings width={18} height={18} />
-            </button>
+            <span className={cn(nameClass, chrome ? 'text-on-chrome' : 'text-text')}>{t.name}</span>
           </>
+        )}
+        renderEnd={({ t }) => (
+          <button
+            type="button"
+            aria-label={`Settings for ${t.name}`}
+            data-testid={`thread-edit-${t.id}`}
+            onClick={() => {
+              onOpen?.()
+              nav(overviewPath(t.id, true))
+            }}
+            className={gear}
+          >
+            <IconSettings width={18} height={18} />
+          </button>
         )}
       />
       {!macOnline && (
@@ -117,9 +122,7 @@ export function ThreadManageList({
             {archived.map((t) => (
               <li key={t.id} className="flex min-h-11 items-center gap-2 pl-2">
                 <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed className="opacity-70" />
-                <span className={cn('min-w-0 flex-1 truncate text-sm', chrome ? 'text-on-chrome-2' : 'text-text-2')}>
-                  {t.name}
-                </span>
+                <span className={cn(nameClass, chrome ? 'text-on-chrome-2' : 'text-text-2')}>{t.name}</span>
                 <button
                   type="button"
                   disabled={!macOnline || busy}

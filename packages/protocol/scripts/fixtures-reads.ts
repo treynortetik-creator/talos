@@ -275,6 +275,7 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     ],
     chosen: ['notes'],
     enabled: true,
+    index: { state: 'ok', notes: 2 },
     saved: true,
   }
   // Memory -> Graph: notes as indexes, links as pairs of them

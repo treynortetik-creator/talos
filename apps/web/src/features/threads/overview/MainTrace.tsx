@@ -125,7 +125,7 @@ export function MainTrace({ threadId }: { threadId: string }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
-      <SheetContent aria-describedby={undefined} side="right">
+      <SheetContent aria-describedby={undefined} side="right" onSwipeClose={() => setOpen(false)}>
         <div className="flex items-center justify-between gap-2">
           <SheetTitle>{agent}’s trace</SheetTitle>
           <SheetClose asChild>

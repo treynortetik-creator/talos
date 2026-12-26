@@ -490,7 +490,7 @@ function AttachmentBody({
     case 'html':
       return <HtmlPageCard att={att} />
     case 'video':
-      return <VideoAttachment att={att} />
+      return <VideoAttachment att={att} message={message} />
     default:
       if (isMarkdownAtt(att)) return <MarkdownFileCard att={att} siblings={message.attachments} />
       return isTextAtt(att) ? <TextFileCard att={att} fallback={<FileChip att={att} />} /> : <FileChip att={att} />

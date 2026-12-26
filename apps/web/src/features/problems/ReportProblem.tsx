@@ -4,6 +4,7 @@
 import { newUlid, PROBLEM_LIMITS, type ProblemT } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { withLookTrace } from '../look/debug.ts'
@@ -206,6 +207,7 @@ export function ReportProblem({
         <span className="font-medium">What were you doing? (optional)</span>
         <Textarea
           id={`${id}-steps`}
+          spellCheck={macSpellCheck()}
           ref={area}
           value={steps}
           maxLength={PROBLEM_LIMITS.stepsChars}

@@ -30,6 +30,7 @@ import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { claimNativeApprove } from '../../lib/nativePush.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
@@ -810,6 +811,7 @@ function CardView({
           {editing && bodyEditable ? (
             <Textarea
               aria-label="Message body"
+              spellCheck={macSpellCheck()}
               rows={8}
               value={draft.body ?? body}
               onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
@@ -872,6 +874,7 @@ function CardView({
         <div className="mt-2 space-y-2" data-reveal-whole="">
           <Textarea
             ref={noteRef}
+            spellCheck={macSpellCheck()}
             aria-label={`What should ${agent} change?`}
             placeholder={`What should ${agent} change?`}
             value={note}

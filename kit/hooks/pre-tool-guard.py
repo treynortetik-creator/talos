@@ -461,6 +461,11 @@ def _no_tools(xcode_select):
 def is_stub_git(path):
     """True when `path` is Apple's git stub: the same file as /usr/bin/git (a link, or another spelling of it) on a Mac with no command
     line tools (`xcode-select -p` fails, or there is no xcode-select). TALOS_TEST_SHIM_GIT names the stub in tests, standing for a Mac."""
+    if path and path.endswith("/agent-bin/git"):   # the Talos app's stand-in, first on PATH there: judged by the git behind it
+        path = next((os.path.join(d, "git") for d in os.environ.get("PATH", "").split(os.pathsep)
+                     if os.path.isabs(d) and not d.endswith("/agent-bin") and os.path.isfile(os.path.join(d, "git"))), None)
+        if path is None:
+            return True
     test = os.environ.get("TALOS_TEST_SHIM_GIT")
     stub = test or "/usr/bin/git"
     if not path or not os.path.exists(stub) or not os.path.exists(path) or not os.path.samefile(path, stub):

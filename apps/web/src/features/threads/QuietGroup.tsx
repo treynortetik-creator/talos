@@ -16,6 +16,7 @@ export function QuietGroup({
   current,
   tone = 'chrome',
   narrow = false,
+  beside,
   children,
 }: {
   groups: readonly ThreadGroup<ThreadT>[]
@@ -24,18 +25,20 @@ export function QuietGroup({
   tone?: 'chrome' | 'surface'
   /** The folded sidebar: room for the moon and the count only. */
   narrow?: boolean
+  /** Stands in the moon's line, after it; alone when no thread is quiet. */
+  beside?: ReactNode
   /** Draws the rows of the groups that show. */
   children: (shown: readonly ThreadGroup<ThreadT>[]) => ReactNode
 }) {
   const open = useQuietOpen()
   const listId = useId()
-  if (groups.length === 0) return null
+  if (groups.length === 0) return beside ?? null
   const count = groups.reduce((n, g) => n + 1 + g.subs.length, 0)
   const label = `${open ? 'Hide' : 'Show'} ${count} quiet thread${count === 1 ? '' : 's'}`
   const shown = open ? groups : groups.filter((g) => [g.thread, ...g.subs].some((t) => t.id === current))
   const chrome = tone === 'chrome'
   return (
-    <div className={cn('mt-1', !chrome && 'px-2')}>
+    <div className={cn('mt-1', !chrome && 'px-2', beside && 'flex flex-wrap items-center gap-x-1')}>
       <button
         type="button"
         data-testid="quiet-toggle"
@@ -53,7 +56,12 @@ export function QuietGroup({
           open && (chrome ? 'bg-chrome-hover text-on-chrome' : 'bg-surface-2 text-text'),
         )}
       >
-        <Moon size={20} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+        <Moon
+          size={beside ? 18 : 20}
+          strokeWidth={beside ? 1.8 : 1.75}
+          aria-hidden="true"
+          className={cn('shrink-0', beside && 'ml-[3px]')}
+        />
         <span className="shrink-0 font-mono text-xs tabular-nums">{count}</span>
         {!narrow && (
           <IconChevron
@@ -67,9 +75,14 @@ export function QuietGroup({
           />
         )}
       </button>
+      {beside}
       <div
         id={listId}
-        className={cn(open && !narrow && 'mt-1 rounded-card border p-1', chrome ? 'border-chrome-line' : 'border-line')}
+        className={cn(
+          beside && 'w-full',
+          open && !narrow && 'mt-1 rounded-card border p-1',
+          chrome ? 'border-chrome-line' : 'border-line',
+        )}
       >
         {shown.length > 0 && children(shown)}
       </div>

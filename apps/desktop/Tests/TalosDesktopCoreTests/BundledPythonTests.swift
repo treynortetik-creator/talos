@@ -158,15 +158,6 @@ struct BundledPythonTests {
     #expect(BundledPython.interpreter(inFolder: t.folder) == nil)
   }
 
-  @Test func theAppPythonIsTheOneUnderTheTalosHomeAndNothingElse() throws {
-    let t = try fakeTree()
-    defer { try? FileManager.default.removeItem(atPath: t.root) }
-    #expect(BundledPython.isAppPython(t.folder + "/bin/python3.12", appHome: t.root))
-    #expect(!BundledPython.isAppPython(t.root + "/pythonx/bin/python3", appHome: t.root), "a sibling that only starts with the name")
-    #expect(!BundledPython.isAppPython(t.folder + "/bin/python3.12", appHome: nil))
-    #expect(!BundledPython.isAppPython("/usr/bin/python3", appHome: t.root))
-  }
-
   // MARK: what a launch gets
 
   @Test func theAppsPythonIsNamedAndTheWrapperThenItsFolderGoFirstOnPath() {

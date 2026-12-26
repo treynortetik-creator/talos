@@ -50,7 +50,7 @@ const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string>; sampl
     },
     async run(argv, p) {
       log.ran.push(argv)
-      const [cmd, ...rest] = argv
+      const [cmd, ...rest] = argv[1]?.endsWith('/uv.sh') ? argv.slice(2) : argv
       if (cmd?.endsWith('/uv') && rest[0] === 'venv') {
         mkdirSync(join(rest[1] as string, 'bin'), { recursive: true })
         writeFileSync(join(rest[1] as string, 'bin', 'python'), '')

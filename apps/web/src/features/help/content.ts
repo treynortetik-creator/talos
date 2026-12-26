@@ -53,7 +53,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Talos has three places to change things. [[Settings]] is the page inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Settings at the bottom. In a thread, which has no bottom bar, tap Open menu, then Settings.',
+        text: 'Talos has three places to change things. [[Settings]] is the page inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Settings at the bottom. In a thread, which has no bottom bar, tap Open menu, then the gear.',
       },
       {
         kind: 'p',
@@ -188,8 +188,11 @@ export const HELP_SECTIONS: Section[] = [
           { q: 'Driving mode', where: [w('settings', 'Notifications & voice', 'Voice', 'Driving mode')] },
           {
             q: 'Connect an app, such as Gmail or GitHub',
-            where: [w('settings', 'Privacy & sharing', 'Integrations')],
-            note: 'For Gmail and Google Calendar, pick Zapier, Make or n8n.',
+            where: [
+              w('settings', 'Advanced', 'Models and tools', 'Tools'),
+              w('settings', 'Privacy & sharing', 'Integrations'),
+            ],
+            note: 'To let your agent read Gmail or Google Calendar, connect them at claude.ai/settings/connectors, with the Claude account your agent uses. If [[Tools]] lists one that isn’t connected, tap [[Connect on claude.ai]] beside it. This doesn’t work while the Extra lock is on, and may not work in a thread with its own agent. If new mail or events should come in by themselves, pick Zapier, Make or n8n under [[Integrations]].',
           },
           {
             q: 'Share into Talos from other apps',
@@ -589,7 +592,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then Settings), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Opening the form brings recent errors and log lines from your Mac to your screen, through your Talos server, which doesn’t store them. The report is sent only when you press the button.',
+        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then the gear), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Opening the form brings recent errors and log lines from your Mac to your screen, through your Talos server, which doesn’t store them. The report is sent only when you press the button.',
       },
       {
         kind: 'p',

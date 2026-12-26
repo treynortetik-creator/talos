@@ -3,7 +3,8 @@
 // fence, `intent: 'run'`). These tests hold: which blocks get a button, what is sent, one message per tap, the one-tap rule on
 // the bytes (any plain ASCII script, whatever its length) and the second confirm for everything else. One block, one Run
 // is the Mac's rule (run-intent.test.ts): here a tap names its block (message id and place), the screen shows what its own tap
-// did, no Run while that tap is still sending or waiting, and Run again once it has left or failed; a reload shows Run too. A thread with its own session shows no button.
+// did, no Run while that tap is still sending or waiting, and Run again once it has left or failed; a reload shows Run too. In a thread with its own
+// session the command runs in a shell on the Mac, and only the owner's own tap opens it.
 
 import { createHash } from 'node:crypto'
 import { type MessageT, parseRun, RUN_PANE_FEATURE } from '@talos-app/protocol'
@@ -381,8 +382,9 @@ describe('one message per tap, and the sent state', () => {
     }
   }, 15_000)
 
-  it('a thread with its own session shows no button and says why', () => {
-    const client = setup({ macOffline: true })
+  it('a thread with its own session offers a shell on the Mac: no agent message, and a click a script makes opens nothing', () => {
+    const client = setup({ macOffline: false })
+    const spy = sends(client)
     client.store.setState((s) => {
       const config = s.config as NonNullable<typeof s.config>
       const base = config.threads[0] as (typeof config.threads)[number]
@@ -396,11 +398,10 @@ describe('one message per tap, and the sent state', () => {
       }
     })
     mount(msg(fence('echo hi'), { thread_id: 'trip' }), client)
-    expect(runButton()).toBeNull()
-    expect(screen.getByTestId('run-blocked').textContent).toMatch(/has its own agent/)
-    cleanup()
-    mount(msg(fence('echo hi')), client) // the same Mac, a shared thread: a button
-    expect(runButton()).toBeTruthy()
+    const b = screen.getByRole('button', { name: 'Run on your Mac' })
+    fireEvent.click(b) // jsdom's click is not a person's (isTrusted is false)
+    expect(screen.queryByTestId('run-status')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it('a thread with its own session shows Run in Terminal in pane mode (no agent is involved), and sends it there', async () => {

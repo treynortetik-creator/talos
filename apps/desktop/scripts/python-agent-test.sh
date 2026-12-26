@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests Resources/python-agent/python3 (the agent's python3 and pip3 on a Mac without Apple's developer tools) with a stand-in
+# Tests Resources/python-agent/python3 and git (the agent's python3, pip3 and git on a Mac without Apple's developer tools) with a stand-in
 # interpreter, in a folder whose path has spaces: scripts pass through untouched, venv, ensurepip and pip are refused.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,4 +48,14 @@ case "$TEXT" in *'install.sh'*|*'| sh'*|*'$HOME'*) bad "the refusal runs a scrip
 case "$TEXT" in *'curl '*'show the user'*'tar -xzf'*) ok "download, show the user, then run" ;; *) bad "the refusal does not show the download before it is run" ;; esac
 case "$TEXT" in *'UV_PYTHON_INSTALL_DIR="$PWD/'*) ok "uv's python goes in the folder" ;; *) bad "uv's python would go in the home folder" ;; esac
 [ "$(wc -l < "$SRC/refusal.txt" | tr -d ' ')" = 2 ] && ok "the refusal is two lines" || bad "the refusal is not two lines"
+# git: a real one behind it gets the call, Apple's stub (named by the test) never runs without the tools, and none is said in one line
+G="$T/g"; mkdir -p "$G/stub" "$G/real" "$G/tools" "$G/none"; cp "$SRC/git" "$P/agent-bin/git"
+printf '#!/bin/sh\n: > "%s/ran"\n' "$G" > "$G/stub/git"; printf '#!/bin/sh\nprintf "[%%s]" "$@"; exit 3\n' > "$G/real/git"
+printf '#!/bin/sh\nexit 0\n' > "$G/tools/xcode-select"; printf '#!/bin/sh\nexit 2\n' > "$G/none/xcode-select"; chmod +x "$G"/*/*
+g() { TALOS_TEST_SHIM_GIT="$G/stub/git" PATH="$P/agent-bin:$1" /bin/sh -c 'git log "a b"' 2>&1; }
+out="$(g "$G/none:$G/stub:$T/other/agent-bin")"; rc=$?
+[ "$rc" = 127 ] && [ "$out" = "git isn't installed on this Mac." ] && [ ! -e "$G/ran" ] && ok "git: with no tools one line, and the stub never ran" || bad "git with no tools ($rc): $out"
+out="$(g "$G/none:$G/stub:$G/real")"; rc=$?
+[ "$rc" = 3 ] && [ "$out" = "[log][a b]" ] && [ ! -e "$G/ran" ] && ok "git: another git behind the stub gets the call" || bad "git behind the stub ($rc): $out"
+g "$G/tools:$G/stub" >/dev/null; [ -e "$G/ran" ] && ok "git: once the tools are there, Apple's own" || bad "git with the tools did not run"
 [ $fail = 0 ] && echo "python-agent-test: all passed" || { echo "python-agent-test: FAILED" >&2; exit 1; }

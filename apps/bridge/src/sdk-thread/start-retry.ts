@@ -6,7 +6,7 @@
 // it lives, so there is never a second child.
 
 import { CAP_HOLD_MS } from '@talos-app/protocol'
-import type { Clock } from './port.ts'
+import type { Clock, SdkThreadPort } from './port.ts'
 import { clearTimer, type Rec } from './rec.ts'
 import type { NotifyResult } from './runner-util.ts'
 
@@ -50,25 +50,31 @@ export function nextStartRetryMs(tries: number): number | null {
   return s === undefined ? null : s * 1000
 }
 
-/** What a retry needs from the runner's port: its clock and its audit. */
-export type RetryHost = {
-  clock: Clock
-  audit: (event: string, fields: Record<string, string>) => void
-}
+/** What a retry needs from the runner's port. */
+export type RetryHost = Pick<SdkThreadPort, 'clock' | 'audit' | 'runtime' | 'post' | 'notice'>
+
+/** The way out of a failed start that works: a message to a failed thread does not start it (router/reach.ts). */
+export const RESTART_IT = `open the thread's settings and press Restart under "Its own agent".`
+/** The thread's line when the tries are used up. */
+const GAVE_UP_LINE = `This thread's agent could not start. Talos tried several times and has stopped trying. To try again, ${RESTART_IT}`
 
 /** A start of this thread, or null when the runner may not start it now (shutting down, draining, not an sdk thread, gone). */
 export type RetryBegin = (rec: Rec) => Promise<NotifyResult> | null
 
 /**
  * After a failed start: when the cause can clear, wait and start again, up to eight tries since the last good start; the give-up is
- * audited once. Every state change other than `failed` cancels the wait (`endStartRetryWait`, from runner.ts `go`).
+ * audited and told in the thread once. Every state change other than `failed` cancels the wait (`endStartRetryWait`, from runner.ts `go`).
  */
 export function scheduleStartRetry(h: RetryHost, begin: RetryBegin, rec: Rec, cause: StartFailCause | undefined): void {
   clearTimer(rec, h.clock, 'retryTimer')
   if (!startRetryable(cause)) return
   const ms = nextStartRetryMs(rec.retryTries)
   if (ms === null) {
-    h.audit('sdk_start_retry_gave_up', { thread: rec.id, tries: String(rec.retryTries) })
+    if (rec.retryTries > START_RETRY_DELAYS_S.length) return // said already: a Restart that failed too has its own line
+    h.audit('sdk_start_retry_gave_up', { thread: rec.id, tries: String(rec.retryTries++) })
+    if (h.runtime(rec.id) !== 'sdk') return // archived, or no longer a session of its own, since this try began
+    if (h.notice) h.notice(rec.id, 'start', GAVE_UP_LINE)
+    else void h.post(rec.id, GAVE_UP_LINE).catch(() => undefined)
     return
   }
   h.audit('sdk_start_retry', { thread: rec.id, try: String(++rec.retryTries), delay_s: String(ms / 1000) })

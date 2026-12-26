@@ -55,7 +55,7 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          scripts/seed-quotecheck.py scripts/deep-dive-select.py scripts/apple-notes-pull.py \
          templates/CLAUDE.md.tmpl templates/rules-ledger.md.tmpl scripts/claude-md-lint.sh \
           scripts/recall.py scripts/test-recall.sh scripts/test-recall-rank.sh scripts/test-recall-entity.sh scripts/memory/recall_entity.py scripts/memory/recall_lock.py scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/recall_rank.py scripts/memory/recall_rg.py scripts/memory/recall_inbound.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
-          scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh \
+          scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh scripts/uv.sh scripts/uv-stand-ins/install_name_tool \
          scripts/memory/refresh-index.sh scripts/weekly-snapshot.sh \
          .claude/skills/talos-memory-recall/SKILL.md .claude/skills/talos-meeting-prep/SKILL.md \
          .claude/skills/talos-transcript-ingest/SKILL.md .claude/skills/talos-agora/SKILL.md .claude/agents/qa-gate.md \

@@ -11,17 +11,76 @@ export function quietWatch(path: string, onChange: (event?: string, file?: strin
   return w
 }
 
-/** quietWatch on each folder; one that cannot be watched is left out (the poll still runs), the others still are. */
-export function quietWatchEach(paths: string[], onChange: (path: string) => void): FSWatcher[] {
-  const out: FSWatcher[] = []
-  for (const p of paths) {
-    try {
-      out.push(quietWatch(p, () => onChange(p)))
-    } catch {
-      // the poll behind the watch still runs
+type Closable = { close(): void }
+
+/** The rest between two watches, for the event loop to do its other work. */
+const WATCH_GAP_MS = 100
+
+/**
+ * The live bridge's folder watches, opened one after the other and only once `go()` was called (after the hello to the relay).
+ * Opening one can hold the whole process for a second or more while macOS's folder service is busy, so after each the event
+ * loop gets at least as long as that one took. `then` runs right after a watch was tried: what changed before it stood was never
+ * reported, so the caller reads its files once more there. A watch that cannot be opened is left out (the poll still runs).
+ * `first` goes ahead of all that wait.
+ */
+export class WatchQueue {
+  private readonly waiting: Array<() => void> = []
+  private going = false
+  private timer: ReturnType<typeof setTimeout> | null = null
+
+  open(make: () => Closable, then: () => void, first = false): Closable {
+    let watcher: Closable | undefined
+    const turn = () => {
+      try {
+        watcher = make()
+      } catch {
+        // the poll behind the watch still runs
+      }
+      then()
+    }
+    if (first) this.waiting.unshift(turn)
+    else this.waiting.push(turn)
+    this.next(WATCH_GAP_MS)
+    return {
+      close: () => {
+        const at = this.waiting.indexOf(turn)
+        if (at >= 0) this.waiting.splice(at, 1)
+        watcher?.close()
+      },
     }
   }
-  return out
+
+  go(): void {
+    this.going = true
+    this.next(WATCH_GAP_MS)
+  }
+
+  private next(restMs: number): void {
+    if (!this.going || this.timer || this.waiting.length === 0) return
+    this.timer = setTimeout(() => {
+      const start = performance.now()
+      try {
+        this.waiting.shift()?.()
+      } finally {
+        this.timer = null
+        this.next(Math.max(WATCH_GAP_MS, performance.now() - start))
+      }
+    }, restMs)
+    this.timer.unref?.()
+  }
+}
+
+/** In turn on the bridge's queue; at once where there is none (a command, a test of one service). */
+export const openWatch = (
+  queue: WatchQueue | undefined,
+  make: () => Closable,
+  then: () => void,
+  first = false,
+): Closable => {
+  if (queue) return queue.open(make, then, first)
+  const w = make()
+  then()
+  return w
 }
 
 /**

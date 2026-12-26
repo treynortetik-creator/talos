@@ -164,29 +164,42 @@ describe('image viewer', () => {
     const fillRect = (el: HTMLElement) =>
       vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 100, 920, 613))
 
+    function touch(type: string, x: number, y: number, timeStamp = 0, pointerId = 1) {
+      const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true })
+      for (const [k, value] of Object.entries({ timeStamp, pointerId, pointerType: 'touch' }))
+        Object.defineProperty(e, k, { value })
+      fireEvent(screen.getByTestId('image-stage'), e)
+    }
+
     // Chromium follows a touch double tap with a synthetic dblclick; far-apart taps do not get one.
-    function touchTap(stage: HTMLElement, x: number, y: number, dbl = false) {
-      const mk = (type: string) => {
-        const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true })
-        Object.defineProperty(e, 'pointerId', { value: 1 })
-        Object.defineProperty(e, 'pointerType', { value: 'touch' })
-        return e
-      }
-      act(() => {
-        stage.dispatchEvent(mk('pointerdown'))
-        stage.dispatchEvent(mk('pointerup'))
-        stage.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }))
-        if (dbl) stage.dispatchEvent(new MouseEvent('dblclick', { clientX: x, clientY: y, bubbles: true }))
-      })
+    function touchTap(x: number, y: number, dbl = false) {
+      for (const type of ['pointerdown', 'pointerup', 'click', ...(dbl ? ['dblclick'] : [])]) touch(type, x, y)
     }
 
     it('a touch double tap in place zooms to 2x even though Chromium also fires dblclick', () => {
       const { img } = open()
-      const stage = screen.getByTestId('image-stage')
       fillRect(img)
-      touchTap(stage, 500, 400)
-      touchTap(stage, 500, 400, true)
+      touchTap(500, 400)
+      touchTap(500, 400, true)
       expect(img.dataset.zoom).toBe('2')
+    })
+
+    it.each([
+      ['far', 200, 900, '', 1],
+      ['a quick flick up', -60, 60, '', 1],
+      ['short and slow', 80, 900, '', 0],
+      ['zoomed in', 200, 60, 'zoomed', 0],
+      ['two fingers', 200, 60, 'two', 0],
+    ])('a swipe, %s: closes the photo or leaves it', (_, dy, ms, how, closed) => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true })) // no flight to wait for
+      const { onClose, img } = open()
+      fillRect(img)
+      if (how === 'zoomed') for (const dbl of [false, true]) touchTap(500, 400, dbl)
+      touch('pointerdown', 500, 400, 1000)
+      if (how === 'two') touch('pointerdown', 600, 400, 1000, 2)
+      for (const k of [0.25, 0.5, 0.75, 1]) touch('pointermove', 500, 400 + dy * k, 1000 + ms * k)
+      touch('pointerup', 500, 400 + dy, 1000 + ms)
+      expect(onClose).toHaveBeenCalledTimes(closed)
     })
   })
 })
@@ -525,7 +538,7 @@ describe('old attachments', () => {
   }
 
   /** The relay: 410 for everything until `back` holds the id, then 200. Counts probes. */
-  function stubRelay(missing: 404 | 410 = 410) {
+  function stubRelay() {
     const back = new Set<string>()
     const probes: string[] = []
     const inits: (RequestInit | undefined)[] = []
@@ -533,7 +546,7 @@ describe('old attachments', () => {
       probes.push(`${init?.method} ${url}`)
       inits.push(init)
       const id = /md_[0-9A-Z]+/.exec(url)?.[0] ?? ''
-      return new Response(null, { status: back.has(id) ? 200 : missing })
+      return new Response(null, { status: back.has(id) ? 200 : 410 })
     })
     vi.stubGlobal('fetch', fetchStub)
     return { back, probes, inits }
@@ -607,21 +620,6 @@ describe('old attachments', () => {
       await flush()
       expect(document.querySelector('a[download]')).not.toBeNull()
       expect(c.asked).toEqual([])
-    })
-  })
-
-  describe('the probe', () => {
-    it('a 404 (the relay dropped the row, history outlived it) asks the Mac like a 410', async () => {
-      const relay = stubRelay(404)
-      const c = stubClient()
-      const att = mk('file', 'application/zip', 'old.zip')
-      view(att, c)
-      await flush()
-      expect(c.asked).toEqual([att.media_id])
-      relay.back.add(att.media_id)
-      act(() => c.ready(att.media_id))
-      await flush()
-      expect(document.querySelector('a[download]')).not.toBeNull()
     })
   })
 

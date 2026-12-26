@@ -1,4 +1,6 @@
 // `reply` and `attach`: one agent message into a thread, with files and optional voice (spec 4.4).
+import { statSync } from 'node:fs'
+import { basename } from 'node:path'
 import {
   type AttachmentRefT,
   choicesProblem,
@@ -19,9 +21,10 @@ import { detachedCall } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
 import { inlineCommandNote } from '../inline-commands.ts'
+import { iphoneVideoProblem } from '../iphone-video.ts'
 import { confirmHanded, handedIn, mainInboxEmpty } from '../main-inbound.ts'
 import { CONFIRMED_NOTE } from '../main-wake.ts'
-import { kindFor } from '../media.ts'
+import { kindFor, mimeFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
 import { VOICE_ONE_SHOT_WAIT_MS, VOICE_REFUSAL_WAIT_MS } from '../speak/service.ts'
@@ -70,6 +73,39 @@ export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<At
   const out: AttachmentRefT[] = []
   for (const p of paths) out.push(await ctx.media.upload(p, { sender: workerOpts(ctx) }))
   return out
+}
+
+/** The videos an agent was told about, newest last, as `path|size|time`: shared by every session, kept over a restart. */
+const VIDEOS_TOLD = 'videos_told'
+const VIDEOS_TOLD_MAX = 50
+
+/**
+ * Throws, once for each file, when an iPhone cannot play a video in `paths`: the agent hears why and how to make a copy before
+ * anything goes out. Asked again with the same file, it goes. So it does when it cannot be judged, or the telling not be noted.
+ */
+function holdForIphone(ctx: BridgeContext, paths: string[]): void {
+  const held: string[] = []
+  const lines: string[] = []
+  try {
+    const told = JSON.parse(ctx.store.kvGet(VIDEOS_TOLD) ?? '[]') as string[]
+    for (const p of paths) {
+      const { realPath, size } = ctx.media.checkUploadable(p, workerOpts(ctx))
+      if (kindFor(mimeFor(realPath)) !== 'video') continue
+      const key = `${realPath}|${size}|${statSync(realPath).mtimeMs}`
+      const problem = [...told, ...held].includes(key) ? null : iphoneVideoProblem(realPath, size)
+      if (!problem) continue
+      held.push(key)
+      lines.push(`An iPhone can't play ${basename(p)}: ${problem.why}. Make a copy with: ${problem.fix}`)
+    }
+    if (held.length) ctx.store.kvSet(VIDEOS_TOLD, JSON.stringify([...told, ...held].slice(-VIDEOS_TOLD_MAX)))
+  } catch (e) {
+    ctx.log.warn('video not checked for an iPhone', { error: (e as Error).message })
+    return
+  }
+  if (held.length)
+    throw new ToolError(
+      `Nothing was sent yet. ${lines.join('\n')}\nThen send the copy instead, or repeat this call unchanged to send the file as it is.`,
+    )
 }
 
 declare const snapshotBrand: unique symbol
@@ -246,7 +282,9 @@ export const reply: ToolRecord = {
       // thinking it spoke.
       const wantVoice = Boolean(voiceText) || wantVoiceReply(cfg, now)
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
-      const attachments = await uploadAll(ctx, filesFrom(args.files))
+      const files = filesFrom(args.files)
+      holdForIphone(ctx, files)
+      const attachments = await uploadAll(ctx, files)
       // the thread may have been archived while the files uploaded (issue 1988)
       postThreadArg(ctx, args)
       const replyTo = str(args.reply_to)
@@ -456,6 +494,7 @@ export const attach: ToolRecord = {
       const caption = str(args.caption)
       if (caption && caption.length > 32_000) throw new ToolError('caption is too long')
       ctx.media.checkUploadable(path, workerOpts(ctx))
+      holdForIphone(ctx, [path])
       const title = str(args.title)
       const ref = await ctx.media.upload(path, { sender: workerOpts(ctx), ...(title ? { name: title } : {}) })
       // the thread may have been archived while the file uploaded

@@ -2,7 +2,7 @@
 // memory.json. Nothing here ever writes under the agent dir. Logs carry ids and counts only, never names or text.
 import { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
-import { type FSWatcher, lstatSync, readSync, rmSync, watch } from 'node:fs'
+import { lstatSync, readSync, rmSync, watch } from 'node:fs'
 import {
   buildFtsQuery,
   type FrameOf,
@@ -16,6 +16,7 @@ import {
   type MessageRefT,
 } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
+import { openWatch, type WatchQueue } from '../fs-watch.ts'
 import type { Logger } from '../log.ts'
 import { applyDurableSync } from '../sqlite-sync.ts'
 import { applySqliteTestSeam } from '../sqlite-test-seam.ts'
@@ -89,6 +90,8 @@ export type MemoryServiceOptions = {
   maxTextBytes?: number
   /** Test seam: opens a watch (default `fs.watch`); a test gives one that misses a change. */
   watchFn?: typeof watch
+  /** The bridge's queue of folder watches; without one a watch opens at once. */
+  watches?: WatchQueue | undefined
 }
 
 /** Notes written per commit while indexing; the build also commits and yields after YIELD_BYTES of text. */
@@ -142,7 +145,7 @@ export class MemoryBrowser implements MemoryService {
   private scope: MemoryScope | null = null
   private files = new Map<string, Map<string, Info>>()
   private truncatedRoots = new Set<string>()
-  private watchers: FSWatcher[] = []
+  private watchers: Array<{ close(): void }> = []
   private directoryStamps = new Map<string, string | null>()
   private statTimer: unknown = null
   private debounce: unknown = null
@@ -255,16 +258,19 @@ export class MemoryBrowser implements MemoryService {
   private armWatch() {
     if (this.o.watch === false || !this.scope) return
     for (const r of this.scope.roots) {
-      try {
-        const w = (this.o.watchFn ?? watch)(r.dir, { recursive: true }, () => this.schedule())
-        w.on('error', () => {})
-        this.watchers.push(w)
-      } catch (e) {
-        this.o.log.warn('memory watch failed; directory polling still runs', { error: (e as Error).message })
+      const open = () => {
+        try {
+          const w = (this.o.watchFn ?? watch)(r.dir, { recursive: true }, () => this.schedule())
+          w.on('error', () => {})
+          return w
+        } catch (e) {
+          this.o.log.warn('memory watch failed; directory polling still runs', { error: (e as Error).message })
+          return { close() {} }
+        }
       }
+      // Catch edits made between the first walk and the watch opening, including in-place edits to existing notes.
+      this.watchers.push(openWatch(this.o.watches, open, () => this.schedule()))
     }
-    // Catch edits made between the first walk and the watch opening, including in-place edits to existing notes.
-    if (this.watchers.length > 0) this.schedule()
     if (this.scope.roots.length > 0) this.armDirectoryPoll()
   }
   private armDirectoryPoll(delay = WATCH_STAT_MS) {

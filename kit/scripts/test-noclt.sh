@@ -41,6 +41,14 @@ clean
 ( . "$KIT/scripts/_talos_py.sh"; ! talos_py >/dev/null; ! talos_git "$KIT" >/dev/null ) && ok "helper: with no TALOS_PYTHON the stub is no python and no git" || no "helper took the stub"
 ( . "$KIT/scripts/_talos_py.sh"; export TALOS_PYTHON="$FAKE/app-python3"; [ "$(talos_py)" = "$FAKE/app-python3" ] ) && ok "helper: TALOS_PYTHON wins" || no "helper ignored TALOS_PYTHON"
 ( . "$KIT/scripts/_talos_py.sh"; talos_use_python; talos_use_git; python3 -c 1 2>/dev/null; rc1=$?; git status >/dev/null 2>&1; rc2=$?; [ "$rc1" = 127 ] && [ "$rc2" = 127 ] ) && ok "helper: the words python3 and git mean none, not the stub" || no "python3/git shadows ran something"
+mkdir -p "$SB/agent-bin" "$SB/brew"; cp "$KIT/../apps/desktop/Resources/python-agent/git" "$SB/agent-bin/git" 2>/dev/null || printf '#!/bin/sh\nexit 127\n' > "$SB/agent-bin/git"
+printf '#!/bin/sh\nexit 0\n' > "$SB/brew/git"; chmod +x "$SB/agent-bin/git" "$SB/brew/git"
+for d in scripts hooks; do
+  { [ "$(PATH="$SB/agent-bin:$FAKE" "$REALPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import _talos_git as g; print(g.real_git())' "$KIT/$d")" = None ] \
+    && [ "$(PATH="$SB/agent-bin:$SB/brew" "$REALPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import _talos_git as g; print(g.real_git())' "$KIT/$d")" = "$SB/brew/git" ]; } \
+    && ok "helper: $d/_talos_git.py passes over the app's stand-in for git" || no "$d/_talos_git.py took the stand-in"
+done
+( . "$KIT/scripts/_talos_py.sh"; PATH="$SB/agent-bin:$PATH"; talos_use_git; [ -z "$TALOS_GITBIN" ] && [ "$(PATH="$SB/agent-bin:$SB/brew:$PATH" talos_path_git)" = "$SB/brew/git" ] ) && ok "helper: _talos_py.sh passes over it too" || no "_talos_py.sh took the stand-in"
 stub_ran && no "helper ran the stub" "$(cat "$MARK")" || ok "helper: the stub never ran"
 ( export PATH="$ORIGPATH"; . "$KIT/scripts/_talos_py.sh"; [ -n "$(talos_py)" ] ) && ok "helper: on a machine where the PATH python3 is real it is used" || no "helper refused a real python3"
 SHA=0123456789abcdef0123456789abcdef01234567
@@ -55,6 +63,15 @@ out="$(bash "$KIT/scripts/talos-py.sh" "$SB/hi.py" 2>&1)"; rc=$?
 { [ "$rc" = 127 ] && ! stub_ran; } && ok "talos-py.sh: no python means exit 127 and one line, and the stub never ran" || no "talos-py.sh with no python (rc=$rc)" "$out"
 out="$(TALOS_PYTHON="$FAKE/app-python3" bash "$KIT/scripts/talos-py.sh" "$SB/hi.py" 2>&1)"
 { [ "$out" = hi ] && [ -e "$USED" ] && ! stub_ran; } && ok "talos-py.sh: runs the script with TALOS_PYTHON" || no "talos-py.sh with TALOS_PYTHON" "$out"
+
+# ---- 2b. uv: it looks for git, python3, install_name_tool and cc itself. Without the tools it meets the stand-ins; with them, the real ones
+clean; mkdir -p "$SB/uvbin" "$SB/tools"; printf '#!/bin/sh\necho "uv $* ${UV_PYTHON_PREFERENCE:-}"\nfor t in git python3 install_name_tool cc; do "$t" -x; done\nexit 7\n' > "$SB/uvbin/uv"
+for t in install_name_tool cc; do cp "$FAKE/git" "$FAKE/$t"; done; printf '#!/bin/sh\nexit 0\n' > "$SB/tools/xcode-select"; chmod +x "$SB/uvbin/uv" "$SB/tools/xcode-select"
+out="$(PATH="$FAKE:$SB/uvbin:$ORIGPATH" env -u UV_PYTHON_PREFERENCE -u UV_MANAGED_PYTHON -u UV_NO_MANAGED_PYTHON bash "$KIT/scripts/uv.sh" uv venv "a b" 2>&1)"; rc=$?
+{ [ "$rc" = 7 ] && [ "$out" = "uv venv a b only-managed" ] && ! stub_ran; } && ok "uv.sh: with no tools uv runs as asked and no stub runs" || no "uv.sh with no tools (rc=$rc)" "$out $(cat "$MARK" 2>/dev/null)"
+PATH="$SB/tools:$FAKE:$SB/uvbin:$ORIGPATH" bash "$KIT/scripts/uv.sh" uv venv >/dev/null 2>&1
+[ "$(wc -l < "$MARK" 2>/dev/null | tr -d ' ')" = 4 ] && ok "uv.sh: on a Mac with the tools uv finds the real ones" || no "uv.sh hid the real tools" "$(cat "$MARK" 2>/dev/null)"
+rm -f "$FAKE/install_name_tool" "$FAKE/cc"; clean
 
 # ---- 3. every hook command in the settings template
 clean
@@ -298,6 +315,7 @@ for c in "git add memory wiki .learnings && git commit -m weekly" "git status" "
   out="$(gitguard "$c" "$SB/gitstubbin:$ORIGPATH")"
   { <<<"$out" grep -q "git isn't installed on this Mac; Talos skips the weekly commit until it is." && <<<"$out" grep -q 'rc=2'; } && ok "pre-tool-guard refuses a git that is the stub, in plain words: $c" || no "pre-tool-guard on the stub git: $c" "$out"
 done
+out="$(gitguard "git status" "$SB/agent-bin:$SB/gitstubbin:$ORIGPATH")"; <<<"$out" grep -q 'rc=2' && ok "pre-tool-guard: the app's stand-in in front does not hide the stub" || no "pre-tool-guard with the stand-in" "$out"
 # a real git, and a command that only mentions git, are not refused
 RG2="$(PATH="$ORIGPATH" command -v git || true)"
 if [ -n "$RG2" ]; then mkdir -p "$SB/realgit2"; ln -sf "$RG2" "$SB/realgit2/git"

@@ -1,7 +1,7 @@
 // The live side of MCP apps: `app.request` handling, the pending-request lifecycle, results coming back from the hooks,
 // card outcomes, views and their revocation (MCP-APPS-SPEC M4, M5.2 to M5.6). One instance per live bridge.
 // Nothing here logs arguments, message text or results (M4.8).
-import { type FSWatcher, readFileSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import {
   type AppErrorCodeT,
   type AppPendingRequestT,
@@ -24,7 +24,7 @@ import type { LedgerRow } from '../cards-ledger.ts'
 import { iso } from '../clock.ts'
 import { type BridgeContext, postSystemNotice, threadRef, touchThread } from '../context.ts'
 import { appResponseFrame, appUpdateFrame, cardUpdateFrame, replyFrame } from '../frames-out.ts'
-import { quietWatch } from '../fs-watch.ts'
+import { openWatch, quietWatch } from '../fs-watch.ts'
 import { appCardActionLine, appMessageNotification, appToolCallNotification } from '../notify.ts'
 import { appsFix, appsLogin, say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
@@ -148,7 +148,7 @@ export class AppService {
   /** The catalog file's time when the connection pool was last known to match it. */
   private poolMtime: number | undefined
   private timer: unknown = null
-  private watchers: FSWatcher[] = []
+  private watchers: Array<{ close(): void }> = []
   private stopped = false
   private ticking = false
   private pokeQueued = false
@@ -211,7 +211,13 @@ export class AppService {
     if (this.deps.watch === false) return
     for (const dir of [this.paths.claimed, this.paths.captures, this.paths.dir]) {
       try {
-        this.watchers.push(quietWatch(dir, () => this.poke()))
+        this.watchers.push(
+          openWatch(
+            this.ctx.watches,
+            () => quietWatch(dir, () => this.poke()),
+            () => this.poke(),
+          ),
+        )
       } catch {
         // the periodic tick still runs
       }

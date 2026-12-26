@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Failure } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { useHoldUnsaved } from '../../lib/useHoldUnsaved.ts'
 import { cn } from '../../ui/cn.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -381,6 +382,7 @@ export function ScheduleForm(p: Props) {
                 {(a) => (
                   <Textarea
                     {...a}
+                    spellCheck={macSpellCheck()}
                     rows={2}
                     maxLength={EDIT_LIMITS.description}
                     value={f.description}
@@ -505,6 +507,7 @@ export function ScheduleForm(p: Props) {
                   <>
                     <Textarea
                       {...a}
+                      spellCheck={macSpellCheck()}
                       rows={8}
                       value={f.prompt}
                       disabled={readOnlyPrompt}
@@ -595,6 +598,7 @@ export function ScheduleForm(p: Props) {
                     {(a) => (
                       <Textarea
                         {...a}
+                        spellCheck={macSpellCheck()}
                         rows={3}
                         value={f.allowedTools}
                         onChange={(e) => up('allowedTools', e.target.value)}

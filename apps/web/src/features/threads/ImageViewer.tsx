@@ -1,5 +1,6 @@
 // Full-viewport image viewer: fits the image to 92% of the screen (small images scale up), wheel / trackpad-pinch /
 // touch-pinch zoom about the pointer up to 8x, drag to pan, double-click or double-tap toggles fit and 2x, keys + - 0.
+// On touch, a photo that is not zoomed in follows one finger up or down and closes when let go far enough or with a flick.
 // Radix Dialog supplies the focus trap, Escape, scroll lock and aria-modal; the transform is written straight to the
 // element (no React renders per wheel tick). Save / Share (audit L15) is a plain link to the file: a browser downloads it,
 // and the iPhone shell opens relay /media/ URLs in its system preview, which has Share.
@@ -8,6 +9,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { type AttachmentRefT, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { useEffect, useRef } from 'react'
 import { IconClose } from '../../ui/icons.tsx'
+import { reducedMotion, SWIPE_MS, SWIPE_SLOP_PX, speedometer, swipeCloses } from '../../ui/swipeClose.ts'
 import { useMediaSrc } from './media.ts'
 import { ShareButton } from './ShareButton.tsx'
 
@@ -47,8 +49,6 @@ let opener: HTMLElement | null = null
 export function rememberOpener(el: HTMLElement | null) {
   opener = el
 }
-
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onClose: () => void }) {
   return (
@@ -149,6 +149,28 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
     let lastTap = 0
     let lastTapPos = { x: 0, y: 0 }
     let lastType = ''
+    // The swipe that closes: 'maybe' until the finger has shown its direction, 'off' until every finger is up again.
+    let swipe: 'off' | 'maybe' | 'on' | 'closing' = 'off'
+    let swipeY = 0 // where the finger was when the photo began to follow it
+    let speed = speedometer()
+    let closeTimer: ReturnType<typeof setTimeout> | undefined
+    const root = stage.closest<HTMLElement>('[role="dialog"]') ?? stage
+    const pull = (dy: number, smooth = false) => {
+      const ease = smooth && !reducedMotion() ? `${SWIPE_MS}ms ease-out` : ''
+      el.style.transition = ease ? `translate ${ease}` : 'none'
+      root.style.transition = ease ? `background-color ${ease}` : 'none'
+      el.style.translate = dy ? `0 ${dy}px` : ''
+      root.style.backgroundColor = dy ? `rgb(0 0 0 / ${0.9 * Math.max(0, 1 - Math.abs(dy) / (view().h * 0.6))})` : ''
+    }
+    const endSwipe = (e: PointerEvent) => {
+      const dy = e.clientY - swipeY
+      const vy = speed(e.timeStamp, e.clientY)
+      if (e.type === 'pointercancel' || !swipeCloses(dy, vy)) return pull(0, true)
+      swipe = 'closing'
+      if (reducedMotion()) return closeRef.current()
+      pull(Math.sign(dy) * view().h, true)
+      closeTimer = setTimeout(() => closeRef.current(), SWIPE_MS)
+    }
     const snapshot = () => {
       const p = [...pts.values()]
       const a = p[0]
@@ -163,12 +185,20 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
         : { t: tf.current, mid: { x: a.x, y: a.y }, dist: 0 }
     }
     const onDown = (e: PointerEvent) => {
+      if (swipe === 'closing') return
       try {
         stage.setPointerCapture(e.pointerId)
       } catch {}
       lastType = e.pointerType
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      if (pts.size === 1) moved = false
+      if (pts.size === 1) {
+        moved = false
+        swipe = e.pointerType === 'touch' && tf.current.s <= 1 ? 'maybe' : 'off'
+        speed = speedometer()
+      } else {
+        if (swipe === 'on') pull(0, true)
+        swipe = 'off'
+      }
       start = snapshot()
     }
     const onMove = (e: PointerEvent) => {
@@ -178,6 +208,17 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
       if (!cur) return
       const { cx, cy } = centre()
       if (Math.hypot(cur.mid.x - start.mid.x, cur.mid.y - start.mid.y) > 6 || pts.size > 1) moved = true
+      if (swipe === 'maybe') {
+        const dx = Math.abs(cur.mid.x - start.mid.x)
+        const dy = Math.abs(cur.mid.y - start.mid.y)
+        if (Math.max(dx, dy) > SWIPE_SLOP_PX) swipe = dy > dx ? 'on' : 'off'
+        swipeY = e.clientY
+      }
+      if (swipe === 'on') {
+        speed(e.timeStamp, e.clientY)
+        pull(e.clientY - swipeY)
+        return
+      }
       if (pts.size >= 2 && start.dist) {
         const s2 = Math.min(MAX_ZOOM, Math.max(1, start.t.s * (cur.dist / start.dist)))
         const z = zoomAbout(start.t, s2, start.mid.x - cx, start.mid.y - cy)
@@ -191,6 +232,7 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
       if (!pts.delete(e.pointerId)) return
       stage.style.cursor = tf.current.s > 1 ? 'grab' : ''
       start = snapshot()
+      if (swipe === 'on') endSwipe(e)
       // Double-tap on touch toggles fit / 2x (mouse uses dblclick).
       if (e.pointerType === 'touch' && !moved && pts.size === 0 && onImage(e)) {
         const now = e.timeStamp
@@ -227,13 +269,13 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
     stage.addEventListener('pointercancel', onUp)
     stage.addEventListener('dblclick', onDblClick)
     stage.addEventListener('click', onClick)
-    const root = stage.closest('[role="dialog"]') ?? stage
     root.addEventListener('keydown', onKey as EventListener)
     const ro = new ResizeObserver(layout)
     ro.observe(stage)
     el.addEventListener('load', layout)
     layout()
     return () => {
+      clearTimeout(closeTimer) // closed another way during the flight: a second close would leave the thread
       stage.removeEventListener('wheel', onWheel)
       stage.removeEventListener('pointerdown', onDown)
       stage.removeEventListener('pointermove', onMove)

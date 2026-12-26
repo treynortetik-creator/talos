@@ -2,6 +2,7 @@
 // its body (#1763).
 import type { CardT } from '@talos-app/protocol'
 import type { Dispatch, SetStateAction } from 'react'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { Input, Textarea } from '../../ui/index.ts'
 import { FactRow } from './CardDestination.tsx'
 import type { EditDraft } from './logic.ts'
@@ -49,12 +50,14 @@ export function CardFieldList({
             {editing && f.editable ? (
               f.multiline ? (
                 <Textarea
+                  spellCheck={macSpellCheck()}
                   aria-label={revealHidden(f.label)}
                   value={draft.fields[f.key] ?? f.value}
                   onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
                 />
               ) : (
                 <Input
+                  spellCheck={macSpellCheck()}
                   aria-label={revealHidden(f.label)}
                   value={draft.fields[f.key] ?? f.value}
                   onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}

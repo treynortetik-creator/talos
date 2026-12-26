@@ -41,7 +41,7 @@ struct WorkerHookStartTests {
     let settings = try String(contentsOfFile: WorkerSpec.settingsPath(talosHome: r.talosHome, threadId: "trip"), encoding: .utf8)
     // the same rules the supervisor starts with (its own home, not this Mac's): on a Mac whose Xcode sits inside the real home
     // the two would otherwise pick different interpreters
-    let python = try #require(WorkerHook.findPython3(path: r.env["PATH"], rules: .init(home: r.home)))
+    let python = try #require(WorkerHook.findPython3(path: r.env["PATH"], rules: .init(home: r.home, appHome: nil)))
     #expect(!python.hasPrefix("/usr/bin/"), "never Apple's launcher, which DEVELOPER_DIR steers: \(python)")
     let json = try #require(try JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any])
     let entries = (json["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]]

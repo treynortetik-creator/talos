@@ -188,22 +188,24 @@ export function StoppedStrip({ threadId }: { threadId: string }) {
     }
     if (had) messageBox()?.focus({ preventScroll: true })
   }
+  // With its margin exactly as tall as the working line it stands in for (LINE_ROOM in WorkingLine.tsx, min-h-13), with and
+  // without Undo: the text above stays put when it comes and goes. Only words on three lines or more make it taller.
   const box =
-    'mx-3 mt-2 flex items-center gap-3 rounded-card border border-line bg-surface-2 p-2 pl-3 text-sm text-text'
+    'mx-3 mt-1 flex min-h-12 items-center gap-3 rounded-card border border-line bg-surface-2 pr-1 pl-3 text-sm text-text'
   if (failed) {
     return (
       <div key="failed" ref={root} role="alert" data-testid="stopped-strip" className={box}>
-        <span className="min-w-0 flex-1">{RESEND_FAILED}</span>
+        <span className="min-w-0 flex-1 py-1">{RESEND_FAILED}</span>
       </div>
     )
   }
   return (
     <div key="stopped" ref={root} data-testid="stopped-strip" className={box}>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 py-1">
         {offer.text ? `${offer.text}.` : target ? `Stopped ${agent}. Your message is kept.` : `Stopped ${agent}.`}
       </span>
       {target && (
-        <Button ref={undoButton} variant="outline" onClick={() => void undo()}>
+        <Button ref={undoButton} variant="ghost" className="text-accent-text" onClick={() => void undo()}>
           Undo
         </Button>
       )}

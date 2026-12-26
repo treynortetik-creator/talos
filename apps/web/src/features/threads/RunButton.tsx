@@ -8,20 +8,34 @@
 //   - one tap, one message, and after a tap this screen shows what that tap did (sending, queued, sent, failed) from its own
 //     state alone. Once that tap is no longer waiting to send, Run again offers a fresh tap (a new signed message, so a new
 //     Run: owner, 2026-11-15). The Mac runs each tap once (a replay is consumed by its message id) and refuses a block over a
-//     week old with a plain line.
-import { RUN_FEATURE, RUN_PANE_FEATURE, type RUN_RESULT_REASONS, threadSessionMode } from '@talos-app/protocol'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+//     week old with a plain line;
+//   - in a thread with its own agent, on a phone or in a browser, no message is sent at all: the tap opens the shell of "Open a
+//     shell on your Mac" and the command runs there (features/terminal/remote/runOnMac.ts).
+import {
+  RUN_BLOCK_MAX_AGE_MS,
+  RUN_FEATURE,
+  RUN_PANE_FEATURE,
+  type RUN_RESULT_REASONS,
+  runBlockMadeAt,
+  threadSessionMode,
+} from '@talos-app/protocol'
+import { type MouseEvent, type RefObject, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { NavigateFunction } from 'react-router'
 import { NotSentError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
+import { NavScope } from '../cards/nav.tsx'
 import { revealHidden } from '../cards/util.ts'
 import { PANE_TEXT, PANES_QUERY } from '../panes/Panes.tsx'
 import { openPane, setTerminalOver } from '../panes/panesStore.ts'
 import { shellPaneHere } from '../panes/TerminalSlot.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { handOver } from '../terminal/remote/runOnMac.ts'
+import { useWhyUnavailable } from '../terminal/remote/unavailable.ts'
+import { RUN_WORDS } from '../terminal/remote/words.ts'
 import { STRIP_BUTTON } from './codeStrip.ts'
 import { type RunBlock, runBlocks, runText } from './runBlock.ts'
 import { useRunResults } from './runResults.ts'
@@ -77,7 +91,18 @@ export function useRunSlots(box: RefObject<HTMLElement | null>, html: string, te
     }
   }, [html, run?.messageId])
   return slots.map((s) => (
-    <RunControl key={s.index} block={s.block} index={s.index} run={run as RunContext} slot={s.el} icon={s.icon} />
+    <NavScope key={s.index}>
+      {(navigate) => (
+        <RunControl
+          block={s.block}
+          index={s.index}
+          run={run as RunContext}
+          slot={s.el}
+          icon={s.icon}
+          navigate={navigate}
+        />
+      )}
+    </NavScope>
   ))
 }
 
@@ -110,12 +135,14 @@ function RunControl({
   run,
   slot,
   icon,
+  navigate,
 }: {
   block: RunBlock
   index: number
   run: RunContext
   slot: HTMLElement
   icon: HTMLElement
+  navigate: NavigateFunction
 }) {
   const client = useTalosClient()
   const feature = useFeature(RUN_FEATURE)
@@ -127,6 +154,10 @@ function RunControl({
   const overChat = !useMediaQuery(PANES_QUERY) && pane
   const sentText = block.runnable ? runText(block.script, block.lang) : null
   const dedicated = useTalos((s) => (s.config ? threadSessionMode(s.config, run.threadId) === 'dedicated' : false))
+  // A thread with its own agent, on a phone or in a browser: the command runs in a shell on the Mac, with no agent involved.
+  const remote = dedicated && getShell() === null
+  const noShell = useWhyUnavailable('shell')
+  const [remoteSays, setRemoteSays] = useState<string | null>(null)
   // This tap's own message, once there is one. Held here only: it is gone with the screen.
   const [sentId, setSentId] = useState<string | null>(null)
   const queued = useConnectionMeta((s) => sentId !== null && s.queuedIds.includes(sentId))
@@ -218,12 +249,27 @@ function RunControl({
     )
   if (feature === 'off') return null // a Mac that does not list run/1 would take the words for plain text
   // A thread with its own session takes no agent Run; a pane Run involves no agent, so the Mac accepts it there.
-  if (dedicated && !pane)
+  if (dedicated && !pane && !remote)
     return under(
       <p data-testid="run-blocked" className="m-0 mb-2 text-xs text-text-2">
-        This thread has its own agent, so Run isn't available here.
+        Update Talos on your Mac to run this from here.
       </p>,
     )
+
+  const runRemote = () => {
+    setAsked(false)
+    const madeAt = runBlockMadeAt({ message_id: run.messageId, index })
+    // the week the Mac holds every other Run to
+    if (madeAt === null || Date.now() - madeAt > RUN_BLOCK_MAX_AGE_MS) return setRemoteSays(RUN_WORDS.old)
+    if (noShell) return setRemoteSays(RUN_WORDS[noShell])
+    const token = handOver(block.script)
+    if (token) navigate('/terminal', { state: { run: token } })
+  }
+  /** The tap that is the approval. A click made by a script in the page is not one, for a shell. */
+  const go = (e: MouseEvent) => {
+    if (!remote) return void send()
+    if (e.nativeEvent.isTrusted) runRemote()
+  }
 
   const send = async () => {
     if (pane && paneFeature !== 'on') {
@@ -288,7 +334,8 @@ function RunControl({
     !failed &&
     !queued
   let status: string | null = null
-  if (busy) status = 'Sending…'
+  if (remoteSays) status = remoteSays
+  else if (busy) status = 'Sending…'
   else if (notConnected) status = NOT_CONNECTED
   else if (sentId !== null) {
     if (unwitnessed) status = "Couldn't confirm the click in Talos; nothing ran."
@@ -311,7 +358,7 @@ function RunControl({
   const waiting = sentId !== null && !failed && !removed && (queued || shown === 'held_unpinned')
   const showButton = !busy && !asked && !waiting
 
-  const label = pane ? 'Run in Terminal' : 'Run'
+  const label = pane ? 'Run in Terminal' : remote ? RUN_WORDS.label : 'Run'
   const bad = unwitnessed || failed || (dropped && !queued) || (pane && refused)
 
   return (
@@ -325,7 +372,7 @@ function RunControl({
             title={sentId !== null && !error ? 'Run again' : label}
             className={cn(STRIP_BUTTON, 'grid place-items-center text-text disabled:opacity-50')}
             disabled={!settled}
-            onClick={() => (block.oneTap ? void send() : setAsked(true))}
+            onClick={(e) => (block.oneTap ? go(e) : setAsked(true))}
           >
             <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16">
               <path d="M4 2.5v11l9-5.5z" fill="currentColor" />
@@ -385,7 +432,7 @@ function RunControl({
                 >
                   Cancel
                 </button>
-                <button type="button" data-testid="run-confirm" className={BUTTON} onClick={() => void send()}>
+                <button type="button" data-testid="run-confirm" className={BUTTON} onClick={go}>
                   Yes, run it
                 </button>
               </div>

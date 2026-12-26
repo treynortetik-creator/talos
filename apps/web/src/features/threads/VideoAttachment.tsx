@@ -1,7 +1,8 @@
-import type { AttachmentRefT } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageT, withoutMentions } from '@talos-app/protocol'
 import { type CSSProperties, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatBytes } from '../../lib/format.ts'
 import { IconFile } from '../../ui/icons.tsx'
+import { prefillComposer } from '../composer/composerStore.ts'
 import { audioPlayer, useAudio } from './audioPlayer.ts'
 import { MediaStatus } from './MediaStatus.tsx'
 import { mediaUrl, NearContext, removedAfterDays, useMediaGate } from './media.ts'
@@ -122,7 +123,7 @@ function VideoPlayer({
  * poster; `#t=0.001` makes iOS draw the first frame. It is loaded only near the view, or while it plays: a phone has a handful of
  * decoders, and a thread can hold ninety videos.
  */
-export function VideoAttachment({ att }: { att: AttachmentRefT }) {
+export function VideoAttachment({ att, message }: { att: AttachmentRefT; message: MessageT }) {
   const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
   const { near } = useContext(NearContext)
   // 'net': the fetch failed (the Mac may be offline), Retry can help. 'codec': twice now this device could not play it.
@@ -139,14 +140,25 @@ export function VideoAttachment({ att }: { att: AttachmentRefT }) {
     setTries((n) => n + 1)
     retry()
   }
-  if (broken === 'codec')
+  if (broken === 'codec') {
+    const fromAgent = message.author === 'agent'
+    const ask = `Please send me "${withoutMentions(att.name)}" again as a video that plays on an iPhone.`
     return (
       <div
         className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2"
         data-testid="video-undecodable"
       >
-        <p>{`This device can't play ${att.name}. The file itself is fine.`}</p>
+        <p>{`This device can't play ${att.name}. ${fromAgent ? 'Your agent can send a copy that plays here.' : 'The file itself is fine.'}`}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-4">
+          {fromAgent && (
+            <button
+              type="button"
+              onClick={() => prefillComposer(message.thread_id, ask, 'append', [ask])}
+              className="min-h-11 text-text underline"
+            >
+              Ask for a copy
+            </button>
+          )}
           <button type="button" onClick={again} className="min-h-11 text-text underline">
             Try again
           </button>
@@ -162,6 +174,7 @@ export function VideoAttachment({ att }: { att: AttachmentRefT }) {
         </div>
       </div>
     )
+  }
   const shown = broken ? 'failed' : state
   if (shown !== 'ready' && shown !== 'checking')
     return (

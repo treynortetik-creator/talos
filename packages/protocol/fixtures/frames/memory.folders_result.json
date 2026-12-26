@@ -18,5 +18,9 @@
     "notes"
   ],
   "enabled": true,
+  "index": {
+    "state": "ok",
+    "notes": 2
+  },
   "saved": true
 }

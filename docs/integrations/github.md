@@ -11,6 +11,7 @@ only ever sent to `api.github.com`.
 - **Kinds:** `github.mention`, `github.review_requested`, `github.assign`, `github.ci_failed` (high priority); everything
   else is `github.event` (low).
 - **Filters:** Mentions, Review requests, Assigned and Failed builds are on; Everything else is off.
-- **Failures:** ten failed polls in a row (an expired token is the usual cause) pause the connection and leave
-  "GitHub polling paused: GitHub answered 401. Re-paste the token." in your main thread.
+- **Failures:** when GitHub refuses the token (an expired one is the usual cause), ten failed polls in a row pause the
+  connection and leave "GitHub polling paused: GitHub answered 401. Re-paste the token." in your main thread. After any
+  other failure (GitHub is down, too many requests) you get one note, and the relay keeps trying about once an hour.
 - **Webhooks** (build alerts per repository) are not part of v1; they are planned for v1.1. Setup asks for the token only.

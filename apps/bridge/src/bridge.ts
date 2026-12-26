@@ -31,7 +31,7 @@ import { filesSentFor } from './files/sent.ts'
 import { installFiles } from './files/wiring.ts'
 import { FolderService, folderDeps } from './folders/service.ts'
 import * as frames from './frames-out.ts'
-import { quietWatchEach, quietWatchFile } from './fs-watch.ts'
+import { openWatch, quietWatch, quietWatchFile, WatchQueue } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
 import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
@@ -295,6 +295,7 @@ export class Bridge {
       paths: p,
       log: this.log,
       clock: this.clock,
+      watches: new WatchQueue(),
       config,
       devices,
       store,
@@ -440,7 +441,12 @@ export class Bridge {
         featuresMemo: relayFeaturesMemo(this.paths.relayFeatures, env.relayUrl as string, this.log),
         seqMemo: relaySeqMemo(store, env.relayUrl as string, this.log),
         events: reach.follow({
-          onReady: (ready) => this.onReady(ready),
+          // The folder watches wait for the first dial to end, `ready` or not: opening them can hold the process for seconds.
+          onReady: (ready) => {
+            this.ctx.watches?.go()
+            this.onReady(ready)
+          },
+          onNoDial: () => this.ctx.watches?.go(),
           // The one place that hears it: what must be told to the relay again after a restored backup is sent from here.
           onRelayWentBack: (w) =>
             this.log.warn('the relay went back in time (a backup was put back?)', { from: w.from_seq, to: w.to_seq }),
@@ -450,6 +456,7 @@ export class Bridge {
           },
           onBadFrame: (raw, message) => this.inbound?.onBadFrame(raw, message),
           onDisconnect: ({ code, authed }) => {
+            this.ctx.watches?.go()
             this.log.info('relay socket closed', { code, authed })
             this.endViews()
             this.statusWriter?.poke()
@@ -612,8 +619,10 @@ export class Bridge {
   private startLive(client: RelayClient) {
     this.stopLoopWatch()
     this.stopLoopWatch = watchBridgeLoop(this.ctx, this.after.loopWatch)
-    if (!this.ctx.env.relayUrl)
+    if (!this.ctx.env.relayUrl) {
+      this.ctx.watches?.go() // no hello to wait for
       return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
+    }
     assertSecureRelayUrl(this.ctx.env.relayUrl)
     client.onNyxCallback ??= nyxHook(this.ctx, client) // Memory > Nyx: nyx-read/1 is listed once memory.nyx_url is saved
     client.onAttest ??= attestHandler(() => this.keyRef, this.ctx.env.relayUrl, this.paths, this.clock)
@@ -644,12 +653,19 @@ export class Bridge {
       this.pokePoll(news(key !== this.paths.home)) // a heartbeat written in home is an event too
     }
     // the owner's y/N lands in enroll-pending/ (a non-recursive watch of home never sees it), so watch both
-    if (this.after.homeWatch !== false)
-      this.watchers.push(
-        ...quietWatchEach([this.paths.home, this.paths.enrollPending, this.paths.onboardingDir], hit),
-        // the folder watch misses an edit made in place and is late under load; the file itself is looked at every second
-        quietWatchFile(this.paths.configJson, () => hit(this.paths.configJson)),
-      )
+    if (this.after.homeWatch !== false) {
+      for (const dir of [this.paths.home, this.paths.enrollPending, this.paths.onboardingDir])
+        this.watchers.push(
+          openWatch(
+            this.ctx.watches,
+            () => quietWatch(dir, () => hit(dir)),
+            () => this.pokePoll(news(true)), // an answer, a new key or an edit from before this watch stood
+            dir === this.paths.home, // ahead of the notes and the apps, which queued before it: a new key shows up here
+          ),
+        )
+      // the folder watch misses an edit made in place and is late under load; the file itself is looked at every second
+      this.watchers.push(quietWatchFile(this.paths.configJson, () => hit(this.paths.configJson)))
+    }
   }
   private async loadKeyCandidates(): Promise<KeyMaterial[]> {
     if (this.after.keyless) return [] // a key-less process (a thread session, a command) never reads a key

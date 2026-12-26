@@ -8,6 +8,7 @@
 set -uo pipefail
 [ "${TALOS_CI_NESTED:-0}" = 1 ] && exit 0
 [ "${TALOS_NO_HOOKS:-0}" = 1 ] && exit 0
+[ -e .git ] || exit 0 # a download without git (on a Mac with no developer tools git would open an install window)
 # pnpm runs this from the package root, so that must be the top of the checkout, not a folder inside some other repo.
 [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || exit 0
 [ "$(git config --get talos.nohooks 2>/dev/null)" = true ] && exit 0

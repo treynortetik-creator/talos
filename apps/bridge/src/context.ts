@@ -10,6 +10,7 @@ import type { ConfigProposals } from './config-propose/service.ts'
 import type { DeviceStore } from './devices.ts'
 import type { DialogCards } from './dialog-card.ts'
 import { receiptFrame, replyFrame } from './frames-out.ts'
+import type { WatchQueue } from './fs-watch.ts'
 import type { HistoryStore } from './history-store.ts'
 import type { Logger } from './log.ts'
 import { holdOwnerNotice, newResendMemory, resendToMain } from './main-resend.ts'
@@ -360,6 +361,8 @@ export type BridgeContext = {
   paths: BridgePaths
   log: Logger
   clock: Clock
+  /** The live bridge's folder watches, opened in turn after the hello (bridge.ts); a test's own context has none. */
+  watches?: WatchQueue
   config: ConfigFile
   devices: DeviceStore
   store: HistoryStore

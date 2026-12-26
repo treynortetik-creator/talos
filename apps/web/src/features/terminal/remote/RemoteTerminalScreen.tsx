@@ -2,8 +2,8 @@
 // it is not in that app). Piece 1 of the remote terminal: a read-only view of the agent's tmux pane, Main's or a thread's own.
 //
 // Piece 3 adds a third fixed card, "Open a shell on your Mac" (only when the Mac lists term-shell/1): a login shell the Mac app runs, with a
-// red bar and the typing controls (Hide typing is there for a password, off to start: what is typed stays visible). Like the others it opens only from a tap on that card on this screen: no deep
-// link, query, notification action or agent card can open or prefill it, and nothing here reads the URL.
+// red bar and the typing controls (Hide typing is there for a password, off to start: what is typed stays visible). It opens from a tap on that card, or from the owner's tap on the
+// play button of a command in a chat, which then runs in it (runOnMac.ts). No deep link, query, notification action or agent card can open or prefill it, and nothing here reads the URL.
 //
 // Piece 2 adds the type tier: a second fixed card, "Type into your agent's terminal" (its own tap, never an upgrade in place), and in a
 // type view the keys go to the pane: on a computer by typing in the terminal, on a phone by its own keyboard through a hidden input and a key strip (PhoneTyping).
@@ -13,8 +13,9 @@
 //
 // The ways IN to this screen are the menu's Terminal entry and a message's "Open terminal" action (features/terminal/openTerminal.ts).
 // Both only bring the owner to the cards: neither picks a card, a target or a tier, and nothing they carry is read here.
-import { TERM_SHELL_FEATURE, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
+import { TERM_SHELL_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'
@@ -24,12 +25,24 @@ import { bufferedSink } from './buffered.ts'
 import type { InputState } from './input.ts'
 import { PhoneTyping } from './PhoneTyping.tsx'
 import { QuoteInChat } from './QuoteInChat.tsx'
+import { type RunPhase, ShellRun, takeOver } from './runOnMac.ts'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
 import { type Target, TermCards } from './TermCards.tsx'
 import { TermHeader } from './TermHeader.tsx'
 import { terminalTargets } from './targets.ts'
+import { useWhyUnavailable } from './unavailable.ts'
 import { usePhoneScreen } from './usePhoneScreen.ts'
-import { maybeWords, notSentWords, TERM_WORDS, terminalTitle, timeLeft, typingLine } from './words.ts'
+import {
+  maybeWords,
+  notSentWords,
+  RUN_WORDS,
+  runEndedWords,
+  shellLine,
+  TERM_WORDS,
+  terminalTitle,
+  timeLeft,
+  typingLine,
+} from './words.ts'
 import { FONT_MAX, type MountedTerminal, mountTerminal } from './xtermMount.ts'
 
 /** A touch device (a phone or tablet): it types with the phone's own keyboard through a hidden input and a key strip, not in the terminal. */
@@ -45,18 +58,8 @@ function useTargets(): Target[] {
 
 /** Why the card cannot be used now, in words; null when it can. */
 function useUnavailable(kind: 'view' | 'type' | 'shell' = 'view'): string | null {
-  const macOnline = useTalos((s) => s.presence.bridge_online)
-  const feature = kind === 'shell' ? TERM_SHELL_FEATURE : kind === 'type' ? TERM_TYPE_FEATURE : TERM_VIEW_FEATURE
-  const macHas = useTalos((s) => s.presence.features?.includes(feature) === true)
-  const known = useTalos((s) => s.presence.features !== undefined)
-  const relayHas = useTalos((s) => s.relayFeatures.includes(feature))
-  const pinned = useTalos((s) => s.devicePinned)
-  const readySeq = useTalos((s) => s.readySeq ?? 0)
-  if (!pinned) return TERM_WORDS.unpinned
-  if (readySeq > 0 && !relayHas) return TERM_WORDS.relayNeedsUpdate
-  if (!macOnline) return TERM_WORDS.macAway
-  if (known && !macHas) return TERM_WORDS.needsUpdate
-  return null
+  const why = useWhyUnavailable(kind)
+  return why && TERM_WORDS[why]
 }
 
 /** How many columns and rows of the biggest font fit a box (the shell's own size: the font stays readable instead of shrinking to fit 80 columns). */
@@ -74,6 +77,8 @@ export default function RemoteTerminalScreen() {
   const unavailable = useUnavailable()
   const typeUnavailable = useUnavailable('type')
   const shellUnavailable = useUnavailable('shell')
+  const runWhy = useWhyUnavailable('shell')
+  const runUnavailable = runWhy && RUN_WORDS[runWhy]
   // the shell card exists only for a Mac that lists term-shell/1 (an older one has no shell to offer)
   const shellListed = useTalos((s) => s.presence.features?.includes(TERM_SHELL_FEATURE) === true)
   const connection = useTalos((s) => s.connection)
@@ -90,6 +95,17 @@ export default function RemoteTerminalScreen() {
   const phoneInput = useRef<HTMLInputElement>(null)
   const [keyboard, setKeyboard] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  // the command a play button in a chat brought here, and how far it is
+  const navigate = useNavigate()
+  const { key: visit, state: carried } = useLocation()
+  const token = (carried as { run?: unknown } | null)?.run
+  const [run, setRun] = useState<string | null>(null)
+  const [runPhase, setRunPhase] = useState<RunPhase>('waiting')
+  const taken = useRef<{ visit: string; script: string | null } | null>(null)
+  const runner = useRef<ShellRun | null>(null)
+  const keys = useRef({ ...input, output: 0 })
+  // what the terminal has been given: pieces, when the last came, and how many are not drawn yet
+  const output = useRef({ count: 0, at: 0, undrawn: 0 })
   // what the Mac sends before xterm has loaded is held, up to 1 MiB: past that, or if xterm never loads, the view ends with words
   const sink = useMemo(() => bufferedSink(1024 * 1024, () => abortRef.current(TERM_WORDS.loadFailed)), [])
   const abortRef = useRef<(words: string) => void>(() => {})
@@ -97,14 +113,32 @@ export default function RemoteTerminalScreen() {
     () =>
       new TermSession({
         client,
-        sink: sink.sink,
+        sink: {
+          ...sink.sink,
+          write: (bytes, done) => {
+            const o = output.current
+            output.current = { count: o.count + 1, at: Date.now(), undrawn: o.undrawn + 1 }
+            sink.sink.write(bytes, () => {
+              output.current.undrawn--
+              done()
+            })
+          },
+        },
         onView: setView,
-        onInput: setInput,
+        onInput: (s) => {
+          keys.current = { ...s, output: output.current.count }
+          setInput(s)
+        },
         visible: () => document.visibilityState === 'visible',
       }),
     [client, sink],
   )
   abortRef.current = (w) => session.abort(w)
+  /** The owner's own keys, from the terminal or the phone's keyboard. */
+  const typeKeys = useCallback(
+    (bytes: Uint8Array) => (runner.current ? runner.current.type(bytes) : session.type(bytes)),
+    [session],
+  )
   const boxRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const mounted = useRef<MountedTerminal | null>(null)
@@ -134,7 +168,7 @@ export default function RemoteTerminalScreen() {
       sizeRef.current,
       typing
         ? {
-            send: (bytes) => void session.type(bytes),
+            send: (bytes) => void typeKeys(bytes),
             tooLong: () => setTooLong(true),
             coarse: touch,
           }
@@ -162,7 +196,7 @@ export default function RemoteTerminalScreen() {
       setSelected('')
       m?.dispose()
     }
-  }, [watching, typing, touch, sink, session])
+  }, [watching, typing, touch, sink, session, typeKeys])
 
   // fit the pane's columns to the box, whenever the box or the pane changes
   const cols = view.phase === 'watching' ? view.cols : 0
@@ -206,6 +240,31 @@ export default function RemoteTerminalScreen() {
     }
   }, [shellOpen, session])
 
+  // The command goes in once the shell waits for one (runOnMac.ts). One that arrived cut is dropped with its shell, still inside the paste.
+  const lagging = useRef(false)
+  lagging.current = view.phase === 'watching' && view.lagging
+  useEffect(() => {
+    if (!run || !shellOpen) return
+    const r = new ShellRun({
+      script: run,
+      atPrompt: () => !lagging.current && output.current.undrawn === 0 && mounted.current?.atPrompt() === true,
+      output: () => output.current,
+      keys: () => keys.current,
+      send: (bytes) => session.type(bytes),
+      onPhase: (p) => {
+        setRunPhase(p)
+        if (p === 'cut') session.abort(RUN_WORDS.cut)
+      },
+      now: Date.now,
+    })
+    runner.current = r
+    const t = setInterval(() => r.tick(), 50)
+    return () => {
+      clearInterval(t)
+      runner.current = null
+    }
+  }, [run, shellOpen, session])
+
   // the header's time left follows the clock, a few times a minute
   useEffect(() => {
     if (view.phase !== 'watching') return
@@ -225,6 +284,24 @@ export default function RemoteTerminalScreen() {
     },
     [session, unavailable, typeUnavailable, shellUnavailable],
   )
+  // A play button brought the owner here: the tap was on that button, so its shell opens at once, one time (the token is spent).
+  const startRef = useRef(onStart)
+  startRef.current = onStart
+  // The menu's Terminal after such a shell ended: the cards again, not what became of the last command.
+  const cardsRef = useRef(() => {})
+  cardsRef.current = () => {
+    if (!run || watching) return
+    setRun(null)
+    session.close()
+  }
+  useEffect(() => {
+    if (taken.current?.visit !== visit) taken.current = { visit, script: takeOver(token) }
+    const script = taken.current.script
+    if (!script) return cardsRef.current()
+    setRun(script)
+    const t = setTimeout(() => startRef.current('shell', 'shell'), 0)
+    return () => clearTimeout(t)
+  }, [visit, token])
   /** Watch only: the type view is closed and a view-tier one is opened (a new open, not a change in place). */
   const onWatchOnly = useCallback(() => {
     const target = view.phase === 'idle' ? 'main' : view.target
@@ -241,6 +318,19 @@ export default function RemoteTerminalScreen() {
   const { kb, free, raiseKeyboard } = usePhoneScreen({ phoneType, keyboard, boxRef, phoneInput, mounted })
 
   if (view.phase !== 'watching' && view.phase !== 'opening') {
+    if (run) {
+      const words = view.phase === 'ended' ? runEndedWords(runPhase, session.why, view.words) : runUnavailable
+      return (
+        <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-6">
+          <p role="status" data-testid="terminal-run-ended" className="text-md text-text">
+            {words ?? TERM_WORDS.opening}
+          </p>
+          <Button data-testid="terminal-run-back" onClick={() => navigate(-1)}>
+            {RUN_WORDS.back}
+          </Button>
+        </div>
+      )
+    }
     return (
       <TermCards
         ref={typeButton}
@@ -264,7 +354,7 @@ export default function RemoteTerminalScreen() {
     view.phase === 'opening'
       ? TERM_WORDS.opening
       : typeView
-        ? `${view.lagging ? `${TERM_WORDS.catchingUp} · ` : ''}${shell ? `${TERM_WORDS.shellStatus} · ${left}` : typingLine(touch ? 'phone' : 'browser', left)}`
+        ? `${view.lagging ? `${TERM_WORDS.catchingUp} · ` : ''}${shell ? shellLine(left) : typingLine(touch ? 'phone' : 'browser', left)}`
         : `${view.lagging ? TERM_WORDS.catchingUp : TERM_WORDS.watching} · read-only · ${left}`
   const lost =
     [input.rateLimited ? TERM_WORDS.tooFast : null, notSentWords(input.notSent), maybeWords(input.maybe)]
@@ -289,8 +379,23 @@ export default function RemoteTerminalScreen() {
         title={shell ? TERM_WORDS.shellTitle : terminalTitle(name)}
         status={status}
         onWatchOnly={typeView && !shell ? onWatchOnly : null}
-        onClose={() => session.close()}
+        onClose={() => {
+          session.close()
+          if (run) navigate(-1)
+        }}
       />
+      {run && (runPhase === 'waiting' || runPhase === 'busy') && (
+        <p
+          role="status"
+          data-testid="terminal-run-status"
+          className={cn(
+            'shrink-0 border-b border-line bg-surface px-4 py-2 text-sm',
+            runPhase === 'busy' ? 'font-medium text-warn' : 'text-text-2',
+          )}
+        >
+          {runPhase === 'busy' ? RUN_WORDS.busy : RUN_WORDS.waiting}
+        </p>
+      )}
       {loadError && (
         <p role="alert" className="px-4 py-3 text-sm text-danger">
           {TERM_WORDS.loadFailed}
@@ -335,7 +440,7 @@ export default function RemoteTerminalScreen() {
           onKeyboard={setKeyboard}
           send={(b) => {
             setTooLong(false)
-            return session.type(b)
+            return typeKeys(b)
           }}
           applicationCursorKeys={() => mounted.current?.applicationCursorKeys() ?? false}
           onTooLong={() => setTooLong(true)}

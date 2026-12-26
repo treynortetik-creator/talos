@@ -54,7 +54,10 @@ export function resolveVersion(
   const stamp = releaseCheckout(repoDir)
   if (stamp) return { version: fromEnv || stamp.version || pkg.version, commit: stamp.gitSha.slice(0, 7) }
   // hardened git (updater-git.ts): the checkout may be an agent's to write to, and this runs at every start
-  const git = (...a: string[]) => run('git', updaterGitArgv(repoDir, ...a).slice(1), repoDir, updaterGitEnv())
+  const git = (...a: string[]) => {
+    const [cmd = 'git', ...args] = updaterGitArgv(repoDir, ...a)
+    return run(cmd, args, repoDir, updaterGitEnv())
+  }
   // (no plain-clone check here, unlike update and rollback: this only reads a version, and a developer's worktree, whose .git is a
   // file, must still have one. The hardened command and environment still apply.)
   const top = git('rev-parse', '--show-toplevel')

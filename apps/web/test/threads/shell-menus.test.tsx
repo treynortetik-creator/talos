@@ -21,25 +21,13 @@ function Where() {
   return <output data-testid="location">{l.pathname + l.search}</output>
 }
 
-// The sidebar's utility menu: Schedules, Nyx, Thread files, Terminal, Report a bug and Settings live in one menu that
-// folds into the Settings row. It opens on a mouse hover, on keyboard focus and on a touch tap; it closes on mouse-leave
-// (after a short grace), Escape and a pick; the arrow keys walk it; and the folded row keeps a dot for Schedules. Inbox
-// is not in it: it stands with the threads.
+// The sidebar's foot: the row Settings goes to Settings, and the "..." beside it opens the other places as a menu. Escape and a
+// pick close it, the arrow keys walk it, and the "..." keeps a dot for Schedules. Inbox is not in it: it stands with the threads.
 describe('utility menu', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    vi.useFakeTimers({ shouldAdvanceTime: false })
-    // Testing Library only advances fake timers for an async helper when it sees a `jest` global
-    ;(globalThis as { jest?: unknown }).jest = { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) }
-  })
-  afterEach(() => {
-    cleanup()
-    delete (globalThis as { jest?: unknown }).jest
-    vi.useRealTimers()
-  })
+  beforeEach(() => localStorage.clear())
+  afterEach(cleanup)
 
-  const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-  const trigger = () => screen.getByRole('button', { name: /^Settings/ })
+  const trigger = () => screen.getByRole('button', { name: /^More/ })
   const menu = () => screen.queryByRole('menu')
   const names = () =>
     within(screen.getByRole('menu'))
@@ -64,54 +52,36 @@ describe('utility menu', () => {
     )
   }
 
-  describe('the folded utility group', () => {
-    it('opens on a mouse hover with every utility as a menu item, Settings last', async () => {
-      render()
-      await user().hover(trigger())
-      expect(trigger().getAttribute('aria-expanded')).toBe('true')
-      expect(menu()).not.toBeNull()
-      expect(names().slice(0, 2)).toEqual(['Schedules', 'Nyx'])
-      expect(names()).not.toContain('Inbox')
-      expect(names().at(-1)).toBe('Settings')
-      expect(names()).toContain('Report a bug')
-    })
-
-    it('opens when keyboard focus reaches the row, and Escape closes it and puts focus back on the row', async () => {
-      const u = user()
-      render()
-      trigger().focus()
-      await u.keyboard('{ArrowDown}')
-      expect(menu()).not.toBeNull()
-      expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0])
-      await u.keyboard('{Escape}')
-      expect(menu()).toBeNull()
-      expect(document.activeElement).toBe(trigger())
-      // focus returning to the row must not open it again
-      expect(trigger().getAttribute('aria-expanded')).toBe('false')
-    })
-
-    it('a pick navigates and closes the menu', async () => {
-      const u = user()
-      render()
-      await u.hover(trigger())
-      await u.click(screen.getByRole('menuitem', { name: /^Schedules/ }))
-      expect(where()).toBe('/schedules')
-      expect(menu()).toBeNull()
-    })
-
-    it('a touch tap opens the menu and does not go to Settings; a second tap closes it', async () => {
-      const u = user()
-      render()
-      await u.pointer({ keys: '[TouchA]', target: trigger() })
-      expect(menu()).not.toBeNull()
-      expect(where()).toBe('/t/general')
-      await u.pointer({ keys: '[TouchA]', target: trigger() })
-      expect(menu()).toBeNull()
-      expect(where()).toBe('/t/general')
-    })
+  it('Settings opens Settings, and the "..." every other place', async () => {
+    const u = userEvent.setup()
+    render()
+    await u.click(trigger())
+    expect(names().slice(0, 2)).toEqual(['Schedules', 'Nyx'])
+    expect(names()).toContain('Report a bug')
+    expect(names()).not.toContain('Inbox')
+    expect(names()).not.toContain('Settings')
+    await u.click(screen.getByRole('menuitem', { name: /^Schedules/ }))
+    expect(where()).toBe('/schedules')
+    expect(menu()).toBeNull()
+    await u.click(screen.getByRole('link', { name: 'Settings' }))
+    expect(where()).toBe('/settings')
   })
 
-  describe('the dot on the folded row', () => {
+  it('the keyboard opens it and walks it, and Escape puts focus back on the "..."', async () => {
+    const u = userEvent.setup()
+    render()
+    trigger().focus()
+    expect(menu()).toBeNull()
+    await u.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0])
+    await u.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[1])
+    await u.keyboard('{Escape}')
+    expect(menu()).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger()))
+  })
+
+  describe('the dot on the "..."', () => {
     it('names Schedules when the scheduler needs a look, with or without unread in Inbox', () => {
       render({ stuck: true })
       expect(within(trigger()).getByRole('img', { name: 'Schedules need you' })).toBeTruthy()

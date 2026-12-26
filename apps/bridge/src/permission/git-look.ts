@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { gitWord } from '../talos-python.ts'
 import { configProblem, splitConfigKey, updaterGitEnv } from '../updater-git.ts'
 
 /** The hooks git starts for each verb a card has fixed words for (packages/protocol/src/permission-words.ts). */
@@ -32,7 +33,7 @@ export const isGitLook = (words: readonly string[]): boolean => hooksFor(LOOKS, 
 
 /** One git command that reads and starts nothing, in an environment without GIT_* and without the owner's own settings. */
 function read(cwd: string, ...args: string[]): string | undefined {
-  const r = spawnSync('git', ['-c', 'core.fsmonitor=', '-C', cwd, ...args], {
+  const r = spawnSync(gitWord(), ['-c', 'core.fsmonitor=', '-C', cwd, ...args], {
     encoding: 'utf8',
     env: updaterGitEnv(),
     timeout: 2_000,

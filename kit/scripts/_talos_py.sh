@@ -39,12 +39,20 @@ talos_py() {
   printf '%s\n' "$p"
 }
 
+# the first git program on PATH, passing over the Talos app's own stand-in (agent-bin/git: it only says that git isn't installed, or
+# hands over to a git found here anyway). `type -aP` looks at files only, never at a function of this name (talos_use_git).
+talos_path_git() {
+  local p
+  while IFS= read -r p; do
+    case "$p" in */agent-bin/git) ;; /*) printf '%s\n' "$p"; return 0 ;; esac
+  done <<< "$(type -aP git 2>/dev/null)"
+  return 1
+}
+
 talos_git() {
   local p
   [ -e "${1:-.}/.git" ] || return 1
-  p="$(command -v git 2>/dev/null)" || return 1
-  case "$p" in /*) ;; *) p="$(type -P git 2>/dev/null)" ;; esac
-  [ -n "$p" ] || return 1
+  p="$(talos_path_git)" || return 1
   talos_is_shim "$p" && return 1
   printf '%s\n' "$p"
 }
@@ -67,8 +75,7 @@ talos_use_python() {
 talos_use_git() {
   [ -z "${TALOS_USE_GIT_DONE:-}" ] || return 0
   TALOS_USE_GIT_DONE=1
-  TALOS_GITBIN="$(command -v git 2>/dev/null)" || TALOS_GITBIN=""
-  case "$TALOS_GITBIN" in ""|/*) ;; *) TALOS_GITBIN="$(type -P git 2>/dev/null)" ;; esac
+  TALOS_GITBIN="$(talos_path_git)" || TALOS_GITBIN=""
   if [ -n "$TALOS_GITBIN" ] && talos_is_shim "$TALOS_GITBIN"; then TALOS_GITBIN=""; fi
   git() {
     [ -n "$TALOS_GITBIN" ] || return 127

@@ -14,6 +14,7 @@ import type { CancelledStart } from './held-start.ts'
 import { APP_AWAY, SEAL_HELD, WAITING } from './host-gate.ts'
 import type { SdkThreadRunner } from './runner.ts'
 import { HOLD, type NotifyResult } from './runner-util.ts'
+import { RESTART_IT } from './start-retry.ts'
 
 type ControlWake = WakeFileT & { action: WakeControlActionT }
 
@@ -38,20 +39,22 @@ const whyOf = (why: string | null): string =>
 
 /**
  * The line for a control whose start did not come up at once (held or failed), or null for any other result; a fresh start always has
- * one. `old`: there was a conversation to set aside; with none, none is named. `why`: what held it (`waitOf`). In the past tense: a
- * line the relay refused is posted again minutes later.
+ * one. `old`: there was a conversation to set aside; with none, none is named. `why`: what held it (`waitOf`). `failed`: the thread is
+ * failed now, and a message does not start it (router/reach.ts), only Restart does. In the past tense: a line the relay refused is posted
+ * again minutes later.
  */
 export function notStartedLine(
   wake: Pick<ControlWake, 'action' | 'reason'>,
   result: NotifyResult,
   why: string | null,
   old = true,
+  failed = result === 'failed',
 ): string | null {
   const reason = WAKE_REASON_TEXT[wake.reason]
   if (result === 'kept')
     return `Talos did not ${WAKE_WHAT.fresh} (${reason}): ${whyOf(why)}.${old ? ' The old conversation is kept.' : ''} Ask again to try once more.`
   const said = result === 'held' ? whyOf(why) : result === 'failed' ? 'the session did not start' : null
-  const next = 'If it has not started since, send a message to try again.'
+  const next = `If it has not started since, ${failed ? RESTART_IT : 'send a message to try again.'}`
   // the conversation is set aside before the start is tried (`setAside`), so this is so whatever the start comes to
   if (wake.action === 'fresh' && old) {
     const aside = `Talos set this thread's old conversation aside (${reason}); its transcript is kept on this computer. New messages go to a fresh conversation.`
@@ -112,6 +115,7 @@ export async function carryOutControl(
     return pending === 'restart' ? noEffect() : done(true)
   if (result === 'started') return done()
   const { holdWhy } = runner.waitOf(id)
-  const line = notStartedLine(wake, result, holdWhy, old || (result === 'kept' && holdWhy === HOLD.pane))
+  const failed = runner.stateOf(id) === 'failed'
+  const line = notStartedLine(wake, result, holdWhy, old || (result === 'kept' && holdWhy === HOLD.pane), failed)
   return line ? say(line) : noEffect()
 }

@@ -304,14 +304,16 @@ export class LocalVoice {
     }
     // 2. a private Python (uv checks its own download), 3. the venv at its final place, 4. the hashed wheels, binary only
     this.step('python', 8)
-    await run([uv, 'python', 'install', m.python], 600_000, 'Setting up Python')
+    // each through the kit's uv.sh: on a Mac without the developer tools uv would open Apple's install window
+    const viaKit = ['/bin/bash', join(this.o.renderer, '..', '..', 'uv.sh'), uv]
+    await run([...viaKit, 'python', 'install', m.python], 600_000, 'Setting up Python')
     this.step('packages', 22)
     const venv = this.p('venv')
     if (!existsSync(join(venv, 'bin', 'python')))
-      await run([uv, 'venv', venv, '--python', m.python], 120_000, 'Setting up Python')
+      await run([...viaKit, 'venv', venv, '--python', m.python], 120_000, 'Setting up Python')
     await run(
       [
-        uv,
+        ...viaKit,
         'pip',
         'install',
         '--python',

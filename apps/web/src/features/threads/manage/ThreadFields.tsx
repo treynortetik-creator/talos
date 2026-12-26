@@ -2,6 +2,7 @@
 // same ones: name, color, icon, "what goes here", notifications. They hold no save logic: that is useThreadForm's.
 import { GREEK_THREAD_ICONS, THREAD_COLORS, THREAD_TOPIC_MAX } from '@talos-app/protocol'
 import { useState } from 'react'
+import { macSpellCheck } from '../../../lib/native/macSpellCheck.ts'
 import { cn } from '../../../ui/cn.ts'
 import { GreekIcon } from '../../../ui/GreekIcon.tsx'
 import { IconCheck, IconSearch } from '../../../ui/icons.tsx'
@@ -187,6 +188,7 @@ export function TopicField({ form }: { form: ThreadForm }) {
       </label>
       <Textarea
         id="thread-topic"
+        spellCheck={macSpellCheck()}
         value={form.topic}
         rows={2}
         maxLength={THREAD_TOPIC_MAX}

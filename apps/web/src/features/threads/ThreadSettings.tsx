@@ -17,7 +17,6 @@ import {
   IconUser,
 } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
-import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
 import { useTraceId } from '../curtain/entry.tsx'
@@ -338,7 +337,8 @@ export function NewThread({
           className,
         )}
       >
-        {tone === 'chrome' ? <TileGlyph glyph="plus" /> : <IconPlus width={20} height={20} />}
+        {/* in the menu, the size of the bell, the magnifier and the pencil beside it */}
+        <IconPlus width={tone === 'chrome' ? 18 : 20} height={tone === 'chrome' ? 18 : 20} />
         {!compact && 'New thread'}
       </button>
       {sheet && (

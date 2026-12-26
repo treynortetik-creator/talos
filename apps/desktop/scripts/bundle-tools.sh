@@ -143,10 +143,11 @@ if want_tool python; then
   LOADABLE="$(find "$PYT" -name '*.so' -o -name '*.dylib')"
   [ -z "$LOADABLE" ] || die "the python tree has loadable libraries, which an ad hoc signed build cannot load: $LOADABLE"
   if find -E "$PYT" -iregex '.*/(pip|pip[0-9.]*|pip-[^/]*|ensurepip|setuptools[^/]*)' | grep -q .; then die "pip, setuptools or ensurepip is still in the python tree"; fi
-  # agent-bin: what an agent's python3 and pip3 are (BundledPython.apply puts it first on PATH). One refusal text, for it and for pip.
+  # agent-bin: what an agent's python3, pip3 and git are (BundledPython.apply puts it first on PATH). One refusal text, for it and for pip.
   REFUSAL="$HERE/Resources/python-agent/refusal.txt"
   mkdir -p "$PYT/agent-bin"
   install -m 0755 "$HERE/Resources/python-agent/python3" "$PYT/agent-bin/python3"
+  install -m 0755 "$HERE/Resources/python-agent/git" "$PYT/agent-bin/git"
   install -m 0644 "$REFUSAL" "$PYT/agent-bin/refusal.txt"
   ln -s python3 "$PYT/agent-bin/pip3"
   ln -s python3 "$PYT/agent-bin/python$PYM"

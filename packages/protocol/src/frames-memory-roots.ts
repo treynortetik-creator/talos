@@ -58,6 +58,16 @@ export const MemoryFolderInfo = z
   .strict()
 
 /**
+ * The Mac's list of notes a message is matched against: `empty` when it holds no note of the picked folders, `missing` when it could
+ * not be built. Anything but `ok` means no message brings up a note.
+ */
+export const MemoryIndexInfo = z.object({
+  state: z.enum(['ok', 'empty', 'missing']),
+  notes: z.number().int().min(0),
+})
+export type MemoryIndexInfoT = z.infer<typeof MemoryIndexInfo>
+
+/**
  * The agent folder's own folders, by name, and which are picked. `saved` answers a `memory.roots_set` that was written;
  * `error` is a plain line for the owner (MEMORY_ROOTS_WORDING) when it was not, or when there is nothing to list.
  */
@@ -67,6 +77,8 @@ export const MemoryFoldersResultFrame = frame('memory.folders_result', {
   chosen: z.array(MemoryFolderName).max(MEMORY_ROOTS_MAX),
   /** Memory browsing is on (the Mac's switch). */
   enabled: z.boolean(),
+  /** Absent when Memory or the note lookup is off, and from an older Mac. */
+  index: MemoryIndexInfo.optional(),
   saved: z.boolean().optional(),
   error: z.string().max(300).optional(),
 })

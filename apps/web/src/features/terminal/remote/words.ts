@@ -61,12 +61,17 @@ export const TERM_WORDS = {
   shellCardLine: 'Runs as you; sudo asks for your password. Your Mac shows it is open; closes after 10 min idle.',
   openShell: 'Open shell',
   shellTitle: 'Shell on your Mac',
-  shellStatus: 'Shell on your Mac',
   terminalLabelShell: 'Shell on your Mac. Click it to type.',
+  shellMacAway: "Your Mac isn't connected. You can use a shell when it is.",
+  shellStalled: 'Your Mac stopped answering, so the shell closed.',
+  shellOutOfStep: 'Your keys and your Mac got out of step, so the shell closed.',
 } as const
 
 /** `Typing from this phone · 4 min`, and the web's. */
 export const typingLine = (device: 'phone' | 'browser', left: string): string => `Typing from this ${device} · ${left}`
+
+/** `60 min left`: under a shell's title, which already says what it is. */
+export const shellLine = (left: string): string => (left === 'closing' ? left : `${left} left`)
 
 /** The hint under the terminal, with the pane's name in it. */
 export const withName = (text: string, name: string): string => text.replace('{name}', name)
@@ -104,6 +109,12 @@ const ENDED_SHELL: Record<string, string> = {
   socket_closed: 'The connection dropped, so the shell closed.',
   restart: 'Talos restarted on your Mac, so the shell closed.',
   input_failed: "Your Mac couldn't take your keys, so the shell closed.",
+  pane_gone: 'The shell ended.',
+  no_pane: "The shell couldn't start on your Mac. Try again.",
+  mac_offline: 'Your Mac went away, so the shell closed.',
+  revoked: 'This device was removed, so the shell closed.',
+  keyframe: 'The shell kept needing a fresh picture, so it closed.',
+  unsupported: 'Update Talos on your Mac to use a shell.',
 }
 
 const ENDED: Record<string, string> = {
@@ -126,6 +137,44 @@ const ENDED: Record<string, string> = {
   refused: "Your Mac didn't accept that. Check this device's clock and try again.",
   input_failed:
     "Your Mac couldn't type into the terminal, so it closed. If it was showing a tmux menu, close that on the Mac and open this again.",
+}
+
+/** The play button on a command, from a phone or a browser (runOnMac.ts). */
+export const RUN_WORDS = {
+  label: 'Run on your Mac',
+  waiting: 'Getting your shell ready, then your command runs.',
+  busy: "Your command wasn't run: the shell didn't get ready for it. You can type here instead.",
+  cut: "Your command didn't arrive whole, so it wasn't run. Tap play again.",
+  maybe: 'Your command may have run. Check before you tap play again.',
+  notRun: "Your command wasn't run.",
+  back: 'Back to the chat',
+  old: 'This command is more than a week old. Ask your agent for a new one.',
+  unpinned: 'Your Mac has to approve this device first. Then tap play again.',
+  relayNeedsUpdate: 'Your Talos server needs an update before it can run this.',
+  macAway: "Your Mac isn't connected. Wake it, then tap play again.",
+  needsUpdate: 'Update Talos on your Mac, then tap play again.',
+} as const
+
+const RUN_REFUSED: Record<string, string> = {
+  no_mac_app: 'Open the Talos app on your Mac, then tap play again.',
+  too_many: 'A shell is already open. Close it, then tap play again.',
+  rate_limited: 'A shell is already open. Close it, then tap play again.',
+  mac_offline: RUN_WORDS.macAway,
+  device_not_pinned: RUN_WORDS.unpinned,
+  unsupported: RUN_WORDS.needsUpdate,
+}
+
+/** Why the shell of a play button is gone, and what became of the command. `said` is what the terminal itself says. */
+export function runEndedWords(
+  phase: 'waiting' | 'sending' | 'ran' | 'busy' | 'cut',
+  why: string | null,
+  said: string | null,
+) {
+  if (phase === 'cut') return RUN_WORDS.cut
+  const shell = why === null ? said : endedWords(why, true)
+  if (phase === 'waiting') return (why && RUN_REFUSED[why]) || [shell, RUN_WORDS.notRun].filter(Boolean).join(' ')
+  if (phase === 'sending') return [shell, RUN_WORDS.maybe].filter(Boolean).join(' ')
+  return said ?? shell
 }
 
 /** Why a view ended, in words. `closed` (the owner's own Close) has none: the card just comes back. */

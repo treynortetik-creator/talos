@@ -19,7 +19,7 @@ import {
   safeLine,
 } from '@talos-app/protocol'
 import { type BridgeContext, defaultThreadRef, threadRef } from '../context.ts'
-import { quietWatch } from '../fs-watch.ts'
+import { openWatch, quietWatch } from '../fs-watch.ts'
 import { reapOrphans } from '../heartbeat/orphans.ts'
 import { HeartbeatRunner, type HeartbeatSeams, type HeartbeatWake, type RunnerDeps } from '../heartbeat/runner.ts'
 import { HeartbeatTester } from '../heartbeat/test-run.ts'
@@ -623,17 +623,19 @@ export class ScheduleService {
     this.closeWatchers()
     this.watchKey = key
     const open = this.deps.watchFn ?? quietWatch
+    const queue = this.deps.watchFn ? undefined : this.ctx.watches // a test's own watch opens at once
+    // One catch-up pass once the last watch is open: a change made after the snapshot this refresh read and before the watch
+    // opened is never reported (and macOS's fs.watch can miss one made just as it opens). Without this it waits for the 30 s
+    // poll. The pass is the usual refresh; it finds the same files, so it opens nothing new and does not loop.
+    const last = paths.at(-1)
     for (const p of paths) {
+      const make = () => open(p, (_event?: string, file?: string | null) => this.poke(file))
       try {
-        this.watchers.push(open(p, (_event?: string, file?: string | null) => this.poke(file)))
+        this.watchers.push(openWatch(queue, make, p === last ? () => this.poke() : () => {}))
       } catch {
         // the poll still runs
       }
     }
-    // One catch-up pass once the watch is open: a change made after the snapshot this refresh read and before the watch
-    // opened is never reported (and macOS's fs.watch can miss one made just as it opens). Without this it waits for the 30 s
-    // poll. The pass is the usual refresh; it finds the same files, so it opens nothing new and does not loop.
-    if (this.watchers.length > 0) this.poke()
   }
 
   private poke(file?: string | null) {

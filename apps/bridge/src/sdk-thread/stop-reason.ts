@@ -8,6 +8,7 @@ import { scrubProblemText } from '@talos-app/protocol'
 import { turnCutSentence } from '../owner-words.ts'
 import { title } from '../router/session-error-words.ts'
 import { isUsageLimit, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
+import type { WorkerAsked } from '../worker-lifecycle/index.ts'
 import type { SdkMessage, SdkThreadPort } from './port.ts'
 
 type Terminal = SDKResultMessage['terminal_reason']
@@ -196,3 +197,13 @@ export const capLoopLine = (agent: string, hadLoop: boolean): string | null =>
   hadLoop
     ? `${agent}'s repeating or scheduled job ended, because too many threads were running and Talos put this one to sleep. Send a message to wake it, then ask for the job again.`
     : null
+
+/** The same for the other ends the owner did not ask for: a park at the plan's limit (`cap` in runner.ts `park`) and changed settings. The next start brings some jobs back and not others, so the owner is told to ask. Null: no job, or an end with no line here. */
+export const loopStoppedLine = (agent: string, why: WorkerAsked, hadLoop: boolean): string | null => {
+  if (!hadLoop || (why !== 'cap' && why !== 'update')) return null
+  const [because, next] =
+    why === 'cap'
+      ? ["your plan's usage limit is close and Talos put this thread to sleep", 'Once the limit resets, send']
+      : ["this thread's settings changed and that needs a restart", 'Send']
+  return `${agent}'s repeating or scheduled job stopped, because ${because}. ${next} a message here and ask if the job is still set up.`
+}

@@ -108,6 +108,15 @@ export const IconSearch = (p: P) => <Icon d={'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-1
 export const IconTerminal = (p: P) => <Icon d={'M4 5h16v14H4zM8 10l3 2-3 2M13 15h4'} {...p} />
 export const IconBrowser = (p: P) => <Icon d={'M3 5h18v14H3zM3 9h18M6 7h.01M9 7h.01'} {...p} />
 export const IconBook = (p: P) => <Icon d={'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10'} {...p} />
+/** An owl's head: Nyx, the night (the moon already stands for quiet threads). */
+export const IconOwl = (p: P) => (
+  <Icon
+    d={
+      'M4 4c1.6 1.3 3 1.7 4.6 1.4a14 14 0 0 1 6.8 0C17 5.7 18.4 5.3 20 4v9a8 8 0 0 1-16 0zM6.4 11.5a2.3 2.3 0 1 0 4.6 0 2.3 2.3 0 1 0-4.6 0M13 11.5a2.3 2.3 0 1 0 4.6 0 2.3 2.3 0 1 0-4.6 0M11 15.6l1 1.6 1-1.6'
+    }
+    {...p}
+  />
+)
 export const IconBug = (p: P) => (
   <Icon
     d={

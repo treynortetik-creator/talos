@@ -8,11 +8,12 @@
 //   - A thread that is unknown or archived (the reply tool would refuse it) gets nothing, and a thread's session is shown only where the
 //     hub would let it post (its own thread, and the sub-threads it answers).
 //   - One row per thread: the writer that has it keeps it until its reply is sent or withdrawn. A file whose supervisor died is old news.
-import { type FSWatcher, mkdirSync, watch } from 'node:fs'
+import { mkdirSync, watch } from 'node:fs'
 import { join } from 'node:path'
 import { leadPostThreads, REPLY_PARTIAL_CHARS_MAX, REPLY_PARTIAL_FEATURE } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
+import { openWatch } from '../fs-watch.ts'
 import { pidAlive } from '../main-wake.ts'
 import { liveReplyOwner, readLiveReply, threadLiveReplyOwners } from '../sdk-thread/live-reply.ts'
 
@@ -33,7 +34,7 @@ export class LiveReplyFeed {
   private readonly shown = new Map<string, Shown>()
   private readonly sentAt = new Map<string, number>()
   private readonly refused = new Set<string>()
-  private watcher: FSWatcher | undefined
+  private watcher: { close(): void } | undefined
   /** The wait before the next update, by whose file it is: each thread is slowed on its own. */
   private readonly timers = new Map<string, unknown>()
 
@@ -90,16 +91,31 @@ export class LiveReplyFeed {
     if (this.watcher) return
     const dir = join(this.ctx.paths.home, 'threads')
     try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      this.watcher = watch(dir, { persistent: false }, (_ev, name) => {
-        if (name === null) return this.look()
-        const from = liveReplyOwner(String(name))
-        if (from !== null) this.lookAt(from)
-      })
-      this.watcher.on('error', () => this.stop()) // the slow look on the poll still works, and the next ready starts it again
+      mkdirSync(dir, { recursive: true, mode: 0o700 }) // at once: only the watch waits for its turn
     } catch (e) {
       this.ctx.log.warn('live reply not watched', { error: (e as Error).message })
+      return
     }
+    let failed = false
+    const open = () => {
+      try {
+        const w = watch(dir, { persistent: false }, (_ev, name) => {
+          if (name === null) return this.look()
+          const from = liveReplyOwner(String(name))
+          if (from !== null) this.lookAt(from)
+        })
+        w.on('error', () => this.stop()) // the slow look on the poll still works, and the next ready starts it again
+        return w
+      } catch (e) {
+        failed = true // the next ready tries again
+        this.ctx.log.warn('live reply not watched', { error: (e as Error).message })
+        return { close() {} }
+      }
+    }
+    this.watcher = openWatch(this.ctx.watches, open, () => {
+      if (failed) this.watcher = undefined
+      this.look()
+    })
   }
 
   private cancelTimer(from: string): void {

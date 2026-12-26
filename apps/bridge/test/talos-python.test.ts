@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
-import { appPythonLaunch, hasRealGit, isShim, realGit, talosPython } from '../src/talos-python.ts'
+import { appPythonLaunch, gitWord, hasRealGit, isShim, realGit, talosPython } from '../src/talos-python.ts'
 import { tempHome } from './helpers.ts'
 
 function exe(path: string, body = '#!/bin/sh\nexit 0\n') {
@@ -36,21 +36,26 @@ describe('talosPython / realGit on a Mac with no command line tools', () => {
     const m = machine('fails')
     expect(isShim(join(m.stubDir, 'python3'), m.env, 'darwin')).toBe(true)
     expect(talosPython(m.env, 'darwin')).toBeUndefined()
+    const named = join(m.bin, 'xcode-select') // any program: TALOS_PYTHON wins
+    expect(talosPython({ ...m.env, TALOS_PYTHON: named }, 'darwin')).toBe(named)
     expect(realGit(m.env, 'darwin')).toBeUndefined()
     expect(hasRealGit(m.env, 'darwin')).toBe(false)
+    expect(gitWord(m.env, 'darwin')).toBe('/var/empty/git')
     expect(existsSync(m.ran)).toBe(false)
   })
-  test('TALOS_PYTHON wins, the stub still never runs', () => {
+  test("the app's stand-in for git, first on PATH, is no git; a real one behind it is", () => {
     const m = machine('fails')
-    const py = join(m.root, 'app', 'python3')
-    exe(py)
-    expect(talosPython({ ...m.env, TALOS_PYTHON: py }, 'darwin')).toBe(py)
-    expect(existsSync(m.ran)).toBe(false)
+    const [standIn, real] = [join(m.root, 'agent-bin', 'git'), join(m.root, 'brew', 'git')]
+    for (const p of [standIn, real]) exe(p)
+    const env = { ...m.env, PATH: `${join(m.root, 'agent-bin')}:${m.env.PATH}` }
+    expect([isShim(standIn, env), realGit(env), gitWord(env)]).toEqual([true, undefined, '/var/empty/git'])
+    env.PATH = `${join(m.root, 'agent-bin')}:${join(m.root, 'brew')}`
+    expect([isShim(standIn, env), realGit(env), gitWord(env)]).toEqual([false, real, 'git'])
   })
   test('with the tools installed the stub path is the real thing', () => {
     const m = machine('ok')
     expect(talosPython(m.env, 'darwin')).toBe(join(m.stubDir, 'python3'))
-    expect(hasRealGit(m.env, 'darwin')).toBe(true)
+    expect(gitWord(m.env, 'darwin')).toBe('git')
   })
 })
 

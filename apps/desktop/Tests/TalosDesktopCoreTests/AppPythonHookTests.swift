@@ -27,7 +27,7 @@ struct AppPythonHookTests {
   @Test func theAppsOwnPythonInsideTheHomeRunsTheHookWhenTheRulesNameTheTalosHome() throws {
     let w = try world()
     defer { try? FileManager.default.removeItem(atPath: w.home) }
-    let without = WorkerHook.PythonRules(folders: [], home: w.home, developer: [])
+    let without = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: nil)
     #expect(WorkerHook.findPython3(path: w.bin + ":/usr/bin", rules: without) == nil, "inside the owner's home: refused, as before")
     let with = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: w.appHome)
     #expect(WorkerHook.findPython3(path: w.bin + ":/usr/bin", rules: with) == w.real, "the real file, not the python3 link")

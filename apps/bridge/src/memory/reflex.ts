@@ -25,6 +25,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
+import type { MemoryIndexInfoT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
 import { loadMemoryConfig, memoryJsonMtime } from './config.ts'
@@ -528,7 +529,8 @@ const scopes = new WeakMap<
 /**
  * The memory scope a thread session reads through: the one memory.json describes, built here because `ctx.memory` is only the
  * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off or unreadable,
- * the app's Memory switch is off, or the thread's own is. `thread` null is the main session, which has no switch of its own. Cached until memory.json changes.
+ * the app's Memory switch is off, or the thread's own is. `thread` null is the main session, which has no switch of its own. Cached until memory.json changes;
+ * a failed load is not, so a folder that was away (a drive not mounted yet) works again once it is back.
  */
 export function scopeFor(
   ctx: BridgeContext,
@@ -547,7 +549,8 @@ export function scopeFor(
         agentDir: cfg.ok ? cfg.config.agent_dir : '',
         maxBytes: cfg.ok ? cfg.config.max_file_kb * 1024 : 0,
       }
-      scopes.set(ctx, hit)
+      if (cfg.ok) scopes.set(ctx, hit)
+      else scopes.delete(ctx)
     }
     return hit.scope ? { scope: hit.scope, agentDir: hit.agentDir, maxBytes: hit.maxBytes } : null
   } catch {
@@ -683,7 +686,9 @@ function ensureIndex(
     const ours = m?.source === 'bridge' && m.sig === sig
     if (mode === 'refresh' && gaz && ours && m?.nsig === notesFingerprint(s.scope)) return gaz // nothing changed
     const built = buildIndex(s.scope, { now, rootsSig: sig })
-    if (gaz && !ours && built.notes.length === 0 && gaz.notes.length > 0 && !rootsCoverKitWiki(s)) return gaz
+    // only the kit's file: one this bridge built for folders since unpicked must not stay
+    if (gaz && m?.source !== 'bridge' && built.notes.length === 0 && gaz.notes.length > 0 && !rootsCoverKitWiki(s))
+      return gaz
     const parsed = parseGazetteer(JSON.parse(JSON.stringify(built)))
     if (!parsed) throw new Error('the built index did not parse')
     const disk = peekFile(path).format
@@ -782,21 +787,26 @@ function dropIndexIfMemoryOff(ctx: BridgeContext): void {
 /**
  * Brings the index in line now, without a message: at bridge start and on a timer, so a terminal session's hook (which only reads
  * the file) finds an index that follows the memory roots too. Honours the same off switches as a lookup. Never throws.
+ * Gives the state for Settings (issue 2059), counting only notes in the picked folders; undefined when no lookup is expected.
  */
-export function refreshIndex(ctx: BridgeContext): void {
+export function refreshIndex(ctx: BridgeContext): MemoryIndexInfoT | undefined {
   try {
-    if (ctx.config.config.dev?.note_lookup === false || process.env.TALOS_MEMORY_REFLEX_OFF === '1') return
+    if (ctx.config.config.dev?.note_lookup === false || process.env.TALOS_MEMORY_REFLEX_OFF === '1') return undefined
     const s = scopeFor(ctx, null)
     if (!s) {
       dropIndexIfMemoryOff(ctx)
-      return
+      return undefined
     }
     const path = gazetteerPath(s.agentDir, process.env)
     if (existsSync(join(dirname(path), KILL_NAME))) syncOffMarker(ctx) // ours from a Memory-off time is lifted now
-    if (existsSync(join(dirname(path), KILL_NAME))) return
-    ensureIndex(ctx, s, path, 'refresh')
+    if (existsSync(join(dirname(path), KILL_NAME))) return undefined
+    const gaz = ensureIndex(ctx, s, path, 'refresh')
+    if (s.scope.roots.length === 0) return undefined
+    if (!gaz) return { state: 'missing', notes: 0 }
+    const notes = gaz.notes.filter((n) => rootOf(s.scope, n.p)).length
+    return { state: notes > 0 ? 'ok' : 'empty', notes }
   } catch {
-    // best effort
+    return undefined // best effort
   }
 }
 

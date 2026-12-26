@@ -55,7 +55,7 @@ extension Supervisor {
     let folders = sdkConfigFolders()
     return WorkerHook.problem(
       source: source, path: env["PATH"], talosHome: talosAppHome, fenced: [agent] + folders.sdk,
-      python: WorkerHook.PythonRules(folders: folders.all, home: options.home))
+      python: WorkerHook.PythonRules(folders: folders.all, home: options.home, appHome: talosAppHome))
   }
 
   /// The folders the facts are made for: Main's agent folder, each SDK thread's folder (config.json), and the ones the bridge asked for. A folder that

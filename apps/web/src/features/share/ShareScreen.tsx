@@ -8,6 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { hostFrom } from '../../lib/hostWords.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -180,6 +181,7 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
                 <label htmlFor={noteId}>What should {agent} do?</label>
                 <Textarea
                   id={noteId}
+                  spellCheck={macSpellCheck()}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Summarise it, file it, reply…"

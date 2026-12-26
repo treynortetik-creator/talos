@@ -1,0 +1,3 @@
+#!/bin/sh
+# first on PATH for uv only, on a Mac without the command line tools: see ../uv.sh
+exit 1

@@ -6,11 +6,13 @@ import subprocess
 import tempfile
 import time
 
+from _talos_git import real_git
 from _update_common import Interrupted, Stop, rm_tree, say, warn
 
 
 def git(repo, *args, **kw):
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", repo] + list(args), capture_output=True, text=True, timeout=120, **kw)
+    # no real git: the call fails as it does with none installed; Apple's stub, which opens an install window, is never run
+    return subprocess.run([real_git() or "/var/empty/git", "-c", "core.hooksPath=/dev/null", "-C", repo] + list(args), capture_output=True, text=True, timeout=120, **kw)
 
 
 def refresh_log():
