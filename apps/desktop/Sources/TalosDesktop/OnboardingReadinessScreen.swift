@@ -33,7 +33,7 @@ struct ReadinessScreen: View {
             // gone once Talos starts: a sheet must not sit over the next screen
             if flow.claude == .ready, flow.start == .idle { PastChatsRow(actions: actions) }
           }
-          if !flow.choseLocalSetup, flow.start == .idle { muted(OnboardingCopy.phoneNext, size: 14) }
+          if !flow.choseLocalSetup, !flow.restored, flow.start == .idle { muted(OnboardingCopy.phoneNext, size: 14) }
           if let note = extras.oldRelayNote {
             Text(note).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("old-server-note")

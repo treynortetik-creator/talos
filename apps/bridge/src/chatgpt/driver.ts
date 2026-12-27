@@ -315,14 +315,17 @@ function start(o: AgentStart): SdkQuery {
     }
     const tool = item.type === 'mcpToolCall'
     const file = item.type === 'fileChange'
-    if (!tool && !file && item.type !== 'commandExecution') return
+    const helper = item.type === 'collabAgentToolCall' // what it does stays in its own conversation
+    if (!tool && !file && !helper && item.type !== 'commandExecution') return
     if (!over) {
       const paths = (Array.isArray(item.changes) ? item.changes : []).map((c) => obj(c).path)
       const call = tool
         ? { name: `mcp__${item.server}__${item.tool}`, input: obj(item.arguments) }
         : file
           ? { name: 'Edit', input: { file_path: paths.join(', ') } }
-          : { name: 'Bash', input: { command: item.command } }
+          : helper
+            ? { name: 'Agent', input: {} }
+            : { name: 'Bash', input: { command: item.command } }
       say('assistant', [{ type: 'tool_use', id, ...call }])
       return
     }

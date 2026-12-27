@@ -136,8 +136,6 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
     const body = JSON.stringify(j)
     expect(body).not.toMatch(/secrets\.|GH_TOKEN|statuses|heavy-lock|talos-ci|ci-local\.sh|ci-runner\.sh|self-hosted/)
   })
-  // Whole workflows through the same parser and the same rule, in the spellings a line regex would miss.
-  const job = (yaml: string) => parseYaml([yaml])[0]?.jobs.x as Job
 })
 
 const MOVED: Record<string, Record<string, string>> = {

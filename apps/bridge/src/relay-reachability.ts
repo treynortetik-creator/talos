@@ -21,6 +21,7 @@ export const RELAY_TROUBLE_CAUSES = [
   'unreadable_answer',
   'key_unreadable',
   'key_refused',
+  'moved',
   'superseded',
 ] as const
 export type RelayTroubleCause = (typeof RELAY_TROUBLE_CAUSES)[number]
@@ -36,6 +37,8 @@ export type ReachabilityFacts = {
   closeCode: number
   handshakeTimedOut: boolean
   refused?: DialRefusal | undefined
+  /** The server said that the owner let a new Mac take over. */
+  moved?: boolean | undefined
   endpoint: EndpointProbe | null
 }
 
@@ -74,6 +77,12 @@ export function classifyReachability(facts: ReachabilityFacts): RelayTrouble {
       'unreadable_answer',
       "Talos can't understand what the server answers.",
       'Update Talos on this computer. If that changes nothing, ask whoever runs your Talos server to update it.',
+    )
+  if (facts.moved)
+    return fail(
+      'moved',
+      'Your agent moved to a new Mac.',
+      "This Mac is disconnected, and Talos turns its agent and schedules off here. If you didn't allow that, tell whoever runs your Talos server at once.",
     )
   if (facts.closeCode === WS_CLOSE.UNAUTHORIZED)
     return retried(
@@ -233,7 +242,7 @@ export class RelayReachability {
     this.stopProbe()
     if (d.authed) this.latest = null
     if (d.own) return
-    const facts = { closeCode: d.code, handshakeTimedOut: d.timedOut === true, refused: d.refused }
+    const facts = { closeCode: d.code, handshakeTimedOut: d.timedOut === true, refused: d.refused, moved: !!d.moved }
     if (d.refused || SAYS_WHY.includes(d.code)) {
       this.latest = classifyReachability({ ...facts, endpoint: null })
       return

@@ -81,9 +81,16 @@ extension MacSettingsPartView {
   /// gives its fixed buttons a place measured from the window's corner, so they cannot be compared.
   var stops: [NSView] {
     guard let held else { return [] }
-    func all(_ v: NSView) -> [NSView] { v.canBecomeKeyView ? [v] : v.subviews.flatMap(all) }
-    // SwiftUI's own view around them and the scroll bar can take the keyboard too, and show nothing then
-    let found = held.subviews.flatMap(all).filter { !($0 is NSScroller) }
+    // With "Keyboard navigation" off a real control says no to the Tab key and yes to the keyboard: the page's own buttons ignore that switch too.
+    // Any other view that takes the keyboard is SwiftUI's own, around them all or, from macOS 26 on, a second one on a control with a `KeyStop`.
+    // A scroll bar shows nothing then.
+    func takes(_ v: NSView) -> Bool {
+      if v is KeyStop.Place { return v.canBecomeKeyView }
+      guard let c = v as? NSControl, !(c is NSScroller) else { return false }
+      return c.canBecomeKeyView || c.isEnabled && c.acceptsFirstResponder && !c.isHiddenOrHasHiddenAncestor
+    }
+    func all(_ v: NSView) -> [NSView] { takes(v) ? [v] : v.subviews.flatMap(all) }
+    let found = held.subviews.flatMap(all)
     return [found.filter { $0.enclosingScrollView == nil }, found.filter { $0.enclosingScrollView != nil }].flatMap { some in
       MacSettingsPlace.asSeen(some.map(place)).map { some[$0] }
     }

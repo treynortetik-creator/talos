@@ -20,16 +20,28 @@ import { basename, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import {
   bridgeKeyFingerprintFromB64,
+  createExtractableDeviceKeyForTests,
   importBridgePrivateKey,
   JOIN_CODE_RE,
+  newMacWords,
   signJoinMarker,
   verifyJoin,
   verifyJoinReplace,
+  verifyNewMac,
 } from '@talos-app/protocol'
 import { runCli } from '../src/cli.ts'
 import { loadEnv, paths } from '../src/config.ts'
+import { DeviceStore } from '../src/devices.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
-import { candidatePath, joinServer, lockTestSeam, repairJoin, rotateGuard, takeJoinLock } from '../src/join-cli.ts'
+import {
+  candidatePath,
+  JOIN_WHY,
+  joinServer,
+  lockTestSeam,
+  repairJoin,
+  rotateGuard,
+  takeJoinLock,
+} from '../src/join-cli.ts'
 import { withRestart } from '../src/join-restart.ts'
 import { commitRotation, ensureBridgeKey, keyWriteTestSeam, prepareRotation, writeKeyFile } from '../src/keys.ts'
 import { joinLockStartTime } from '../src/proc-identity.ts'
@@ -203,6 +215,61 @@ describe('talos-app join', () => {
     }
     expect(called).toBe(false)
     expect(existsSync(join(home, 'bridge.key'))).toBe(false)
+  })
+
+  test('--ask: four words made from its own key, and it joins only after a yes; never from an agent session', async () => {
+    const id = 'i'.repeat(22)
+    const k = await createExtractableDeviceKeyForTests()
+    const phone = { id: k.deviceId, name: 'Phone', pubkey_jwk: k.publicJwk }
+    for (const end of ['yes', 'no']) {
+      const seen: Array<{ id: string; pubkey: string }> = []
+      const relay = (async (url: string, init?: RequestInit) => {
+        if (String(url).includes('/bridge/digest')) return new Response('{}')
+        const b = JSON.parse(String(init?.body))
+        expect(await verifyNewMac(b, b.sig)).toBe(true)
+        seen.push(b)
+        // after a yes the connected devices come along; one whose id is not its key's is not trusted
+        const devices = [phone, { ...phone, id: `d_${'a'.repeat(20)}` }]
+        return Response.json({ ok: true, id, nonce: 'n', state: ['new', 'asking'][seen.length - 1] ?? end, devices })
+      }) as unknown as typeof fetch
+      const r = await run(['join', '--ask', '--host', 'relay.example.com', '--json'], { fetch: relay })
+      const pubkey = seen[0]?.pubkey ?? ''
+      expect(JSON.parse(r.out[0] as string).ask).toMatchObject({
+        url: `https://relay.example.com/new-mac#${id}.${pubkey}`,
+        words: newMacWords({ id, nonce: 'n', pubkey }),
+      })
+      expect(seen.map((b) => b.id)).toEqual(['', id, id])
+      expect([r.json.ok, existsSync(paths(r.home).bridgeKey)]).toEqual([end === 'yes', end === 'yes'])
+      const trusted = new DeviceStore(paths(r.home).devicesJson).list().map((d) => d.id)
+      expect(trusted).toEqual(end === 'yes' ? [phone.id] : [])
+    }
+    const byAgent = await run(['join', '--ask', '--host', 'relay.example.com', '--json'], { env: { CLAUDECODE: '1' } })
+    expect(byAgent.json).toEqual({ ok: false, why: JOIN_WHY.agent })
+  })
+
+  test('--ask: after the yes this Mac trusts the devices that are connected now, when it was told all of them', async () => {
+    const k = await createExtractableDeviceKeyForTests()
+    const phone = { id: k.deviceId, name: 'Phone', pubkey_jwk: k.publicJwk }
+    const old = { ...phone, id: `d_${'b'.repeat(20)}` }
+    const removed = { ...phone, id: `d_${'c'.repeat(20)}`, revoked_at: '2026-01-01T00:00:00Z' }
+    for (const [devices, left] of [
+      [[phone], [removed, phone]],
+      [[], [phone, old, removed]],
+      [Array(100).fill(phone), [phone, old, removed]], // cut there, so not all of them
+      [[{ ...phone, pubkey_jwk: 'x' }], [phone, removed]], // named, though its key can't be read
+      [
+        [phone, null],
+        [phone, old, removed],
+      ],
+    ] as const) {
+      const home = tempHome()
+      writeFileSync(paths(home).devicesJson, JSON.stringify({ version: 1, devices: [phone, old, removed] }))
+      const relay = (async (url: string) =>
+        Response.json(String(url).includes('/digest') ? {} : { ok: true, state: 'yes', devices })) as typeof fetch
+      const r = await run(['join', '--ask', '--host', 'relay.example.com', '--json'], { fetch: relay, home })
+      const ids = new DeviceStore(paths(home).devicesJson).list().map((d) => d.id)
+      expect([r.json.ok, ids.sort()]).toEqual([true, left.map((d) => d.id).sort()])
+    }
   })
 
   test('an agent session may not join (the app does)', async () => {

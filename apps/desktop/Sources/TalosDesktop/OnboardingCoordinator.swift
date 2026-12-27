@@ -135,6 +135,14 @@ final class OnboardingCoordinator: ObservableObject {
     /// is still the one passed (what the screen showed); otherwise it moves nothing and says `.changed`. Only the owner's press of "I don't
     /// have an invite" runs it, never launch or Get started.
     var setAsideOldRelay: (OldRelayLeftovers.Plan?) -> OldRelayLeftovers.Outcome = { _ in .nothing }
+    /// "I have a copy of my agent": the file panel, the script and the question to the server; the note the script left.
+    var chooseCopy: () -> URL? = { nil }
+    var restore = AgentRestoreRunner()
+    var loadRestored: () -> RestoredAgent? = { nil }
+    var saveRestored: (RestoredAgent) -> Void = { _ in }
+    /// The setup of the agent's folder goes on with the one that came back.
+    var useRestored: (RestoredAgent) -> Void = { _ in }
+    var config: () -> DesktopConfig = { .defaults }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
     var requestHello: (Bool) -> Void = { _ in }
     /// The last question's answer, into the same switch Settings shows. The live one is `SupervisorController.setSwitch`.
@@ -223,20 +231,28 @@ final class OnboardingCoordinator: ObservableObject {
   private var inputMonitor: Any?
   /// Set by "Try anyway" for the one run it starts.
   private var ignoreSpace = false
+  /// The copy that was chosen, and the page of the server that asks for the passkey.
+  private var copyFile: URL?
+  private var askPage: URL?
 
   init(deps: Deps) {
     self.deps = deps
     let remembered = deps.localOnlyChosen()
     localOnlyKept = remembered
+    let restored = deps.loadRestored()
+    extras.restored = restored
     // a remembered "no server" answers the invite question and the server wait for the rest of this setup
-    flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered)
+    flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered, restored: restored != nil)
     extras.savedPermissionMode = deps.savedPermissionMode()
     extras.hasBattery = deps.hasBattery()
     if let saved = deps.loadResume() {
-      (flow, resumeEffects) = OnboardingFlow.resumed(saved, configured: deps.configured(), choseLocalSetup: remembered)
+      (flow, resumeEffects) = OnboardingFlow.resumed(saved, configured: deps.configured(), choseLocalSetup: remembered, restored: restored != nil)
       invite = saved.invite
       joinedServer = saved.joined
+    } else if let restored, !deps.configured() {
+      resumeEffects = flow.startRestored(hasServer: restored.server != nil)  // quit right after the folders were in place
     }
+    if let restored { deps.useRestored(restored) }
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.ownWindow.onEvent = { [weak self] e in self?.send(e) }
@@ -335,6 +351,30 @@ final class OnboardingCoordinator: ObservableObject {
         extras.savedPermissionMode = mode
         send(.getStarted)
       },
+      haveCopy: { [weak self] mode in
+        guard let self, flow.step == .welcome else { return }
+        extras.savedPermissionMode = mode
+        chooseCopy()
+      },
+      chooseCopy: { [weak self] in self?.chooseCopy() },
+      bringBack: { [weak self] in self?.send(.bringBackPressed) },
+      putAside: { [weak self] in
+        // never the second click of a double click on "Bring my agent back", which was in the same place
+        let e = NSApp.currentEvent
+        guard OnboardingFlow.answersQuestion(mouseClicks: e?.type == .leftMouseUp ? e?.clickCount : nil) else { return }
+        self?.send(.putAsidePressed)
+      },
+      openAskPage: { [weak self] in
+        if let self, let page = askPage { deps.openURL(page) }
+      },
+      takeOverAgain: { [weak self] in self?.send(.takeOverAgain) },
+      askRemove: { [weak self] id in self?.extras.askRemove = id },
+      removeDevice: { [weak self] id in self?.removeDevice(id) },
+      showAside: { names in
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        NSWorkspace.shared.activateFileViewerSelecting(names.map { home.appendingPathComponent($0) })
+      },
+      broughtBackSeen: { [weak self] in self?.send(.broughtBackSeen) },
       tryAgain: { [weak self] in self?.send(.tryAgain) },
       continuePressed: { [weak self] in self?.send(.continuePressed) },
       signIn: { [weak self] in self?.send(.signInPressed) },
@@ -509,6 +549,9 @@ final class OnboardingCoordinator: ObservableObject {
       performed.append(e)
       switch e {
       case .startDownload: runDownload()
+      case .bringBack(let putAside): bringBack(putAside: putAside)
+      case .stopCopy, .stopAsking: deps.restore.stop()
+      case .askServer: askServer()
       case .updateFolder(let dir): runUpdate(dir)
       case .holdReady: holdThenContinue()
       case .checkReadiness: watchReadiness()
@@ -532,6 +575,89 @@ final class OnboardingCoordinator: ObservableObject {
       case .keepAwake(let on): deps.keepAwake(on)
       case .finish: finish()
       }
+    }
+  }
+
+  // MARK: an agent from a copy
+
+  private func chooseCopy() {
+    guard let file = deps.chooseCopy() else { return }
+    copyFile = file
+    send(.copyChosen)
+    deps.restore.copy("check", file) { [weak self] line in
+      switch line {
+      case .progress(let pct): self?.send(.copyProgress(pct: pct))
+      case .good(let found): self?.send(.copyFound(found))
+      case .failed(let why): self?.send(.copyFailed(why ?? .other))
+      case .done: break
+      }
+    }
+  }
+
+  private func bringBack(putAside: Bool) {
+    guard let file = copyFile else { return }
+    OnboardingMarker.set(home: deps.home)  // a quit from here on opens this setup again
+    deps.choosePermissionMode(extras.savedPermissionMode ?? .auto)
+    deps.restore.copy(putAside ? "bring-aside" : "bring", file) { [weak self] line in
+      guard let self else { return }
+      switch line {
+      case .progress(let pct): send(.copyProgress(pct: pct))
+      case .failed(let why): send(.copyFailed(why ?? .other))
+      case .good: break
+      case .done(let leftOut):
+        if !leftOut.isEmpty { deps.log("not taken out of the copy: \(leftOut.joined(separator: ", "))") }
+        guard let back = deps.loadRestored() else { return send(.copyFailed(.other)) }
+        extras.restored = back
+        deps.useRestored(back)
+        send(.copyDone(hasServer: back.server != nil))
+      }
+    }
+  }
+
+  /// This Mac asks the agent's server to take the old Mac's place. The devices that stay are read at once, before this Mac's own window
+  /// is one of them.
+  private func askServer() {
+    guard let server = extras.restored?.server else { return send(.takeOverFailed(JoinCopy.cannotRun)) }
+    let ask = deps.restore
+    ask.ask(
+      server: server, config: deps.config(),
+      shown: { [weak self] page, words in
+        guard let self else { return }
+        askPage = page
+        send(.takeOverWords(words))
+        deps.openURL(page)
+      },
+      ended: { [weak self] outcome in
+        guard let self else { return }
+        askPage = nil
+        switch outcome {
+        case .joined:
+          Task {
+            let devices = await AgentRestoreRunner.devices(config: self.deps.config())
+            self.keepDevices(devices)
+            self.deps.join.addressChanged()
+            self.send(.takeOverDone)
+          }
+        default: send(.takeOverFailed(JoinCopy.why(outcome)))
+        }
+      })
+  }
+
+  private func keepDevices(_ devices: [AgentRestore.Device]?) {
+    guard var back = extras.restored else { return }
+    back.devices = devices
+    extras.restored = back
+    deps.saveRestored(back)
+  }
+
+  private func removeDevice(_ id: String) {
+    guard extras.removing == nil, let devices = extras.restored?.devices else { return }
+    (extras.removing, extras.askRemove, extras.removeFailed) = (id, nil, false)
+    Task {
+      let gone = await AgentRestoreRunner.remove(id, config: deps.config())
+      extras.removing = nil
+      extras.removeFailed = !gone
+      if gone { keepDevices(devices.filter { $0.id != id }) }
     }
   }
 
@@ -846,6 +972,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
   private func runStart() {
     startTask?.cancel()
+    askPage = nil
     let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "Continue without an invite" means no server, old or not
     startTask = Task { [weak self] in
       guard let self else { return }
@@ -910,6 +1037,11 @@ final class OnboardingCoordinator: ObservableObject {
     if flow.step == .readiness, flow.start == .starting {
       startTask?.cancel()
       send(.agentFailed(OnboardingCopy.startClosed))
+    }
+    // asking the server needs the words on screen; bringing the agent back goes on, so the next open finds it done
+    if flow.step == .takeOver {
+      deps.restore.stop()
+      send(.takeOverFailed(OnboardingCopy.startClosed))
     }
     if flow.step == .thisMac, flow.mac == .working {
       deps.macPairing.cancel()

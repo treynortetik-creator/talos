@@ -129,6 +129,9 @@ export const defaultIsLive = async (port: number): Promise<boolean> => {
   }
 }
 
+/** What `launchctl bootout` answers when the job is already on its way out: it goes, but not yet. */
+export const BOOTOUT_UNDER_WAY = 36
+
 /** Runs a control program (launchctl) with a time limit; never throws. */
 export async function runCtl(cmd: readonly string[]): Promise<CtlResult> {
   try {

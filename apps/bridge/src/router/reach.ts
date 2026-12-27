@@ -18,6 +18,7 @@ import { folderIsBack } from '../sdk-thread/folder-gone.ts'
 import { allowsStart, type GovernorReading } from './governor.ts'
 import { heldDeadline, tryHold } from './hold.ts'
 import { failureReason } from './reasons.ts'
+import { messageStartsAgain } from './start-why.ts'
 
 export { heldDeadline, tryHold }
 
@@ -65,6 +66,8 @@ export function reachThread(
     notes: HubLiveNotes
   },
   thread: string,
+  /** When a message the owner wrote came in (ms): a start that failed before it is tried again for it; one that failed since is not. */
+  ownerWroteAt?: number,
 ): Decision {
   const { ctx, file } = d
   const goneBecause = (why: string): Decision => ({ to: 'fallback', thread, reason: 'worker_unavailable', why })
@@ -81,7 +84,9 @@ export function reachThread(
   const entry = file.threads[thread]
   const state = entry?.state ?? 'off'
   // (a start that only missed its folder is tried again by the next message once the folder is there: folder-gone.ts)
-  if (state === 'failed' && entry && !folderIsBack(ctx, thread, entry))
+  const again =
+    ownerWroteAt !== undefined && messageStartsAgain(entry) && ownerWroteAt > Date.parse(entry?.error?.at ?? '')
+  if (state === 'failed' && entry && !again && !folderIsBack(ctx, thread, entry))
     return { to: 'fallback', thread, reason: failureReason(entry), why: 'failed' }
   // The Mac has flagged this pane as one it will not type into (the deaf-thread alarm's Needs you, after 5 minutes of refusals; issue
   // 2105): a pointer would be refused, so the work does not wait out its claim deadline: it falls back now. An owner message is parked

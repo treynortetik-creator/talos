@@ -83,7 +83,10 @@ const writesPlainly = (args: Args): boolean =>
 /** Lists only: nothing that prints what is in files. */
 const GIT_LOOK =
   /^(?:-\d+|-[svar]|-sb|-n\d*|--(?:oneline|stat|graph|all|name-only|name-status|short|show-current|porcelain))$/
+/** Whether what follows `git config` only looks up the name or the address for the project's history. Another setting can hold a password. */
+export const gitConfigLook = (args: Args): boolean => /^(?:--get )?user\.(?:name|email)$/.test(args.join(' '))
 const GIT: Readonly<Record<string, (args: Args) => boolean>> = {
+  config: gitConfigLook,
   status: (a) => !a.includes('-v') && plainArgs(a, GIT_LOOK, 0), // -v shows what is in the files
   branch: (a) => plainArgs(a, GIT_LOOK, 0),
   log: (a) => plainArgs(a, GIT_LOOK) && !a.some((x) => !plainPlace(x) || PATTERN.test(x)),

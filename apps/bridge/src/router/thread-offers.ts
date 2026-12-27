@@ -37,13 +37,13 @@ import type { Notification } from '../notify.ts'
 import { folderIsBack, goneFolder } from '../sdk-thread/folder-gone.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
 import { assertFrameFits, RelayRejectedError } from '../transport.ts'
-import { offerReason } from '../worker/busy-line.ts'
+import { offerReason, ownersMessage } from '../worker/busy-line.ts'
 import { CARD_TAP_LIMIT_MS, type OfferRow, type RouteRow, type WorkerStore } from '../worker/store.ts'
 import { deafStatus } from './deaf.ts'
 import { sayOnce } from './handover-retry.ts'
 import type { Decision } from './reach.ts'
 import { failureReason } from './reasons.ts'
-import { startWhy } from './start-why.ts'
+import { messageStartsAgain, startWhy } from './start-why.ts'
 import * as W from './thread-offer-words.ts'
 import { shownLine } from './update-resend.ts'
 
@@ -59,15 +59,12 @@ const REFUSED_WAIT_MAX_MS = 60 * 60 * 1000
 /** At most this many messages on one card (a card holds twelve fields). */
 const CHUNK = 10
 
-/** Owner notification kinds a worker can take. Hooks, digests, shares and backlog stay with main. */
-export const WORKER_KINDS = new Set(['text', 'file'])
-
 /**
  * What is parked for the owner instead of going to Main: the owner's own messages and the owner's taps on a worker's card. Every other kind
  * (a schedule run, a fleet job, a hand-off) keeps the automatic hand-over; a wake is dropped with a report (router.ts).
  */
 export const parkable = (n: Notification): boolean =>
-  (n.meta.trust === 'owner' && WORKER_KINDS.has(n.meta.kind ?? '')) ||
+  ownersMessage(n) ||
   // an owner's answer on a card; not the notice that a card expired (the owner answered nothing: it is handled as before)
   (n.meta.kind === 'card_action' && n.meta.card_action !== 'expired')
 
@@ -81,7 +78,7 @@ export function failedWhy(
   const folder = goneFolder(e)
   if (e && folder !== null && !folderIsBack(r.ctx, thread, e)) return W.folderReason(folder)
   if (folder === null && e?.state === 'failed' && e.error?.code === 'start_failed')
-    return W.startReason(startWhy(e.error.detail))
+    return W.startReason(startWhy(e.error.detail, messageStartsAgain(e)))
   // a screen the supervisor flagged as one Talos does not type into names Restart, as it does for a message that waited out its claim time
   return offerReason(r.workers.read(), thread, W.codeReason(code ?? (e ? failureReason(e) : 'worker_unavailable')))
 }

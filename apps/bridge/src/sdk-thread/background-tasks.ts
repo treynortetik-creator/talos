@@ -35,13 +35,15 @@ type Seen = {
   ended: { at: number; turn: number } | null
   /** The names the file has (`workChanged`). */
   filed: string
+  /** What the newest task is, for the card about a cut turn (rerun.ts). */
+  kind: 'command' | 'helper'
 }
 const seen = new WeakMap<Rec, Seen>()
 
 function seenOf(rec: Rec): Seen {
   let s = seen.get(rec)
   if (!s || s.gen !== rec.gen) {
-    s = { gen: rec.gen, level: false, ids: new Map(), since: null, ended: null, filed: '' }
+    s = { gen: rec.gen, level: false, ids: new Map(), since: null, ended: null, filed: '', kind: 'command' }
     seen.set(rec, s)
   }
   return s
@@ -68,20 +70,32 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
   const o = m as Record<string, unknown>
   const s = seenOf(rec)
   const had = s.ids.size
+  const noted = (type: unknown) => {
+    s.kind = /agent|teammate|workflow/.test(String(type)) ? 'helper' : 'command'
+  }
   if (sub === 'background_tasks_changed') {
     if (!Array.isArray(o.tasks)) return false
     s.level = true
     s.ids = new Map()
     for (const t of o.tasks as Array<Record<string, unknown> | null>) {
       const id = text(t?.task_id)
-      if (id && t?.ambient !== true) s.ids.set(id, text(t?.description) ?? UNNAMED)
+      if (!id || t?.ambient === true) continue
+      s.ids.set(id, text(t?.description) ?? UNNAMED)
+      noted(t?.task_type)
     }
   } else if (!s.level) {
     const id = text(o.task_id)
     const patch = (o.patch ?? {}) as Record<string, unknown>
-    if (id && sub === 'task_started' && o.is_backgrounded === true && o.ambient !== true && o.skip_transcript !== true)
+    if (
+      id &&
+      sub === 'task_started' &&
+      o.is_backgrounded === true &&
+      o.ambient !== true &&
+      o.skip_transcript !== true
+    ) {
       s.ids.set(id, text(o.description) ?? UNNAMED)
-    else if (id && sub === 'task_updated' && patch.is_backgrounded === true)
+      noted(o.task_type)
+    } else if (id && sub === 'task_updated' && patch.is_backgrounded === true)
       s.ids.set(id, text(patch.description) ?? s.ids.get(id) ?? UNNAMED)
     else if (id && sub === 'task_notification') s.ids.delete(id)
     else if (id && sub === 'task_updated' && /^(completed|failed|killed)$/.test(String(patch.status))) s.ids.delete(id)
@@ -97,6 +111,13 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
 export function holdsBackground(rec: Rec): boolean {
   const s = seen.get(rec)
   return !!s && s.gen === rec.gen && s.ids.size > 0
+}
+
+/** What the turn that runs has in the background, or had until its last task ended in it: how far that got, its calls don't say. */
+export function workOf(rec: Rec): string | undefined {
+  const s = seen.get(rec)
+  if (!s || s.gen !== rec.gen) return undefined
+  return s.ids.size > 0 || s.ended?.turn === rec.lastTurnStart ? s.kind : undefined
 }
 
 /**

@@ -734,11 +734,16 @@ fi
 step "5/7 The talos-app MCP server for this folder (and the bridge, with --relay-url)"
 BRIDGE_HOME="${TALOS_APP_HOME:-$HOME/.config/talos/app}"; [ "${BRIDGE_HOME#/}" != "$BRIDGE_HOME" ] || BRIDGE_HOME="$PWD/$BRIDGE_HOME"
 # the agent folder shell-quoted: pasted as printed, a path with a space stays one argument
+# set up: settings are there, and a key or the talos-app command too. Settings that came back from a copy have neither yet.
+# (~/.local/bin is where the command goes when no folder of yours is on the PATH, so it is looked for there by name)
+bridge_is_set_up() {
+  { [ -f "$BRIDGE_HOME/bridge.env" ] || [ -f "$BRIDGE_HOME/config.json" ]; } && { [ -f "$BRIDGE_HOME/bridge.key" ] || command -v talos-app >/dev/null 2>&1 || [ -x "$HOME/.local/bin/talos-app" ]; }
+}
 BRIDGE_CMD="apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR") --relay-url https://<your relay host>"
 if [ "$DRY" = 1 ]; then
   plan "talos-app install-mcp --agent-dir $(printf '%q' "$AGENT_DIR")   (writes $AGENT_DIR/.mcp.json)"
   if [ -n "$RELAY_URL" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR") --relay-url $RELAY_URL   (creates the bridge key and settings in $BRIDGE_HOME; prints the BRIDGE_PUBKEY= line for Railway)"
-  elif [ ! -f "$BRIDGE_HOME/bridge.env" ] && [ ! -f "$BRIDGE_HOME/config.json" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR")   (no relay yet: settings and the talos-app command only, no bridge key; the relay is a later step: $BRIDGE_CMD)"; fi
+  elif ! bridge_is_set_up; then plan "bash apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR")   (no relay yet: settings and the talos-app command only, no bridge key; the relay is a later step: $BRIDGE_CMD)"; fi
 else
   OUT="$("${CLI[@]}" install-mcp --agent-dir "$AGENT_DIR" 2>&1)" || { printf '%s\n' "$OUT" >&2; fail 1 "talos-app install-mcp failed."; }
   case "$OUT" in
@@ -749,7 +754,7 @@ else
     BOUT="$(bash "$REPO/apps/bridge/scripts/install.sh" --agent-dir "$AGENT_DIR" --relay-url "$RELAY_URL" 2>&1)" || { printf '%s\n' "$BOUT" >&2; fail 1 "the bridge installer (apps/bridge/scripts/install.sh) failed."; }
     printf '%s\n' "$BOUT" | sed 's/^/   bridge: /'
     did "set up the bridge for $RELAY_URL"
-  elif [ -f "$BRIDGE_HOME/bridge.env" ] || [ -f "$BRIDGE_HOME/config.json" ]; then skip "the bridge is already set up ($BRIDGE_HOME)"
+  elif bridge_is_set_up; then skip "the bridge is already set up ($BRIDGE_HOME)"
   else
     BOUT="$(bash "$REPO/apps/bridge/scripts/install.sh" --agent-dir "$AGENT_DIR" 2>&1)" && did "set up the bridge without a relay (talos-app command and settings)" || say "   the bridge could not be set up without a relay yet (its line is below); the install goes on."
     printf '%s\n' "$BOUT" | sed 's/^/   bridge: /'; say "   there is no relay yet. When it exists, run:  $BRIDGE_CMD"

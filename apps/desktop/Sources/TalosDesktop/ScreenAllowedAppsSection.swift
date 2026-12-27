@@ -69,7 +69,7 @@ struct ScreenAllowedAppsSection: View {
               Text(row.name).settingsFont(alone: .body, page: 14)
               if !row.added.isEmpty { Text(row.added).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary) }
               // the app's id and signer: how the owner tells the real app from one that only has its name
-              DisclosureGroup("Details") {
+              SettingsDetails(title: "Details") {
                 Text([row.bundleID, row.signedBy].filter { !$0.isEmpty }.joined(separator: "\n")).settingsFont(alone: .caption, page: 12)
                   .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                   .frame(maxWidth: .infinity, alignment: .leading)

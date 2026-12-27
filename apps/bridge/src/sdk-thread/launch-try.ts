@@ -9,6 +9,7 @@ import { askCallbacks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
+import { withHelperRules } from './helper-rules.ts'
 import { sdkInput } from './input.ts'
 import { mcpKey, mcpMissingNote, type StallMode, skipStands, stallStep, userMcpServers } from './mcp-stall.ts'
 import { SdkOptionsRefused } from './options.ts'
@@ -146,7 +147,10 @@ export async function launchTry(
     delete rec.reportedMode
     rec.mode = options.permissionMode
     options = {
-      ...withCronWatch(options, rec, () => rec.gen === gen),
+      ...withHelperRules(
+        withCronWatch(options, rec, () => rec.gen === gen),
+        plan.rules,
+      ),
       ...askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id),
       spawnClaudeCodeProcess: (o) => {
         if (rec.gen !== gen || rec.ending || h.detached()) throw new Error('this start was replaced')

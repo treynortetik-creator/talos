@@ -53,7 +53,7 @@ export function nextStartRetryMs(tries: number): number | null {
 /** What a retry needs from the runner's port. */
 export type RetryHost = Pick<SdkThreadPort, 'clock' | 'audit' | 'runtime' | 'post' | 'notice'>
 
-/** The way out of a failed start that works: a message to a failed thread does not start it (router/reach.ts). */
+/** The way out of a failed start that works: Restart, whatever failed; the owner's message starts it only after some failures (router/start-why.ts). */
 export const RESTART_IT = `open the thread's settings and press Restart under "Its own agent".`
 /** The thread's line when the tries are used up. */
 const GAVE_UP_LINE = `This thread's agent could not start. Talos tried several times and has stopped trying. To try again, ${RESTART_IT}`

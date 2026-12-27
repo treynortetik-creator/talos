@@ -230,3 +230,22 @@ describe('the taps', () => {
     expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.movedOn } })
   })
 })
+
+test('a turn that a crash cut while it ran a command: one card, no second offer, and Go on sends one message', async () => {
+  const { x } = await start()
+  seedOwnerMessage(x)
+  x.bridge.router?.store.claim(MSG, 'worker:trip', Date.now() - 1_000)
+  const at = new Date().toISOString()
+  writeWorkers(x, { state: 'parked', stopped_why: 'interrupted', cut_turn: { at, goes_on: false, why: 'command' } })
+  tick(x)
+  tick(x)
+  await eventually(() => expect(cardsOf(x)).toHaveLength(1))
+  const card = cardsOf(x)[0] as CardT
+  expect([card.primary_label, card.kill_label]).toEqual([W.GO_ON.button, W.DISMISS_BUTTON])
+  expect(card.summary).toBe(W.GO_ON.summary(OWNER_TEXT))
+  expect(systemIn(x)).toEqual([])
+  await x.app.resolveCard(card, 'primary', card.payload_hash)
+  await eventually(() => expect(update(x, card.id)?.result?.text).toBe(W.GO_ON.done))
+  const waiting = x.bridge.router?.store.unclaimed('trip') ?? []
+  expect(waiting.map((r) => r.notification.content.startsWith('Go on.'))).toEqual([true])
+})

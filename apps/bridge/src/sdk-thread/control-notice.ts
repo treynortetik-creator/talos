@@ -40,7 +40,7 @@ const whyOf = (why: string | null): string =>
 /**
  * The line for a control whose start did not come up at once (held or failed), or null for any other result; a fresh start always has
  * one. `old`: there was a conversation to set aside; with none, none is named. `why`: what held it (`waitOf`). `failed`: the thread is
- * failed now, and a message does not start it (router/reach.ts), only Restart does. In the past tense: a line the relay refused is posted
+ * failed now, and Restart is the way that always works (a message starts only some: router/start-why.ts). In the past tense: a line the relay refused is posted
  * again minutes later.
  */
 export function notStartedLine(

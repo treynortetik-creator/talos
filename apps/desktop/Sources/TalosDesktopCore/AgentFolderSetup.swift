@@ -12,8 +12,9 @@ public enum AgentFolderSetup {
 
   /// Create runs the clone's own `install.sh`: no Mac app step (this app is already running), no question (the owner
   /// pressed Create). It never deletes, and it refuses a folder that is not empty and not a Talos agent.
-  public static func installArguments(repo: String, dir: String) -> [String] {
-    ["\(repo)/install.sh", "--agent-dir", dir, "--no-app", "--yes"]
+  /// `restored`: the folder came back from a copy, so its entries may name the old Mac's Talos code and are pointed at this one.
+  public static func installArguments(repo: String, dir: String, restored: Bool = false) -> [String] {
+    ["\(repo)/install.sh", "--agent-dir", dir, "--no-app", "--yes"] + (restored ? ["--repoint"] : [])
   }
 
   /// "Update it": the same installer with its own `--apply` (it repairs, adopts and installs without a terminal; `--yes` is already in

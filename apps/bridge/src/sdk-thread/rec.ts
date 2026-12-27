@@ -10,7 +10,7 @@ import { saysFolderGone } from './folder-gone.ts'
 import type { SdkInput } from './input.ts'
 import type { McpSkip } from './mcp-stall.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
-import type { TurnRecord } from './rerun.ts'
+import { askInstead, forgetCut, type TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import { SlashReply } from './slash-reply.ts'
 import type { StartDiag } from './start-diag.ts'
@@ -162,6 +162,7 @@ export function enterState(rec: Rec, to: SdkState): void {
   if (to !== 'running') forgetTurn(rec, to !== 'idle')
   settleMove(rec, to)
   if (to === 'off') rec.lostWork = [] // the owner stopped it: nothing wakes it
+  if (to === 'off') forgetCut(rec) // stopped; a new message ends the question (runner.ts `toldCut`)
   if (to === 'running' && rec.pointerTurn) rec.entry = { ...rec.entry, limit_reset: null } // a turn runs again
   settleWarm(rec, to)
   rec.entry = { ...rec.entry, state: FILE_STATE[to] }
@@ -325,7 +326,11 @@ function stoppedWhyOf(asked: WorkerAsked): WorkerEntryT['stopped_why'] {
 
 /** The entry as an asked end begins. Parked by hand, the thread does not go on by itself at the plan's reset (wake-me/limit-reset.ts); a restart does. */
 export function askedEntry(entry: WorkerEntryT, asked: WorkerAsked): WorkerEntryT {
-  return { ...entry, stopped_why: stoppedWhyOf(asked), ...(asked === 'owner' ? { limit_reset: null } : {}) }
+  return {
+    ...entry,
+    stopped_why: stoppedWhyOf(asked),
+    ...(asked === 'owner' ? { limit_reset: null, cut_turn: null } : {}),
+  }
 }
 
 /** The child's group is gone: the entry no longer names a pid. */
@@ -390,6 +395,7 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
     rec.rerunNext = false
   }
   rec.turn = null
+  askInstead(rec)
   rec.holdSince = null // a failed start waits for nothing: the next hold is timed from its own start
   rec.entry = {
     ...rec.entry,

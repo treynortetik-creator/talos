@@ -275,6 +275,7 @@ struct OsSandboxSettingsTests {
     let t = try SbxTree()
     defer { t.cleanup() }
     try t.protectedHome()
+    try FileManager.default.createDirectory(atPath: t.home + "/app-old-2026-12-26", withIntermediateDirectories: false)
     let p = try OsSandbox.settings(t.input())
     #expect(p.sandbox["enabled"] as? Bool == true)
     #expect(p.sandbox["failIfUnavailable"] as? Bool == true)
@@ -285,6 +286,7 @@ struct OsSandboxSettingsTests {
     let read = try #require(fs["denyRead"] as? [String])
     for n in ["config.json", "launch", "sandbox", "workers.json", "bridge.env", "apps/catalog.json"] { #expect(write.contains(t.home + "/" + n), "\(n)") }
     #expect(read.contains(t.home + "/secrets") && read.contains(t.home + "/bridge.key"))
+    #expect((read + write).filter { $0 == t.home + "/app-old-2026-12-26" }.count == 2, "what an earlier Talos left")
     #expect(read.contains(t.home + "/run/hub.sock"), "the bridge socket, a nested name not made yet")
     #expect(!read.contains(t.home + "/config.json"), "a file the session may read stays readable")
     // the session's own folder: the settings and servers Claude Code runs outside the sandbox

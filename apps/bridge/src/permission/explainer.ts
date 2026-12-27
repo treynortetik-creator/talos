@@ -24,7 +24,7 @@ import {
   QUIET_FINDS,
 } from '@talos-app/protocol'
 import { z } from 'zod'
-import { launchEnv } from '../claude-env.ts'
+import { BILLING_ENV, launchEnv } from '../claude-env.ts'
 import { resolveClaude } from '../claude-path.ts'
 import { CLAUDE_KEEP_DAYS } from '../supervisor/worker-quiet-settings.ts'
 import { runsProjectTools } from './call-places.ts'
@@ -107,9 +107,8 @@ export function explainEnv(parent: Record<string, string | undefined>): Record<s
     CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1',
     DISABLE_AUTOUPDATER: '1',
   })
-  // the owner's plan, not a bill: a key in the environment would switch the run to API billing
-  delete env.ANTHROPIC_API_KEY
-  delete env.ANTHROPIC_AUTH_TOKEN
+  // the owner's plan, not a bill: a key or a provider in the environment would switch the run to API billing
+  for (const k of BILLING_ENV) delete env[k]
   return env
 }
 

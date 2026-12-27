@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs'
+
 /** The bridge's signing keys: a session that read one could sign as the bridge. */
 export const KEY_FILES = [
   'bridge.key',
@@ -18,6 +20,23 @@ export { MCP_ADDED_FILE } from '@talos-app/protocol'
  * would name another copy.
  */
 export const FOLDER_DROP_PASS = ['folder-drop-request.json', 'folder-drops']
+
+/**
+ * What an earlier Talos left here, put aside in one folder with its date: its keys, devices and messages lie in it (scripts/unpack-folders.py,
+ * the Mac app's OldRelayLeftovers.swift). The Swift twin is OsSandbox.swift `oldFolders`.
+ */
+export const OLD_FOLDER = 'app-old-'
+/** The ones that are there now, by name. Real folders only: nothing puts a link there, and a rule for one would close what it leads to. */
+export function oldFolders(home: string): string[] {
+  try {
+    return readdirSync(home, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name.toLowerCase().startsWith(OLD_FOLDER))
+      .map((e) => e.name)
+      .sort()
+  } catch {
+    return []
+  }
+}
 
 /** Names no command reaches by any spelling, and nothing in them: the secret store, the keys that wait for a server, a folder drop under way. */
 export const PRIVATE_NAMES = ['secrets', ...KEY_DIRS, ...FOLDER_DROP_PASS]

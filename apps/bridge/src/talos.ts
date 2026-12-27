@@ -220,8 +220,13 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: 'search reindex', summary: 'Rebuild the search index' },
   {
     name: 'schedules',
-    args: '[adopt [--yes] | notify <message>]',
+    args: '[on | adopt [--yes] | notify <message>]',
     summary: 'Show schedules; `schedules adopt` approves the ones found on disk',
+  },
+  {
+    name: 'schedules on',
+    summary: 'Turn the schedules on again after "Remove Talos from this Mac" (the Mac app asks first)',
+    who: 'internal',
   },
   {
     name: 'schedules adopt',

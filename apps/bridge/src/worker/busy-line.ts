@@ -17,6 +17,13 @@ const shown = new WeakMap<BridgeContext, Map<string, string>>() // thread -> the
 export const ownersOwn = (n: Notification): boolean =>
   n.meta.kind !== 'schedule_run' && n.meta.kind !== 'wake' && n.meta.kind !== 'handoff' && n.meta.kind !== 'fleet'
 
+/** Owner notification kinds a worker can take. Hooks, digests, shares and backlog stay with main. */
+export const WORKER_KINDS = new Set(['text', 'file'])
+
+/** A message the owner wrote: not a tap on a card, a job or another agent's. */
+export const ownersMessage = (n: Notification): boolean =>
+  n.meta.trust === 'owner' && WORKER_KINDS.has(n.meta.kind ?? '')
+
 /** A status label is at most 80 UTF-16 units (ThreadStatus.label): a longer one drops the whole frame at the relay. */
 const LABEL_MAX = 80
 

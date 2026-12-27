@@ -233,6 +233,10 @@ describe('after a session ended in the middle of a turn, the next session’s ow
         if (x.sdk.children.length === 1) await x.w.runner.requestRestart('trip', false)
         await settle(x)
         expect(x.sdk.children).toHaveLength(2)
+        // a crash that cut only a look: the thread goes on with that by itself first
+        expect(x.state()).toBe(where.startsWith('only another') ? 'running' : 'idle')
+        if (x.state() === 'running') x.sdk.last().finishTurn()
+        await flush()
         expect(x.state()).toBe('idle')
         expect(x.pointers()).toBe(0) // nothing was asked of this session
         x.posts.length = 0

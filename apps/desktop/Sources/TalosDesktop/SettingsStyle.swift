@@ -319,6 +319,7 @@ struct SettingsSwitchStyle: ToggleStyle {
       .animation(.easeOut(duration: 0.15), value: configuration.isOn)
     }
     .buttonStyle(.plain)
+    .keyStop(radius: 13) { configuration.isOn.toggle() }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(configuration.isOn ? "On" : "Off"))
     .accessibilityAddTraits(.isButton)
@@ -344,10 +345,18 @@ struct SettingsSwitchRow: View {
 }
 
 /// The small pills: an outline (default), the clay one for the main action, a red outline for one that undoes something.
-struct SettingsPillStyle: ButtonStyle {
+struct SettingsPillStyle: PrimitiveButtonStyle {
   enum Kind { case outline, primary, danger }
   var kind: Kind = .outline
   var height: CGFloat = 36
+  func makeBody(configuration: Configuration) -> some View {
+    Button(configuration).buttonStyle(SettingsPillLook(kind: kind, height: height)).keyStop(radius: 10) { configuration.trigger() }
+  }
+}
+
+private struct SettingsPillLook: ButtonStyle {
+  let kind: SettingsPillStyle.Kind
+  let height: CGFloat
   @Environment(\.isEnabled) private var enabled
   @Environment(\.settingsLook) private var look
 
@@ -366,9 +375,38 @@ struct SettingsPillStyle: ButtonStyle {
   }
 }
 
+/// "Details" that opens and closes. Inside the Talos page it is a button of its own: the Mac's arrow took no key there before macOS 26, and it
+/// was hardly to be seen in the page's light colours.
+struct SettingsDetails<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: () -> Content
+  @State private var open = false
+  @Environment(\.settingsLook) private var look
+  var body: some View {
+    if look == nil {
+      DisclosureGroup(title, content: content)
+    } else {
+      VStack(alignment: .leading, spacing: 6) {
+        Button { open.toggle() } label: {
+          Label(title, systemImage: open ? "chevron.down" : "chevron.right").foregroundStyle(SP.ink).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).keyStop { open.toggle() }.accessibilityValue(open ? "Open" : "Closed")
+        if open { content() }
+      }
+    }
+  }
+}
+
 /// A text link in the mock's brown.
-struct SettingsLinkStyle: ButtonStyle {
+struct SettingsLinkStyle: PrimitiveButtonStyle {
   var size: CGFloat = 13
+  func makeBody(configuration: Configuration) -> some View {
+    Button(configuration).buttonStyle(SettingsLinkLook(size: size)).keyStop { configuration.trigger() }
+  }
+}
+
+private struct SettingsLinkLook: ButtonStyle {
+  let size: CGFloat
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.settingsFont(size).foregroundStyle(SP.link).underline()
       .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Rectangle())

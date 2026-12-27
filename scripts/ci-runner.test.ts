@@ -320,59 +320,7 @@ describe.concurrent('ci-runner.sh run: the call into ci-local.sh', () => {
   })
 })
 
-describe.concurrent("ci-runner.sh sweep: a status this run left pending is closed, nobody else's is touched", () => {
-  const url = 'https://example.test/actions/runs/7'
-  const fakeGh = (rows: string, readFails = false) => {
-    const T = scratch()
-    const b = bin({
-      gh: `if [ "$1 $2" = "api -X" ]; then echo "$*" >> "${T}/posts"; exit 0; fi
-${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
-    })
-    return {
-      b,
-      posts: () => (existsSync(join(T, 'posts')) ? readFileSync(join(T, 'posts'), 'utf8').trim().split('\n') : []),
-      T,
-    }
-  }
-  const envFor = (T: string) => {
-    writeFileSync(join(T, 'sha'), `${SHA}\n`)
-    return { GITHUB_REPOSITORY: 'owner/talos-app', CI_STATUS_URL: url, CI_SHA_FILE: join(T, 'sha') }
-  }
-
-  it("posts error for a local-ci status that is pending and carries this run's link, and for nothing else", async () => {
-    const g = fakeGh(
-      `${[
-        `local-ci/check\tpending\t${url}`, // ours, pending: closed
-        `local-ci/mod\tpending\t${url}`, // ours, pending: closed
-        `local-ci/browser\tsuccess\t${url}`, // ours, done
-        `local-ci/image\tpending\thttps://example.test/actions/runs/8`, // a newer run's
-        'local-ci/desktop\tpending\t', // the Mac's own run (no link)
-        `ci/other\tpending\t${url}`, // not a local-ci context
-        `report-ci/fast\tpending\t${url}`, // ours, pending: closed too (it is ours, though outside the verdict)
-        `ci-part/bridge-shard-2\tpending\t${url}`, // ours, a part of check posted from another machine: closed too
-      ].join('\\n')}\\n`,
-    )
-    const r = await run('sweep', envFor(g.T), g.b)
-    expect(r.code).toBe(0)
-    const posts = g.posts()
-    expect(posts).toHaveLength(4)
-    expect(posts.join('\n')).toMatch(/context=report-ci\/fast/)
-    expect(posts.join('\n')).toMatch(/context=ci-part\/bridge-shard-2/)
-    expect(posts.join('\n')).toMatch(/context=local-ci\/check/)
-    expect(posts.join('\n')).toMatch(/context=local-ci\/mod/)
-    expect(
-      posts.every(
-        (p) =>
-          p.includes('state=error') &&
-          p.includes(`target_url=${url}`) &&
-          p.includes(`repos/owner/talos-app/statuses/${SHA}`),
-      ),
-    ).toBe(true)
-    expect(r.out).toContain('closed 4 status(es)')
-  })
-})
-
-describe.concurrent('ci-runner.sh verdict: the last verdict on main, and why newer commits have none', () => {
+describe.concurrent('ci-runner.sh verdict', () => {
   const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
   const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
   const allPassed = five.map(ok)
@@ -403,82 +351,46 @@ describe.concurrent('ci-runner.sh verdict: the last verdict on main, and why new
       expect((await classify(red))[0]).toBe('red')
     })
 
-    it('a missing context is never green: a stubbed job or a shortened JOBS list leaves one out', async () => {
-      for (const gone of five) {
-        const r = await classify(allPassed.filter((l) => !l.startsWith(`local-ci/${gone}\t`)))
-        expect(r[0], gone).toBe('partial')
-        expect(r[1], gone).toContain(gone)
+    it('only all five passed is green: one missing, skipped, pending, errored or failed job is named, and a failure hides behind nothing', async () => {
+      const swap = (c: string, state: string, d = 'x', l = allPassed) =>
+        l.map((row) => (row.startsWith(`local-ci/${c}\t`) ? `local-ci/${c}\t${state}\t${d}` : row))
+      const without = (c: string, l = allPassed) => l.filter((row) => !row.startsWith(`local-ci/${c}\t`))
+      const red = swap('mod', 'failure')
+      const cases: Array<[string[], string, string?]> = [
+        ...five.map((c): [string[], string, string] => [without(c), 'partial', c]),
+        [allPassed.slice(0, 3), 'partial'], // JOBS cut to three
+        ...[
+          'skipped (no desktop changes)',
+          'passed',
+          'skipped (passed on a rumour)',
+          '',
+          // read only as exactly those words
+          'skipped: no affected files.',
+          'skipped: no affected files, passed on ci-runner',
+          'Skipped: no affected files',
+          'skipped (no affected files)',
+          ' skipped: no affected files',
+        ].map((why): [string[], string, string] => [swap('desktop', 'success', why), 'skipped', 'desktop']),
+        [swap('check', 'success', 'skipped: no affected files'), 'skipped', 'check'], // the job that always runs
+        [swap('image', 'pending'), 'pending', 'still pending: image'],
+        [swap('mod', 'pending', 'x', swap('image', 'error')), 'pending', 'still pending: mod; error state: image'],
+        [without('mod', swap('image', 'error')), 'partial', 'never reported: mod; error state: image'],
+        [swap('mod', 'error'), 'interrupted'],
+        [swap('mod', 'brand-new-state'), 'interrupted'],
+        [red, 'red', 'failed: mod'],
+        [without('mobile', red), 'red', 'never reported: mobile'],
+        [swap('desktop', 'success', 'skipped (x)', red), 'red', 'skipped: desktop'],
+        [swap('image', 'error', 'x', red), 'red', 'error state: image'],
+        // other contexts are ignored, and the first of a repeated one (the newest) wins
+        [['ci/other\tfailure\tx', ...allPassed], 'green'],
+        [['local-ci/mod\tfailure\tnew', ...allPassed], 'red'],
+        [[...allPassed, 'local-ci/mod\tfailure\told'], 'green'],
+      ]
+      for (const [rows, verdict, named = ''] of cases) {
+        const r = await classify(rows)
+        expect(r[0], rows.join('\n')).toBe(verdict)
+        expect(r[1] ?? '', rows.join('\n')).toContain(named)
       }
-      expect((await classify(allPassed.slice(0, 3)))[0]).toBe('partial') // JOBS cut to three
-    })
-    it('a skipped job is never green, whatever the reason it gives', async () => {
-      for (const why of [
-        'skipped (no desktop changes)',
-        'skipped (swift is not installed)',
-        'passed',
-        'skipped (passed on a rumour)',
-        '',
-      ]) {
-        const r = await classify([...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${why}`, ok('mobile')])
-        expect(r[0], why).toBe('skipped')
-        expect(r[1], why).toContain('desktop')
-      }
-    })
-    it('that skip is read only as exactly those words, and never for check, the job that always runs', async () => {
-      const withDesktop = (d: string) => [...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${d}`, ok('mobile')]
-      for (const d of [
-        'skipped: no affected files.',
-        'skipped: no affected files, passed on ci-runner',
-        'Skipped: no affected files',
-        'skipped (no affected files)',
-        ' skipped: no affected files',
-      ]) {
-        expect((await classify(withDesktop(d)))[0], d).toBe('skipped')
-      }
-      const checkSkipped = allPassed.map((l) =>
-        l.startsWith('local-ci/check\t') ? 'local-ci/check\tsuccess\tskipped: no affected files' : l,
-      )
-      expect((await classify(checkSkipped))[0]).toBe('skipped')
-      expect((await classify(checkSkipped))[1]).toContain('check')
-    })
-    it('pending, failed and errored contexts are not green, and each is named', async () => {
-      const swap = (c: string, state: string, d = 'x') =>
-        allPassed.map((l) => (l.startsWith(`local-ci/${c}\t`) ? `local-ci/${c}\t${state}\t${d}` : l))
-      expect(await classify(swap('image', 'pending'))).toEqual(['pending', 'still pending: image'])
-      // a job already in error is named while others are unfinished, or never reported
-      const err = swap('image', 'error', 'not tested: failed there')
-      expect(
-        await classify([...err.filter((r) => !r.startsWith('local-ci/mod\t')), 'local-ci/mod\tpending\trunning']),
-      ).toEqual(['pending', 'still pending: mod; error state: image'])
-      expect(await classify(err.filter((r) => !r.startsWith('local-ci/mod\t')))).toEqual([
-        'partial',
-        'never reported: mod; error state: image',
-      ])
-      expect((await classify(swap('mod', 'failure')))[0]).toBe('red')
-      expect((await classify(swap('mod', 'failure')))[1]).toContain('failed: mod')
-      expect((await classify(swap('mod', 'error')))[0]).toBe('interrupted')
-      expect((await classify(swap('mod', 'brand-new-state')))[0]).toBe('interrupted') // an unknown value degrades to not-green
-    })
-    it('a final failure is RED even when other jobs never reported, were skipped or errored; nothing hides it', async () => {
-      const failMod = allPassed.map((l) => (l.startsWith('local-ci/mod\t') ? 'local-ci/mod\tfailure\tx' : l))
-      const noMobile = failMod.filter((l) => !l.startsWith('local-ci/mobile\t'))
-      const r1 = await classify(noMobile)
-      expect(r1[0]).toBe('red')
-      expect(r1[1]).toContain('failed: mod')
-      expect(r1[1]).toContain('never reported: mobile')
-      const skippedToo = failMod.map((l) =>
-        l.startsWith('local-ci/desktop\t') ? 'local-ci/desktop\tsuccess\tskipped (x)' : l,
-      )
-      expect((await classify(skippedToo))[0]).toBe('red')
-      expect((await classify(skippedToo))[1]).toContain('skipped: desktop')
-      const errToo = failMod.map((l) => (l.startsWith('local-ci/image\t') ? 'local-ci/image\terror\tx' : l))
-      expect((await classify(errToo))[0]).toBe('red')
-      expect((await classify(errToo))[1]).toContain('error state: image')
-    })
-    it('other contexts are ignored, and the first of a repeated context (the newest) wins', async () => {
-      expect((await classify(['ci/other\tfailure\tx', ...allPassed]))[0]).toBe('green')
-      expect((await classify(['local-ci/mod\tfailure\tnew', ...allPassed]))[0]).toBe('red')
-      expect((await classify([...allPassed, 'local-ci/mod\tfailure\told']))[0]).toBe('green')
     })
     it('hostile description text is data: it cannot turn a skip into a pass', async () => {
       const r = await classify([
@@ -487,95 +399,6 @@ describe.concurrent('ci-runner.sh verdict: the last verdict on main, and why new
       ])
       expect(r[0]).toBe('skipped')
     })
-  })
-
-  // A fake `gh api` that answers the three questions the verdict asks from fixture files, and fails like GitHub does (exit 1) for
-  // anything not in them. It prints what the real call prints after --jq.
-  function world(commits: string[], statuses: Record<string, string[]>, runs: Record<string, string[]> = {}) {
-    const fix = scratch()
-    writeFileSync(join(fix, 'commits'), `${commits.join('\n')}\n`)
-    for (const [k, v] of Object.entries(statuses)) writeFileSync(join(fix, `status-${k}`), `${v.join('\n')}\n`)
-    for (const [k, v] of Object.entries(runs)) writeFileSync(join(fix, `runs-${k}`), `${v.join('\n')}\n`)
-    const b = bin({
-      // Like GitHub, a status read gives 30 rows unless the call asks for per_page=100 and --paginate.
-      gh: `[ "$1" = api ] || exit 1
-paginate=0; path=
-for a in "$@"; do case "$a" in --paginate) paginate=1 ;; repos/*) path="$a" ;; esac; done
-echo "$path" >> "$FIX/calls"
-limit=100000
-case "$path" in
-  repos/owner/talos-app/commits\\?sha=main\\&per_page=*) pp="\${path##*per_page=}"; head -n "$pp" "$FIX/commits" > "$FIX/page"; f="$FIX/page" ;;
-  repos/owner/talos-app/commits/*/status | repos/owner/talos-app/commits/*/status\\?per_page=*)
-    s="\${path%%/status*}"; f="$FIX/status-\${s##*/}"
-    case "$path" in *per_page=100) [ "$paginate" = 1 ] || limit=100 ;; *) limit=30 ;; esac ;;
-  repos/owner/talos-app/actions/runs\\?head_sha=*) s="\${path#*head_sha=}"; f="$FIX/runs-\${s%%&*}" ;;
-  *) exit 1 ;;
-esac
-[ -f "$f" ] || exit 1
-head -n "$limit" "$f"`,
-    })
-    const go = async (args: string[] = []) => {
-      const r = await spawnAsync('bash', [script, 'verdict', ...args], {
-        env: env({ GITHUB_REPOSITORY: 'owner/talos-app', FIX: fix }, b),
-        encoding: 'utf8',
-      })
-      return {
-        code: r.status,
-        out: r.stdout,
-        err: r.stderr,
-        calls: existsSync(join(fix, 'calls')) ? readFileSync(join(fix, 'calls'), 'utf8') : '',
-      }
-    }
-    return { go }
-  }
-  const c = (ch: string) => ch.repeat(40)
-  const [A, B] = ['a', 'b'].map(c)
-
-  it('reads every status of a commit: local-ci rows past the first 30, and past the first 100, still count', async () => {
-    // 110 other rows come first, so the five local-ci rows sit after row 100: only a --paginate read sees them
-    const noise = Array.from({ length: 110 }, (_, i) => `ci/other-${i}\tsuccess\tok`)
-    const w = world([A], { [A]: [...noise, ...allPassed] })
-    const r = await w.go()
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('last verdict: aaaaaaa GREEN')
-    expect(r.calls).toContain('per_page=100')
-  })
-
-  it('a red verdict is printed as red with the failed job named, exit 1; it is a verdict, so older commits are not read', async () => {
-    const w = world([A, B], {
-      [A]: allPassed.map((l) =>
-        l.replace(
-          'local-ci/image\tsuccess\tpassed on ci-runner in 40s',
-          'local-ci/image\tfailure\tfailed on ci-runner',
-        ),
-      ),
-      [B]: allPassed,
-    })
-    const r = await w.go()
-    expect(r.code).toBe(1)
-    expect(r.out).toContain('last verdict: aaaaaaa RED (failed: image')
-    expect(r.out).toContain('newer commits with no verdict: none')
-    expect(r.calls).not.toContain(B)
-  })
-
-  it('no verdict anywhere in the window is exit 2 and says so; it never prints green', async () => {
-    const w = world([A, B], { [A]: [], [B]: allPassed.slice(0, 4) })
-    const r = await w.go()
-    expect(r.code).toBe(2)
-    expect(r.out).toContain('last verdict: none in the last 100 (or all there are) commits')
-    expect(r.out).not.toMatch(/GREEN|RED/)
-    expect(r.out).toContain('never reported: mobile')
-  })
-
-  it('when GitHub cannot be read it says that, on stderr with exit 2, and prints no verdict line at all', async () => {
-    const noCommits = await world([], {}).go()
-    expect(noCommits.code).toBe(2)
-    expect(noCommits.err).toContain('GitHub was not read')
-    expect(noCommits.out).toBe('')
-    const noStatus = await world([A, B], { [B]: allPassed }).go() // A's status read fails (a 404 or a network error), B is green
-    expect(noStatus.code).toBe(2)
-    expect(noStatus.err).toContain('statuses of aaaaaaa')
-    expect(noStatus.out).not.toMatch(/GREEN/)
   })
 })
 

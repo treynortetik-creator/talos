@@ -27,7 +27,7 @@ import { handOver, workerFolder } from '../session-activity.ts'
 import { BridgeStopping, isStopping, refuseWhenStopping } from '../stopping.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
-import { deadlineWhy } from '../worker/busy-line.ts'
+import { deadlineWhy, ownersMessage, WORKER_KINDS } from '../worker/busy-line.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { FIRST_READ_LOOK_MS, inFirstRead } from '../worker/first-reads.ts'
 import {
@@ -60,7 +60,7 @@ import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
 import { keepSwitchStep, switchStep } from './switch-hold.ts'
 import { errorCodeOf, type OfferReason } from './thread-offer-words.ts'
-import { failedWhy, parkable, ThreadOffers, WORKER_KINDS } from './thread-offers.ts'
+import { failedWhy, parkable, ThreadOffers } from './thread-offers.ts'
 import { UnansweredReport } from './unanswered-report.ts'
 import { UpdateResendCards } from './update-resend.ts'
 import { writeThreadWake } from './wake-file.ts'
@@ -372,12 +372,13 @@ export class ThreadRouter {
   }
 
   /** Can the thread's session take something now? Not-reachable becomes a fallback to main; a cold one is started by the wake (reach.ts). */
-  reach(thread: string): Decision {
+  reach(thread: string, ownerWroteAt?: number): Decision {
     if (this.switching(thread)) return { to: 'worker', thread, cold: true }
     const hears = this.workerFeatures(thread) !== undefined
     return reachThread(
       { ctx: this.ctx, file: this.workers.read(), hears, governor: () => this.governor(), notes: this.hubLive },
       thread,
+      ownerWroteAt,
     )
   }
 
@@ -386,7 +387,11 @@ export class ThreadRouter {
     refuseWhenStopping(this.ctx)
     const messageId = n.meta.message_id ?? ''
     if (n.meta.kind === 'wake' && messageId && this.store.route(messageId)) return
-    const d = this.decide(n)
+    let d = this.decide(n)
+    // the owner wrote again to a thread that did not start: a new message starts it once more (a replayed or a sent-again one does not)
+    const fresh = messageId !== '' && supersedes === undefined && !this.store.route(messageId)
+    if (d.to === 'fallback' && d.why === 'failed' && fresh && ownersMessage(n))
+      d = this.reach(d.thread, this.ctx.clock.now())
     if (supersedes !== undefined && this.store.claimedBy(supersedes) === 'main') throw new SupersededByMain() // main answered the original while this waited
     if (d.to === 'main') {
       // a replay of a routed message (dedicated sessions were turned off since): an owner message stays where it is (the next look parks it

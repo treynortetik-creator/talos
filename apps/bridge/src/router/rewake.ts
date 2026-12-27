@@ -70,7 +70,10 @@ export class GoneWatch {
   private missingSince: number | undefined
 
   constructor(
-    private readonly reach: (thread: string) => { to: string; reason?: ErrorCodeT; why?: string },
+    private readonly reach: (
+      thread: string,
+      ownerWroteAt?: number,
+    ) => { to: string; reason?: ErrorCodeT; why?: string },
     private readonly wake: (thread: string, reason: 'message') => void,
     private readonly switching: (thread: string) => boolean,
   ) {}

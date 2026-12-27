@@ -80,6 +80,7 @@ describe('who may load the private key', () => {
       'join-cli.ts',
       'keys.ts',
       'media.ts',
+      'moved-away.ts',
     ]) // bridge-identity.ts reads only the public key id (readKeyPublic), to tell a changed key; media.ts only stats the key files, to refuse an upload of a hard link to one; join-cli.ts loads the key to sign the join
     // the private half's field name: only keys.ts handles it (doctor, status and the hint read `public` and `key_id`)
     expect(filesMatching(/\bpkcs8\b/i)).toEqual(['keys.ts'])
@@ -97,6 +98,8 @@ describe('who may load the private key', () => {
       'join-lock.ts', // ensureKeyDirAt only: the takeover gate file lives in join-keys/, and the folder is checked before it is used
       'join-replace.ts', // loadKeyFile only: join --replace signs the replace proof with the key in use (#1420)
       'join-saved-key.ts', // loadKeyFile only: join checks a kept key pair still signs for its public key before restoring it
+      'moved-away.ts', // readKeyPublic only: is the note about the key this Mac still has
+      'new-mac-ask.ts', // the type only: join lends it the key, to sign the request of a new Mac
       'other-agents/signin.ts', // the type only: the live bridge lends it the key, to sign the link and code of a sign-in
       'relay-client.ts',
       'relay-http.ts',

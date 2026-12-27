@@ -18,6 +18,7 @@ import { writeFileAtomic } from '../fsutil.ts'
 import { CACHE_ENV, LEAD_SANDBOX } from '../lead/settings.ts'
 import { realFileSync } from '../real-file.ts'
 import { kitVendorDir } from '../talos.ts'
+import { oldFolders } from './key-files.ts'
 import {
   entryProblem,
   folderDenyWrite,
@@ -195,6 +196,7 @@ export function osSandboxSettings(i: OsSandboxInput): OsSandboxPieces {
   const folder = resolveReal(i.folder, "the session's folder")
   const forms = (p: string): string[] => (i.platform === 'darwin' ? [...new Set([p, p.toLowerCase()])] : [p])
   const under = (names: readonly string[]) => names.flatMap((n) => forms(protectedPath(home, n)))
+  const old = under(oldFolders(home)) // not in the preflight: nothing reads them, and what an earlier Talos left may hold links
   const excludesPath = join(home, SANDBOX_DIR, SANDBOX_EXCLUDES)
   const gitCount =
     Number.isInteger(i.gitConfigCount) && (i.gitConfigCount as number) > 0 ? (i.gitConfigCount as number) : 0
@@ -218,10 +220,11 @@ export function osSandboxSettings(i: OsSandboxInput): OsSandboxPieces {
         // the home's protected names, and the files in the session's own folder that Claude Code runs outside the sandbox
         denyWrite: [
           ...under(OS_SANDBOX_DENY_WRITE),
+          ...old,
           ...folderDenyWrite(folder).flatMap(forms),
           ...extraDenyWrite(i.userHome, i.trusted === undefined ? trustedBridge() : i.trusted).flatMap(forms),
         ],
-        denyRead: [...under(OS_SANDBOX_DENY_READ), ...extraDenyRead(i.userHome, i.platform).flatMap(forms)],
+        denyRead: [...under(OS_SANDBOX_DENY_READ), ...old, ...extraDenyRead(i.userHome, i.platform).flatMap(forms)],
       },
     },
     env: {

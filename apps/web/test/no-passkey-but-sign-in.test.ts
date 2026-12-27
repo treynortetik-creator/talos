@@ -27,6 +27,9 @@ const ALLOWED: Array<[file: RegExp, line: RegExp]> = [
     /^features\/settings\/sections\.tsx$/,
     /shared_passkey|SHARED_PASSKEY|passkey is shared|shares its passkey|A passkey is a separate thing|whose passkey other devices still use|sign back in with your passkey/,
   ],
+  // a new Mac takes over the agent: the owner signs in on it, and the yes on a connected device is a sign-in too
+  [/^features\/new-mac\/newMac\.ts$/, /./],
+  [/^features\/help\/content\.ts$/, /then sign in with your passkey in the browser page that opens/],
   // an older relay or Mac may still answer with the two retired error codes: they are read, never asked for
   [/^features\/cards\/CardView\.tsx$/, /'stepup_required'|'stepup_invalid'/],
 ]

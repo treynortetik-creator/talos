@@ -85,6 +85,8 @@ export type BridgeOptions = {
    * it likes. Production passes nothing.
    */
   stopDelay?: () => Promise<void>
+  /** The server said that another Mac took this one's place, about the key this bridge uses now (moved-away.ts). Said again at each redial. */
+  onMovedAway?: (m: import('./relay-client.ts').Moved) => void
   /** Called once per process, the first time the relay says `ready`: this start is healthy (server.ts records the version for `talos-app rollback`). */
   onHealthyStart?: () => void
 }

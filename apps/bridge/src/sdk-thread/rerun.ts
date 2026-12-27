@@ -1,58 +1,139 @@
-// A turn that a restart or a crash cut. The rule (the owner's answer, specs/sdk-ab-thread.md Decision 4): it is run again ONCE, and only
-// when it had made no tool call before the cut (it was text only: its message was not even read, so nothing it did can be done twice).
-// A turn that had called a tool is not run again: the thread is told so in plain words. A re-run that is cut again is not run a second
-// time. The crash loop guard (crashLooping) still stops a start that keeps dying, as for any other start.
+// A turn that a restart or a crash cut. One that had made no tool call (it was text only: its message was not even read) is run again ONCE.
+// One that had begun to work is not run again: the session goes on from where it was, once, as Main does (supervisor/main-continuation.ts).
+// Only when it is known what it did: a step that may have acted and whose result never came, work in the background, a result the saved
+// conversation does not hold, a turn cut a second time or one from days ago is the owner's to decide (the router's card with "Go on",
+// session-error-cards.ts). A message that comes first is answered, and the thread and its session hear that the old work was left.
+// The crash loop guard (crashLooping) still stops a start that keeps dying, as for any other start.
+import type { WorkerEntryT } from '@talos-app/protocol'
 import type { SdkMessage } from './port.ts'
 import type { Rec } from './rec.ts'
 
-/** What the runner keeps of the pointer turn that runs: whether it has called a tool, and whether it is itself a re-run. */
-export type TurnRecord = { tools: boolean; rerun: boolean }
+/** What the runner keeps of the turn that runs: whether it has called a tool, and whether it is itself a re-run. */
+export type TurnRecord = {
+  tools: boolean
+  rerun: boolean
+  /** The calls that may have acted and have no result yet: id and tool. Absent with `tools`: a record of an older bridge, which kept none. */
+  open?: Record<string, string>
+  /** The last such call whose result came. */
+  last?: string
+  /** Its background work ran at the last save, or ended in it: `command` or `helper` (background-tasks.ts `workOf`). */
+  work?: string
+}
 
-export const CUT_TOOLS_LINE =
-  "A turn was cut off by a restart after it had started using tools, so it wasn't run again. Send your message again if you still need it."
 export const CUT_TWICE_LINE =
   "A turn was cut off by a restart twice, so it wasn't run again. Send your message again if you still need it."
 
-export type CutVerdict =
-  | { kind: 'none' } // nothing is known of the turn (an older entry, or a turn Claude began by itself): the router's own path tells the owner
-  | { kind: 'rerun' }
-  | { kind: 'notice'; why: 'tools' | 'twice'; line: string }
+/** Said when the session goes on with a cut turn: nobody wrote to the thread, and it works again. */
+export const GOES_ON_LINE =
+  'This thread was cut off in the middle of its work. It goes on by itself now, and looks first at what is already done.'
 
-/** What to do with the turn that was running when the session was cut. */
-export function judgeCut(turn: TurnRecord | null | undefined): CutVerdict {
-  if (!turn) return { kind: 'none' }
-  if (turn.tools) return { kind: 'notice', why: 'tools', line: CUT_TOOLS_LINE }
-  if (turn.rerun) return { kind: 'notice', why: 'twice', line: CUT_TWICE_LINE }
-  return { kind: 'rerun' }
+/** Said when a newer message comes first: the owner may not have seen the card, which is over with it. */
+export const CUT_LEFT_LINE =
+  'This thread was cut off in the middle of its earlier work. It answers the new message now and leaves the old work as it is. If you still want it, say so here.'
+/** The same for the session, behind the line about the new message. */
+export const CUT_LEFT_WORDS =
+  'Your last turn was cut short, so a command or other action it started may have finished or may still be running. Nobody has asked you to go on with that work: do no step of it, and repeat none, unless the new message asks for it. Say in your answer what was left unfinished.'
+
+/** A turn older than this is not gone on with unasked, as Main's (main-continuation.ts). */
+const MAX_AGE_MS = 24 * 3_600_000
+
+/** Calls that change nothing outside the thread's own files: one cut in the middle can be made again. */
+const REPEATABLE = new Set(
+  'Read Glob Grep LS WebSearch WebFetch ToolSearch TodoWrite Edit Write MultiEdit NotebookEdit'.split(' '),
+)
+
+const whyOf = (tool: string): string =>
+  tool === 'Bash'
+    ? 'command'
+    : tool === 'Agent' || tool === 'Task'
+      ? 'helper'
+      : /__reply$/.test(tool)
+        ? 'answer'
+        : 'step'
+
+/** Does the session still have to go on with a turn that was cut (its start is due, or that turn runs now)? */
+export const goesOn = (rec: { entry: WorkerEntryT }): boolean => rec.entry.cut_turn?.goes_on === true
+
+/** Is the owner asked about a cut turn, and has not answered? Nothing goes on by itself meanwhile. */
+export const asksOwner = (rec: { entry: WorkerEntryT }): boolean => rec.entry.cut_turn?.goes_on === false
+
+/** Nothing is left of a cut turn: it was gone on with, or the owner ended it. */
+export function forgetCut(rec: { entry: WorkerEntryT }): void {
+  if (rec.entry.cut_turn) rec.entry = { ...rec.entry, cut_turn: null }
+}
+
+/** The session could not come up to go on: the owner is asked instead. */
+export function askInstead(rec: { entry: WorkerEntryT }): void {
+  const cut = rec.entry.cut_turn
+  if (cut?.goes_on) rec.entry = { ...rec.entry, cut_turn: { at: cut.at, goes_on: false, why: 'start' } }
+}
+
+type CutRec = Pick<Rec, 'id' | 'entry' | 'agent' | 'turn' | 'owed' | 'rerunNext'>
+
+/** Why the owner is asked about a turn that had begun to work; null: the session may go on by itself. */
+function askWhy(rec: CutRec, turn: TurnRecord, nowMs: number, holds: (call: string) => boolean): string | null {
+  if (turn.rerun || rec.entry.cut_turn) return 'twice'
+  // another agent's calls are not followed, and an older bridge kept none
+  if (rec.agent !== null || !turn.open) return 'step'
+  const tool = Object.values(turn.open)[0]
+  if (tool !== undefined) return whyOf(tool)
+  if (turn.work) return turn.work // its call had a result at once: that says nothing about the work
+  if (turn.last !== undefined && !holds(turn.last)) return 'step'
+  return nowMs - Date.parse(rec.entry.last_active_at ?? '') < MAX_AGE_MS ? null : 'old'
 }
 
 /**
- * Carries the verdict out on a session's record: a re-run owes the pointer again and marks the next one as a re-run (one audit line); a
- * notice goes to the thread (one audit line). The turn's record is used up either way.
+ * What becomes of the turn that was running when the session was cut, on its record (used up either way). None is known of a turn from an
+ * older entry: the router's own path tells the owner. `holds`: does the saved conversation have this call's result?
  */
 export function cutTurn(
-  rec: { id: string; turn: TurnRecord | null; owed: boolean; rerunNext: boolean },
+  rec: CutRec,
   audit: (event: string, fields?: Record<string, string>) => void,
   say: (line: string) => void,
+  nowMs: number,
+  holds: (call: string) => boolean = () => false,
 ): void {
-  const v = judgeCut(rec.turn)
+  const { turn } = rec
   rec.turn = null
-  if (v.kind === 'rerun') {
+  if (!turn) {
+    if (goesOn(rec)) forgetCut(rec)
+    return
+  }
+  if (turn.tools || goesOn(rec)) {
+    const why = askWhy(rec, turn, nowMs, holds)
+    const at = new Date(nowMs).toISOString()
+    rec.entry = { ...rec.entry, cut_turn: { at, goes_on: why === null, ...(why === null ? {} : { why }) } }
+    audit(why === null ? 'sdk_turn_goes_on' : 'sdk_turn_not_rerun', {
+      thread: rec.id,
+      ...(why === null ? {} : { why }),
+    })
+  } else if (turn.rerun) {
+    audit('sdk_turn_not_rerun', { thread: rec.id, why: 'twice' })
+    say(CUT_TWICE_LINE)
+  } else {
     rec.owed = true
     rec.rerunNext = true
     audit('sdk_turn_rerun', { thread: rec.id })
-  } else if (v.kind === 'notice') {
-    audit('sdk_turn_not_rerun', { thread: rec.id, why: v.why })
-    say(v.line)
   }
 }
 
-/** The record as the file has it (anything that is not exactly two booleans is no record). */
+/** The record as the file has it (without two booleans it is no record; calls that do not read whole are none kept). */
 export function readTurn(raw: unknown): TurnRecord | null {
-  const t = raw as { tools?: unknown; rerun?: unknown } | null
-  return t && typeof t === 'object' && typeof t.tools === 'boolean' && typeof t.rerun === 'boolean'
-    ? { tools: t.tools, rerun: t.rerun }
-    : null
+  const t = raw as { tools?: unknown; rerun?: unknown; open?: unknown; last?: unknown; work?: unknown } | null
+  if (!t || typeof t !== 'object' || typeof t.tools !== 'boolean' || typeof t.rerun !== 'boolean') return null
+  const open = t.open
+  const whole =
+    !!open &&
+    typeof open === 'object' &&
+    !Array.isArray(open) &&
+    Object.values(open).every((tool) => typeof tool === 'string')
+  return {
+    tools: t.tools,
+    rerun: t.rerun,
+    ...(whole ? { open: open as Record<string, string> } : {}),
+    ...(typeof t.last === 'string' ? { last: t.last } : {}),
+    ...(typeof t.work === 'string' ? { work: t.work.slice(0, 20) } : {}),
+  }
 }
 
 /** A tool call block: a client `tool_use` or a server-side one (`server_tool_use`, e.g. web search) already ran or is running. */
@@ -72,10 +153,46 @@ export function showsToolUse(m: SdkMessage): boolean {
   return false
 }
 
-/** Record the first tool use for crash recovery. Only the root steered turn can settle its inbox pointer. */
-export function recordToolUse(rec: Rec, m: SdkMessage): boolean {
-  if (!rec.turn || rec.turn.tools || !showsToolUse(m)) return false
-  rec.turn = { ...rec.turn, tools: true }
-  if (rec.steer.started) rec.owed = rec.steer.after
+type Block = { type?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown }
+
+/** Does a command only look (the check of the permission cards, permission/seen.ts)? */
+export type Looks = (command: string) => boolean
+
+/**
+ * Notes a call that may act as it begins to stream (before it runs), and takes it out when its result comes, or when it is there in full
+ * (still before it runs) and is a command that only looks.
+ */
+function followCalls(turn: TurnRecord, m: SdkMessage, looks: Looks): TurnRecord {
+  const event = m.event as { type?: unknown; content_block?: Block } | undefined
+  const content = (m.message as { content?: unknown } | undefined)?.content
+  const blocks: Block[] =
+    m.type === 'stream_event' ? [event?.content_block ?? {}] : Array.isArray(content) ? (content as Block[]) : []
+  // the next request goes out only once every call before it has its result: one a broken stream left is gone
+  let open = event?.type === 'message_start' ? {} : (turn.open ?? {})
+  let { last } = turn
+  for (const b of blocks) {
+    if (b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
+      const { id } = b
+      const command = b.name === 'Bash' ? (b.input as { command?: unknown } | undefined)?.command : undefined
+      if (typeof command === 'string' && looks(command)) {
+        if (id in open) open = Object.fromEntries(Object.entries(open).filter(([x]) => x !== id))
+      } else if (!REPEATABLE.has(b.name) && !(id in open) && id !== last) open = { ...open, [id]: b.name }
+    } else if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string' && b.tool_use_id in open) {
+      last = b.tool_use_id
+      open = Object.fromEntries(Object.entries(open).filter(([id]) => id !== last))
+    }
+  }
+  const same = last === turn.last && Object.keys(open).join() === Object.keys(turn.open ?? {}).join()
+  return same ? turn : { ...turn, open, ...(last === undefined ? {} : { last }) }
+}
+
+/** Record the tool use for crash recovery; true when the file must know. Only the root steered turn can settle its inbox pointer. */
+export function recordToolUse(rec: Rec, m: SdkMessage, looks: Looks = () => false): boolean {
+  if (!rec.turn || m.parent_tool_use_id != null) return false // a helper's own frames say nothing about this turn's calls
+  const turn = followCalls(rec.turn, m, looks)
+  const first = !turn.tools && showsToolUse(m)
+  if (!first && turn === rec.turn) return false
+  rec.turn = first ? { ...turn, tools: true, open: turn.open ?? {} } : turn
+  if (first && rec.steer.started) rec.owed = rec.steer.after
   return true
 }

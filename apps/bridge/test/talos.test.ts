@@ -105,6 +105,7 @@ describe('talos commands', () => {
     errors: { argv: ['errors', '--no-such-flag'], says: /usage: talos-app errors list/, code: 2 },
     'search reindex': { argv: ['search', 'reindex'], says: /no history on this Mac yet/, code: 1 },
     schedules: { argv: ['schedules', '--no-such-flag'], says: /usage: talos-app schedules/, code: 1 },
+    'schedules on': { argv: ['schedules', 'on'], says: /No usable scheduler/, code: 1 },
     // Answers N to every question, so nothing is approved whatever scheduler the machine has.
     'schedules adopt': { argv: ['schedules', 'adopt'], says: /nothing to adopt|Chronos/, code: -1 },
     codex: { argv: ['codex', '--no-such-flag'], says: /usage: talos-app codex/, code: 1 },

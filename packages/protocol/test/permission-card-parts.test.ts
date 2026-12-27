@@ -155,11 +155,15 @@ describe('permission explain', () => {
       'git status',
       'ls ~/.claude/skills',
       'git status && git log --oneline -5',
+      'git config user.name; git config --get user.email',
       "ls | awk '{print $1}' | sort | uniq -c | head -n 5",
     ]
     const no = [
       'git -c core.pager=x log',
       'sort -o a b',
+      ...'user.name Bo|--unset user.name|--add a.b c|-f x a.b|-e|--global a.b|--get user.name c|edit|--list|-l|--get-all user.name|--show-origin user.name|remote.origin.url'
+        .split('|')
+        .map((a) => `git config ${a}`),
       'cat ~/.aws/credentials',
       'ls; make',
       'ls $(x)',

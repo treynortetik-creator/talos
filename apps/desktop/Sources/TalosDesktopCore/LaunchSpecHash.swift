@@ -160,7 +160,7 @@ public enum WorkerEnvStripRules {
       .init(
         "login_env",
         .object([
-          .init("terminal_only", list(LoginShellEnv.denylist)), .init("channel_switch_always", list(LoginShellEnv.workerSwitchAlways)),
+          .init("billing", list(LoginShellEnv.billing)), .init("terminal_only", list(LoginShellEnv.denylist)), .init("channel_switch_always", list(LoginShellEnv.workerSwitchAlways)),
           .init("channel_switch_nochannel", list(LoginShellEnv.workerSwitchNoChannel)), .init("nochannel_suffix", .str(LoginShellEnv.noChannelSuffix)),
         ])),
       // WorkerSpec.build: never in a thread session's environment

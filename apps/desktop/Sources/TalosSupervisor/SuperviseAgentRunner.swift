@@ -99,12 +99,15 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   let run: SuperviseAgentRunner.Run
   let uid: uid_t
   private let started: @Sendable (Int32) -> Date?
+  /// How long a restart that timed out is given to show its new process, looked at once a second.
+  let newProcessWait: Double
   public init(
-    uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun,
+    uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun, newProcessWait: Double = 10,
     started: @escaping @Sendable (Int32) -> Date? = { ProcessInspect.basic($0).map { Date(timeIntervalSince1970: $0.startTime) } }
   ) {
     self.uid = uid
     self.run = run
+    self.newProcessWait = newProcessWait
     self.started = started
   }
 
@@ -138,11 +141,23 @@ public final class SdkHelperRestarter: @unchecked Sendable {
     if !fresh, let a = answers[commit] { return a }
     // not remembered: the next look asks again. The switch's own restart (`fresh`) does not wait: its caller reads any answer but refused as done.
     if !fresh, installing() { return .notYet }
-    // a timeout says nothing about whether the restart happened: the health proof (start times) decides, so it is not a failure here
-    beforeKick()
-    let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)
-    let a: AutoUpdate.MainRestart = out.ok || out.timedOut ? .started : .refused
+    // a timeout says nothing about whether the restart happened: it counts only when a new process shows, and is tried once more
+    let a: AutoUpdate.MainRestart = kickOnce() ?? kickOnce() ?? .refused
     answers[commit] = a
     return a
+  }
+
+  /// One kickstart; nil when it timed out and no helper started since it was asked.
+  private func kickOnce() -> AutoUpdate.MainRestart? {
+    beforeKick()
+    let asked = Date()
+    let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)
+    if !out.timedOut { return out.ok ? .started : .refused }
+    let until = ProcessInfo.processInfo.systemUptime + newProcessWait
+    while true {
+      if let at = SuperviseAgentRunner.helperStart(uid: uid, via: run, started: started), at > asked { return .started }
+      if ProcessInfo.processInfo.systemUptime >= until { return nil }
+      Thread.sleep(forTimeInterval: 1)
+    }
   }
 }

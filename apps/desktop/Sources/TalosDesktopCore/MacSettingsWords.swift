@@ -46,6 +46,7 @@ extension MacSettingsNativeRow {
     case .connectThisMac: return ("Connect this Mac", "So your phone can reach your agent through it.")
     case .signOutWindow: return ("Sign out of the Talos window", "")
     case .disconnectThisMac: return ("Disconnect this Mac", "")
+    case .agentCopy: return ("A copy of my agent", "")
     case .permissionMode: return ("How much my agent asks before it acts", "")
     case .notifications: return ("Notifications", "")
     case .filesAndFolders: return ("Files and folders", "")
@@ -84,6 +85,7 @@ extension MacSettingsNativeRow {
     case .copyTerminalCommand: return ("Copy the terminal command", "")
     case .copyJoinCommand: return ("Copy the command to join my agent", "")
     case .version: return ("Version", "")
+    case .removeTalos: return ("Remove Talos from this Mac", "Stops your agent and all that starts by itself. Your agent's things stay.")
     }
   }
 }

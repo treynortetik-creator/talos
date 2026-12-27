@@ -9,8 +9,10 @@ import {
   type Frame,
   helloFeatures,
   helloNeedsResend,
+  type MovedTo,
   newUlid,
   parseFrameText,
+  readCloseMoved,
   seqSeenIn,
   type WentBackT,
   WIDE_FEATURES_FEATURE,
@@ -65,6 +67,8 @@ export type ReadyFrame = Extract<Frame, { type: 'ready' }>
 /** Why this bridge itself hung up on a server before `ready`: it names another host, or its first frame could not be read. */
 export type DialRefusal = 'other_address' | 'unreadable'
 
+export type Moved = Partial<MovedTo> & { key_id: string }
+
 /** How a socket ended. The flags say what the close code alone can't: this end chose it, and why. */
 export type DialEnd = {
   code: number
@@ -73,6 +77,8 @@ export type DialEnd = {
   /** This dial was given up on because no `ready` came in time. */
   timedOut?: true
   refused?: DialRefusal
+  /** The server said why, to a hello signed with this key (`key_id`) or on its live connection: the owner let a new Mac take over. */
+  moved?: Moved
   /** This bridge closed it on purpose: a stop, or a redial at once. Not an outage. */
   own?: true
 }
@@ -319,8 +325,10 @@ export class RelayClient {
     } catch (e) {
       if (gen !== this.connectGen || this.stopped) return
       this.o.log.warn('not connecting: the relay did not take every device removal', { error: (e as Error).message })
-      this.lastCloseCode = e instanceof RelayHttpError && e.status === 401 ? WS_CLOSE.UNAUTHORIZED : 1006
-      this.onClose(this.lastCloseCode, false)
+      const refused = e instanceof RelayHttpError && e.status === 401
+      const moved = refused ? readCloseMoved(e.detail) : null // the server never says it here without the time
+      this.lastCloseCode = refused ? WS_CLOSE.UNAUTHORIZED : 1006
+      this.onClose(this.lastCloseCode, false, false, moved?.at ? { ...moved, key_id: key.keyId } : undefined)
       return
     }
     if (gen !== this.connectGen || this.stopped) return
@@ -368,7 +376,9 @@ export class RelayClient {
         this.o.events.onDisconnect({ code: ev.code, authed: wasAuthed, own: true })
         return
       }
-      this.onClose(ev.code, wasAuthed)
+      // only an answer to this key: before the hello was sent, or once this end hung up, the same words say nothing about it
+      const said = ev.code === WS_CLOSE.UNAUTHORIZED && sentHello && !this.refused ? readCloseMoved(ev.reason) : null
+      this.onClose(ev.code, wasAuthed, false, said ? { ...said, key_id: key.keyId } : undefined)
     }
     ws.onerror = () => {
       // 'close' follows; nothing to do here
@@ -404,11 +414,12 @@ export class RelayClient {
     this.onClose(1006, wasAuthed, timedOut)
   }
 
-  private onClose(code: number, wasAuthed: boolean, timedOut = false) {
+  private onClose(code: number, wasAuthed: boolean, timedOut = false, moved?: Moved) {
     this.o.events.onDisconnect({
       code,
       authed: wasAuthed,
       ...(timedOut ? { timedOut } : {}),
+      ...(moved ? { moved } : {}),
       ...(this.refused ? { refused: this.refused } : {}),
       ...(this.stopped ? { own: true } : {}),
     })

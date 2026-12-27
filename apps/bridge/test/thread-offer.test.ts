@@ -41,16 +41,8 @@ setDefaultTimeout(t(30_000))
 const HOUR = 3_600_000
 // message and card ids of the shape the wake file takes (a ULID after the prefix)
 const id = (s: string) => `m_01JBF3V7Q8K2M4N6P8R0S2T4${s}`
-const [A1, B1, D1, E1, F1, P1, SRUN, FTASK] = [
-  id('A1'),
-  id('B1'),
-  id('D1'),
-  id('E1'),
-  id('F1'),
-  id('P1'),
-  id('S1'),
-  id('T1'),
-]
+const [A1, B1, D1, E1] = [id('A1'), id('B1'), id('D1'), id('E1')]
+const [F1, P1, SRUN, FTASK] = [id('F1'), id('P1'), id('S1'), id('T1')]
 const [CARD1, CARD2] = ['c_01JBF3V7Q8K2M4N6P8R0S2T4D1', 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2']
 const SESSION_A = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const SESSION_B = '7a2d3b0f-5c4e-4d9f-8b82-3e6f9a1c4d52'
@@ -105,6 +97,13 @@ function workers(state = cur.state, over: Record<string, unknown> = cur.over) {
       threads: { trip: entry },
     }),
   )
+}
+
+/** The same for a thread that runs without a pane. */
+function sdkWorkers(state: string, over: Record<string, unknown>) {
+  workers(state, { runtime: 'sdk', ...over })
+  const { threads } = JSON.parse(readFileSync(join((h as Harness).home, 'workers.json'), 'utf8'))
+  writeFileSync(join((h as Harness).home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads }))
 }
 
 /** A hub with a dedicated thread `trip` and a sub-thread `packing` under it (led by trip). `quiet`: no poll of its own (a test that plays a restart ticks by hand). */
@@ -247,14 +246,7 @@ describe('a message the thread did not take is parked and offered, never given t
         at: new Date(clock.now()).toISOString(),
       },
     }
-    const write = (state: string, over: Record<string, unknown>) => {
-      workers(state, over)
-      const file = JSON.parse(readFileSync(join((h as Harness).home, 'workers.json'), 'utf8')) as {
-        threads: { trip: unknown }
-      }
-      writeFileSync(join((h as Harness).home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: file.threads }))
-    }
-    write('failed', gone)
+    sdkWorkers('failed', gone)
     const logged = [spyOn(ctx().log, 'info'), spyOn(ctx().log, 'warn')]
     await router().route(owner(A1))
     const c = await oneCard()
@@ -274,7 +266,7 @@ describe('a message the thread did not take is parked and offered, never given t
     expect(readWake((h as Harness).home, 'trip')).toBeUndefined()
 
     mkdirSync(cwd)
-    write('failed', gone)
+    sdkWorkers('failed', gone)
     await router().route(owner(B1, 'And this'))
     await idle()
     expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1, B1])
@@ -283,26 +275,40 @@ describe('a message the thread did not take is parked and offered, never given t
     expect(mainGot(B1)).toHaveLength(0)
   })
 
-  test('2d a setting stops the start: the reason is said once for two messages of a ChatGPT thread, and both go out after a restart', async () => {
+  test('2d a setting stops the start: each new message tries once more, the reason is said once, and what waits goes out with the next start', async () => {
     await hub({ agent: 'chatgpt' })
     const detail = `the agent folder: ${homedir()}/a/.claude/settings.json sets OTHER_SWITCH in env, which a thread session may not set: x`
-    workers('failed', { error: { code: 'start_failed', detail, at: new Date(clock.now()).toISOString() } })
+    const fail = async (code = 'start_failed') => {
+      sdkWorkers('failed', { error: { code, detail, at: new Date(clock.now()).toISOString() } })
+      clock.advance(1_000)
+      ;(h as Harness).bridge.optionCTick()
+      await idle()
+    }
+    const wake = () => readWake((h as Harness).home, 'trip')
+    await fail()
     await router().route(owner(A1))
-    await idle()
+    ;(h as Harness).bridge.optionCTick()
+    expect([wake()?.message_ids, store().offer(A1)]).toEqual([[A1], undefined]) // it is what starts the thread now
+    await fail()
+    expect(store().offer(A1)).toBeDefined()
     await router().route(owner(B1, 'And this'))
-    await idle()
+    expect(wake()?.message_ids).toEqual([A1, B1])
+    await fail()
     const why =
-      "A setting in your agent's folder isn't allowed in threads: OTHER_SWITCH. Ask your agent to remove it from its settings, then press Restart."
-    const said = systemRows().filter((t) => t.startsWith("Your message hasn't reached"))
+      "A setting in your agent's folder isn't allowed in threads: OTHER_SWITCH. Ask your agent to remove it from its settings, then write again or press Restart."
+    const said = systemRows().filter((t) => t.includes('OTHER_SWITCH'))
     expect(said).toEqual([
       `Your message hasn't reached Trip yet. It stays queued (it didn't start). ${why} What you sent goes out then.`,
     ])
     const item = router().status(router().workers.read(), { state: 'ok' }, clock.now()).threads[0]
     expect(item?.start_why).toBe(why)
     expect(item?.start_detail).toContain('~/a/.claude/settings.json sets OTHER_SWITCH')
-    workers('live', { error: null, started_at: new Date(clock.now()).toISOString() })
+    await fail('crash_loop')
+    await router().route(owner(D1, 'Hello?'))
+    expect(wake()?.message_ids).toEqual([A1, B1]) // a crash loop is not tried again
+    sdkWorkers('live', { error: null, started_at: new Date(clock.now()).toISOString() })
     ;(h as Harness).bridge.optionCTick()
-    expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1, B1])
+    expect(wake()?.message_ids).toEqual([A1, B1, D1])
   })
 
   test('3 the thread was switched off: the card says so, and offers Have Main take it and Drop it (waiting can never work)', async () => {

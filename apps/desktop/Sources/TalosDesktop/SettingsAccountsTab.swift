@@ -42,6 +42,7 @@ extension SettingsView {
           }
         }
       }
+      AgentCopyCard(model: model)
     }
   }
 

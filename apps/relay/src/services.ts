@@ -145,7 +145,9 @@ export interface RelayServices {
    * Set by the core runtime: the auth module calls it after it wrote a new active bridge key, so the hub can close a bridge
    * socket that was opened with another key. Absent on the unit-test fakes.
    */
-  onBridgeKeyRotated?: (newKeyId: string) => void
+  onBridgeKeyRotated?: (newKeyId: string, opts?: { moved?: string }) => void
+  /** Set by the core runtime: a new Mac's request, or the answer to one, changed, so the apps look again (presence `new_mac`). */
+  newMacChanged?: () => void
 }
 
 /** Hono app type shared by every sub-app. `routes.ts` puts the services on the context. */

@@ -1,6 +1,8 @@
 // `talos-app join --link <text> | --host <h> --code <c> [--replace] [--dev] [--json]`, and `talos-app join --undo [--json]`: join a
 // server someone else hosts, with the invite they sent. No Terminal: the Mac app runs it and reads the one JSON line.
 //
+// `talos-app join --ask --host <h> [--name <n>]` needs no invite: a connected device of the owner lets this Mac in (new-mac-ask.ts).
+//
 // What it guarantees, because an invite comes from someone else:
 // - A computer that already works with another server is never repointed without `--replace` (the app passes it after the owner
 //   says yes). The refusal comes BEFORE anything is written (not even a lock) and before the new server is contacted:
@@ -17,6 +19,7 @@
 // The fingerprint is worked out here from the key, never taken from the server.
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -29,6 +32,7 @@ import {
 } from '@talos-app/protocol'
 import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
+import { DeviceStore } from './devices.ts'
 import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
 import { joinRequestBody, refusalWhy } from './join-replace.ts'
@@ -47,6 +51,8 @@ import {
   storedKeyOf,
   writeKeyFile,
 } from './keys.ts'
+import { forgetMovedAway } from './moved-away.ts'
+import { askToTakeOver, type NewMacAsk, trustConnected } from './new-mac-ask.ts'
 import { preInviteRelease } from './relay/invite-cli.ts'
 import { RelayHttp } from './relay-http.ts'
 
@@ -92,7 +98,8 @@ export type JoinResult =
       need?: 'replace' | 'discard_unfinished' | 'undo' | 'rejoin'
       current_host?: string
     }
-export type Invite = { origin: string; host: string; code: string }
+/** `ask`: no invite. A connected device of the owner is asked instead (new-mac-ask.ts), and `code` is empty. */
+export type Invite = { origin: string; host: string; code: string; ask?: NewMacAsk }
 
 /** The invite named by the arguments, or null. `--link` is the whole pasted text; `--host` and `--code` are its two halves. */
 export function inviteFrom(a: { link?: string; host?: string; code?: string }): Invite | null {
@@ -613,11 +620,55 @@ export async function joinServer(
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
     if (leaving && !replace) return needReplace(current)
-    const at = { leaving, current, marker, replace }
+    // a request takes the place of whatever key the server trusts, as --replace does: always a new key, and nothing to undo afterwards
+    const at = { leaving, current, marker, replace: replace || invite.ask !== undefined }
     return await withRestart(p, deps, () => joinLocked(p, invite, deps, detail, lock, at))
   } finally {
     lock.release()
   }
+}
+
+/** Hands the invite in. Null when the relay said ok; otherwise the answer to give. */
+async function redeemInvite(
+  p: BridgePaths,
+  invite: Invite,
+  key: KeyMaterial,
+  fetchFn: typeof fetch,
+  at: { leaving: boolean; replace: boolean },
+  fresh: boolean,
+): Promise<JoinResult | null> {
+  // --replace on the server this Mac already works with: the key in use vouches for the new one (join-replace.ts)
+  const vouch = at.replace && fresh && !at.leaving && existsSync(p.bridgeKey) ? p.bridgeKey : undefined
+  const body = await joinRequestBody(invite, key, vouch)
+  let res: Response
+  let json: unknown
+  try {
+    res = await fetchFn(`${invite.origin}/bridge/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_MS),
+    })
+    json = await readJsonCapped(res)
+  } catch {
+    return { ok: false, why: JOIN_WHY.unreachable } // the candidate stays: the relay may have enrolled it and the answer got lost
+  }
+  if (res.status === 429) return { ok: false, why: JOIN_WHY.tooMany }
+  const r = json as { ok?: unknown; reason?: unknown } | null
+  if (!(res.ok && r?.ok === true)) {
+    const why =
+      !res.ok && r?.ok === false && typeof r.reason === 'string' ? refusalWhy(r.reason, at.replace) : undefined
+    if (!why && (res.status === 404 || res.status === 405)) {
+      const release = await preInviteRelease(invite.origin, fetchFn)
+      if (release) return { ok: false, code: 'relay_too_old', release, why: JOIN_WHY.older(release) }
+    }
+    // the candidate goes only when the relay says the code is spent, out of time or cancelled: then no retry can reach it
+    if (fresh && typeof r?.reason === 'string' && ['used', 'expired', 'revoked'].includes(r.reason))
+      removeFile(candidatePath(p, invite.host))
+    return { ok: false, why: why ?? JOIN_WHY.unreachable } // else: a web page, a proxy, a relay with no join route
+  }
+  return null
 }
 
 async function joinLocked(
@@ -659,41 +710,15 @@ async function joinLocked(
   }
   if (!key) return { ok: false, why: JOIN_WHY.setup }
   const fetchFn = deps.fetch ?? fetch
-  // --replace on the server this Mac already works with: the key in use vouches for the new one (join-replace.ts)
-  const vouch = at.replace && fresh && !at.leaving && existsSync(p.bridgeKey) ? p.bridgeKey : undefined
-  const body = await joinRequestBody(invite, key, vouch)
-  let res: Response
-  let json: unknown
-  try {
-    res = await fetchFn(`${invite.origin}/bridge/join`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(REQUEST_MS),
-    })
-    json = await readJsonCapped(res)
-  } catch {
-    return { ok: false, why: JOIN_WHY.unreachable } // the candidate stays: the relay may have enrolled it and the answer got lost
-  }
-  if (res.status === 429) return { ok: false, why: JOIN_WHY.tooMany }
-  const r = json as { ok?: unknown; reason?: unknown } | null
-  if (!(res.ok && r?.ok === true)) {
-    const why =
-      !res.ok && r?.ok === false && typeof r.reason === 'string' ? refusalWhy(r.reason, at.replace) : undefined
-    if (!why && (res.status === 404 || res.status === 405)) {
-      const release = await preInviteRelease(invite.origin, fetchFn)
-      if (release) return { ok: false, code: 'relay_too_old', release, why: JOIN_WHY.older(release) }
-    }
-    // the candidate goes only when the relay says the code is spent, out of time or cancelled: then no retry can reach it
-    if (fresh && typeof r?.reason === 'string' && ['used', 'expired', 'revoked'].includes(r.reason))
-      removeFile(candidatePath(p, invite.host))
-    return { ok: false, why: why ?? JOIN_WHY.unreachable } // else: a web page, a proxy, a relay with no join route
-  }
+  const asked = invite.ask ? await askToTakeOver(invite, key, invite.ask, fetchFn) : { devices: [] }
+  if (typeof asked === 'string') return { ok: false, why: asked }
+  const no = invite.ask ? null : await redeemInvite(p, invite, key, fetchFn, at, fresh)
+  if (no) return no
   // The relay says ok. Believe it only when it also accepts a signed request from this key.
   if (!(await relayAcceptsKey(invite.origin, key, fetchFn))) return { ok: false, why: JOIN_WHY.notAccepted }
   if (!lock.held()) return { ok: false, why: JOIN_WHY.busy } // the lock was taken over while we waited: do not change anything
   try {
+    trustConnected(new DeviceStore(p.devicesJson), asked, new Date().toISOString())
     if (fresh) {
       if (!plainKeyDir(p))
         throw new Error(`the key folder ${p.bridgeKeyJoinDir} changed under the join; nothing was changed`)
@@ -750,6 +775,7 @@ async function joinLocked(
       dropUndoNotes(p) // the next successful join ends the chance to undo the last replace
     }
     sweepKept(p) // whichever way the join went: it is saved, so no kept undo state is needed any more
+    forgetMovedAway(p.home) // the server takes this Mac again, also when its agent had moved to another one
   } catch (e) {
     detail(`talos-app: ${(e as Error).message}`)
     try {
@@ -917,7 +943,7 @@ export async function discardUnfinished(
 // ---- the command ---------------------------------------------------------------------------------------------------------
 
 const USAGE =
-  'usage: talos-app join --link <invite text, or - to read it from stdin> [--replace] [--dev] [--json] | --host <host> --code <code> [--replace] [--dev] [--json] | --undo [--json] | --discard-unfinished [--json]'
+  'usage: talos-app join --link <invite text, or - to read it from stdin> [--replace] [--dev] [--json] | --host <host> --code <code> [--replace] [--dev] [--json] | --ask --host <host> [--name <name>] [--replace] [--dev] [--json] | --undo [--json] | --discard-unfinished [--json]'
 
 export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: JoinCliDeps): Promise<number> {
   const wantJson = args.includes('--json')
@@ -930,6 +956,8 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
     dev?: boolean
     undo?: boolean
     'discard-unfinished'?: boolean
+    ask?: boolean
+    name?: string
   }
   try {
     values = parseArgs({
@@ -943,6 +971,8 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
         dev: { type: 'boolean' },
         undo: { type: 'boolean' },
         'discard-unfinished': { type: 'boolean' },
+        ask: { type: 'boolean' },
+        name: { type: 'string' },
       },
       strict: true,
     }).values
@@ -963,6 +993,16 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
     (values.link !== undefined || values.host !== undefined || values.code !== undefined || values.replace)
   )
     return usageError(io, wantJson, JOIN_WHY.usageUndo)
+  if (
+    (values.ask || values.name !== undefined) &&
+    (!values.ask ||
+      !values.host ||
+      values.link !== undefined ||
+      values.code !== undefined ||
+      values.undo ||
+      values['discard-unfinished'])
+  )
+    return usageError(io, wantJson, JOIN_WHY.usageAsk)
   if (values.link !== undefined && (values.host !== undefined || values.code !== undefined))
     return usageError(io, wantJson, JOIN_WHY.usage)
   const finish = (r: JoinResult): number => {
@@ -974,6 +1014,24 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
   if (deps.fromAgent) return finish({ ok: false, why: JOIN_WHY.agent })
   if (values['discard-unfinished']) return finish(await discardUnfinished(env, deps, (l) => io.err(l)))
   if (values.undo) return finish(await undoJoin(env, (l) => io.err(l)))
+  if (values.ask) {
+    const server = parseInvite(values.host ?? '')
+    if (!server || (isDevInvite(server) && !(values.dev || deps.devAllowed)))
+      return finish({ ok: false, why: JOIN_WHY.askWrongHost })
+    const ask: NewMacAsk = {
+      name: values.name ?? hostname().replace(/\.local$/, ''),
+      sleep: (ms) => io.sleep(ms),
+      // one line before the answer's own, at once: the app opens the page and shows the words while this waits
+      show: (s) =>
+        io.out(
+          values.json
+            ? JSON.stringify({ ask: s })
+            : `Sign in here, in a browser on this Mac:\n${s.url}\nThen say yes on a connected phone or browser. It shows these four words: ${s.words.join(' ')}`,
+        ),
+    }
+    const to = { origin: server.origin, host: server.host, code: '', ask }
+    return finish(await joinServer(env, to, deps, (l) => io.err(l), values.replace === true))
+  }
   // `--link -`: the code never goes in argv (where `ps` shows it for the whole join)
   let link = values.link
   if (link === '-') {

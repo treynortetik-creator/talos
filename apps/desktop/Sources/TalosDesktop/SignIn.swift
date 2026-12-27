@@ -7,7 +7,7 @@ import TalosSupervisor
 @MainActor
 enum SignInAction {
   static func start(model: SupervisorController) {
-    guard !OwnWindowGate.active else { return }  // before the sign-out below
+    guard !OwnWindowGate.active, !MovedAwayController.shared.show() else { return }  // before the sign-out below
     wire(model: model)
     let web = WebController.shared
     // a window signed in as a device this Mac has not pinned has no pairing to do: it signs out first, then connects (#1362)

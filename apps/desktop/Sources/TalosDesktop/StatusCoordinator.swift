@@ -207,6 +207,8 @@ final class StatusCoordinator: ObservableObject {
     let session: HealthModel.Session
     if !model.configured {
       session = .notConfigured
+    } else if MovedAwayController.shared.moved != nil {
+      session = .stopped(MovedAway.menuLine)
     } else {
       session = Self.session(phase: st.phase, onSdk: st.mainRuntime == .sdk, activity: st.agentActivity, helperStopped: helperStopped, quitStopping: SuperviseAgentHost.shared.quitStopping)
     }

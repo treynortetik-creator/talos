@@ -39,17 +39,20 @@ import { ownerHost } from '../platform.ts'
 import { appPythonLaunch } from '../talos-python.ts'
 import { identityEnv } from './chronos-identity.ts'
 import { doctorCommand, noteChronos, withTalosAppPath } from './doctor-command.ts'
-import { ISSUES, NAMES_JOBS } from './health-issues.ts'
+import { ISSUES, NAMES_JOBS, TIMER_NOT_BACK, TIMER_OUT } from './health-issues.ts'
 import { cannotRunText, heldJobsText, listIds, unreadableText } from './health-text.ts'
 import { headlessOffMac } from './off-mac.ts'
 import { loadTick, restartTick, startLook, type ToolRun } from './restart-tick.ts'
 import {
   behindIssue,
   type CopyEnv,
+  putTimerBack,
   type RefreshRun,
   STILL_UPDATING,
   schedulerCopy,
   starterGone,
+  timerOut,
+  timerOutAgeS,
   type UpdateResult,
   updatePending,
   updateRunning,
@@ -466,13 +469,25 @@ export class ChronosAdapter implements SchedulerAdapter {
    * Off a Mac, a snapshot that can't be read, or no beat at all, is no.
    */
   private async tickAlive(): Promise<boolean> {
-    if ((this.o.ownerHost ?? ownerHost()) === 'mac') return true
+    return this.onMac() || tickBeating(await this.beatAge())
+  }
+  private async beatAge(): Promise<number | null> {
     try {
       const p = parseChronosSnapshot(await this.raw(['snapshot']))
-      return p.ok && tickBeating(p.head.tick_age_s)
+      return p.ok ? p.head.tick_age_s : null
     } catch {
-      return false
+      return null
     }
+  }
+  /** The timer is not on this Mac, and nothing else of the owner's starts the tick: no beat lately, or none since the timer was taken out. */
+  private isOff(ageS: number | null): boolean {
+    if (!this.onMac() || !timerOut(this.copyEnv())) return false
+    const out = timerOutAgeS(this.copyEnv())
+    return !tickBeating(ageS) || (out !== undefined && (ageS ?? 0) >= out)
+  }
+  /** `talos-app schedules on`: are the schedules off because the timer is not on this Mac? */
+  async schedulesOff(): Promise<boolean> {
+    return this.isOff(await this.beatAge())
   }
 
   // ---- the one writer -------------------------------------------------------------------------------------------
@@ -880,7 +895,10 @@ export class ChronosAdapter implements SchedulerAdapter {
     }
     if (h.tcc_suspected) add(issueFor('tcc_suspected', since, null))
     if (h.registry_synced_folder) add(issueFor('registry_synced_folder', since, null))
-    if (h.tick_age_s !== null && h.tick_age_s > TICK_STALE_S) add(issueFor('tick_missing', since, null))
+    // a timer that was taken out is said at once, not when its last beat is old
+    const off = jobs.length > 0 && this.isOff(h.tick_age_s)
+    if (off || (h.tick_age_s !== null && h.tick_age_s > TICK_STALE_S))
+      add({ ...issueFor('tick_missing', since, null), ...(off ? TIMER_OUT : {}) })
     const behind = this.onMac() ? behindIssue(schedulerCopy(this.copyEnv())) : null
     if (behind) add(behind)
     const lists = [...this.unreadableLists.keys()]
@@ -960,6 +978,7 @@ export class ChronosAdapter implements SchedulerAdapter {
    * Restart scheduler: launchd's kickstart on a Mac, the systemd user timer on Linux; behind `runTool`, so tests never touch either.
    * A scheduler that is behind this Talos is brought up to date first. `ok` means that the update (if one was due) finished AND launchd
    * has the tick; anything less says what did happen, both halves. While a refresh is replacing files the tick is not touched at all.
+   * A timer that Remove Talos took out is put back first, unless something else of the owner's starts the tick.
    */
   async restartScheduler() {
     this.invalidate()
@@ -967,6 +986,17 @@ export class ChronosAdapter implements SchedulerAdapter {
     let notUpdated = ''
     if (this.onMac()) {
       if (updateRunning(this.copyEnv())) return { ok: false, text: STILL_UPDATING }
+      if (await this.schedulesOff()) {
+        const back = await putTimerBack(this.copyEnv(), {
+          env: this.env(),
+          ...(this.o.copy?.run ? { run: this.o.copy.run } : {}),
+        })
+        if (back === null) return { ok: false, text: STILL_UPDATING }
+        if (!back) return { ok: false, text: TIMER_NOT_BACK }
+        const l = await loadTick(tools)
+        this.invalidate()
+        return l.ok ? { ok: true, text: 'Your schedules are on again.' } : l
+      }
       const c = schedulerCopy(this.copyEnv())
       if ((c?.state === 'behind' && !c.gone) || starterGone(this.copyEnv())) {
         const u = await this.updateScheduler()

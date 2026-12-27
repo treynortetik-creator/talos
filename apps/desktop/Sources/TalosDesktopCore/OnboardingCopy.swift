@@ -256,7 +256,7 @@ public enum OnboardingCopy {
       helloStatusConnected, helloStatusNoPhone,
       awakeTitle(battery: true), awakeTitle(battery: false), awakeBody, awakeYes, awakeYesBody, awakeNo, awakeNoBody, awakeLidNote,
     ]
-    s += PastChatsCopy.all + PermissionMode.allCases.map(welcomeMode)
+    s += AgentRestore.all + PastChatsCopy.all + PermissionMode.allCases.map(welcomeMode)
     s += readyLines + welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
     return s
   }

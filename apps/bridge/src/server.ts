@@ -34,6 +34,7 @@ import {
   writePidFile,
 } from './lifecycle.ts'
 import { createLogger } from './log.ts'
+import { movedAwayHere } from './moved-away.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
@@ -113,6 +114,7 @@ async function main() {
         ? { pollMs: Number(process.env.TALOS_APP_POLL_MS) }
         : {}),
       ...(instance ? { instance } : {}),
+      onMovedAway: movedAwayHere(env, log),
       // the version `talos-app rollback` can return to: recorded when the relay answers, not merely when the process starts
       onHealthyStart: () => {
         const r = recordHealthyStart({ file: p.goodStarts, repoDir: REPO_DIR, started: BRIDGE_COMMIT })

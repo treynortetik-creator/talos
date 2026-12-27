@@ -83,8 +83,8 @@ const where = (e: CopyEnv) => {
   }
 }
 
-/** undefined: nothing to say. No Chronos under launchd, or one that is not Talos's (the kit's rule, chronos_record_is_ours). */
-export function schedulerCopy(e: CopyEnv): SchedulerCopy | undefined {
+/** The Chronos under launchd, when Talos set it up (the kit's rule, chronos_record_is_ours); undefined when there is none or it is not Talos's. */
+function talosScheduler(e: CopyEnv) {
   const { home, raw, shipped, talos, agents } = where(e)
   const plist = text(join(agents, `${TICK_LABEL}.plist`))
   const runs = /<string>([^<]+)\/bin\/chronos-tick\.sh<\/string>/.exec(plist)?.[1]
@@ -102,9 +102,21 @@ export function schedulerCopy(e: CopyEnv): SchedulerCopy | undefined {
     recorded !== undefined && recorded === real(vendor) && text(join(talos, 'chronos-old-clone-told')) === ''
   if (!(gone || talosCheckout || oldClone || (recorded !== undefined && recorded === ours))) return undefined
 
+  const copy = join(home, '.local', 'share', 'chronos')
   const at = real(runs)
-  if (at === undefined) return undefined // the tick has nothing to run: the health check on its beat says that
-  if (at !== real(join(home, '.local', 'share', 'chronos')) && at !== recorded && at !== ours) return undefined
+  // its folder is gone: whose it was, only the path says
+  if (at === undefined) return runs === record || runs === copy ? { at, ours, shipped, record, gone } : undefined
+  if (at !== real(copy) && at !== recorded && at !== ours) return undefined
+  return { at, ours, shipped, record, gone }
+}
+
+export const schedulerIsTalos = (e: CopyEnv): boolean => talosScheduler(e) !== undefined
+
+/** undefined: nothing to say. No Chronos under launchd, or one that is not Talos's. */
+export function schedulerCopy(e: CopyEnv): SchedulerCopy | undefined {
+  const found = talosScheduler(e)
+  if (found?.at === undefined) return undefined // the tick has nothing to run: the health check on its beat says that
+  const { at, ours, shipped, record, gone } = found
   if (at === ours || FOLDERS.every((d) => sameTree(join(shipped, d), join(at, d)))) return { state: 'current' }
   const since = statSync(join(at, 'lib', 'chronoslib.py'), { throwIfNoEntry: false }) ?? lstatSync(at)
   return { state: 'behind', since: since.mtime.toISOString(), ...(gone ? { gone: record } : {}) }
@@ -201,11 +213,16 @@ export function updateRunning(e: CopyEnv): boolean {
 }
 
 /** Runs the script and gives the one line it said, or null when it was still going after `answerMs` (it then finishes by itself). */
-export type RefreshRun = (script: string, env: Record<string, string>, answerMs: number) => Promise<string | null>
+export type RefreshRun = (
+  script: string,
+  env: Record<string, string>,
+  answerMs: number,
+  args?: readonly string[],
+) => Promise<string | null>
 
 /** In a session of its own and never killed from here: it has its own deadlines, and a stop halfway would leave half a copy. */
-export const runRefresh: RefreshRun = async (script, env, answerMs) => {
-  const child = spawn('/bin/bash', [script], { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+export const runRefresh: RefreshRun = async (script, env, answerMs, args = []) => {
+  const child = spawn('/bin/bash', [script, ...args], { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
   let out = ''
   child.stdout.setEncoding('utf8').on('data', (d: string) => {
     out += d
@@ -227,6 +244,65 @@ const DONE = /^(The scheduler was updated too\.|Your scheduler now runs from the
 const OTHER_RUN = "The scheduler wasn't updated this time (another update was doing it)."
 export const STILL_UPDATING = 'The scheduler is still updating. Check again in a minute.'
 
+/** What the scheduler's own scripts are told, beside what the bridge gives them. */
+function scriptEnv(e: CopyEnv, given: Record<string, string>): Record<string, string> {
+  const { home, raw } = where(e)
+  const env: Record<string, string> = { ...given, HOME: home }
+  for (const k of ['XDG_CONFIG_HOME', 'CHRONOS_LAUNCHAGENTS_DIR', 'TALOS_VENDOR_DIR', 'TALOS_PYTHON']) {
+    const v = raw[k]
+    if (v) env[k] = v
+  }
+  return env
+}
+
+/**
+ * This Talos's own scheduler is set up, and its timer is not on this Mac: "Remove Talos from this Mac" took it out and Talos was opened
+ * again (launchd-off-all.ts), or an uninstall did. The jobs are all there, and launchd has no file to load.
+ */
+export function timerOut(e: CopyEnv): boolean {
+  const { home, shipped, talos, agents } = where(e)
+  const record = text(join(talos, 'chronos-dir'))
+  const ours = real(shipped)
+  return (
+    ours !== undefined &&
+    isAbsolute(record) &&
+    real(record) === ours &&
+    isFile(e.config ?? join(home, '.config', 'chronos', 'config.json')) &&
+    lstatSync(join(agents, `${TICK_LABEL}.plist`), { throwIfNoEntry: false }) === undefined
+  )
+}
+
+/** How long ago (s) Chronos's uninstaller took the timer out, by the note it leaves; undefined: no note. */
+export function timerOutAgeS(e: CopyEnv): number | undefined {
+  const note = statSync(join(where(e).home, '.chronos', 'timer-removed'), { throwIfNoEntry: false })
+  return note && Math.max(0, Math.floor((Date.now() - note.mtimeMs) / 1000))
+}
+
+/** Puts that timer back with Chronos's own installer, which keeps the config and the jobs. Null: it is still at it. */
+export async function putTimerBack(
+  e: CopyEnv,
+  o: { env: Record<string, string>; answerMs?: number; run?: RefreshRun },
+): Promise<boolean | null> {
+  const { home, shipped } = where(e)
+  if (!o.run && (testRootOf(undefined) !== undefined || notOwnHome(home))) return false
+  const args = ['--quiet']
+  try {
+    const c = JSON.parse(text(e.config ?? join(home, '.config', 'chronos', 'config.json')))
+    // the installer makes the folder it is not told of
+    if (typeof c.workspace === 'string' && c.workspace)
+      args.push(
+        '--workspace',
+        c.workspace.replace(/^~(?=\/|$)/, () => home),
+      )
+    if (Number.isInteger(c.ui_port)) args.push('--port', String(c.ui_port))
+  } catch {
+    return false // a config that can't be read runs no schedule
+  }
+  const env = scriptEnv(e, { ...o.env, ...(e.config ? { CHRONOS_CONFIG: e.config } : {}) })
+  const said = await (o.run ?? runRefresh)(join(shipped, 'install.sh'), env, o.answerMs ?? UPDATE_ANSWER_MS, args)
+  return said === null ? null : !timerOut(e)
+}
+
 /**
  * Brings the scheduler up to this checkout. Success needs both: the script says it finished, and the files that run are this Talos's.
  * The files alone prove nothing: the installer copies them first, and can then fail to load the tick.
@@ -235,15 +311,11 @@ export async function updateScheduler(
   e: CopyEnv,
   o: { env: Record<string, string>; answerMs?: number; unseen?: boolean; run?: RefreshRun },
 ): Promise<UpdateResult> {
-  const { home, raw, shipped } = where(e)
+  const { home, shipped } = where(e)
   // the real script only for this user's own scheduler: never from a test, never for a pretend home
   if (!o.run && (testRootOf(undefined) !== undefined || notOwnHome(home)))
     return { how: 'not', text: "Talos won't update the scheduler here: this bridge's home folder is not your own." }
-  const env = { ...o.env, HOME: home, ...(o.unseen ? { CHRONOS_OLD_CLONE_UNSEEN: '1' } : {}) }
-  for (const k of ['XDG_CONFIG_HOME', 'CHRONOS_LAUNCHAGENTS_DIR', 'TALOS_VENDOR_DIR', 'TALOS_PYTHON']) {
-    const v = raw[k]
-    if (v) (env as Record<string, string>)[k] = v
-  }
+  const env = scriptEnv(e, { ...o.env, ...(o.unseen ? { CHRONOS_OLD_CLONE_UNSEEN: '1' } : {}) })
   const said = await (o.run ?? runRefresh)(join(shipped, 'refresh-live.sh'), env, o.answerMs ?? UPDATE_ANSWER_MS)
   if (said === null || said.startsWith(OTHER_RUN)) return { how: 'busy', text: STILL_UPDATING }
   const current = schedulerCopy(e)?.state === 'current'

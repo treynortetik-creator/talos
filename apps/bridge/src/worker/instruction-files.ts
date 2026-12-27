@@ -194,6 +194,16 @@ export function instructionsText(
   return { text: `${INSTRUCTIONS_HEADING}${left}\n\n${parts.join('\n\n')}`, files, skipped }
 }
 
+/** The files `instructionsText` handed over in this prompt; only its own token marks one, so no file can name another. */
+export function handedFiles(prompt: string): string[] {
+  const at = prompt.indexOf(INSTRUCTIONS_HEADING) // the first: a file's own text comes after it
+  if (at < 0) return []
+  const block = prompt.slice(at)
+  const token = /^<<<instruction-file ([0-9a-f]+) /m.exec(block)?.[1]
+  const start = `<<<instruction-file ${token} `
+  return block.split('\n').flatMap((l) => (l.startsWith(start) && l.endsWith('>>>') ? [l.slice(start.length, -3)] : []))
+}
+
 /** Whether a rule file's frontmatter scopes it to some files (`paths`), or cannot be read for certain. */
 function ruleIsScoped(text: string): boolean {
   try {

@@ -19,6 +19,7 @@ import {
 } from '@talos-app/protocol'
 import {
   ALWAYS_DROP,
+  BILLING_ENV,
   INHERITED_CLAUDE_PREFIX,
   isInheritedClaudeVar,
   KEEP,
@@ -463,6 +464,7 @@ export const WORKER_ENV_STRIP_RULES = {
   },
   // buildLaunchEnv's own (launch-env.ts), applied to the login environment before the start sees it (Fable R1-5)
   launch_env: {
+    billing: [...BILLING_ENV].sort(),
     terminal_only: [...TERMINAL_ONLY].sort(),
     channel_switch_always: [...CHANNEL_SWITCH_ALWAYS].sort(),
     channel_switch_nochannel: [...CHANNEL_SWITCH_NOCHANNEL].sort(),

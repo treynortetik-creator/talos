@@ -35,6 +35,14 @@ extension SettingsView {
         }
       }
       SettingsSection(title: "Logs and files") { fileRows }
+      SettingsSection(title: "Remove Talos") {
+        SettingsCard {
+          SettingsMacRow(.removeTalos, line: removal.isRunning ? MacWords.removeRunning : nil) {
+            Button("Remove\u{2026}") { removal.run(model: model) }.buttonStyle(SettingsPillStyle()).disabled(removal.isRunning)
+              .accessibilityLabel(MacSettingsNativeRow.removeTalos.title)
+          }
+        }
+      }
     }
   }
 
@@ -54,7 +62,7 @@ extension SettingsView {
           if !helper.quitStopping { setupButtons(blocked: !blockers.isEmpty) }
           applyCaption
           ForEach(Array(helperLines.enumerated()), id: \.offset) { _, line in SettingsCaption(line, size: 12) }
-          DisclosureGroup(OnboardingCopy.details) {
+          SettingsDetails(title: OnboardingCopy.details) {
             SettingsCaption(detailLines.joined(separator: "\n"), size: 12)
               .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
           }
@@ -121,7 +129,7 @@ extension SettingsView {
   /// The same in an engineer's words.
   private var detailLines: [String] {
     (setupFace == nil ? [] : [model.statusLine]) + (model.status.mainRuntime.map { [MainRuntimeChoice.menuLine($0, advanced: true)] } ?? [])
-      + [SuperviseAgent.advancedLine(helper.state)]
+      + [SuperviseAgent.advancedLine(helper.state)] + (model.workers?.leavesOutKey() == true ? [MacSettingsText.keyLeftOut] : [])
   }
 
   /// Changes apply the next time your agent starts. A saved change the running agent does not have yet says so with one button

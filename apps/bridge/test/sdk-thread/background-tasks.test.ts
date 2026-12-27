@@ -335,7 +335,7 @@ it('an update that ends background work under a quiet thread wakes it once and n
       await next.runner.restore()
       await flush()
       const said = next.sent().map((m) => m.message.content)
-      expect(said).toEqual(parked || again ? [] : [expect.stringContaining('"sort the photos"')])
+      expect(said).toEqual(parked || again ? [] : [expect.stringMatching(/"sort the photos"\. Start none of it again/)])
       if (!parked && !again) await next.finish()
       next.runner.detach()
       x.store.map.clear()
@@ -365,8 +365,10 @@ it('a helper that keeps dying wakes a thread for its lost work once an hour, and
   for (let i = 0; i < 5; i++) {
     x = await restarted(x)
     wakes += x.sent().length
-    if (x.state() === 'running') work(x)
-    await flush()
+    if (x.state() === 'running') {
+      work(x)
+      await x.finish() // between two turns: a cut one is the owner's to decide
+    }
   }
   expect([wakes, x.state(), x.runner.owedIds()]).toEqual([1, 'parked', []])
   await x.sleep(60 * MIN)
@@ -381,4 +383,23 @@ it('a helper that keeps dying wakes a thread for its lost work once an hour, and
   await flush()
   await y.runner.park(THREAD.id, 'owner') // waits for the turn's end
   expect((await restarted(y)).sent()).toEqual([])
+})
+
+it('a cut turn with background work: a newer message starts none of it again, the owner’s Go on may', async () => {
+  for (const goOn of [false, true]) {
+    const x = plain()
+    await x.wake()
+    const tasks = [{ task_id: 't1', task_type: 'local_bash', description: 'sort the photos' }]
+    x.sdk.last().say({ type: 'system', subtype: 'background_tasks_changed', tasks } as never)
+    const content = [{ type: 'tool_use', id: 'u', name: 'Bash', input: {} }]
+    x.sdk.last().say({ type: 'assistant', message: { content } } as never)
+    await flush()
+    x.runner.detach()
+    const next = plain({}, () => THREAD, {}, { goneOn: () => goOn })
+    for (const [id, saved] of x.store.map) next.store.map.set(id, structuredClone(saved))
+    await next.runner.restore()
+    await next.wake()
+    const said = next.sent().map((m) => /Resume or start again|Start none of it again/.exec(m.message.content)?.[0])
+    expect(said).toEqual([goOn ? 'Resume or start again' : 'Start none of it again'])
+  }
 })

@@ -3,6 +3,7 @@ import {
   BRIDGE_HTTP_SKEW_S,
   b64urlDecode,
   bridgeKeyId,
+  CLOSE_MOVED,
   FORM_SENDABLE_TYPES,
   parseBridgeAuthHeader,
   verifyBridgeHttp as verifyBridgeHttpSignature,
@@ -12,6 +13,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { hasBodyBytes } from '../core/body-guard.ts'
 import type { AppEnv } from '../services.ts'
 import type { AuthContract, BridgeAuthResult, Session } from './contract.ts'
+import { movedKey, movedReason } from './new-mac-store.ts'
 import type { AuthState } from './state.ts'
 import { COOKIE_NAME, clientIp, readCookie, relayHost, sessionCookie, sessionTtlMs } from './util.ts'
 
@@ -121,6 +123,12 @@ export function createAuthImplementation(
     // old-key redial around a rotation must not add up to the per-address block.
     if (!key && activeOnly && core.trustedKeys().some((k) => k.keyId === hello.key_id))
       return { ok: false, reason: 'previous key' }
+    // the owner let a new Mac take over: the old one is told so, and its redials are no break-in (they often share the new Mac's address)
+    const moved = key ? null : movedKey(core.db, hello.key_id)
+    if (moved) {
+      const proven = moved.pubkey !== null && (await verifyChallenge(moved.pubkey, challenge, hello.sig))
+      return { ok: false, reason: proven ? movedReason(core.db) : CLOSE_MOVED } // a key's id is no secret: where the agent went is
+    }
     if (!key) return fail('unknown key_id')
     if (bridgeKeyId(b64urlDecode(key.publicKeyB64)) !== hello.key_id) return fail('unknown key_id')
     if (!(await verifyChallenge(key.publicKeyB64, challenge, hello.sig))) return fail('bad signature')
@@ -130,22 +138,33 @@ export function createAuthImplementation(
     return { ok: true, keyId: key.keyId }
   }
 
+  /** Asked after a signature was checked: a new Mac may have taken over during that wait, and the old key ends at once. */
+  const stillTrusted = (keyId: string) => core.trustedKeys().some((k) => k.keyId === keyId)
+
   const verifyBridgeHttp: AuthContract['verifyBridgeHttp'] = async (c, body) => {
     const url = new URL(c.req.url)
-    const res = await verifyBridgeHttpSignature({
-      header: c.req.header('authorization') ?? '',
-      method: c.req.method,
-      pathWithQuery: url.pathname + url.search,
-      body,
-      nowS: Math.floor(services.clock.now() / 1000),
-      keys: core.trustedKeys(),
-    })
+    const signedBy = (keys: { keyId: string; publicKeyB64: string }[]) =>
+      verifyBridgeHttpSignature({
+        header: c.req.header('authorization') ?? '',
+        method: c.req.method,
+        pathWithQuery: url.pathname + url.search,
+        body,
+        nowS: Math.floor(services.clock.now() / 1000),
+        keys,
+      })
+    const res = await signedBy(core.trustedKeys())
     if (!res.ok) {
       // the Mac sends its removals before it dials: with a key this relay does not know, it never gets to the hello
-      if (res.reason === 'unknown_key' && url.pathname.startsWith('/bridge/devices/'))
-        helloRefusedAt = services.clock.now()
+      const keyId = parseBridgeAuthHeader(c.req.header('authorization') ?? '')?.keyId ?? ''
+      if (res.reason === 'unknown_key' && url.pathname.startsWith('/bridge/devices/')) {
+        const moved = movedKey(core.db, keyId)
+        if (!moved) helloRefusedAt = services.clock.now()
+        else if (moved.pubkey && (await signedBy([{ keyId, publicKeyB64: moved.pubkey }])).ok)
+          return { ok: false, reason: movedReason(core.db) }
+      }
       return { ok: false, reason: res.reason }
     }
+    if (!stillTrusted(res.keyId)) return { ok: false, reason: 'unknown_key' }
     // Burn the nonce only after the signature checked out, so garbage cannot fill the cache.
     if (!core.useNonce(`http:${res.keyId}:${res.nonce}`)) return { ok: false, reason: 'nonce_replayed' }
     return { ok: true, keyId: res.keyId }
@@ -162,6 +181,7 @@ export function createAuthImplementation(
       keys: core.trustedKeys(),
     })
     if (!res.ok) return { ok: false, reason: res.reason }
+    if (!stillTrusted(res.keyId)) return { ok: false, reason: 'unknown_key' }
     // Burnt now, before the body is read: a recorded header cannot be replayed to hold a read open.
     if (!core.useNonce(`http:${res.keyId}:${res.nonce}`)) return { ok: false, reason: 'nonce_replayed' }
     return { ok: true, keyId: res.keyId }

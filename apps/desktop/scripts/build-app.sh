@@ -275,6 +275,28 @@ fi
 # No git checkout (an unpacked archive) has no commit to take them from: the build is refused, and says how to name a folder.
 # Absent is a broken checkout and the build fails: the app would refuse to start any thread session. TALOS_HOOKS_SRC names a
 # folder to take them from instead, as they are (scripts/guards-test.sh uses it to prove the gate gates; a build from an archive).
+# A file the app seals and then runs, taken from the checked-out commit: take_committed <path in the repo> <where to> <what it costs>.
+take_committed() {
+  local rel="$1" out="$2" without="$3"
+  if ! git -C "$REPO" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+    echo "build-app: $REPO is not a git checkout, so there is no commit to take $rel from; set TALOS_HOOKS_SRC to a folder that holds the hooks you trust" >&2
+    exit 1
+  fi
+  # a plain file in the commit (never a link or a submodule), and its bytes exactly as committed
+  case "$(git -C "$REPO" ls-tree HEAD -- "$rel" | awk '{print $1 " " $2}')" in
+    "100644 blob" | "100755 blob") ;;
+    *) echo "build-app: $rel is not a plain file in the checked-out commit; $without" >&2; exit 1 ;;
+  esac
+  if ! git -C "$REPO" cat-file blob "HEAD:$rel" > "$out" || [ ! -s "$out" ]; then
+    echo "build-app: $rel could not be read from the checked-out commit, or is empty" >&2
+    exit 1
+  fi
+  if [ -L "$REPO/$rel" ] || ! cmp -s "$REPO/$rel" "$out"; then
+    echo "build-app: $rel in the working tree is not the file the checked-out commit holds (edited, missing or a link). The app seals and trusts this file, so it is only taken as committed: commit the change, or put the file back with 'git checkout -- $rel', then build again" >&2
+    exit 1
+  fi
+}
+
 HOOKS_OUT="$APP/Contents/Resources/talos-hooks"
 rm -rf "$HOOKS_OUT"
 mkdir -p "$HOOKS_OUT"
@@ -290,23 +312,7 @@ for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.p
     cp "$TALOS_HOOKS_SRC/$f" "$HOOKS_OUT/$f"
     WANT="$TALOS_HOOKS_SRC/$f"
   else
-    if ! git -C "$REPO" rev-parse --verify -q HEAD >/dev/null 2>&1; then
-      echo "build-app: $REPO is not a git checkout, so there is no commit to take kit/hooks/$f from; set TALOS_HOOKS_SRC to a folder that holds the hooks you trust" >&2
-      exit 1
-    fi
-    # a plain file in the commit (never a link or a submodule), and its bytes exactly as committed
-    case "$(git -C "$REPO" ls-tree HEAD -- "kit/hooks/$f" | awk '{print $1 " " $2}')" in
-      "100644 blob" | "100755 blob") ;;
-      *) echo "build-app: kit/hooks/$f is not a plain file in the checked-out commit; thread sessions would have no permission hook" >&2; exit 1 ;;
-    esac
-    if ! git -C "$REPO" cat-file blob "HEAD:kit/hooks/$f" > "$HOOKS_OUT/$f" || [ ! -s "$HOOKS_OUT/$f" ]; then
-      echo "build-app: kit/hooks/$f could not be read from the checked-out commit, or is empty" >&2
-      exit 1
-    fi
-    if [ -L "$REPO/kit/hooks/$f" ] || ! cmp -s "$REPO/kit/hooks/$f" "$HOOKS_OUT/$f"; then
-      echo "build-app: kit/hooks/$f in the working tree is not the file the checked-out commit holds (edited, missing or a link). The app seals and trusts this file, so it is only taken as committed: commit the change, or put the file back with 'git checkout -- kit/hooks/$f', then build again" >&2
-      exit 1
-    fi
+    take_committed "kit/hooks/$f" "$HOOKS_OUT/$f" "thread sessions would have no permission hook"
     WANT="$REPO/kit/hooks/$f"
   fi
   chmod 0444 "$HOOKS_OUT/$f"
@@ -314,6 +320,22 @@ for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.p
     echo "build-app: $f in the bundle differs from its source, or is not read-only" >&2
     exit 1
   fi
+done
+
+# Mac settings' "Make a copy" and the first start's "I have a copy of my agent" run these from inside the signed app, with the key and every message in reach: taken like the hooks.
+# A build from an archive (no checkout, TALOS_HOOKS_SRC set) has no commit and takes the archive's own plain file.
+for f in pack-folders.py unpack-folders.py; do
+  PACK_OUT="$APP/Contents/Resources/$f"
+  if [ -n "${TALOS_HOOKS_SRC:-}" ] && ! git -C "$REPO" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+    if [ ! -s "$REPO/scripts/$f" ] || [ -L "$REPO/scripts/$f" ]; then
+      echo "build-app: scripts/$f is missing, empty or a link" >&2
+      exit 1
+    fi
+    cp "$REPO/scripts/$f" "$PACK_OUT"
+  else
+    take_committed "scripts/$f" "$PACK_OUT" "a copy of the agent could not be made or brought back"
+  fi
+  chmod 0444 "$PACK_OUT"
 done
 
 # Signing (the identity was chosen at the top). Hardened: the runtime flag and a secure timestamp, which notarization requires.
@@ -363,6 +385,11 @@ for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.p
     exit 1
   fi
 done
+
+if [ ! -s "$PACK_OUT" ] || [ "$(stat -f %Lp "$PACK_OUT")" != 444 ]; then
+  echo "build-app: $PACK_OUT is missing or not read-only after signing" >&2
+  exit 1
+fi
 
 # no file but the intended read-only ones that its owner can't write (the move to Applications must be able to clear the download flag)
 bash scripts/bundle-modes-check.sh "$APP" || exit 1

@@ -3,6 +3,7 @@
 // running is interrupted (bounded by the interrupt wait of group.ts); an interrupt that is not answered in time ends the session
 // the way the owner's park does, so the child's group is proved gone. A session that is not in a turn is left as it is.
 import type { Rec } from './rec.ts'
+import { forgetCut } from './rerun.ts'
 
 /** The text of the command wake: this word, a space and the id of the turn the owner tapped Stop on. No leading slash, so no typed command line can equal it. */
 export const OWNER_STOP_TEXT = 'owner-stop'
@@ -69,6 +70,7 @@ export async function ownerStop(
   // this turn's result is the owner's doing: it is never judged as a turn that lost its message (runner.onMessage)
   rec.stoppedTurn = turn
   io.settle(rec)
+  forgetCut(rec)
   rec.turn = null // a child or bridge exit before the result must not retry this stopped turn
   io.say(how.words ?? (io.who ? stoppedLine(io.who) : OWNER_STOP_LINE))
   if (rec.steer.pending !== null) {

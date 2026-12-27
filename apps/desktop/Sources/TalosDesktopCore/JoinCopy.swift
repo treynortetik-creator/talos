@@ -69,6 +69,17 @@ public enum JoinCopy {
   public static let noCode = "That is a server address, but it has no invite code. Paste the whole link you were sent."
   public static let timedOut = "Joining took too long. Check your internet connection, wait a few minutes, then try again with the same link."
   public static let unreadable = "Talos couldn't read the answer from joining. Try again with the same link."
+  /// Why a question to the server did not end with a yes, in one sentence. Empty for a yes.
+  public static func why(_ outcome: JoinOutcome) -> String {
+    switch outcome {
+    case .joined: return ""
+    case .refused(let why), .needsReplace(_, let why), .needsDiscard(let why), .needsUndo(let why), .needsRejoin(let why), .unknownNeed(let why): return why
+    case .unfinished: return repairStuck
+    case .timedOut: return timedOut
+    case .unreadable: return unreadable
+    case .cannotRun: return cannotRun
+    }
+  }
   public static let cannotRun = "Talos couldn't find its own tools to join with. Quit and open Talos, then try again."
   /// The repair of an earlier switch could not be done: not "quit and open Talos", which is what the command says and what she just did.
   public static let repairStuck =

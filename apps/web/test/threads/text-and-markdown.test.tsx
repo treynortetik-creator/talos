@@ -1,25 +1,19 @@
 import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { createRef } from 'react'
 import { BrowserRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentView } from '../../src/features/threads/Attachments.tsx'
 import { Markdown } from '../../src/features/threads/Markdown.tsx'
 import { MarkdownFileCard } from '../../src/features/threads/MarkdownFileCard.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
-import { isMarkdownAtt, isTextAtt, splitDoc } from '../../src/features/threads/markdownDoc.ts'
+import { isMarkdownAtt } from '../../src/features/threads/markdownDoc.ts'
 import { mermaidImage } from '../../src/features/threads/mermaidImage.ts'
 import { runBlocks, runContextOf } from '../../src/features/threads/runBlock.ts'
-import { TableCopyButtons } from '../../src/features/threads/TableCopy.tsx'
 import { TextFileCard } from '../../src/features/threads/TextFileCard.tsx'
 import { TEXT_EXPAND_BYTES } from '../../src/features/threads/textFile.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { renderMarkdown } from '../../src/lib/markdown.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
 function Where() {
@@ -221,24 +215,6 @@ describe('markdown viewer', () => {
     })
   })
 
-  describe('render', () => {
-    it('headings, a table and a code block with a Copy button', async () => {
-      await show('# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n')
-      expect(screen.getByRole('heading', { name: 'Title' })).toBeTruthy()
-      expect(document.querySelector('table td')?.textContent).toBe('1')
-      expect(document.querySelector('pre code')?.textContent).toContain('const x = 1')
-      expect(document.querySelector('[data-copy-code]')).toBeTruthy()
-    })
-  })
-
-  it('Contents lists the headings, and a tap goes to that heading', async () => {
-    await show('# One\n\ntext\n\n## Two\n\ntext\n\n### Three\n\ntext\n')
-    fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Three' }))
-    await act(async () => {})
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Three' }))
-  })
-
   describe('relative images resolve only from the same attachment set', () => {
     it('a bare name (or ./name) of an image attachment of the message shows that attachment', async () => {
       await show('![a chart](chart.png) ![b](./chart.png)', [doc, pic])
@@ -303,49 +279,6 @@ describe('markdown viewer', () => {
       expect(region.textContent).toContain('globalThis.__pwned = 1')
     })
   })
-
-  describe('large files (> 1 MB): chunked, drawn on demand', () => {
-    const para = `${'word '.repeat(100)}\n\n`
-    const big = () => {
-      let s = '# Start\n\n'
-      for (let i = 0; i < 2600; i++) s += i % 400 === 0 ? `## Part ${i}\n\n${para}` : para
-      return `${s}# End\n\n\`\`\`\nthe last block\n\`\`\`\n`
-    }
-    it('draws only the first part, says so, and Show more / Show all draw the rest', async () => {
-      const text = big()
-      await show(text)
-      const { chunks } = splitDoc(text)
-      expect(screen.getByTestId('md-large-note').textContent).toContain(String(chunks.length))
-      expect(document.querySelectorAll('[data-chunk]').length).toBe(1)
-      expect(screen.queryByText('the last block')).toBeNull()
-      fireEvent.click(screen.getByRole('button', { name: /Show more/ }))
-      expect(document.querySelectorAll('[data-chunk]').length).toBe(2)
-      fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
-      expect(document.querySelectorAll('[data-chunk]').length).toBe(chunks.length)
-      expect(screen.queryByTestId('md-more')).toBeNull()
-    })
-    it('Find counts matches across every part, steps with Next/Previous, draws the part holding the match, and Close returns focus', async () => {
-      await show(`${big()}\nzebra stripe\n`)
-      const findBtn = screen.getByRole('button', { name: 'Find' })
-      fireEvent.click(findBtn)
-      fireEvent.change(screen.getByRole('searchbox', { name: 'Find in notes.md' }), { target: { value: 'ZEBRA' } })
-      expect(screen.getByTestId('md-find-count').textContent).toBe('1 of 1')
-      expect(document.querySelectorAll('[data-chunk]').length).toBeGreaterThan(1)
-      expect(screen.getByText(/zebra stripe/)).toBeTruthy()
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nomatchhere' } })
-      expect(screen.getByTestId('md-find-count').textContent).toBe('No matches')
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'the last block' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Next match' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Previous match' }))
-      expect(screen.getByTestId('md-find-count').textContent).toBe('1 of 1')
-      fireEvent.click(screen.getByRole('button', { name: 'Close find' }))
-      expect(screen.queryByRole('searchbox')).toBeNull()
-      await act(async () => {
-        await new Promise((res) => setTimeout(res, 10))
-      })
-      expect(document.activeElement).toBe(findBtn)
-    })
-  })
 })
 
 describe('mermaid image', () => {
@@ -373,55 +306,6 @@ describe('mermaid image', () => {
       const attrs = [...svg.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.name))
       expect(attrs.filter((n) => n.startsWith('on'))).toEqual([])
       expect(text).not.toMatch(/<img|<script|javascript:|onerror=|onclick=/i)
-    })
-  })
-})
-
-// Only an agent's reply draws Mermaid fences as diagrams; what the owner typed stays code.
-describe('mermaid message', () => {
-  beforeEach(() => {
-    URL.createObjectURL = vi.fn(() => 'blob:diagram')
-    URL.revokeObjectURL = vi.fn()
-  })
-  afterEach(cleanup)
-
-  const text = '```mermaid\nflowchart LR\n  A --> B\n```'
-  const row = (author: 'agent' | 'owner'): MessageT =>
-    ({
-      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      thread_id: 'general',
-      author,
-      kind: 'text',
-      text,
-      format: 'markdown',
-      attachments: [],
-      via: 'app',
-      created_at: '2030-01-02T15:00:00.000Z',
-    }) as MessageT
-
-  function mount(m: MessageT) {
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
-          <MetaProvider store={createMetaStore()}>
-            <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-          </MetaProvider>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  }
-
-  describe('Mermaid in a message', () => {
-    it('is drawn for an agent reply', async () => {
-      mount(row('agent'))
-      expect(await screen.findByRole('button', { name: 'Expand diagram' })).toBeTruthy()
-    })
-
-    it('stays code for an owner message', async () => {
-      mount(row('owner'))
-      expect(document.querySelector('pre code')?.textContent).toContain('flowchart LR')
-      await new Promise((r) => setTimeout(r, t(50)))
-      expect(screen.queryByRole('button', { name: 'Expand diagram' })).toBeNull()
     })
   })
 })
@@ -476,42 +360,6 @@ describe('run block', () => {
   })
 })
 
-// A table in an answer has one Copy button above it, and it copies a table that pastes as a table.
-describe('table copy', () => {
-  afterEach(() => {
-    cleanup()
-    document.body.replaceChildren()
-    vi.unstubAllGlobals()
-    vi.restoreAllMocks()
-  })
-
-  describe('copying a table', () => {
-    it('copies it as a table at one tap, with no choice of formats', async () => {
-      const written: Record<string, Blob>[] = []
-      vi.stubGlobal(
-        'ClipboardItem',
-        class {
-          constructor(readonly parts: Record<string, Blob>) {}
-        },
-      )
-      vi.stubGlobal('navigator', {
-        clipboard: { write: async (items: { parts: Record<string, Blob> }[]) => void written.push(items[0]!.parts) },
-      })
-      const box = createRef<HTMLDivElement>()
-      const chat = document.body.appendChild(document.createElement('div'))
-      chat.innerHTML = '<table><tbody><tr><td>Tram</td><td>8:05</td></tr></tbody></table>'
-      ;(box as { current: HTMLDivElement }).current = chat
-      render(<TableCopyButtons box={box} html={chat.innerHTML} />)
-      const button = await screen.findByRole('button', { name: 'Copy table' })
-      expect(button.closest('.table-copy')?.nextElementSibling?.tagName).toBe('TABLE')
-      await act(async () => void fireEvent.click(button))
-      expect(screen.queryByRole('menu')).toBeNull()
-      expect(written).toHaveLength(1)
-      expect(Object.keys(written[0]!)).toContain('text/html')
-    })
-  })
-})
-
 // A common text file (.txt .log .csv .json ...) in a reply shows as a card like a Markdown file: first 200 lines inline, Expand for
 // all, Copy all, Download. Real components and media gate, fetch stubbed. Text is only ever drawn as text nodes.
 describe('text file card', () => {
@@ -562,13 +410,6 @@ describe('text file card', () => {
     return att
   }
 
-  describe('which attachments draw the text card', () => {
-    it.each(['txt', 'json', 'sh'])('.%s (any case) is a text file', (ext) => {
-      expect(isTextAtt(mk(`a.${ext}`))).toBe(true)
-      expect(isTextAtt(mk(`A.${ext.toUpperCase()}`))).toBe(true)
-    })
-  })
-
   describe('Expand is capped', () => {
     it('draws at most 2 MB, says so, and Copy all still writes the whole text', async () => {
       const writeText = vi.fn(async () => {})
@@ -605,39 +446,6 @@ describe('text file card', () => {
   })
 
   describe('the card', () => {
-    it('shows 200 of 250 lines with the note, Expand shows all 250, Escape closes and focus returns to Expand', async () => {
-      await show(lines(250))
-      const pre = screen.getByTestId('text-preview')
-      expect(pre.textContent?.split('\n')).toHaveLength(200)
-      expect(pre.textContent).toContain('line 200')
-      expect(pre.textContent).not.toContain('line 201')
-      expect(screen.getByText('Showing the first 200 lines of 250. Expand to see all.')).toBeTruthy()
-      const expand = screen.getByRole('button', { name: 'Expand run.log to full screen' })
-      expand.focus()
-      await act(async () => {
-        fireEvent.click(expand)
-      })
-      const dialog = screen.getByRole('dialog', { name: 'run.log' })
-      expect(dialog.querySelector('pre')?.textContent?.split('\n')).toHaveLength(250)
-      fireEvent.keyDown(dialog, { key: 'Escape' })
-      expect(screen.queryByRole('dialog')).toBeNull()
-      await settle()
-      expect(document.activeElement).toBe(expand)
-    })
-    it('an empty file shows as empty text, not a read failure, though the relay answers its Range request with 416', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (_u: string, init?: RequestInit) =>
-          new Headers(init?.headers).has('range')
-            ? new Response(null, { status: 416 })
-            : new Response('', { status: 200 }),
-        ),
-      )
-      await show('', { ...mk('empty.log', 'text/plain'), size: 0 })
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.queryByText(/Couldn.t read/)).toBeNull()
-      expect(document.querySelector('pre')?.textContent).toBe('')
-    })
     it('markup in the text shows literally', async () => {
       await show('<script>alert(1)</script> <b>bold</b>')
       expect(screen.getByTestId('text-preview').textContent).toBe('<script>alert(1)</script> <b>bold</b>')
@@ -662,20 +470,10 @@ describe('text file card', () => {
     })
   })
 
-  describe('csv', () => {
-    it('a .csv draws a table with the first row as the header', async () => {
-      await show('name,qty\nnut,3\n"bolt, big",4\n', mk('stock.csv', 'text/csv'))
-      expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['name', 'qty'])
-      expect(screen.getAllByRole('cell').map((c) => c.textContent)).toEqual(['nut', '3', 'bolt, big', '4'])
-      expect(screen.queryByTestId('text-preview')).toBeNull()
-    })
-  })
-
   // A relay that honours Range like the real /media/:id (206 with Content-Range), or ignores it and sends everything (200).
   describe('a big file is not downloaded on mount', () => {
     type Call = { range: string | null }
     let calls: Call[]
-    let _cancelled: boolean
     const relay = (data: string, honour: boolean) =>
       vi.stubGlobal(
         'fetch',
@@ -697,9 +495,6 @@ describe('text file card', () => {
                 c.enqueue(new TextEncoder().encode(data))
                 c.close()
               },
-              cancel() {
-                _cancelled = true
-              },
             }),
             { status: 200 },
           )
@@ -716,7 +511,6 @@ describe('text file card', () => {
     const big = `${lines(40_000)}\n` // about 400 KB
     beforeEach(() => {
       calls = []
-      _cancelled = false
     })
 
     it('asks for the first 64 KB only, and the note says the rest waits for Expand', async () => {

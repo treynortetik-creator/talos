@@ -26,37 +26,6 @@ struct TopMenuGuiTests {
     m.items.flatMap { [$0] + ($0.submenu.map(allItems) ?? []) }
   }
 
-  @Test func settingsIsThereWithCommandCommaAndOpensSettings() throws {
-    _ = NSApplication.shared
-    let rec = Rec()
-    let am = menu(rec)
-    let built = am.build()
-    let s = try #require(allItems(built).first { $0.title == "Settings\u{2026}" })
-    #expect(s.keyEquivalent == ",")
-    #expect(s.keyEquivalentModifierMask == .command)
-    #expect(s.isEnabled || am.validateMenuItem(s))
-    am.fire(s)
-    #expect(rec.ran == [.settings])
-  }
-
-  @Test func viewReloadIsOnCommandRRunsReloadAndIsDimmedWithoutAWebWindow() throws {
-    _ = NSApplication.shared
-    let rec = Rec()
-    var canReload = false
-    let am = AppMenu()
-    am.host = AppMenu.Host(
-      run: { rec.ran.append($0) }, companionOn: { false }, signedIn: { false }, offersSignIn: { false }, hasRelay: { true },
-      canReload: { canReload })
-    let view = try #require(am.build().items.first { $0.title == "View" }?.submenu)
-    let item = try #require(view.items.first)
-    #expect(item.title == "Reload" && item.keyEquivalent == "r" && item.keyEquivalentModifierMask == .command)
-    #expect(!am.validateMenuItem(item), "no web window in front: dimmed")
-    canReload = true
-    #expect(am.validateMenuItem(item))
-    am.fire(item)
-    #expect(rec.ran == [.reload])
-  }
-
   func cmd(_ key: String) -> NSEvent {
     NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: key,

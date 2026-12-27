@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { WORKER_POINTER_TEXT, type WorkerPlanRequest, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery, startCanUseTool } from '@talos-app/testkit'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
+import { CUT_LEFT_LINE, CUT_LEFT_WORDS } from '../../src/sdk-thread/rerun.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { isPromptUuid, STEER_HELD_MS } from '../../src/sdk-thread/steer.ts'
 import { hostPart } from './host-part.ts'
@@ -346,17 +347,16 @@ describe('a steer the turn did not fold in', () => {
     expect(r.sent().length).toBe(2)
   })
 
-  it('the steer’s turn has its own turn record: a tool, then a cut, tells the thread and does not deliver the message again', async () => {
+  it('the steer’s turn has its own turn record: a tool, then a cut, asks the owner and does not deliver the message again', async () => {
     const r = await held()
     expect(r.store.map.get('trip')?.turn ?? null).toBeNull() // the first turn is closed
     r.sdk.last().say(toolUse())
     await flush()
-    expect(r.store.map.get('trip')?.turn).toEqual({ tools: true, rerun: false })
+    expect(r.store.map.get('trip')?.turn).toEqual({ tools: true, rerun: false, open: { t1: 'Bash' } })
     expect(r.store.map.get('trip')?.entry.turn_started_at).not.toBeNull()
-    r.posts.length = 0
     r.sdk.last().exit(1)
     await flush()
-    expect(r.posts.map(([, t]) => t).filter((t) => t.includes('started using tools')).length).toBe(1)
+    expect(r.store.map.get('trip')?.entry.cut_turn).toMatchObject({ goes_on: false, why: 'command' })
     expect(r.store.map.get('trip')?.owed).toBe(false)
     r.clock.advance(10 * 60_000)
     await flush()
@@ -379,9 +379,11 @@ describe('a steer the turn did not fold in', () => {
       await flush()
       r.clock.advance(60_000)
       await flush()
-      expect(r.posts.map(([, t]) => t).filter((t) => t.includes('started using tools')).length).toBe(1)
+      // asked about the cut turn; a message that came later is answered, and the thread and its session hear of the cut turn
+      expect(r.store.map.get('trip')?.entry.cut_turn?.goes_on).toBe(later ? undefined : false)
+      expect(r.posts.map(([, t]) => t)).toEqual(later ? [CUT_LEFT_LINE] : [])
       expect(r.sdk.children.length).toBe(later ? 2 : 1)
-      if (later) expect(r.sent(1).map((m) => m.message.content)).toEqual([WORKER_POINTER_TEXT])
+      if (later) expect(r.sent(1).map((m) => m.message.content)).toEqual([`${WORKER_POINTER_TEXT} ${CUT_LEFT_WORDS}`])
       next.detach()
     }
   })

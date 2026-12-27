@@ -33,10 +33,10 @@ export function wireSessionErrors(
   ctx.sessionErrors = new SessionErrorCards(ctx, {
     held: deps.held,
     workers: deps.workers,
-    latest: (thread) =>
+    latest: (thread, n = 1) =>
       deps
         .store()
-        .latestRoutes(thread, 1)
+        .latestRoutes(thread, n)
         .map((r) => ({ id: r.message_id, at: r.woke_at, n: r.notification })),
     wouldGoToWorker: (n) => deps.decide(n).to === 'worker',
     claimedBy: (id) => deps.store().claimedBy(id),

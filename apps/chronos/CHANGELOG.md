@@ -2,6 +2,8 @@
 
 ## Since 0.5.1 (in Talos, no version of its own)
 
+- **Run now no longer pays by an API key from the caller's shell.** A key, another provider or another address for Claude
+  reaches the run only when `env_pass` gives its full name.
 - **The Control Room names a hook without its arguments,** as the README says. It showed up to 40 characters of them.
 - **A repeating job made after its time of day first runs the next time.** A daily 09:00 job made at 10:00 started at once, inside its catch-up
   window, while the preview said tomorrow. A time that came before the job was made now reads `not_due`. A one-shot still starts late.

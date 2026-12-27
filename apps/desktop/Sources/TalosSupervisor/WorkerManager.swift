@@ -312,6 +312,8 @@ public final class WorkerManager: @unchecked Sendable {
   /// Whether the login shell's environment has been read since the app opened. nil = not asked (a start never waits on it).
   /// See the hold at the top of `start`.
   public var hasLoginEnv: (@Sendable () -> Bool)?
+  /// The owner's shell sets an API key or another provider that the agent does not get (`WorkerLaunchEnv.leavesOutKey`): Settings says so under Details.
+  public var leavesOutKey: @Sendable () -> Bool = { false }
   /// The narrowing mode the main session, as it was launched, runs in (`MainNarrowed`, WorkerMainNarrowed.swift); nil = none, or not known here.
   public var mainRunsNarrowed: (@Sendable () -> String?)?
   public var onEvent: (@Sendable (Event) -> Void)?

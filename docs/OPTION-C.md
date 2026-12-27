@@ -100,7 +100,7 @@ Rules:
   session that said hello to the hub (nonce, pane and process group verified) is believed over the file for an entry the Mac set
   aside (`unreadable_threads`, or one this build cannot read), and for `stopping` when `stopped_why` is absent, `crash`,
   `interrupted` or `unknown`. Everything else is as the file says, and the message is parked and offered at once: `failed`
-  (every reason), a stale or unsupported supervisor, `stopping` for the owner, an update restart, the governor, the cap or the
+  (every reason; an SDK thread that did not start is started once more by each new message the owner writes, `messageStartsAgain`), a stale or unsupported supervisor, `stopping` for the owner, an update restart, the governor, the cap or the
   idle limit. The usage governor still decides every start.
 - **A session the record lost track of (the pane look, `worker-lifecycle/worker-repair.ts`).** The hub accepts a hello only against a
   recorded pane (`pane_pid` above 0, the pid's process group equal to it); that proof is never loosened. An entry that is `parked` or
@@ -342,7 +342,7 @@ folder (`~/leads/<lane>/`), so it does not inherit the main agent's rules. The k
   `permissions.allow`, and owner user settings (`<claude dir>/settings.json`) that weaken the sandbox. Both profiles are
   valid. It always prints what the profile does not stop (below), and flags a claude.ai connector on the thread's allow list (the
   list itself is applied by the supervisor, so it checks no MCP deny against it). Nothing runs it at session start; this is the owner's check. Agents may run it.
-- A thread's instructions are the `AGENTS.md` (and `CLAUDE.md`) in its folder. Agents edit them with their normal file tools, with no card and no separate enforcement: a lead edits its own, and a parent lead may edit a sub-thread's, since that folder is inside its own, unless the sub-thread keeps an existing folder of its own outside the parent's (then the sub-thread does not get the parent's instructions; docs/THREADS.md, "Sub-threads", Folders). The owner sees every change in the folder itself, and in git where the folder is a repository.
+- A thread's instructions are the `AGENTS.md` (and `CLAUDE.md`) in its folder. Agents edit them with their normal file tools, with no card and no separate enforcement: a lead edits its own, and a parent lead may edit a sub-thread's, since that folder is inside its own, unless the sub-thread keeps an existing folder of its own outside the parent's (then the sub-thread does not get the parent's instructions; docs/THREADS.md, "Sub-threads", Folders). A helper that an SDK session starts there is told to read the same files first (`sdk-thread/helper-rules.ts`). The owner sees every change in the folder itself, and in git where the folder is a repository.
 - Templates are `kit/templates/lead/`. The Stop hook blocks once per stop and fails open on empty or invalid input; see the kit page.
 
 ## Reading the problem folder from a thread
@@ -912,7 +912,7 @@ posts ONE system row in the thread where he asked (`router/quiet-watch.ts`, `qui
 A message for a thread session that is alive waits for it up to 10 minutes (3 when the session is being started for it); with no
 session, or one that fails or is being stopped during the wait, the message is parked at once. A session that was live or busy
 for the message and then ends as `parked` or `off` without having read it (a crash, a cut turn) is woken ONCE more by the hub (its wake is
-written again, so the supervisor resumes it and types the pointer). A second death, or a session the owner stopped (`stopped_why` `owner`), parks it at once; the re-wake is the hub's, so it is the same for the Mac and the Linux supervisors. The thread shows one status line while it waits, picked again on every hub tick and
+written again, so the supervisor resumes it and types the pointer). A second death, or a session the owner stopped (`stopped_why` `owner`), parks it at once. An SDK session cut in the middle of its work goes on by itself once; where a step may have acted unseen (a command that only looks, by the check of the permission cards, has not), or it is cut again, the thread gets a card with Go on (`sdk-thread/rerun.ts`). The re-wake is the hub's, so it is the same for the Mac and the Linux supervisors. The thread shows one status line while it waits, picked again on every hub tick and
 taken down (`idle`) when the message is claimed or parked. Only the owner's own messages and card taps show it, never a
 scheduled run or a session's own wake timer:
 

@@ -19,11 +19,11 @@ public enum AgentFolderInstaller {
 
   /// `install.sh --agent-dir <dir> --no-app --yes`. The scheduler marker is looked for in the environment this very child gets.
   public static func create(
-    repo: String, dir: String, env: [String: String], home: String, timeout: Double = AgentFolderInstaller.createTimeout, log: @Sendable (String) -> Void = { _ in }
+    repo: String, dir: String, env: [String: String], home: String, restored: Bool = false, timeout: Double = AgentFolderInstaller.createTimeout, log: @Sendable (String) -> Void = { _ in }
   ) -> CreateRun {
     let existed = AgentFolderSetup.agentExisted(dir: dir, repo: repo)
     let r = ProcessRunner.run(
-      ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir), env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout,
+      ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir, restored: restored), env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout,
       killGroup: true)
     if r.timedOut {
       log("installer timed out after \(Int(timeout))s for \(dir): \(r.err.suffix(400))")

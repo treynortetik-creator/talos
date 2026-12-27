@@ -11,6 +11,7 @@ struct MainRuntimeSupervisorTests {
   private func rig(_ runtime: String?, scenario: String = "idle.sh", session: DesktopConfig.Session? = nil, env: [String: String] = [:]) throws -> Rig {
     let r = try Rig(.direct, scenario: scenario, env: env, session: session) { $0.args = ["--dangerously-skip-permissions"] }
     r.tuneOptions = { $0.readsMainRuntime = true }
+    if scenario == "idle-stubborn.sh" { r.timings.stopGrace = 10 }  // longer than one `settle` (6 s), or a look could miss the whole stop
     r.makeSupervisor()
     if let runtime { try setRuntime(r, runtime) }
     return r
@@ -148,11 +149,10 @@ struct MainRuntimeSupervisorTests {
     r.sup.setHelperStop { q in (told.on, quit.on) = (true, q); return taken.on }
     if midMove {
       runningFirstStart(r)
+      #expect(r.wait(20) { FileManager.default.fileExists(atPath: r.stateDir + "/stubborn-ready") }, "it ignores SIGTERM by now")
       try setRuntime(r, "sdk")
       #expect(r.wait(20) { settle(r, 1); return r.phase() == .stopping }, "the move has begun: \(r.audit)")
-    } else {
-      r.sup.attachOrStart(allowColdStart: false)
-    }
+    } else { r.sup.attachOrStart(allowColdStart: false) }
     if pressedStop { r.sup.stop() }
     r.sup.drain()
     try setRuntime(r, "sdk")

@@ -1,7 +1,7 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
-import { holdsBackground, runningWork } from './background-tasks.ts'
+import { holdsBackground, runningWork, workOf } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
 import { publishedEntry } from './warm.ts'
@@ -49,7 +49,7 @@ export const isUuid = (s: string): boolean => UUID.test(s)
 export function withSessionId(entry: WorkerEntryT, id: string | null): WorkerEntryT {
   const old = entry.session_id
   const previous_ids = old ? [...entry.previous_ids, old].slice(-5) : entry.previous_ids
-  return { ...entry, session_id: id, previous_ids, limit_reset: null } // nothing to go on with in another conversation
+  return { ...entry, session_id: id, previous_ids, limit_reset: null, cut_turn: null } // nothing to go on with in another conversation
 }
 
 /** The entry with a failure stamped on it. */
@@ -94,6 +94,12 @@ export function setAside(rec: Rec, port: SdkThreadPort['handoff'], save: () => b
   return false
 }
 
+/** The turn that runs, with what it has in the background: a cut tells the next session nothing of that. */
+export function turnNow(rec: Rec): Rec['turn'] {
+  const work = workOf(rec)
+  return rec.turn && work ? { ...rec.turn, work } : rec.turn
+}
+
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
   const background = rec.lostWork.length > 0 ? rec.lostWork : runningWork(rec)
@@ -111,7 +117,7 @@ export function storedOf(rec: Rec): StoredSdk {
     switchingUntil: rec.switchingUntil,
     ...(rec.holdSince !== null ? { holdSince: rec.holdSince } : {}),
     ...(rec.holdSince !== null && rec.owed && rec.messageAt !== null ? { messageAt: rec.messageAt } : {}),
-    turn: rec.turn,
+    turn: turnNow(rec),
     ...(rec.movedFrom ? { movedFrom: rec.movedFrom } : {}),
     ...(rec.owed && rec.startCancelled ? { startCancelled: true } : {}),
     ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),

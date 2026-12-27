@@ -413,6 +413,11 @@ async function cmdDevices(env: BridgeEnv, args: string[], io: CliIO) {
   if (store.isCorrupt())
     throw new CliError('devices.json is unreadable; fix or restore it (no device is trusted until then)')
   const list = store.list()
+  if (args.includes('--json')) {
+    // for the Mac app: the devices that are trusted now, and nothing of their keys
+    io.out(JSON.stringify({ devices: list.filter((d) => !d.revoked_at).map(({ id, name }) => ({ id, name })) }))
+    return
+  }
   if (!list.length) io.out('no devices pinned')
   for (const d of list) {
     const words = d.fingerprint?.join(' ') ?? ''

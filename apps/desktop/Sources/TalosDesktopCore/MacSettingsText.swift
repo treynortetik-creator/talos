@@ -82,6 +82,8 @@ public enum MacSettingsText {
 
   public static let changesApply = "Changes apply the next time your agent starts."
   public static let restartNow = "Restart now"
+  /// Under Setup's Details, when the login shell has an API key or another provider for Claude.
+  public static let keyLeftOut = "This Mac has a Claude API key or another provider for Claude. Your agent does not use it: it runs on your Claude plan."
   // MARK: wording fixes (M22 to M30)
 
   /// M22. The old label read as if Talos asked you to confirm; on means Talos presses Enter for you.

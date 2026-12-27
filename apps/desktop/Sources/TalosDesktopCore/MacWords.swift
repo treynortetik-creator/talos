@@ -66,6 +66,30 @@ public enum MacWords {
   public static let signOutBody =
     "This signs out the Talos window on this Mac only. This Mac stays one of your approved devices; to end that too, choose Disconnect this Mac instead. To use the window again you connect this Mac with a new setup code. It does not change your agent, your phone or your Claude account."
   public static let signOutButton = "Sign out"
+  public static let removeTitle = "Remove Talos from this Mac?"
+  public static let removeBody =
+    "Your agent, its threads and its schedules stop. Nothing of Talos starts any more when you log in.\n\nYour agent's folder, notes, messages and schedules stay on this Mac."
+  public static let removeButton = "Remove Talos"
+  public static let removeRunning = "Removing Talos\u{2026} This can take a minute."
+  public static let removedTitle = "Now drag Talos to the Trash"
+  public static let removedBody =
+    "Talos is off on this Mac. It quits now and shows you the app in Finder.\n\nIf you open Talos again, your agent starts again, but its schedules stay off until you say so. Talos asks you then."
+  /// The same once the agent has moved to another Mac: opening Talos again starts nothing.
+  public static let removedMovedBody = "Talos is off on this Mac. It quits now and shows you the app in Finder."
+  public static let removedShowRest = "Also show my agent's folder, messages and schedules, so I can delete them"
+  public static let removedButton = "Quit and show in Finder"
+  public static let removeFailedTitle = "Something of Talos is still on"
+  public static let removeFailedBody = "Your agent is stopping, but not everything went off. Try again. If that doesn't help, restart your Mac and choose Remove Talos once more."
+  public static let removeForeignBody =
+    "The background part of Talos on this Mac belongs to another Talos folder, so it stays on. What belongs to this Talos is off."
+  public static let removeUpdatingTitle = "Talos is updating right now"
+  public static let removeUpdatingBody = "Nothing was removed. Wait until the update is done, then choose Remove Talos again."
+  public static let schedulesAgainTitle = "Turn your schedules on again?"
+  public static let schedulesAgainBody = "Talos turned them off on this Mac. Paused schedules stay paused."
+  public static let schedulesAgainYes = "Yes"
+  public static let schedulesAgainNo = "Not now"
+  public static let schedulesFailedTitle = "Your schedules are still off"
+  public static let schedulesFailedBody = "Open Schedules and press Turn on."
   /// Disconnect this Mac ends the approval that signing out keeps, so each of the two alerts says that and names the other.
   public static let disconnectTitle = "Disconnect this Mac?"
   public static let disconnectBody =
@@ -118,7 +142,7 @@ public enum MacWords {
       MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabAccounts, tabPermissions, tabGeneral, tabSetup,
       SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
       SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
-      startAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
+      startAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, removeTitle, removeBody, removeButton, removeRunning, removedTitle, removedBody, removedMovedBody, removedShowRest, removedButton, removeFailedTitle, removeFailedBody, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
       threadAgentsTab, threadAgentsEmpty, quickMessage, ComposeGate.notSetUp.line, ComposeGate.notSetUp.button, ComposeGate.noServer.line, ComposeGate.noServer.button, ComposeGate.connecting.line, ComposeGate.signedOut.line, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServer,
       quitHoldHint, quitTwiceHint, quitLetGoHint, MacSettingKey.quitShortcut.title,
       MacSettingsText.quitShortcutChoice(.hold), MacSettingsText.quitShortcutChoice(.twice), MacSettingsText.quitShortcutChoice(.once),

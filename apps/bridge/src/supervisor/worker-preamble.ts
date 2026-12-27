@@ -39,6 +39,19 @@ function firstCharacters(s: string, n: number): string {
   return out
 }
 
+/** The thread's own WORKER.md, as far as it is handed over; null when there is none. */
+export function threadRules(agentDir: string, id: string): string | null {
+  let text: string | null = null
+  try {
+    // a byte that is not UTF-8 makes the whole file none, as String(data:encoding:.utf8) does; a leading BOM is dropped, as it
+    // drops it (checked on macOS 26)
+    text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(agentDir, 'threads', id, 'WORKER.md')))
+  } catch {
+    text = null
+  }
+  return text !== null && !BLANK.test(text) ? firstCharacters(text, PREAMBLE_MAX) : null
+}
+
 /**
  * The thread's preamble now (read at every start, as the Mac does). `folder`: the session's folder when it is not the agent folder
  * (else null). Then the default text names the state file by its absolute path: the one the start seeds under `agentDir`, or, for a
@@ -56,15 +69,7 @@ export function workerPreamble(
   /** Its commands run in the lock (project-lock.ts). */
   locked = false,
 ): string {
-  let text: string | null = null
-  try {
-    // a byte that is not UTF-8 makes the whole file none, as String(data:encoding:.utf8) does; a leading BOM is dropped, as it
-    // drops it (checked on macOS 26)
-    text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(agentDir, 'threads', id, 'WORKER.md')))
-  } catch {
-    text = null
-  }
-  const own = text !== null && !BLANK.test(text) ? firstCharacters(text, PREAMBLE_MAX) : null
+  const own = threadRules(agentDir, id)
   if (project) {
     const state = stateHome(folder, agentDir, id, sharedOk, fence).file
     return [projectOpening(id, state, agentDir, project, locked), own].filter((x) => x !== null).join('\n\n')

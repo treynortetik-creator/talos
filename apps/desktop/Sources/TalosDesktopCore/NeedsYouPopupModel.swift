@@ -206,8 +206,8 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
       title = "Trust this folder?"
       sentence = "\(name)'s session wants to work in this folder. Claude will be able to read, change and run files in it, and in folders inside it."
     case .mcpConsent:
-      title = d.subject.map { "Use \(Self.cut60(DialogVisibleText.show($0)))?" } ?? "Allow this MCP server?"
-      sentence = "\(name)'s session wants to turn on this server's tools for its folder."
+      title = d.subject.map { "Use \(Self.cut60(DialogVisibleText.show($0)))?" } ?? "Allow this connected tool?"
+      sentence = "\(name)'s session wants to turn on this connected tool for its folder."
     case .bypass:
       title = "Run with permission checks off?"
       sentence = "\(name)'s session was started with permission checks off. It will run commands and change files without asking you first. Accept only if you meant that."
@@ -236,28 +236,34 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
       title = item.startMode.map { "Start with \($0)?" } ?? "Allow Talos's development channel?"
       sentence = isMain
         ? Self.devChannelsSentence(subject: d.subject, launchChanged: d.launch_changed)
-          + (item.startMode.map { " Main starts with the permission mode \($0)." } ?? "")
+          + (item.startMode.map { " It starts with the permission mode \($0)." } ?? "")
         : "\(name)'s session was started with a development channel, and Claude Code asks before it loads it."
     }
     let buttons =
       d.kind == .login
       ? [NeedsYouPopupButton(text: openLabel, action: .open)]
       // the free-text option needs a text field, which only the phone card has: the popup keeps every other option
-      : d.options.enumerated().filter { $0.offset != d.free_text }.map { NeedsYouPopupButton(text: DialogVisibleText.show($1), action: .choose($0, label: $1)) }
+      : d.options.enumerated().filter { $0.offset != d.free_text }.map { NeedsYouPopupButton(text: shownLabel($1, d.kind), action: .choose($0, label: $1)) }
     return NeedsYouPopupContent(
-      header: "Talos · \(name) needs you", title: title, subject: d.subject.map(DialogVisibleText.show), sentence: sentence, buttons: buttons,
+      header: name == "Talos" ? "Talos needs you" : "Talos · \(name) needs you", title: title, subject: d.subject.map(DialogVisibleText.show), sentence: sentence, buttons: buttons,
       footer: !isMain ? footer : item.phoneTold ? footerMain : footerMainHere)
+  }
+
+  /// A button's words: the screen's own, except that Claude Code's "MCP server" is a connected tool here. What is pressed goes by the screen's words.
+  private static func shownLabel(_ label: String, _ kind: DialogReader.Kind) -> String {
+    let t = DialogVisibleText.show(label)
+    return kind == .mcpConsent ? t.replacingOccurrences(of: "MCP server", with: "connected tool") : t
   }
 
   /// The card's words for Main's development-channels warning (`DIALOG_WORDING.sentence.dev_channels` and `.devChannels` in the protocol, committed
   /// as fixtures/needs-you/wording.json; the tests assert these equal it): the sentence, a channel Talos did not add, and a start command that
   /// is not the confirmed one with what changed.
   static func devChannelsSentence(subject: String?, launchChanged: [String]?) -> String {
-    var lines = ["Main session's start needs this to talk to the Talos app."]
+    var lines = ["Your agent needs this to talk to the Talos app."]
     let others = (subject ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "server:talos-app" }
     if !others.isEmpty { lines.append("Also loads \(others.map(DialogVisibleText.show).joined(separator: ", ")), which Talos didn't add.") }
     if let lc = launchChanged {
-      lines.append(lc.isEmpty ? "Main's start command isn't confirmed on this Mac yet." : "Main's start command changed since you last confirmed it.")
+      lines.append(lc.isEmpty ? "Your agent's start command isn't confirmed on this Mac yet." : "Your agent's start command changed since you last confirmed it.")
       if !lc.isEmpty { lines.append("Changed: \(lc.joined(separator: ", ")).") }
     }
     return lines.joined(separator: " ")
@@ -325,19 +331,21 @@ public final class NeedsYouPopupCoordinator {
   private let offers: () -> [NeedsYouPopupItem]
   private let quiet: () -> Bool?
   private let now: () -> Double
+  private let mainName: () -> String?
   private let answer: (String, String, NeedsYouPopupAction, @escaping (PopupAnswerResult) -> Void) -> Void
   private var entries: [String: Entry] = [:]
   /// Dialog ids the popup is done with: hidden by the owner or answered. They do not come back.
   private var closed: Set<String> = []
 
-  /// `now` is any steady clock in seconds. `answer(thread, dialogId, action, done)` must call `done` on the thread the coordinator is driven from.
+  /// `now` is any steady clock in seconds. `mainName` is what the owner calls the agent: the supervisor only knows it as Main. `answer(thread, dialogId, action, done)` must call `done` on the thread the coordinator is driven from.
   public init(
-    offers: @escaping () -> [NeedsYouPopupItem], quiet: @escaping () -> Bool?, now: @escaping () -> Double,
+    offers: @escaping () -> [NeedsYouPopupItem], quiet: @escaping () -> Bool?, now: @escaping () -> Double, mainName: @escaping () -> String? = { nil },
     answer: @escaping (_ thread: String, _ dialogId: String, _ action: NeedsYouPopupAction, _ done: @escaping (PopupAnswerResult) -> Void) -> Void
   ) {
     self.offers = offers
     self.quiet = quiet
     self.now = now
+    self.mainName = mainName
     self.answer = answer
   }
 
@@ -346,7 +354,12 @@ public final class NeedsYouPopupCoordinator {
   /// dialog goes away first (a phone answer that won ends it); after that, if the same dialog id is still offered, the popup asks again,
   /// with a fresh first moment.
   public func refresh() -> [Popup] {
-    let all = offers()
+    let all = offers().map { item in
+      guard item.thread == NeedsYouPopupContent.mainThreadId, let name = mainName() else { return item }
+      var named = item
+      named.threadName = name
+      return named
+    }
     let ids = Set(all.map(\.dialog.id))
     closed.formIntersection(ids)
     let t = now()

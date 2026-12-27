@@ -5,6 +5,7 @@
 
 import type { Clock, SdkThreadPort } from './port.ts'
 import type { Rec } from './rec.ts'
+import { forgetCut, goesOn } from './rerun.ts'
 import { HOLD, type NotifyCause } from './runner-util.ts'
 import { cancelStartRetry } from './start-retry.ts'
 
@@ -43,8 +44,9 @@ export type CancelledStart = { what: AskedStart | 'start'; message: 'goes on' | 
 /** A park of a thread whose session is down: the start a control asked for is cancelled (a failed thread's, whoever asked). */
 export function parkHeldStart(rec: Rec, clock: Clock, save: () => void, byOwner = false): CancelledStart | undefined {
   if (!down(rec)) return
-  if (byOwner && rec.lostWork.length > 0 && !rec.owed) {
-    rec.lostWork = [] // nothing wakes it for its old work (after a park for the plan's limit, its next start still tells it)
+  if (byOwner && ((rec.lostWork.length > 0 && !rec.owed) || goesOn(rec))) {
+    if (goesOn(rec)) forgetCut(rec)
+    if (!rec.owed) rec.lostWork = [] // nothing wakes it for its old work (after a park for the plan's limit, its next start still tells it)
     save()
   }
   // a failed thread's message can have no start left in this bridge (its tries are used up), but the next bridge would start for it

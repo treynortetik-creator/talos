@@ -43,4 +43,19 @@ extension AutoUpdater {
       return true
     }
   }
+
+  var isRetired: Bool { checkLock.withLock { checkState == .retired } }
+
+  /// "Remove Talos from this Mac": waits for a check or download that runs, then starts nothing any more, and puts back a folder that was
+  /// already on the new version. False: the new version is going in right now, and nothing was held. Blocks: call it off the main thread.
+  public func holdForRemoval() -> Bool {
+    let held = queue.sync { () -> Bool in
+      if case .applying = phase { return false }
+      if case .final(let ready, _, _, let ref) = phase { restore(ready, ref: ref) }
+      checkLock.withLock { checkState = .retired }
+      return true
+    }
+    if held { stop() }
+    return held
+  }
 }

@@ -1,6 +1,7 @@
 // Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md).
 import { existsSync } from 'node:fs'
 import type { AccountInfo, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { BILLING_ENV } from './claude-env.ts'
 import { accountProblemSentence } from './sdk-thread/checks.ts'
 import { CLAUDE_KEEP_DAYS } from './supervisor/worker-quiet-settings.ts'
 
@@ -113,6 +114,8 @@ export async function probeAccount(path: string, env: NodeJS.ProcessEnv, query?:
     process.platform === 'darwin'
       ? '/Library/Application Support/ClaudeCode/managed-mcp.json'
       : '/etc/claude-code/managed-mcp.json'
+  // asked as the agent starts (buildSdkThreadOptions): without the key and provider variables, which it never gets
+  const own = Object.fromEntries(Object.entries(env).filter(([k]) => !(BILLING_ENV as readonly string[]).includes(k)))
   let session: ReturnType<ProbeQuery> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -132,7 +135,7 @@ export async function probeAccount(path: string, env: NodeJS.ProcessEnv, query?:
         ...(existsSync(managedMcp) ? {} : { strictMcpConfig: true }),
         ...(cwd ? { cwd } : {}),
         env: {
-          ...env,
+          ...own,
           MISE_OFFLINE: '1',
           ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
           FORCE_CODE_TERMINAL: undefined,

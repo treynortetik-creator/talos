@@ -5,10 +5,10 @@ import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
 import { markSaved } from './conversation-gone.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
 import { owesStart } from './held-start.ts'
-import { lostWork, wakeWaitMs } from './lost-work.ts'
+import { lostWork, wakesForWork, wakeWaitMs } from './lost-work.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
 import { type Rec, restoreRec } from './rec.ts'
-import { cutTurn } from './rerun.ts'
+import { askInstead, cutTurn, goesOn } from './rerun.ts'
 import { isoOf, type NotifyResult, withError } from './runner-util.ts'
 import * as retry from './start-retry.ts'
 import { type SdkState, stateFromFile } from './states.ts'
@@ -50,8 +50,17 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   if ((!stuck || tools) && p.first?.recover(id, rec.entry.cwd, rec.entry.session_id, tools) && rec.turn)
     rec.turn = { ...rec.turn, tools: true }
   if (rec.retryable) retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
-  if (was === 'running') cutTurn(rec, p.audit, (line) => h.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
+  // run again once if text only; one that had begun to work goes on once, or the owner is asked (rerun.ts)
+  if (was === 'running')
+    cutTurn(
+      rec,
+      p.audit,
+      (line) => h.say(rec.id, line),
+      p.clock.now(),
+      (call) => p.first?.holds?.(rec.entry.cwd, rec.entry.session_id, call) ?? false,
+    )
   if (stuck) {
+    askInstead(rec)
     const still = 'a session this thread had before is still running'
     rec.entry = withError(rec.entry, 'start_failed', still, p.clock.now())
     p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
@@ -74,8 +83,8 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   const marked = rec.entry.turn_session
   if (markSaved(rec, p).entry.turn_session !== marked) h.save(rec)
   if (rec.lostWork.length > 0) p.audit('sdk_work_lost', { thread: id, count: String(rec.lostWork.length) })
-  const wakes = rec.lostWork.length > 0 && rec.state === 'parked'
-  const wait = wakes && !owesStart(rec) ? wakeWaitMs(rec, p.clock.now()) : 0
+  const wakes = wakesForWork(rec) && rec.state === 'parked'
+  const wait = wakes && !owesStart(rec) && !goesOn(rec) ? wakeWaitMs(rec, p.clock.now()) : 0
   if (wait > 0) {
     // woken for lost work less than an hour ago: later, unless a message or the owner comes first
     rec.holdTimer = p.clock.setTimeout(() => {
@@ -85,7 +94,7 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
     }, wait)
     return
   }
-  if (p.runtime(id) !== 'sdk' || !(wakes || (owesStart(rec) && !h.paid(rec)))) return
+  if (p.runtime(id) !== 'sdk' || !(wakes || goesOn(rec) || (owesStart(rec) && !h.paid(rec)))) return
   const thread = h.thread(id)
   if (thread) await h.begin(rec, thread)
   else p.audit('sdk_restore_no_thread', { thread: id })

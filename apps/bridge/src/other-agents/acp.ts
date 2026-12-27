@@ -158,6 +158,16 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     if (read.length > 0) say('user', [], { user_message_uuids: read })
   }
 
+  /** A step begins, as far as Talos knows: from here a turn that is cut is not one that did nothing. */
+  const begin = (t: Turn, call: Json): void => {
+    const id = String(call.toolCallId)
+    if (t.steps.has(id)) return
+    t.steps.add(id)
+    t.last = '' // words between two steps are no answer
+    const { name, input } = a.shown(call)
+    say('assistant', [{ type: 'tool_use', id, name, input }])
+  }
+
   const onUpdate = (u: Json): void => {
     const t = turn
     const kind = String(u.sessionUpdate)
@@ -173,13 +183,8 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     }
     const id = String(u.toolCallId)
     const over = u.status === 'completed' || u.status === 'failed'
-    if (!over && !t.steps.has(id) && kind === 'tool_call') {
-      t.steps.add(id)
-      t.last = '' // words between two steps are no answer
-      jobs.look()
-      const { name, input } = a.shown(u)
-      say('assistant', [{ type: 'tool_use', id, name, input }])
-    } else if (over && t.steps.delete(id)) {
+    if (kind === 'tool_call') begin(t, u) // also one that is over already
+    if (over && t.steps.delete(id)) {
       if (u.status === 'completed' && a.answered(u)) t.answered = true
       say('user', [{ type: 'tool_result', tool_use_id: id, is_error: u.status === 'failed', content: '' }])
     } else jobs.look() // a yes let a command start
@@ -200,7 +205,11 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
       throw new Error('not allowed')
     taken(t)
     const answer = a.answer(obj(p.toolCall))
-    if (answer === 'yes') return choose(p.options, true)
+    const call = obj(p.toolCall)
+    if (answer === 'yes') {
+      begin(t, call) // it can go on without another word
+      return choose(p.options, true)
+    }
     if ('no' in answer) {
       t.refused.push(answer.no)
       return choose(p.options, false)
@@ -214,7 +223,9 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     try {
       const got = await askCard(o.asks, t.asks.signal, answer.card, { agent: a.id, reason: answer.reason })
       if (!got.yes) t.refused.push(got.message && got.message !== DECLINED_MESSAGE ? got.message : OWNER_NO)
-      return choose(p.options, got.yes && turn === t && !t.stopped)
+      const yes = got.yes && turn === t && !t.stopped
+      if (yes) begin(t, call)
+      return choose(p.options, yes)
     } catch {
       return choose(p.options, false)
     } finally {

@@ -12,7 +12,7 @@ import { commitAuthor } from '../src/permission/commit-author.ts'
 import { permissionFloor } from '../src/permission/explain-floor.ts'
 import { explainRequestOf } from '../src/permission/explainer.ts'
 import { gitOnlyLooks, gitRunsOwn } from '../src/permission/git-look.ts'
-import { seenIn } from '../src/permission/seen.ts'
+import { onlyLooks, seenIn } from '../src/permission/seen.ts'
 
 const D: ExplainTag = 'Deletes'
 const S: ExplainTag = 'Sends over the internet'
@@ -176,6 +176,13 @@ describe('opaque', () => {
     expect(permissionFloor('Bash', '$('.repeat(4000) + ')'.repeat(4000))).not.toBeNull()
     expect(Date.now() - t).toBeLessThan(20_000) // a hang guard, not a speed claim
   })
+})
+
+test('a thread goes on by itself after a cut only for a command that looks, never for one that acts or is not known', () => {
+  const looks = (c: string) => onlyLooks(c, tmpdir(), { home: '/home/alex/.config/talos/app', userHome: '/home/alex' })
+  const acts = 'rm a|npm run send|./send.sh|python3 a.py|git push|ls > a|cat a.md; mv a.md b.md|open a.pdf|echo $(rm a)'
+  expect('ls -la|pwd|cat notes.md'.split('|').map(looks)).toEqual([true, true, true])
+  expect(acts.split('|').filter(looks)).toEqual([])
 })
 
 test('a look with git is only a look, and a commit only a commit, when nothing of the project starts', () => {

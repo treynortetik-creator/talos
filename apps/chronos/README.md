@@ -318,7 +318,7 @@ it never falls back to the defaults.
 | `trigger_deadline_s` | `150` | Same, for the event (trigger) pass. |
 | `launch_timeout_s` | `180` | A headless run with no output and no CPU progress this long after launch is a launch stall (see [Run verbs](#the-api)). |
 | `probe_timeout_s` | `120` | How long `chronos api probe` waits for its one-off launchd job to answer. |
-| `env_pass` | `[]` | Extra environment variable names (or `PREFIX*`) that a run started by Run now, `chronos run` or `chronos api start` keeps. By default it gets only the basics (`HOME`, `PATH`, `LANG`, `TZ`, ...) and `CHRONOS_*`, `ANTHROPIC_*`, `CLAUDE_*`, `LC_*`. |
+| `env_pass` | `[]` | Extra environment variable names (or `PREFIX*`) that a run started by Run now, `chronos run` or `chronos api start` keeps. By default it gets only the basics (`HOME`, `PATH`, `LANG`, `TZ`, ...) and `CHRONOS_*`, `ANTHROPIC_*`, `CLAUDE_*`, `LC_*`. An API key, another provider or another address for Claude (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and the like) is left out unless you give its full name here, so a run uses your Claude plan. |
 | `memory_dir` | `""` | Job memory (feature `memory`): a folder an outside tool fills with `<id>.pack.json`. Empty = off. See [Job memory](#job-memory). |
 
 Timezone is the system timezone (`$TZ` if set); there is no setting. Environment variables:

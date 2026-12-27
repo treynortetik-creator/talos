@@ -3,7 +3,8 @@
 // update-resend.ts: a `config` card made by the bridge (never by an agent), told apart by its payload, answered only by the owner's own
 // signed `card.resolve` in the app. Nothing on the card comes from the transcript's text: the words are session-error-words.ts, the
 // message lines are the owner's own held message (never text from the file), and the payload hash binds the thread, the session, the
-// failed record and what each button does. A stale card (the thread has another session now) does nothing.
+// failed record and what each button does. A turn that a crash or a restart cut has the same card with Go on and Dismiss (`offerGoOn`): it is
+// bound to that cut, and Go on is a message to the thread, never the old one again. A stale card (the thread has another session now) does nothing.
 import {
   bindingFrom,
   Card,
@@ -14,14 +15,18 @@ import {
   payloadHash,
   ThreadId,
   validateCard,
+  type WorkerEntryT,
+  type WorkersFileT,
 } from '@talos-app/protocol'
 import type { LedgerRow } from '../cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { redelivered } from '../main-resend.ts'
-import type { Notification } from '../notify.ts'
+import { type Notification, textNotification } from '../notify.ts'
+import { continuePrompt } from '../supervisor/main-continuation.ts'
 import { assertFrameFits } from '../transport.ts'
 import type { WorkersReader } from '../worker/files.ts'
+import { goneOnKey } from '../worker/waiting.ts'
 import { controlThreadSession } from './session-control.ts'
 import type { Episode, Found } from './session-error-watch.ts'
 import * as W from './session-error-words.ts'
@@ -31,7 +36,7 @@ import { fieldsFor, offerable, shownLine } from './update-resend.ts'
 
 /** How long the offer stays on the owner's screen. */
 export const OFFER_EXPIRY_MS = 24 * 60 * 60 * 1000
-type Act = 'retry' | 'clear' | 'dismiss'
+type Act = 'retry' | 'clear' | 'dismiss' | 'go_on'
 
 /** A card of this offer (the `config` kind, told apart by its payload, like the update-resend card). */
 export function isSessionErrorCard(binding: Pick<CardBinding, 'kind' | 'payload'>): boolean {
@@ -49,6 +54,8 @@ export type StopFound = {
   prevAt?: number
   /** The transcript's last record at the stop: the card is stale once the session has gone past it (a repeat's key is older than that). */
   last?: string
+  /** The turn was cut by a crash or a restart, and the owner is asked whether it goes on: why (a fixed word). `uuid` is that cut's time. */
+  goOn?: { why: string | undefined }
 }
 const isStop = (f: Found | StopFound): f is StopFound => f.kind === 'stuck' || f.kind === 'cut'
 
@@ -66,7 +73,8 @@ type Payload = {
 function payloadOf(row: LedgerRow): Payload | undefined {
   const p = (row.binding.payload as { session_error?: Record<string, unknown> } | undefined)?.session_error
   if (!p) return undefined
-  const act = (v: unknown): Act | undefined => (v === 'retry' || v === 'clear' || v === 'dismiss' ? v : undefined)
+  const act = (v: unknown): Act | undefined =>
+    v === 'retry' || v === 'clear' || v === 'dismiss' || v === 'go_on' ? v : undefined
   const primary = act(p.primary)
   const other = act(p.other)
   if (
@@ -93,8 +101,8 @@ function payloadOf(row: LedgerRow): Payload | undefined {
 type Deps = {
   /** The owner's message as this bridge recorded it when it was handed to a thread, by id. */
   held(id: string): Notification | undefined
-  /** What was last handed to a thread (newest first): its row id, when it was routed (ms), and what it was. */
-  latest(thread: string): { id: string; at: number; n: Notification }[]
+  /** What was last handed to a thread (newest first; 1 unless `n`): its row id, when it was routed (ms), and what it was. */
+  latest(thread: string, n?: number): { id: string; at: number; n: Notification }[]
   /** Would the router hand this message to the thread's own session (not to main, not refused) right now? */
   wouldGoToWorker(n: Notification): boolean
   /** Who claimed a message: `main`, `worker:<thread>`, or nobody. */
@@ -155,6 +163,28 @@ export class SessionErrorCards {
     })
   }
 
+  /** Asks once for each turn a crash or a restart cut and its session does not go on with by itself (sdk-thread/rerun.ts). Never throws. */
+  offerGoOn(file: WorkersFileT | null, dedicated: (thread: string) => boolean): void {
+    const { ctx } = this
+    for (const [thread, e] of Object.entries(file?.threads ?? {})) {
+      const cut = e.cut_turn
+      if (!cut || cut.goes_on || !e.session_id || !dedicated(thread)) continue
+      const key = `cut_offered:${thread}:${cut.at}`
+      if (ctx.store.kvGet(key) !== undefined) continue
+      ctx.store.kvSet(key, String(ctx.clock.now()))
+      const ref = threadRef(ctx, thread)
+      const found: StopFound = { kind: 'cut', uuid: cut.at, at: Date.parse(cut.at), goOn: { why: cut.why } }
+      void this.offer({ thread, name: ref.name, session: e.session_id, found })
+        .then((ok) => (ok ? undefined : postSystemNotice(ctx, W.GO_ON.what(ref.name, cut.why), { thread: ref })))
+        .catch((err) => {
+          try {
+            ctx.store.kvDelete(key) // nothing was told: the next look tries again
+          } catch {}
+          ctx.log.warn('go on offer not made', { thread, error: (err as Error).message })
+        })
+    }
+  }
+
   private bodyOf(f: Found): string {
     switch (f.kind) {
       case 'refusal':
@@ -168,6 +198,20 @@ export class SessionErrorCards {
       default:
         return W.BODY.other(f.what ?? 'unknown')
     }
+  }
+
+  /** The first words of the owner's newest message that the cut work can be about; undefined when the thread got none, or only a Go on. */
+  private askedFor(thread: string, until: number | undefined): string | undefined {
+    const own = this.deps
+      .latest(thread, 20)
+      .find(
+        (r) =>
+          r.at <= (until ?? Number.POSITIVE_INFINITY) &&
+          offerable(r.n) &&
+          r.n.meta.thread_id === thread &&
+          !r.n.content.startsWith(W.GO_ON.tapped),
+      )
+    return own && (own.n.content.trim() ? shownLine(own.n) : undefined)
   }
 
   /** One offer for one failed record. False when none could be shown (the caller then says the plain words). */
@@ -200,23 +244,35 @@ export class SessionErrorCards {
       stop?.kind === 'stuck' || found.kind === 'servers' || found.kind === 'rate' || found.kind === 'other'
     let primary: Act
     let other: Act
-    if (msgId) [primary, other] = retryFirst ? ['retry', 'clear'] : ['clear', 'retry']
+    const goOn = stop?.goOn
+    if (goOn) [primary, other] = ['go_on', 'dismiss']
+    else if (msgId) [primary, other] = retryFirst ? ['retry', 'clear'] : ['clear', 'retry']
     else [primary, other] = ['clear', 'dismiss']
-    const label = (x: Act) => (x === 'retry' ? W.BUTTONS.retry : x === 'clear' ? W.BUTTONS.clear : W.DISMISS_BUTTON)
+    const label = (x: Act) =>
+      ({ retry: W.BUTTONS.retry, clear: W.BUTTONS.clear, dismiss: W.DISMISS_BUTTON, go_on: W.GO_ON.button })[x]
     const parsed = Card.safeParse({
       id: newId('c'),
       thread_id: a.thread,
       kind: 'config' as const,
-      title: clipUnits(stop ? STOP_CARD.title(a.name, stop.kind) : W.title(a.name, found.kind as never), 120),
-      summary: stop ? STOP_CARD.summary[stop.kind] : W.SUMMARY,
+      title: clipUnits(
+        goOn ? W.GO_ON.title(a.name) : stop ? STOP_CARD.title(a.name, stop.kind) : W.title(a.name, found.kind as never),
+        120,
+      ),
+      summary: goOn
+        ? W.GO_ON.summary(this.askedFor(a.thread, found.at))
+        : stop
+          ? STOP_CARD.summary[stop.kind]
+          : W.SUMMARY,
       destination: [{ label: 'Thread', value: clipUnits(a.name, 80) }],
-      body: stop
-        ? stop.kind === 'cut'
-          ? STOP_CARD.body.cut
-          : msgId
-            ? STOP_CARD.body.stuck
-            : STOP_CARD.body.stuckNoMessage
-        : this.bodyOf(found as Found),
+      body: goOn
+        ? `${W.GO_ON.what(a.name, goOn.why)} ${W.GO_ON.looksFirst}`
+        : stop
+          ? stop.kind === 'cut'
+            ? STOP_CARD.body.cut
+            : msgId
+              ? STOP_CARD.body.stuck
+              : STOP_CARD.body.stuckNoMessage
+          : this.bodyOf(found as Found),
       body_format: 'plain' as const,
       fields: msgId ? fieldsFor(this.deps.held, [msgId]) : [],
       attachments: [],
@@ -287,6 +343,7 @@ export class SessionErrorCards {
     const file = this.deps.workers().read()
     const entry = file?.threads[p.thread]
     if (!entry || entry.session_id !== p.session) return this.end(row, false, W.RESULT.stale, true)
+    if (act === 'go_on') return this.goOn(row, p, entry.cut_turn)
     // the thread must still be where the failure left it: a later turn (or an unreadable transcript) means nothing is done
     if (this.deps.lastRecord(entry.cwd, p.session) !== (p.last ?? p.record))
       return this.end(row, false, W.RESULT.movedOn, true)
@@ -296,6 +353,30 @@ export class SessionErrorCards {
       return this.end(row, r.ok, r.ok ? W.RESULT.cleared : W.RESULT.failed(r.text.replace(/[.\s]+$/, '')))
     }
     return this.retry(row, p, entry.state === 'busy')
+  }
+
+  /** The owner's Go on: a message of its own to the thread, which looks first at what is done. Only for the cut the card is about. */
+  private async goOn(row: LedgerRow, p: Payload, cut: WorkerEntryT['cut_turn']): Promise<void> {
+    const { ctx } = this
+    if (!cut || cut.goes_on || cut.at !== p.record) return this.end(row, false, W.RESULT.movedOn, true)
+    const key = goneOnKey(p.thread, p.record)
+    if (ctx.store.kvGet(key) !== undefined) return this.end(row, false, W.GO_ON.already, true)
+    const n = textNotification({
+      thread: threadRef(ctx, p.thread),
+      messageId: newId('m'),
+      ts: new Date(ctx.clock.now()).toISOString(),
+      text: `${W.GO_ON.tapped} ${continuePrompt(false)})`,
+    })
+    if (!this.deps.wouldGoToWorker(n)) return this.end(row, false, W.RESULT.failed(W.RESULT.notRunning), true)
+    ctx.store.kvSet(key, String(ctx.clock.now())) // before the send: a crash never sends it twice
+    try {
+      const outcome = await this.deps.route(n)
+      if (outcome === 'queued') return this.end(row, true, W.GO_ON.done)
+      if (outcome === 'main') return this.end(row, true, W.RESULT.sentToMain)
+    } catch (e) {
+      ctx.log.error('go on not sent', { error: (e as Error).message })
+    }
+    return this.end(row, false, W.RESULT.failed('the message could not be sent'))
   }
 
   private async retry(row: LedgerRow, p: Payload, busy: boolean): Promise<void> {

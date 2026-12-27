@@ -13,6 +13,7 @@ import {
   revokeOtherJoinCodes,
   seedJoinCode,
 } from './join-store.ts'
+import { acceptNewMac, MAC_APP_NAME } from './new-mac-store.ts'
 import {
   BRIDGE_NONCE_TTL_MS,
   BRIDGE_PREVIOUS_KEY_MS,
@@ -205,6 +206,19 @@ export class AuthCore {
         c.deviceName,
         this.now(),
       )
+  }
+
+  /** The passkeys a paired device signs in with. One registered through a link the Mac never said yes to is not among them. */
+  pairedPasskeys(): string[] {
+    return this.db
+      .prepare(
+        'select distinct c.credential_id from auth_credentials c join auth_devices d on d.credential_id = c.credential_id where d.pinned = 1 and d.revoked = 0',
+      )
+      .pluck()
+      .all() as string[]
+  }
+  passkeyPaired(credentialId: string): boolean {
+    return this.pairedPasskeys().includes(credentialId)
   }
 
   touchCredential(id: string, counter: number): void {
@@ -940,6 +954,35 @@ export class AuthCore {
     })
     this.activeIdCache = undefined
     return r
+  }
+
+  /**
+   * A connected device let a new Mac in (new-mac.ts, which checked who says so): its key becomes the only one, and every pairing the old Mac
+   * had begun is cancelled and every Mac app window is removed, all in one transaction. Null when the request is over or another key took
+   * the place meanwhile.
+   */
+  acceptNewMac(a: { id: string; device: { id: string; name: string }; now: number }): {
+    keyId: string
+    windows: string[]
+  } | null {
+    const moved = this.db.transaction(() => {
+      const active = this.activeKey()
+      const keyId = acceptNewMac(this.db, {
+        ...a,
+        activeKeyId: active?.keyId ?? null,
+        activeKey: active?.publicKeyB64 ?? null,
+      })
+      if (!keyId) return null
+      this.cancelPairings()
+      const windows = this.db
+        .prepare('select id from auth_devices where name = ? and revoked = 0')
+        .pluck()
+        .all(MAC_APP_NAME) as string[]
+      for (const id of windows) this.revokeDevice(id)
+      return { keyId, windows }
+    })()
+    this.activeIdCache = undefined
+    return moved
   }
 
   /** Records a nonce for 10 minutes. False if it was already seen (a replay). */

@@ -61,7 +61,7 @@ struct MainSafetyTests {
     let item = try #require(r.sup.safetyPopupItem())
     let c = NeedsYouPopupContent.make(item)
     #expect(item.thread == Supervisor.mainPopupThread && c.title == "Use talos-app?")
-    #expect(c.buttons.map(\.text) == ["Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server"])
+    #expect(c.buttons.map(\.text) == ["Use this connected tool", "Use this and all future connected tools in this project", "Continue without using this connected tool"])
     #expect(c.footer == "Answer it here.", "the phone was not told: \(c.footer)")
     #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
     #expect(Supervisor.opensTerminal(for: .dialog(DialogMatcher.Screen.mcpConsent.label)) == false, "no terminal beside it")

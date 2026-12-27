@@ -86,7 +86,7 @@ export const readyFrames = {
       session_id: `sess_${newUlid().slice(-12)}`,
       policy: { max_frame_bytes: MAX_FRAME_BYTES, ping_ms: pingMs },
       server_seq: this.d.store.maxSeq(),
-      presence: this.presence(),
+      presence: forApp ? this.presence() : { ...this.presence(), new_mac: undefined }, // a new Mac's request is no business of the Mac
       // what this reader may read (readyFeaturesFor): the V1 twenty first, in their frozen order, then what only a reader that listed
       // its marker (a bridge's ready-64/1, an app's features-64/1) or a gate takes
       features: readyFeaturesFor(uncappedReadyFeatures(), readerFeatures, forApp),

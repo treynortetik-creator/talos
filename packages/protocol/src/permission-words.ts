@@ -5,7 +5,7 @@
 import { hasDuplicateJsonKey } from './json-dup-keys.ts'
 import type { CardT } from './models.ts'
 import { permissionRequestOf, permissionVisibleText } from './permission.ts'
-import { commandParts, ordinaryFile, ordinaryPart, plainPlace } from './permission-ordinary.ts'
+import { commandParts, gitConfigLook, ordinaryFile, ordinaryPart, plainPlace } from './permission-ordinary.ts'
 import { controlFileFinds } from './permission-seen.ts'
 
 // ---- names and places -------------------------------------------------------------------------------------------------------------
@@ -431,6 +431,7 @@ const GIT_LOOKS: Readonly<Record<string, Look>> = {
     args.every((a) => /^(?:-a|-r|-v|-vv|--(?:all|remotes|list|show-current|no-color))$/.test(a))
       ? "lists the project's versions"
       : null,
+  config: (args) => (gitConfigLook(args) ? "looks up the name and address for the project's history" : null),
 }
 /**
  * These have words only after a Mac that says it read the project's settings (`git_looks`): an older one does not look. `switch` takes no

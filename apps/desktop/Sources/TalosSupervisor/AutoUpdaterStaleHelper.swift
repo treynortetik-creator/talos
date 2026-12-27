@@ -17,6 +17,7 @@ extension AutoUpdater {
       staleHelper = nil
       guard let r = hooks.restartStaleHelper(head) else { return }
       audit("helper_restarted", ["why": "stale", "from": String(r.from.prefix(12)), "to": String(head.prefix(12)), "answer": "\(r.answer)"])
+      if r.answer == .refused { hooks.post(AutoUpdate.staleHelperLine) }
     }
   }
 
@@ -103,7 +104,7 @@ extension SdkHelperRestarter {
     if let rec, rec.pid == Int32(pid), head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased()) { return .current }
     if busy { return .busy }
     var answer = restart(for: head, fresh: true)
-    // a restart that timed out counts as started: the same process still there is the old code
+    // the same process still there is the old code, whatever launchctl answered
     if answer == .started, SuperviseAgentRunner.state(uid: uid, via: run) == .running(pid: pid) { answer = .refused }
     return .kicked(from: rec?.commit ?? "unknown", answer: answer)
   }

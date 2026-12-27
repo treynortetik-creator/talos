@@ -62,7 +62,7 @@ if grep -q 'plutil -replace TalosCheckout -string "$(cd "$REPO" && pwd -P)"' scr
 QR="$(mktemp -d)"
 QCLONE="$QR/it's a \"quoted\" clone"
 mkdir -p "$QCLONE/apps/desktop" "$QCLONE/scripts" "$QR/bin"
-cp ../../package.json "$QCLONE/package.json"; cp ../../scripts/version.mjs "$QCLONE/scripts/version.mjs"
+cp ../../package.json "$QCLONE/package.json"; cp ../../scripts/{version.mjs,pack-folders.py,unpack-folders.py} "$QCLONE/scripts/"
 cp -R scripts "$QCLONE/apps/desktop/scripts"
 ln -s "$HERE/../../kit" "$QCLONE/kit"; ln -s "$HERE/../../assets" "$QCLONE/assets"; ln -s "$HERE/Resources" "$QCLONE/apps/desktop/Resources"; ln -s "$HERE/Sources" "$QCLONE/apps/desktop/Sources"
 # a stand-in compiled here, not a copy of /usr/bin/true: that one is arm64e on Apple silicon, and an arm64e binary re-signed ad hoc

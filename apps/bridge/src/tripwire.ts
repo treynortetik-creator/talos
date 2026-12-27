@@ -227,6 +227,8 @@ function deviceNotices(was: Entry, now: Entry, said: (field: string) => boolean)
     const nm = now.meta?.[id] ?? was.meta?.[id]
     const who = `'${nm?.n ?? '(unknown)'}' (${id})`
     if (was.fields[k] === undefined) {
+      // no device came: this Mac was told that one it never knew is removed (the old Mac's own window, after a move)
+      if (nm?.r && nm.n === label(id)) continue
       if (!said(k)) out.push(`A device was added: ${who}. ${WHAT_TO_DO}`)
     } else if (now.fields[k] === undefined) out.push(`A device was removed: ${who}. ${WHAT_TO_DO}`)
     else if (!was.meta?.[id]?.r && now.meta?.[id]?.r) out.push(`A device was revoked: ${who}.`)

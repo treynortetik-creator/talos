@@ -80,7 +80,7 @@ import {
   settingsFileRules,
   workerFolderProblem,
 } from './worker-policy.ts'
-import { workerPreamble } from './worker-preamble.ts'
+import { threadRules, workerPreamble } from './worker-preamble.ts'
 import {
   buildWorkerSpec,
   cleanMcpEntry,
@@ -762,6 +762,7 @@ export function workerPlanner(given: PlannerInputs) {
       // outside the agent folder: the preamble and the thread's instruction files (Claude Code loads none of them there)
       if (!isAgentFolder)
         systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence, lock !== null)
+      const rules = isAgentFolder ? null : threadRules(i.agentDir, p.thread.id)
       const argv = [spec.program, ...spec.args]
       // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
       const left = mcp?.locked ? (mcp.leftOut ?? []) : []
@@ -801,6 +802,7 @@ export function workerPlanner(given: PlannerInputs) {
         settingsJSON: spec.settingsJSON,
         cwd: spec.cwd,
         ...(project ? { project: { closed: closedFolders } } : {}),
+        ...(rules === null ? {} : { rules }),
         ...specHashOf(
           () => ({
             argv,

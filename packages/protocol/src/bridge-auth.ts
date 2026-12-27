@@ -3,6 +3,7 @@
 import { b64urlDecode, b64urlEncode, randomBytes, utf8 } from './encoding.ts'
 import { sha256, sha256Hex } from './hash.ts'
 import { joinReplaceSigString, joinSigString } from './invite.ts'
+import { type NewMacSigned, newMacSigString } from './new-mac.ts'
 
 const subtle = () => globalThis.crypto.subtle
 
@@ -229,6 +230,10 @@ export function verifyJoinReplace(
 ) {
   return verifyString(currentPubkeyB64, joinReplaceSigString(relayHost, code, newPubkeyB64), sigB64)
 }
+
+/** `sig` for POST /bridge/new-mac: Ed25519 by the new Mac's own new key (new-mac.ts). */
+export const signNewMac = (privateKey: CryptoKey, r: NewMacSigned) => signString(privateKey, newMacSigString(r))
+export const verifyNewMac = (r: NewMacSigned, sigB64: string) => verifyString(r.pubkey, newMacSigString(r), sigB64)
 
 // ---- the join marker (join.swap) ----------------------------------------------------------------------------------
 

@@ -120,6 +120,7 @@ public enum OnboardingMarker {
     try? FileManager.default.removeItem(atPath: localOnlyPath(home: home))
     try? FileManager.default.removeItem(atPath: permissionModePath(home: home))
     SetupResume.clear(home: home)
+    RestoredAgent.clear(home: home)
   }
 }
 

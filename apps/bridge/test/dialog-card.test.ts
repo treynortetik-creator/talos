@@ -900,7 +900,7 @@ describe("Main's development-channels dialog", () => {
     const card = await showMain(x, dev(x))
     expect(card.thread_id).toBe(mainThread(x))
     expect(card.title).toBe("Allow Talos's development channel?")
-    expect(card.body).toBe("Main session's start needs this to talk to the Talos app.")
+    expect(card.body).toBe('Your agent needs this to talk to the Talos app.')
     expect(dialogOf(card)).toMatchObject({
       dialog_kind: 'dev_channels',
       subject: 'server:talos-app',

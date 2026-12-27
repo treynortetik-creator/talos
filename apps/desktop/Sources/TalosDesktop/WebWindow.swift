@@ -262,6 +262,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   func show() {
+    if MovedAwayController.shared.show() { return }
     guard let relay else { return showLocalChat() }
     if window == nil { build(relay) }
     if loadFailed { reload() }

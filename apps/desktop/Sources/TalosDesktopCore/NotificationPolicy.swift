@@ -94,6 +94,7 @@ public enum NotificationPolicy {
     #"^Your scheduler needs you$"#, #"^[^\n\r]{1,40}'s mod stopped reporting$"#, #"^[^\n\r]{1,40}'s Mac is back$"#,
     #"^New sign-in to Talos$"#, #"^Sign-in on a device that did not prove its key$"#,
     #"^Another Mac took over your Talos bridge( at ([01][0-9]|2[0-3]):[0-5][0-9])?$"#,
+    #"^A new Mac wants to take over your agent$"#, #"^Your agent moved to a new Mac\. To remove a device: Settings, Account & devices$"#,
   ]
 
   public static func isPushPhrase(_ body: String) -> Bool {
@@ -108,6 +109,11 @@ public enum NotificationPolicy {
     return NativeNotice(
       title: cleanAgentName(title), body: isPushPhrase(body) ? body : "New activity", navigate: navigate,
       tag: "web:" + (tag.map { String($0.prefix(64)) } ?? navigate), quiet: false)
+  }
+
+  /// The old Mac after a move, said once. The one name in it is what the new Mac calls itself, cleaned and in quotes.
+  public static func movedAway(_ m: MovedAway, quiet: Bool) -> NativeNotice {
+    NativeNotice(title: m.title, body: ([m.when(), MovedAway.off].filter { !$0.isEmpty }).joined(separator: " "), navigate: nil, tag: "moved_away", quiet: quiet)
   }
 
   /// Same tag within `window` seconds is dropped; a different tag is independent.

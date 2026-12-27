@@ -117,6 +117,8 @@ export type WorkerPlan =
       settingsIgnored?: string
       /** The thread is a project: the folders closed to it (none: it may open the agent's folder). */
       project?: { closed: string[] }
+      /** The thread's own WORKER.md, for a session outside the agent folder: its helpers are given it too. */
+      rules?: string
       /** This launch's spec hash, kept for restart-on-update. */
       specHash?: string
       /** The digest of the instructions handed to a session outside the agent folder. */

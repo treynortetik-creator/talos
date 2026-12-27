@@ -332,9 +332,17 @@ function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): stri
 }
 
 /** One entry per card kind, read from the kind table (CARD_KIND_TABLE), so a kind cannot lack one. */
-export const KIND_LABEL = Object.fromEntries(
+const KIND_LABEL = Object.fromEntries(
   CARD_KINDS.map((k) => [k, { icon: CARD_KIND_TABLE[k].glyph, label: CARD_KIND_TABLE[k].label }]),
 ) as Record<CardKind, { icon: string; label: string }>
+
+/** A thread that stopped or was cut (session-error-cards.ts): the bridge makes it as a `config` card, and it is about no setting. */
+export const aboutThread = (card: Pick<CardT, 'kind' | 'payload'>): boolean =>
+  card.kind === 'config' && !!(card.payload as { session_error?: unknown } | null | undefined)?.session_error
+
+/** The word at the top of a card. A kind this build does not know reads as the generic one (KindIcon.tsx). */
+export const kindLabel = (card: Pick<CardT, 'kind' | 'payload'>): string =>
+  aboutThread(card) ? 'Thread' : KIND_LABEL[Object.hasOwn(KIND_LABEL, card.kind) ? card.kind : 'generic'].label
 
 /** "m:ss" for a countdown. */
 export function countdown(ms: number): string {

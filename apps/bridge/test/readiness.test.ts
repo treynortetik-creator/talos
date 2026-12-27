@@ -39,7 +39,7 @@ describe('local Claude initialization', () => {
       tokenSource: 'claude.ai',
       apiKeySource: 'ANTHROPIC_API_KEY',
     })
-    expect(key.problem).toContain("using an API key, so Talos won't start")
+    expect(key.problem).toContain("using an API key saved in Claude's own settings")
     expect(key.planLabel).toBeNull()
     const max = accountReport({ apiProvider: 'firstParty', subscriptionType: 'Claude Max', tokenSource: 'claude.ai' })
     expect(max.problem).toBeNull()
@@ -73,6 +73,8 @@ describe('local Claude initialization', () => {
         expect(options.pathToClaudeCodeExecutable).toBe('/installed/claude')
         expect(options.settings).toMatchObject({ disableAllHooks: true })
         expect(options.persistSession).toBe(false)
+        // a key in the owner's shell is no stop: the agent never gets it
+        expect(options.env).not.toHaveProperty('ANTHROPIC_API_KEY')
         first = prompt[Symbol.asyncIterator]().next()
         return {
           initializationResult: async () => {
@@ -84,7 +86,7 @@ describe('local Claude initialization', () => {
           },
         }
       }
-      const report = await probeAccount('/installed/claude', {}, query)
+      const report = await probeAccount('/installed/claude', { ANTHROPIC_API_KEY: 'made-up' }, query)
       expect(report.signedIn).toBe(success ? false : null)
       expect(closed).toBe(true)
       expect((await first)?.done).toBe(true)
@@ -95,7 +97,7 @@ describe('local Claude initialization', () => {
 test.each([
   [{ tokenSource: 'none' }, 'signed out', 'claude auth login'],
   [{ apiProvider: 'bedrock' }, 'using another provider', 'Remove the provider setting'],
-  [{ apiProvider: 'firstParty', apiKeySource: 'user' }, 'using an API key', 'Remove ANTHROPIC_API_KEY'],
+  [{ apiProvider: 'firstParty', apiKeySource: 'user' }, 'using an API key', 'Ask whoever set it up to take it out'],
 ] as const)('doctor explains when subscription sign-in is needed (%j)', async (input, reason, fix) => {
   const ready = await readyClaude()
   const rows = readinessChecks({
@@ -263,7 +265,7 @@ for await (const line of createInterface({input: process.stdin})) {
       )
       const keyed = await invoke()
       expect(keyed.account.planLabel).toBeNull()
-      expect(keyed.account.problem).toContain("is using an API key, so Talos won't start")
+      expect(keyed.account.problem).toContain("using an API key saved in Claude's own settings")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -42,6 +42,7 @@ const parentEnv = () => ({
   HOME: dir,
   FAKE_DIR: dir,
   ANTHROPIC_API_KEY: 'sk' + '-test-not-for-the-explainer',
+  CLAUDE_CODE_USE_BEDROCK: '1',
   CLAUDECODE: '1',
   CLAUDE_CODE_CHILD_SESSION: 'abc',
 })
@@ -138,7 +139,7 @@ describe('exactly how the CLI is started', () => {
     expect(e).toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY=1')
     expect(e).toContain('CLAUDE_CODE_SKIP_PROMPT_HISTORY=1')
     expect(e).toContain('DISABLE_AUTOUPDATER=1')
-    expect(e.some((l) => l.startsWith('ANTHROPIC_API_KEY='))).toBe(false)
+    expect(e.some((l) => /^(ANTHROPIC_API_KEY|CLAUDE_CODE_USE_BEDROCK)=/.test(l))).toBe(false)
     expect(e.some((l) => l.startsWith('CLAUDECODE='))).toBe(false)
     expect(e.some((l) => l.startsWith('CLAUDE_CODE_CHILD_SESSION='))).toBe(false)
   })

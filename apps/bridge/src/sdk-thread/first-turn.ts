@@ -33,24 +33,30 @@ export type FirstTurnPort = {
    * work, so its message is not given again.
    */
   recover(thread: string, cwd: string, sessionId: string | null, tools?: boolean): boolean
+  /** Does the saved conversation have this call's result? What it does not hold, the session does not know it did. */
+  holds?(cwd: string, sessionId: string | null, call: string): boolean
 }
 
-/** Does the saved conversation show a tool call after the message with one of these ids in it? */
-export function workedOn(transcript: string | null, ids: readonly string[]): boolean {
-  if (!transcript) return false
-  let text: string
+/** The end of a saved conversation; empty when there is none to read. */
+function tailOf(transcript: string): string {
   try {
     const fd = openSync(transcript, 'r')
     try {
       const { size } = fstatSync(fd)
       const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES))
-      text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, size - bytes.length))
+      return bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, size - bytes.length))
     } finally {
       closeSync(fd)
     }
   } catch {
-    return false
+    return ''
   }
+}
+
+/** Does the saved conversation show a tool call after the message with one of these ids in it? */
+export function workedOn(transcript: string | null, ids: readonly string[]): boolean {
+  if (!transcript) return false
+  const text = tailOf(transcript)
   let there = false
   for (const line of text.split('\n')) {
     if (!there && !ids.some((id) => line.includes(id))) continue
@@ -104,15 +110,22 @@ export function firstTurnPort(d: {
       sock.on('error', () => done(''))
       sock.on('close', () => done(''))
     })
+  const conversation = (cwd: string, sessionId: string | null): string | null => {
+    const dir = childConfigDir(d.loginEnv() ?? {})
+    return dir && sessionId ? findTranscript(cwd, sessionId, dir) : null
+  }
   return {
     read,
+    holds: (cwd, sessionId, call) => {
+      const file = conversation(cwd, sessionId)
+      return file !== null && tailOf(file).includes(`"tool_use_id":"${call}"`)
+    },
     take: (turn) => takeFirstRead(d.home, turn),
     settle: (thread, turn, arrived) => void settleFirstRead(d.home, thread, turn, arrived),
     recover: (thread, cwd, sessionId, tools = false) => {
       const turns = openFirstReads(d.home, thread)
       if (turns.size === 0) return false
-      const dir = childConfigDir(d.loginEnv() ?? {})
-      const file = dir && sessionId ? findTranscript(cwd, sessionId, dir) : null
+      const file = conversation(cwd, sessionId)
       let worked = false
       for (const [turn, { ids, wentIn }] of turns) {
         // the conversation can be missing, or too long to be read back to the message; a message that never went in was not worked on

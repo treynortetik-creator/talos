@@ -117,7 +117,7 @@ export const DIALOG_UNCONFIRMED_TEXT =
 export const DIALOG_WORDING = {
   title: {
     trust: 'Trust this folder?',
-    mcp_consent: 'Allow this MCP server?',
+    mcp_consent: 'Allow this connected tool?',
     login: '{thread} needs you to sign in',
     dev_channels: "Allow Talos's development channel?",
     bypass: 'Run with permission checks off?',
@@ -132,9 +132,9 @@ export const DIALOG_WORDING = {
   sentence: {
     trust:
       "{thread}'s session wants to work in this folder. Claude will be able to read, change and run files in it, and in folders inside it.",
-    mcp_consent: "{thread}'s session wants to turn on this server's tools for its folder.",
+    mcp_consent: "{thread}'s session wants to turn on this connected tool for its folder.",
     login: "{thread}'s session needs you to sign in to Claude on the Mac.",
-    dev_channels: "Main session's start needs this to talk to the Talos app.",
+    dev_channels: 'Your agent needs this to talk to the Talos app.',
     bypass:
       "{thread}'s session was started with permission checks off. It will run commands and change files without asking you first. Accept only if you meant that.",
     tool_permission:
@@ -170,9 +170,9 @@ export const DIALOG_WORDING = {
   /** The lines the development-channels card adds under its sentence: a channel Talos did not add, and a start command the owner has not confirmed. */
   devChannels: {
     alsoLoads: "Also loads {channels}, which Talos didn't add.",
-    launchChanged: "Main's start command changed since you last confirmed it.",
+    launchChanged: "Your agent's start command changed since you last confirmed it.",
     launchChangedWhat: 'Changed: {what}.',
-    launchUnconfirmed: "Main's start command isn't confirmed on this Mac yet.",
+    launchUnconfirmed: "Your agent's start command isn't confirmed on this Mac yet.",
   },
   footer: {
     card: DIALOG_FOOTNOTE,

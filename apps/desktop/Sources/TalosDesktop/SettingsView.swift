@@ -42,6 +42,7 @@ struct SettingsView: View {
   @ObservedObject var model: SupervisorController
   @ObservedObject var web = WebController.shared
   @ObservedObject var login = LoginItemController.shared
+  @ObservedObject var removal = RemoveTalos.shared
   @ObservedObject var awake = KeepAwake.shared
   @ObservedObject var updates = UpdateController.shared
   @ObservedObject var status = StatusCoordinator.shared

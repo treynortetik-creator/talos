@@ -461,7 +461,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           >
             Run now
           </Button>
-          {!off ? (
+          {!off || (s.enabled && s.paused && !health?.paused_all) ? (
             <Button variant="outline" disabled={!canWrite || busy || held} onClick={pause}>
               {s.paused ? 'Resume' : 'Pause'}
             </Button>

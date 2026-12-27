@@ -28,11 +28,29 @@ struct OnboardingExtras: Equatable {
   var oldRelayNote: String?
   /// The server under Connect this Mac; nil: the button cannot be pressed yet.
   var macServer: String?
+  /// The agent that came back from a copy.
+  var restored: RestoredAgent?
+  /// The device whose Remove was pressed (it is asked once more), the one being removed, and that the last try failed.
+  var askRemove: String?
+  var removing: String?
+  var removeFailed = false
 }
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
 struct OnboardingActions {
   var getStarted: (PermissionMode) -> Void = { _ in }
+  /// "I have a copy of my agent", with what Welcome's menu shows.
+  var haveCopy: (PermissionMode) -> Void = { _ in }
+  var chooseCopy: () -> Void = {}
+  var bringBack: () -> Void = {}
+  var putAside: () -> Void = {}
+  var openAskPage: () -> Void = {}
+  var takeOverAgain: () -> Void = {}
+  var askRemove: (String?) -> Void = { _ in }
+  var removeDevice: (String) -> Void = { _ in }
+  /// Folders put aside, by their names from the home folder: shown in Finder, hidden ones too.
+  var showAside: ([String]) -> Void = { _ in }
+  var broughtBackSeen: () -> Void = {}
   var tryAgain: () -> Void = {}
   var continuePressed: () -> Void = {}
   var signIn: () -> Void = {}
@@ -96,6 +114,9 @@ struct OnboardingRootView: View {
     Group {
       switch flow.step {
       case .welcome: WelcomeScreen(saved: extras.savedPermissionMode, actions: actions)
+      case .copy: CopyScreen(flow: flow, actions: actions)
+      case .takeOver: TakeOverScreen(flow: flow, extras: extras, actions: actions)
+      case .broughtBack: BroughtBackScreen(flow: flow, extras: extras, actions: actions)
       case .ready:
         switch flow.download {
         case .offline(let p): OfflineScreen(flow: flow, pct: p, extras: extras, actions: actions)
@@ -180,6 +201,8 @@ private struct WelcomeScreen: View {
       }
       .padding(.horizontal, 64)
     } footer: {
+      Button(AgentRestore.haveCopy) { actions.haveCopy(permissionMode) }.buttonStyle(LinkStyle())
+      Spacer()
       Button(OnboardingCopy.getStarted) { actions.getStarted(permissionMode) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }
   }

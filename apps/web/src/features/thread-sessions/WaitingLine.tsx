@@ -83,7 +83,7 @@ export function StuckLine({ threadId, name }: { threadId: string; name: string }
   )
 }
 
-/** A thread that did not start: why, what to do, and Restart, the only thing that starts it again (a new message does not). What waits goes out by itself then. */
+/** A thread that did not start: why, what to do, and Restart (a new message may start it too: the Mac's words say so). What waits goes out by itself then. */
 export function NotStartedLine({ threadId, name }: { threadId: string; name: string }) {
   const host = useHost()
   const online = useWorkersStatus()?.supervisor_online === true

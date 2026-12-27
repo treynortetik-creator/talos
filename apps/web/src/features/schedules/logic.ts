@@ -475,7 +475,7 @@ export function permissionWords(s: Pick<ScheduleT, 'permissions' | 'allowed_tool
 
 // ---- health banner ----------------------------------------------------------------------------------------------
 
-export type BannerButton = 'fix' | 'resume' | 'review' | 'show' | 'retry' | 'update'
+export type BannerButton = 'fix' | 'resume' | 'review' | 'show' | 'retry' | 'update' | 'turn_on'
 export type Banner = {
   key: string
   code: HealthIssueT['code'] | 'no_session' | 'offline' | 'scheduler_behind'
@@ -671,7 +671,8 @@ function healthProblems(snap: ScheduleSnapshotT, agent: string): Banner[] {
         return {
           ...base,
           text,
-          button: 'fix' as const,
+          // no steps: the schedules are only off (after "Remove Talos from this Mac"), and one button turns them on
+          button: i.code === 'tick_missing' && !i.fix ? ('turn_on' as const) : ('fix' as const),
           restart: true,
           ...(snap.health.headless === 'blocked' ? { retry: true } : {}),
         }

@@ -60,7 +60,7 @@ public enum ProjectStart {
     "Your commands can't open it either. A program that makes a sandbox of its own can't do that in them (`sandbox_apply: Operation not permitted`): start a browser with `--no-sandbox`, and Swift with `swift build --disable-sandbox`. `brew install` and `brew services` don't work in them: give the owner that command alone in a ```bash block; it gets a play button that runs it."
 
   static let commitName =
-    "Before your first commit, look at `git config user.name` and `git config user.email`. If one is empty, ask the owner once which name and address to use for this project and set both with `git config`. Never take the address of the Claude sign-in for it."
+    "Before your first commit, run `git config user.name` and `git config user.email`, each as a command by itself with nothing added. If one is empty, ask the owner once which name and address to use for this project and set both with `git config`. Never take the address of the Claude sign-in for it."
 
   /// A project's opening text. `locked`: its commands run in the lock.
   public static func opening(_ id: String, stateFile: String, agentDir: String, _ p: Settings, locked: Bool = false) -> String {

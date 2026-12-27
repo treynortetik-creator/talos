@@ -165,6 +165,7 @@ export class StopWatch implements StopPort {
       const e = this.d.file()?.threads[evt.thread]
       const session = evt.sessionId ?? e?.session_id ?? null
       if (!e || !session) return
+      if (e.cut_turn) return // it goes on by itself, or the owner has a card with "Go on"
       if (this.stale(evt, e, session)) return // the poll looks at it as it is now
       const asked = evt.kind === 'exited' && evt.asked !== null
       const named = this.namedPath(evt)

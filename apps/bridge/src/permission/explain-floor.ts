@@ -15,6 +15,7 @@ import {
   deletesData,
   EXPLAIN_TAGS,
   type ExplainTag,
+  gitConfigLook,
   RUNS_FIND,
   runnableFile,
   SEEN_TEXT_MAX,
@@ -156,6 +157,7 @@ function gitRules(args: string[], depth: number): R {
       return sure(del ? D('deletes something from the shared copy of your project') : S(REMOTE), true)
     }
     case 'config': {
+      if (args[0] === 'config' && gitConfigLook(rest)) return none()
       const at = rest.findIndex((x) => /^[a-z][\w-]*\..+/i.test(x))
       aliases.push(...(at < 0 ? [] : gitSetting(rest[at] as string, rest[at + 1] ?? '', depth)))
       return sure(C(PROJECT))

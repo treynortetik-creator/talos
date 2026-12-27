@@ -15,6 +15,7 @@ import { FirstScreenDrawn, useLaunchCover } from './features/launch/useLaunchCov
 import { IdleAmphora } from './features/look/idle/IdleAmphora.tsx'
 import { LookTransition } from './features/look/LookTransition.tsx'
 import { noteViewedThread } from './features/native/capture.ts'
+import { NewMacAsk } from './features/new-mac/NewMacAsk.tsx'
 import { type ActionCtx, DIALOG_GUARDED, dialogHoldsWork, dialogOpen, runAction } from './features/palette/actions.ts'
 import { paletteAllowed, togglePaletteHere } from './features/palette/allowed.ts'
 import { PaletteHost } from './features/palette/PaletteHost.tsx'
@@ -280,6 +281,7 @@ export function Shell() {
         <IdleAmphora />
         <ThreadBanner />
         <DriveOffNotice />
+        <NewMacAsk />
         <UpdateReady />
         <BugReporter />
         <CardCodeSheet />

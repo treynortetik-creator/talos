@@ -263,8 +263,7 @@ describe('update scheduler', () => {
       health: health({ state: 'degraded', issues: [issue('version_unsupported', TEXT, fix, 'warn')] }),
     })
 
-  function mount(fix: string | null = null) {
-    const snapshot = behind(fix)
+  function mount(fix: string | null = null, snapshot = behind(fix)) {
     const banner = pickBanner(snapshot, 'Nova')
     if (!banner) throw new Error('no banner')
     const client = createFakeClient()
@@ -289,6 +288,13 @@ describe('update scheduler', () => {
       expect(client.sent.filter((f) => f.type === 'schedule.control')).toMatchObject([
         { action: 'restart_scheduler', schedule_id: null },
       ])
+    })
+
+    it('schedules that are off since Talos was removed from this Mac have one button that turns them on', async () => {
+      const off = [issue('tick_missing', 'Your schedules are off.', null, 'warn')]
+      const { notices } = mount(null, snap({ schedules: [], health: health({ state: 'degraded', issues: off }) }))
+      await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+      await waitFor(() => expect(notices).toEqual(['Your schedules are on again.']))
     })
 
     it('a refusal is the notice, never "updated"', async () => {

@@ -129,6 +129,13 @@ export class DeviceStore {
     this.unsaved.delete(id)
   }
 
+  /** Takes entries out, not marked removed: such a device can be connected again. Nothing in a file that cannot be read. */
+  drop(gone: (d: DeviceEntry) => boolean): void {
+    const f = this.load()
+    const kept = f.devices.filter((d) => !gone(d))
+    if (!this.corrupt && kept.length < f.devices.length) this.write({ ...f, devices: kept })
+  }
+
   private write(f: DevicesFile) {
     recordedWrite(this.path, 'devices', () => writeJsonAtomic(this.path, f, 0o600))
     this.cache = f

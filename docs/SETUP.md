@@ -300,6 +300,11 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
   once the phone it came from is paired. What you send from an unpaired phone after you have paired the first one is refused:
   pair that phone, then send it again. A Reply typed in a notification waits like a message. Card taps, Runs and settings changes
   never wait: do them again. You cannot edit or delete a message that waits.
+- **Letting a new Mac take over without the old one's key.** On the new Mac: `talos-app join --ask --host <your server>`. It prints a page to
+  open in that Mac's browser and four words. Sign in there with your passkey; every connected phone and browser then asks, and one yes, with the
+  passkey again, moves the agent: the old Mac's key stops at once. It needs a passkey, so a browser or Home Screen app that is paired, and
+  `BRIDGE_PUBKEY_FORCE` must be off. Afterwards change `BRIDGE_PUBKEY` on Railway to the new Mac's key (`talos-app init` prints it), or a relay
+  volume that is emptied one day trusts the old Mac again. With no connected device left, use "Setting up a new Mac" above.
 - **Moving a Mac to a new key by invite (#1420).** On a relay that already has a Mac, make an invite and run `talos-app join --link <invite> --replace`
   on the Mac that is connected now. It proves it holds the key the relay trusts, and the relay swaps to the new key in one step; the old key stops at
   once. A plain invite on such a relay is still refused. If the Mac or its key is lost, set `JOIN_CODE_REPLACES` next to `JOIN_CODE` to the
@@ -308,12 +313,15 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 - **If a bridge says "superseded".** Two bridges used the same key. The relay logs a warning and the app says Talos on another computer took your Mac's place, until the older one rejoins by itself (within a minute or two). If you did not start a second bridge, stop it or run `talos-app rotate`.
 - **Moving to a new address.** Change `PUBLIC_ORIGIN` and `RP_ID` on Railway, press **Deploy**, then run `talos-app enroll` for
   each device and `talos-app devices revoke <id>` for the old ones. Passkeys cannot be moved; they must be recreated.
-- **Uninstalling.** On a Mac, first set `TALOS_APP_BROWSER_CHROME=off` and restart the bridge once: that closes the browser
-  the browser panel leaves running. Turn off "Open Talos when I log in" (Settings > This Mac > General), quit Talos.app (opening it sets the background helper up again) and run
-  `talos-app supervise launchd off`: that stops the background helper, which would otherwise start again at every login. If you ran a relay on
-  this Mac, run `talos-app relay-local off` too. Then delete the `talos-app` entry from the agent folder's `.mcp.json`, delete `~/.config/talos/app`
-  (your history is in there; keep it if you want it), and delete the Railway project. What Talos saved in the Keychain, and how to delete it:
-  [`kit/UNINSTALL.md`](../kit/UNINSTALL.md), "The Keychain".
+- **Uninstalling.** On a Mac: Settings > This Mac > Setup > **Remove Talos from this Mac**. The agent, its threads and its schedules stop, and nothing of
+  Talos starts at login any more. Talos then quits and shows the app in Finder: drag it to the Trash.
+  The agent's folder, notes, messages and schedules stay until you delete them yourself. Opened again, Talos starts the agent and asks once
+  whether to turn the schedules on again; until then they stay off, also after an update (Schedules has **Turn on**).
+
+  To delete those too: the agent folder, `~/.config/talos/app` (your message history) and `~/.config/chronos` with `~/.chronos` (schedules and their
+  history). If you keep the agent folder, delete the `talos-app` entry from its `.mcp.json`. Your own server: delete the Railway project. What Talos saved in the
+  Keychain, and how to delete it: [`kit/UNINSTALL.md`](../kit/UNINSTALL.md), "The Keychain". A browser that the browser panel opened closes at the
+  next restart of the Mac. Without the app, `talos-app supervise launchd off --all` takes the same things out of the login items.
 
 ## Upgrading
 
@@ -382,8 +390,9 @@ Steps marked **(not tested)** come from reading the code and the other guides.
 
 ### Before it happens
 
-1. **Copy your Talos folders to an encrypted drive that you keep apart from the Mac.** Talos can keep running. Open Terminal and
-   run this, with your drive's name:
+1. **Copy your Talos folders to an encrypted drive that you keep apart from the Mac.** Talos can keep running. On the Mac,
+   open **Settings, This Mac, Accounts** and press **Make a copy…** **(not tested)**. Or open Terminal and run this, with
+   your drive's name:
 
    ```bash
    cd "$(cat "$HOME/Library/Application Support/app.talos.desktop/checkout")" && python3 scripts/pack-folders.py "/Volumes/Backup"
@@ -394,24 +403,29 @@ Steps marked **(not tested)** come from reading the code and the other guides.
    first.
 
    The script finds your folders, also the ones you moved, prints them and packs them into one file with today's date.
-   **This file has no password. Anyone who opens it can read your messages and use your Mac's key, so keep it only on a drive that
-   asks for a password.** Check:
+   **This file has no password. Anyone who opens it can read your messages and everything in your agent's folder, so keep it
+   only on a drive that asks for a password.** From Talos's and the scheduler's own folders only what a restore needs goes in:
+   their keys, saved keys, sign-ins and `.env` files are left out, and so is a relay that runs on this Mac, which is set up
+   fresh. Your agent's folder goes in whole, `.env` files too. Folders outside it (a thread's own folder, a project) go in only if you
+   add them; the last lines name the ones that are not. After a restore you pair
+   your phone if you took the long way below, sign in, enter saved keys again and give webhooks new secrets. If `bridge.env` sets `TALOS_APP_HISTORY_DAYS`,
+   set it again before you start an agent restored the long way, or older messages are deleted.
+   Check:
    the last lines say `Done:` and name the file, and your agent's folder is in the list. If it also says `NOT packed`, read that
-   list. To add a folder, rename or delete the new file, then run the command again with the folder's path in quotes after the
-   drive.
+   list. To add a folder, run the command again with the folder's path in quotes after the drive. A second copy on the same day
+   gets its own file, ending in `-2`; older copies are never replaced. Beside the copy is a text file with the way back.
 
    If a file can't be read, the script deletes the unfinished copy and names the file. If macOS blocked it, allow Terminal under
    System Settings, Privacy & Security, Files and Folders. If the Mac or the drive goes off during the copy, a file ending in
-   `.partial` can stay behind. It holds private data: delete it, or run the script again the same day.
+   `.partial` can stay behind. It holds private data: delete it, or run the script again, which removes it.
 
    Eject the drive before you unplug it.
 
-   What is in `~/.claude` is not packed unless you name it. `projects` holds your agent's conversations with Claude: without it, the
-   agent starts a new conversation on the new Mac. The others are what you made for Claude yourself. If you already made today's file,
-   rename or delete it first. Name only what you have:
+   Your agent's conversations with Claude are in the copy: those of its folder and of your threads' folders, no other project's.
+   The rest of `~/.claude` is what you made for Claude yourself, and is not packed unless you name it. Name only what you have:
 
    ```bash
-   python3 scripts/pack-folders.py "/Volumes/Backup" ~/.claude/projects ~/.claude/skills ~/.claude/commands ~/.claude/CLAUDE.md
+   python3 scripts/pack-folders.py "/Volumes/Backup" ~/.claude/skills ~/.claude/commands ~/.claude/CLAUDE.md
    ```
 
    The agent's own browser is left out, because it locks its files while it runs. On a new Mac, sign in to its sites again.
@@ -439,6 +453,13 @@ You don't need a new Mac for this. If the iPhone app is closed, open your relay 
 Until this is done, the web app shows about the last 7 days of messages. The iPhone app closes 24 hours after it last
 reached your Mac. The agent, schedules and approvals don't work.
 
+**The short way, with a copy of your folders and a phone or browser that is still connected:** install the Mac app and open it. On the
+first screen press **I have a copy of my agent**, choose the file and follow the screens: your Claude sign-in, your passkey, four words
+on the connected device. The new Mac's account may have another name. Phones and browsers stay connected, and schedules come back
+paused. The copy must be made by version 0.1.61 or newer. **(not tested on a second Mac)**
+
+The long way is for an older copy, or when no device is connected any more:
+
 1. **Do steps 1 and 2 of [`SETUP.md`](../SETUP.md):** the tools, your Claude sign-in and your copy of the code. If you have a
    copy of your folders, your Mac user name must be the same as before, because the copy holds full paths. If it is
    different, first make a new account with the old name in System Settings, Users & Groups, and do everything there. To see
@@ -454,7 +475,8 @@ reached your Mac. The agent, schedules and approvals don't work.
    If the script had said `NOT packed` for a folder, put that folder back too, in the same place, **before you open Talos**. A
    thread that gets a message while its folder is missing stops, and then only starts again with a new conversation (#2422).
 
-   **Only if the Mac was stolen,** delete its old key, so the new Mac makes its own:
+   A copy made by this script doesn't hold your Mac's key, saved keys or sign-ins. A copy from an older version does: **if the Mac was stolen,**
+   delete that key, so the new Mac makes its own:
 
    ```bash
    rm -f ~/.config/talos/app/bridge.key*
@@ -500,8 +522,8 @@ reached your Mac. The agent, schedules and approvals don't work.
 8. **Look at your last messages.** Messages marked as waiting arrive by themselves once the phone you sent them from is
    paired, if you pair it within 7 days. Send again only those marked as not delivered: sending twice can make your agent do
    it twice.
-9. **Enter again what was in the old Mac's Keychain:** API keys, tool sign-ins and linked agents. Add again any tools you
-   had added to Claude itself, and sign in again to the sites the agent's browser uses. **(not tested)**
+9. **Enter again what was in the old Mac's Keychain:** API keys, tool sign-ins and linked agents, and your saved keys. Add again any tools you
+   had added to Claude itself, and sign in again to the sites the agent's browser uses. If you had the guards on, install them again. **(not tested)**
 10. **Check your schedules.** `launchctl print gui/$(id -u)/io.github.chronos.tick` should print details, not an error. Then
     open Schedules and check that your jobs are there. **(not tested)**
 

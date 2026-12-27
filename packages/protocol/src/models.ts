@@ -837,6 +837,8 @@ export const Presence = z.object({
    * reach it (helper-restart.ts). Only ever present as true with `bridge_online` false; absent from an older relay.
    */
   restart_helper: z.boolean().optional(),
+  /** When a new Mac's request, or the answer to one, last changed (ms): the app then reads GET /api/new-mac. Apps only, never the Mac. */
+  new_mac: z.number().int().optional().catch(undefined),
 })
 
 /** ECDSA P-256 public key as a JWK (device keys). */

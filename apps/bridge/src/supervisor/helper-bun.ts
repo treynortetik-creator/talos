@@ -21,7 +21,7 @@ function isProgram(path: string): boolean {
 }
 
 /** The version the bun at `path` prints, or undefined when it does not run or prints none. Nothing of this process's environment goes to it. */
-function versionOf(path: string): string | undefined {
+export function versionOf(path: string): string | undefined {
   const r = spawnSync(path, ['--version'], { encoding: 'utf8', timeout: 5000, cwd: '/', env: {}, stdio: 'pipe' })
   const v = r.status === 0 ? r.stdout.trim() : ''
   return /^\d+\.\d+\.\d+/.test(v) ? v : undefined

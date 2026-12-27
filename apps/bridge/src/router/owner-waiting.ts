@@ -14,10 +14,9 @@ import {
 import type { BridgeContext } from '../context.ts'
 import { writeFileAtomic } from '../fsutil.ts'
 import { readRegularFile } from '../safe-open.ts'
-import { syncWaitLines } from '../worker/busy-line.ts'
+import { syncWaitLines, WORKER_KINDS } from '../worker/busy-line.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { HOLD_MS } from './hold.ts'
-import { WORKER_KINDS } from './thread-offers.ts'
 
 /**
  * Per thread, since when its oldest unread message of the owner's own has waited. Not counted: a scheduled run, a hand-off, a timer, a card

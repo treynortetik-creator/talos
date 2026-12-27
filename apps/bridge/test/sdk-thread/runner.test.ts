@@ -848,13 +848,12 @@ describe('a crash', () => {
     })
     expect(r.runner.stateOf('trip')).toBe('parked')
     expect(stored(r)?.entry).toMatchObject({ stopped_why: 'crash', restarts: [r.clock.iso()] })
-    // a crash mid-turn: the router’s unanswered-message path (its notice, or its resend offer) tells the owner; nothing is run again
     expect(runEnded(stored(r)?.entry as WorkerEntryT, Date.parse(r.clock.iso()) - 1_000)).toBe(true)
     r.clock.advance(10 * 60_000)
     await flush()
     expect(r.sdk.children.length).toBe(1)
     expect(r.plans.length).toBe(1)
-    expect(r.posts.map(([, text]) => text)).toEqual([expect.stringContaining('started using tools')]) // told, in plain words (R2-4)
+    expect(stored(r)?.entry.cut_turn).toMatchObject({ goes_on: false, why: 'command' }) // the owner is asked, by a card
   })
 
   it('starts again for a message that came during the turn that crashed (untouched, still owed), once, after the backoff', async () => {
@@ -1246,11 +1245,9 @@ describe('a turn that ends with its message unclaimed', () => {
   })
 })
 
-// R2-4 (owner's answer, Pantheon): a turn a restart or a crash cut re-runs ONCE, and only when it made no tool call before the cut (it
-// was text only: its message was not even read). One that had called a tool is not run again; the thread is told in plain words.
+// A turn a restart or a crash cut: text only (its message was not even read), it is run again once. One that had called a tool goes on
+// from where it was, once, and only when nothing it started may have acted unseen; else the owner is asked (the entry's `cut_turn`).
 describe('a turn that was cut', () => {
-  const TOOLS_LINE =
-    "A turn was cut off by a restart after it had started using tools, so it wasn't run again. Send your message again if you still need it."
   const base = (turn: StoredSdk['turn'], restarts: string[] = []): StoredSdk => ({
     entry: {
       state: 'busy',
@@ -1267,6 +1264,7 @@ describe('a turn that was cut', () => {
       error: null,
       runtime: 'sdk',
       turn_started_at: '2026-10-28T14:30:00.000Z',
+      last_active_at: fakeClock().iso(),
     },
     owed: false,
     start: null,
@@ -1300,18 +1298,24 @@ describe('a turn that was cut', () => {
     expect(again.posts[0]?.[1]).toContain('twice')
   })
 
-  it('(b) a turn that had called a tool is not run again after a restart, and the thread gets the notice and one audit line', async () => {
-    const r = cutBy({ tools: true, rerun: false })
+  it('(b) a turn that had called a tool goes on once by itself; cut again, or with a step that may have acted, the owner is asked', async () => {
+    const r = cutBy({ tools: true, rerun: false, open: {} })
     await r.runner.restore()
     await flush()
-    expect(r.sdk.children.length).toBe(0)
-    expect(r.posts).toEqual([['trip', TOOLS_LINE]])
-    expect(auditsOf(r, 'sdk_turn_not_rerun')).toEqual([
-      ['sdk_turn_not_rerun', { thread: 'trip', why: 'tools', runtime: 'sdk' }],
-    ])
-    r.clock.advance(10 * 60_000)
-    await flush()
-    expect(r.sdk.children.length).toBe(0)
+    expect(words(r)).toEqual([[expect.stringContaining('Continue where you left off')]])
+    const again = mk({ store: r.store as MemStore })
+    const unseen = cutBy({ tools: true, rerun: false, open: { t1: 'Bash' } })
+    for (const [x, why] of [
+      [again, 'twice'],
+      [unseen, 'command'],
+      [cutBy({ tools: true, rerun: false, open: {}, work: 'helper' }), 'helper'], // in the background
+    ] as const) {
+      await x.runner.restore()
+      x.clock.advance(10 * 60_000)
+      await flush()
+      expect(x.sdk.children.length).toBe(0)
+      expect(stored(x)?.entry.cut_turn).toMatchObject({ goes_on: false, why })
+    }
   })
 })
 

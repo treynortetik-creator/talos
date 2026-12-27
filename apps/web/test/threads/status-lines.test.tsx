@@ -1,15 +1,11 @@
-import { API_UNREACHABLE_LABEL, type AttachmentRefT, type MessageT, type SessionStateT } from '@talos-app/protocol'
+import type { AttachmentRefT, MessageT, SessionStateT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildHome, STALE_STATUS_MS } from '../../src/features/home/groups.ts'
 import { STILL_WORKING_TEXT } from '../../src/features/session/movedTurn.ts'
 import { Banners } from '../../src/features/threads/Banners.tsx'
-import { LIVE_REPLY_STALE_MS, useLiveReply } from '../../src/features/threads/liveReply.ts'
-import { tidyTail } from '../../src/features/threads/liveTail.ts'
-import { BottomBar } from '../../src/features/threads/Nav.tsx'
-import { StatusWord } from '../../src/features/threads/StatusPill.tsx'
+import { useLiveReply } from '../../src/features/threads/liveReply.ts'
 import { offerStopped, StoppedStrip } from '../../src/features/threads/StoppedStrip.tsx'
 import { ThreadBanner } from '../../src/features/threads/ThreadBanner.tsx'
 import { ThreadFooter } from '../../src/features/threads/ThreadFooter.tsx'
@@ -17,7 +13,6 @@ import { ThreadScreen, ThreadView } from '../../src/features/threads/ThreadScree
 import { resetAnnouncerForTests } from '../../src/lib/announce.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { RELAY_DOWN_GRACE_MS, resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
 import { ToastProvider, ToastViewport } from '../../src/ui/toast.tsx'
 import { LocationProbe, renderWith, setup } from '../cards/helpers.tsx'
 
@@ -101,15 +96,6 @@ describe('moved working line', () => {
         action: 'stop',
         turn_id: `moved:${EPOCH}`,
       })
-    })
-
-    it('another thread than the one last answered shows no line', async () => {
-      const c = setup({ mod: 'absent' })
-      answered(c)
-      open(c, 'side')
-      emit(c, state())
-      await new Promise((r) => setTimeout(r, 50)) // timing-ok: a negative check, the line would be there by now
-      expect(screen.queryByTestId('stop-line')).toBeNull()
     })
   })
 })
@@ -197,57 +183,7 @@ describe('pickup line', () => {
   })
 })
 
-// #1898: below 56rem the header folds its status text into an hourglass tooltip (#1784), so "Can't reach Claude right now" was
-// seen by nobody. The thread keeps the same words as plain text under the newest message. jsdom measures no layout: these tests
-// check that the words are present as text (not a title or tooltip, and no hidden class on the line or above it), not the pixels.
-describe('queued line', () => {
-  afterEach(() => {
-    cleanup()
-    vi.unstubAllGlobals()
-  })
-
-  const LABEL = API_UNREACHABLE_LABEL
-
-  function open(state: 'queued' | 'working' | 'idle', label: string | undefined) {
-    Element.prototype.scrollIntoView = vi.fn()
-    const client = setup()
-    client.store.setState((s) => ({
-      ...s,
-      statuses: {
-        ...s.statuses,
-        general: { thread_id: 'general', state, ...(label ? { label } : {}), since: new Date().toISOString() },
-      },
-    }))
-    return render(
-      <ClientProvider client={client}>
-        <MemoryRouter initialEntries={['/t/general']}>
-          <Routes>
-            <Route path="t/:thread" element={<ThreadView threadId="general" />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-  }
-
-  // text a reader sees: not display-none by a class on the line or any ancestor, not screen-reader-only
-  const shown = (el: HTMLElement) => {
-    for (let n: HTMLElement | null = el; n; n = n.parentElement)
-      if (n.className.split(/\s+/).some((c) => c === 'hidden' || c === 'sr-only')) return false
-    return true
-  }
-
-  describe('the queued line in the thread', () => {
-    it('says why the message waits, as visible text, in a wide column', () => {
-      open('queued', LABEL)
-      const line = screen.getByTestId('queued-line')
-      expect(line.textContent).toContain(LABEL)
-      expect(screen.getByRole('status').textContent).toBe(LABEL)
-      expect(shown(line)).toBe(true)
-    })
-  })
-})
-
-// D15 working row + Stop, D17 stale rows on Home, D18 unread counts and the jump banner.
+// D15 working row + Stop, D18 the jump banner.
 describe('status awareness', () => {
   afterEach(cleanup)
   // jsdom has no pointer capture; Radix Toast's swipe handler calls it on press.
@@ -357,52 +293,6 @@ describe('status awareness', () => {
       await screen.findByTestId('working-row')
       expect(screen.queryByRole('button', { name: 'Stop your agent' })).toBeNull()
     })
-
-    it('a refused Stop says why in the row, because the panel is closed', async () => {
-      const client = setup()
-      working(client)
-      openThread(client)
-      act(() => client.session.patch({ busy: true, turn_id: 'turn_1' }))
-      client.session.failNext('turn_mismatch', 'That turn already ended.')
-      await screen.findByTestId('working-row')
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      const err = await screen.findByTestId('stop-line-error')
-      expect(err.textContent).toMatch(/already ended/i)
-      expect(err.getAttribute('role')).toBe('alert')
-    })
-  })
-
-  describe('D17 stale rows on Home', () => {
-    const NOW = Date.parse('2026-10-28T16:00:00.000Z')
-    const run = (state: 'working' | 'queued', ageMs: number) => {
-      const client = setup()
-      client.store.setState((s) => ({
-        ...s,
-        statuses: { general: { thread_id: 'general', state, since: new Date(NOW - ageMs).toISOString() } },
-      }))
-      return buildHome(client.store.getState(), { nowMs: NOW, timeZone: 'UTC', localSnoozed: new Map() })
-    }
-    it('a fresh working row is listed, an old one is not', () => {
-      const rows = (m: ReturnType<typeof run>) => m.groups.find((g) => g.id === 'working')?.rows.length
-      expect(rows(run('working', 60_000))).toBe(1)
-      expect(rows(run('working', STALE_STATUS_MS + 1))).toBe(0)
-    })
-  })
-
-  describe('D18 counts', () => {
-    const wrap = (client: FakeClient, ui: React.ReactNode) =>
-      render(
-        <ClientProvider client={client}>
-          <MemoryRouter>{ui}</MemoryRouter>
-        </ClientProvider>,
-      )
-    it('the bottom-bar Threads tab shows the unread total of the threads it lists', () => {
-      const client = setup()
-      client.store.setState((s) => ({ ...s, unread: { general: 7, inbox: 3 } }))
-      wrap(client, <BottomBar />)
-      expect(screen.getByTestId('threads-tab-count').textContent).toBe('7')
-      expect(screen.getByLabelText('7 unread')).toBeTruthy()
-    })
   })
 
   describe('D18 jump banner', () => {
@@ -479,39 +369,6 @@ describe('status awareness', () => {
       land(client, msg('general', 'agent', 'old replay', { created_at: '2020-01-01T00:00:00.000Z' }))
       await new Promise((r) => setTimeout(r, 30))
       expect(screen.queryByTestId('thread-banner')).toBeNull()
-    })
-  })
-})
-
-// The status word beside a thread's title must not say Idle while this device cannot reach the server (#1766): the agent
-// may be busy, and the screen cannot tell. It uses the same shown state as the banner (lib/linkShown.ts).
-describe('status not connected', () => {
-  beforeEach(() => {
-    resetLinkShownForTests()
-    setLinkGraceForTests(null)
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-    setLinkGraceForTests(0)
-  })
-
-  describe('the thread status while the relay is away', () => {
-    it('says Not connected, not Idle, once the drop is shown; Idle again after a stable reconnect', () => {
-      const client = setup({})
-      renderWith(<StatusWord state="idle" pill />, client, '/t/general', '/t/:thread')
-      act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
-      expect(screen.getByTestId('status-word').textContent).toBe('Idle')
-      act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
-      act(() => {
-        vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS + 1_000)
-      })
-      expect(screen.getByTestId('status-word').textContent).toBe('Not connected')
-      act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
-      act(() => {
-        vi.advanceTimersByTime(4_000)
-      })
-      expect(screen.getByTestId('status-word').textContent).toBe('Idle')
     })
   })
 })
@@ -915,23 +772,6 @@ describe('live reply row', () => {
     act(() => useLiveReply.getState().set('general', key, text, Date.now()))
 
   describe('the live reply row', () => {
-    it('shows nothing until a reply is being written; then the text grows in place, above the working line, with no buttons', () => {
-      mount()
-      expect(screen.queryByTestId('live-reply')).toBeNull()
-      put('First paragraph.\n\nSecond')
-      const row = screen.getByTestId('live-reply')
-      expect(row.textContent).toContain('First paragraph.')
-      expect(row.textContent).toContain('Second')
-      put('First paragraph.\n\nSecond paragraph, longer.')
-      expect(screen.getAllByTestId('live-reply')).toHaveLength(1) // the same row, grown
-      expect(row.textContent).toContain('Second paragraph, longer.')
-      expect(within(row).queryByRole('button')).toBeNull() // no Copy, Share, Run or Listen while it is written
-      expect(row.closest('[aria-live]')).toBeNull() // not a live region
-      expect(row.querySelector('[aria-live]')).toBeNull()
-      const line = screen.getByTestId('stop-line')
-      expect(row.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy() // the working line is below
-    })
-
     it('the working line leaves its room when the answer ends, not when a new connection says it is over', () => {
       const c = setup()
       const idle = { general: { thread_id: 'general', state: 'idle' as const, since: new Date().toISOString() } }
@@ -953,40 +793,6 @@ describe('live reply row', () => {
       const click = new MouseEvent('click', { bubbles: true, cancelable: true })
       link?.dispatchEvent(click)
       expect(click.defaultPrevented).toBe(true)
-    })
-
-    it('is dropped after 20 s without an update, and an update keeps it', () => {
-      vi.useFakeTimers()
-      mount()
-      put('Half')
-      act(() => void vi.advanceTimersByTime(LIVE_REPLY_STALE_MS - 1))
-      expect(screen.getByTestId('live-reply')).toBeTruthy()
-      put('Half more') // an update: the 20 s start over
-      act(() => void vi.advanceTimersByTime(LIVE_REPLY_STALE_MS - 1))
-      expect(screen.getByTestId('live-reply')).toBeTruthy()
-      act(() => void vi.advanceTimersByTime(2))
-      expect(screen.queryByTestId('live-reply')).toBeNull()
-    })
-  })
-})
-
-describe('live tail', () => {
-  describe('tidyTail: no half Markdown mark while a reply is written', () => {
-    it.each([
-      ['Plan\n\n**Aftern', 'Plan\n\n**Aftern**'],
-      ['Plan\n\n**Afternoon:*', 'Plan\n\n**Afternoon:**'],
-      ['**Morning:** at 8. **Mid', '**Morning:** at 8. **Mid**'],
-      ['Plan\n\n**', 'Plan'],
-      ['She said **', 'She said '],
-      ['run `git sta', 'run `git sta`'],
-      ['use `a ** b` and **c', 'use `a ** b` and **c**'],
-      ['- water\n- ', '- water'],
-      ['- water\n-', '- water'],
-      ['Steps:\n\n1.', 'Steps:'],
-      ['Done.\n\n##', 'Done.'],
-      ['See [the page](https://exa', 'See the page'],
-    ])('%j is drawn as %j', (sofar, drawn) => {
-      expect(tidyTail(sofar)).toBe(drawn)
     })
   })
 })

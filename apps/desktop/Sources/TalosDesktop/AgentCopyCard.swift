@@ -1,0 +1,130 @@
+import AppKit
+import SwiftUI
+import TalosDesktopCore
+
+/// A copy of the agent on a drive the owner picks, and when the last one was made. In Accounts, a tab this app draws both in its own window
+/// and inside the Talos page.
+struct AgentCopyCard: View {
+  @ObservedObject var model: SupervisorController
+  @ObservedObject var copy = AgentCopyController.shared
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.settingsLook) private var look
+  private var edge: CGFloat { look == nil ? 18 : 0 }
+
+  var body: some View {
+    // once a minute, so the minutes and the age of the last copy stay true
+    TimelineView(.periodic(from: .now, by: 60)) { context in
+      SettingsSection(title: MacSettingsNativeRow.agentCopy.title) {
+        SettingsCard { rows(now: max(context.date, Date())) }
+      }
+    }
+    .accessibilityIdentifier("agent-copy")
+    .settingsRow(.agentCopy)
+  }
+
+  @ViewBuilder private func rows(now: Date) -> some View {
+    let old = copy.last.map { AgentCopy.isOld($0.at, now: now) } ?? false
+    let lastLine = AgentCopy.lastLine(copy.last, now: now)
+    switch copy.state {
+    case .running(let drive, let bytes, let started, let checking):
+      row(AgentCopy.copying(to: drive)) { button(AgentCopy.stop) { copy.stop() } }
+      ProgressView().progressViewStyle(.linear).tint(SP.accent).padding(.horizontal, edge)
+      caption(checking ? AgentCopy.checkingNote : AgentCopy.progress(bytes: bytes, started: started, now: now))
+      caption(AgentCopy.keepIn)
+    case .stopping:
+      row(lastLine) { EmptyView() }
+      caption(AgentCopy.stoppingNote)
+    case .noPassword(let drive, let protected):
+      row(lastLine) { EmptyView() }
+      VStack(alignment: .leading, spacing: 10) {
+        Text(AgentCopy.noPasswordTitle(drive, protected: protected)).settingsFont(14, .semibold).foregroundStyle(SP.ink)
+        SettingsCaption(AgentCopy.noPasswordBody, color: SP.ink, size: 14)
+        FlowButtons {
+          button(AgentCopy.chooseAnother, .primary) { copy.chooseDrive(config: model.configNow) }
+          button(AgentCopy.copyAnyway) { copy.start(config: model.configNow) }
+          button(AgentCopy.cancel) { copy.cancel() }
+        }
+      }
+      .padding(.horizontal, edge).padding(.bottom, 14)
+    case .idle, .stopped, .notThere, .failed:
+      row(lastLine, old ? SP.orange : SP.ink) { action(old: old) }
+      notes(old: old)
+      links
+    }
+  }
+
+  @ViewBuilder private func action(old: Bool) -> some View {
+    switch copy.state {
+    case .notThere: button(AgentCopy.chooseDrive, .primary) { copy.chooseDrive(config: model.configNow) }
+    case .failed(.onThisMac), .failed(.inside): button(AgentCopy.chooseDrive, .primary) { copy.chooseDrive(config: model.configNow) }
+    case .failed: button(AgentCopy.tryAgain, .primary) { copy.again(config: model.configNow) }
+    default:
+      if copy.last == nil {
+        button(AgentCopy.makeCopy, .primary) { copy.chooseDrive(config: model.configNow) }
+      } else {
+        button(AgentCopy.copyAgain, old ? .primary : .outline) { copy.again(config: model.configNow) }
+      }
+    }
+  }
+
+  @ViewBuilder private func notes(old: Bool) -> some View {
+    switch copy.state {
+    case .stopped: caption(AgentCopy.stoppedNote)
+    case .notThere(let drive): caption(AgentCopy.notThereNote(drive), SP.orange)
+    case .failed(let why):
+      caption(AgentCopy.failed(why), SP.danger)
+      if why == .denied {
+        Button(AgentCopy.openSystemSettings) {
+          if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+            NSWorkspace.shared.open(u)
+          }
+        }
+        .buttonStyle(SettingsLinkStyle()).padding(.horizontal, edge).padding(.bottom, 10)
+      }
+    default:
+      if let last = copy.last {
+        if old { caption(AgentCopy.oldNote, SP.orange) }
+        if let left = AgentCopy.leftOutNote(last.leftOut) { caption(left, SP.orange) }
+        if last.broken > 0 { caption(AgentCopy.brokenNote, SP.orange) }
+        caption(AgentCopy.stayedNote)
+        caption(AgentCopy.eject)
+        caption(AgentCopy.notIn)
+      } else {
+        caption(AgentCopy.what)
+      }
+    }
+  }
+
+  private var links: some View {
+    HStack(spacing: 18) {
+      Button(AgentCopy.howBack) { HelpRouter.open(model: model, via: window) }
+      if copy.last != nil { Button(AgentCopy.otherDrive) { copy.chooseDrive(config: model.configNow) } }
+    }
+    .buttonStyle(SettingsLinkStyle())
+    .padding(.horizontal, edge).padding(.bottom, 12)
+  }
+
+  /// Inside the page there is no scene to open a window from: the app's own way, as the other tabs.
+  private func window(_ id: String) {
+    if look != nil, let open = SettingsRouter.openWindow { open(id) } else { openWindow(id: id) }
+  }
+
+  /// `SettingsRow` with a colour: an old copy's line is a warning.
+  private func row(_ title: String, _ color: SettingsColour = SP.ink, @ViewBuilder trailing: () -> some View) -> some View {
+    HStack(spacing: 16) {
+      Text(title).settingsFont(15).foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+      trailing()
+    }
+    .padding(.horizontal, edge).padding(.vertical, 12)
+    .frame(minHeight: 48)
+  }
+
+  private func button(_ title: String, _ kind: SettingsPillStyle.Kind = .outline, _ press: @escaping () -> Void) -> some View {
+    Button(title, action: press).buttonStyle(SettingsPillStyle(kind: kind))
+  }
+
+  private func caption(_ text: String, _ color: SettingsColour = SP.muted) -> some View {
+    SettingsCaption(text, color: color, size: 12).padding(.horizontal, edge).padding(.bottom, 10)
+  }
+}

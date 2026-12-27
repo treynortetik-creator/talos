@@ -1,4 +1,4 @@
-// `talos-app schedules`, `schedules adopt` and `schedules notify` (docs/SCHEDULES.md S1.4, S3.7, S7.4). These run at the
+// `talos-app schedules`, `schedules on`, `schedules adopt` and `schedules notify` (docs/SCHEDULES.md S1.4, S3.7, S7.4). These run at the
 // Mac, in the foreground. They never open the bridge socket (SPEC 4.10) and write nothing in $TALOS_APP_HOME.
 import { safeLine, triggerLines } from '@talos-app/protocol'
 import { Bridge } from '../bridge.ts'
@@ -11,6 +11,7 @@ import { listText } from './format.ts'
 import { removedTriggersLine } from './removed-triggers.ts'
 
 class SchedulesCliError extends Error {}
+const USAGE = 'usage: talos-app schedules [on | adopt [--yes] | notify <message>]'
 
 const discovery = (env: BridgeEnv) =>
   discover(env, {
@@ -35,11 +36,12 @@ export async function cmdSchedules(env: BridgeEnv, args: string[], rawIo: CliIO)
   if (sub === undefined || sub === 'list') return list(env, io)
   if (sub === 'adopt') {
     const extra = rest.filter((a) => a !== '--yes')
-    if (extra.length) throw new SchedulesCliError('usage: talos-app schedules [adopt [--yes] | notify <message>]')
+    if (extra.length) throw new SchedulesCliError(USAGE)
     return adopt(env, io, rest.includes('--yes'))
   }
+  if (sub === 'on' && !rest.length) return turnOn(env, io)
   if (sub === 'notify') return notify(env, rest, io)
-  throw new SchedulesCliError('usage: talos-app schedules [adopt [--yes] | notify <message>]')
+  throw new SchedulesCliError(USAGE)
 }
 
 async function list(env: BridgeEnv, io: CliIO) {
@@ -49,6 +51,16 @@ async function list(env: BridgeEnv, io: CliIO) {
     return
   }
   io.out(listText(await d.adapter.snapshot()))
+}
+
+/** The Mac app's "Turn your schedules on again?" after "Remove Talos from this Mac": what Schedules' own button does. Paused jobs stay paused. */
+async function turnOn(env: BridgeEnv, io: CliIO) {
+  const { chronos } = await discovery(env)
+  if (!chronos) throw new SchedulesCliError('No usable scheduler found.')
+  if (!(await chronos.schedulesOff())) return io.out('Your schedules are not off.')
+  const r = await chronos.restartScheduler()
+  if (!r.ok) throw new SchedulesCliError(r.text)
+  io.out(r.text)
 }
 
 const yes = (a: string) => /^\s*y(es)?\s*$/i.test(a)

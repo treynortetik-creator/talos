@@ -19,6 +19,7 @@ import {
   loginProofCodeId,
   newUlid,
   routes as R,
+  readCloseMoved,
   SESSION_PROOF_CODE_ID,
   verifyDeviceProof,
   verifyRotation,
@@ -33,6 +34,7 @@ import { isTestAuthInstalled, setAuthImplementation } from './contract.ts'
 import { enrollSessionRoutes } from './enroll-session.ts'
 import { implFor, sessionFor } from './impl.ts'
 import { joinRoutes } from './join.ts'
+import { newMacRoutes } from './new-mac.ts'
 import { authState } from './state.ts'
 import { clearedCookie, ENROLL_CODE_MAX_TTL_MS, enrollIpKey, newToken, sessionCookie, sessionTtlMs } from './util.ts'
 
@@ -42,6 +44,7 @@ export const routes = new Hono<AppEnv>()
 routes.use('/api/auth/*', smallBodyGuard())
 routes.route('/', enrollSessionRoutes) // WP-N0
 routes.route('/', joinRoutes) // POST /bridge/join (an invite)
+routes.route('/', newMacRoutes) // a new Mac without the old one's key
 
 /** The optional proof in a sign-in body: the login challenge and the device's signature over it. Anything else counts as no proof. */
 const DeviceLoginProof = z.object({ nonce: z.string().regex(DEVICE_PROOF_NONCE_RE), sig: z.string().length(86) })
@@ -535,7 +538,9 @@ type Bridged = { keyId: string; raw: Uint8Array }
 async function bridgeAuth(c: Context<AppEnv>): Promise<Bridged | Response> {
   const raw = new Uint8Array(await c.req.arrayBuffer())
   const res = await auth(c).verifyBridgeHttp(c, raw)
-  if (!res.ok) return c.json({ error: 'unauthorized' }, 401)
+  if (!res.ok)
+    // the old Mac after a move hears why here too: it sends its removals before it dials
+    return c.json({ error: 'unauthorized', ...(readCloseMoved(res.reason) ? { message: res.reason } : {}) }, 401)
   return { keyId: res.keyId, raw }
 }
 

@@ -4,8 +4,8 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// The background helper's wiring: turned on once Talos is set up (the agent folder is configured), kept by asking the same install
-/// again at every launch (it rewrites the plist only when its contents differ), and shown as one line in the menu. Reset/uninstall: the
-/// app has no such path today, so `turnOff` is the named seam and nothing calls it yet.
+/// again at every launch (it rewrites the plist only when its contents differ), and shown as one line in the menu. `turnOff` is for "Remove
+/// Talos from this Mac".
 @MainActor
 final class SuperviseAgentHost: ObservableObject {
   static let shared = SuperviseAgentHost()
@@ -228,17 +228,39 @@ final class SuperviseAgentHost: ObservableObject {
     pressClock = { ProcessInfo.processInfo.systemUptime }
   }
 
-  /// The seam for reset/uninstall: boots the agent out and removes its plist. Not called from anywhere yet.
-  func turnOff(config: DesktopConfig, home rawHome: String) {
+  /// "Remove Talos from this Mac": the helper stops and leaves the login items, and so do Talos's scheduler and a Talos server on this Mac.
+  /// Nothing asks for the helper again until the app is opened again. The log says what is still on.
+  func turnOff(config: DesktopConfig, home rawHome: String, moved: Bool = false) async -> RemoveTalos.Outcome {
+    let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
+    timer?.invalidate()
+    timer = nil
+    await whenInstalled()  // an install still under way would load it again
+    let run = run, resolve = resolve
+    let arguments = SuperviseAgent.offArguments + (moved ? [SuperviseAgent.movedFlag] : [])
+    let (problem, now) = await Task.detached { () -> (String, SuperviseAgent.State) in
+      var problem = "talos-app was not found"
+      if let r = resolve(config) {
+        let out = SuperviseAgentRunner.run(arguments: arguments, command: r.command, env: r.env, home: home, via: run)
+        problem = out.ok ? "" : out.note
+      }
+      return (problem, SuperviseAgentRunner.state(via: run))
+    }.value
+    finish(problem: problem, state: now)
+    if SuperviseAgent.onlyForeignHelper(problem) { return .foreignHelper }
+    if problem.isEmpty, now == .notLoaded { return .off }
+    DesktopLog.setup("remove Talos: something is still on; background helper: \(now); \(problem.isEmpty ? "the command said all is off" : problem)")
+    return .stillOn
+  }
+
+  /// `talos-app schedules on`: what "Turn on" in Schedules does. True when they are on.
+  func turnSchedulesOn(config: DesktopConfig, home rawHome: String) async -> Bool {
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
     let run = run, resolve = resolve
-    requestedHome = nil
-    Task.detached { [weak self] in
-      guard let r = resolve(config) else { return }
-      let out = SuperviseAgentRunner.run(arguments: SuperviseAgent.offArguments, command: r.command, env: r.env, home: home, via: run)
-      let now = SuperviseAgentRunner.state(via: run)
-      await MainActor.run { self?.finish(problem: out.ok ? "" : out.note, state: now) }
-    }
+    let out = await Task.detached {
+      resolve(config).map { SuperviseAgentRunner.run(arguments: SuperviseAgent.schedulesOnArguments, command: $0.command, env: $0.env, home: home, via: run) }
+    }.value
+    if out?.ok != true { DesktopLog.setup("schedules on: \(out?.note ?? "talos-app was not found")") }
+    return out?.ok == true
   }
 
   private func finish(problem: String, state: SuperviseAgent.State) {

@@ -50,6 +50,7 @@ public enum MacSettingsNativeRow: String, CaseIterable, Sendable {
   case connectThisMac = "connect_this_mac"
   case signOutWindow = "sign_out_window"
   case disconnectThisMac = "disconnect_this_mac"
+  case agentCopy = "agent_copy"
   case permissionMode = "permission_mode"
   case notifications
   case filesAndFolders = "files_and_folders"
@@ -88,6 +89,7 @@ public enum MacSettingsNativeRow: String, CaseIterable, Sendable {
   case copyTerminalCommand = "copy_terminal_command"
   case copyJoinCommand = "copy_join_command"
   case version
+  case removeTalos = "remove_talos"
 }
 
 /// What `mac_settings_open` may name. `agentNow` is no tab and has no rows: "My agent now" at the top of the Agent tab.
@@ -107,14 +109,14 @@ extension MacSettingsNativeRow {
   /// The tab the row is on: `mac_settings_open.row` must be one of its `section`.
   public var section: MacSettingsSection {
     switch self {
-    case .claudeAccount, .connectThisMac, .signOutWindow, .disconnectThisMac: return .accounts
+    case .claudeAccount, .connectThisMac, .signOutWindow, .disconnectThisMac, .agentCopy: return .accounts
     case .permissionMode, .notifications, .filesAndFolders, .protectedFiles, .screen, .screenAnyApp, .allowedApps, .screenTest,
       .otherApps, .microphone, .camera, .contacts, .photos, .musicLibrary, .networkFolders, .cloudFolders, .otherAppsData,
       .checkPermissions:
       return .permissions
     case .startCommand, .importCommand, .takeOver, .agentFolder, .agentHost, .autoConfirmRestart, .serverAddress, .joinServer,
       .talosAppCommand, .connectByCommand, .slackKey, .quickMessageShortcut, .screenshotShortcut, .agentScreen, .problemReport,
-      .settingsFile, .appLog, .copyTerminalCommand, .copyJoinCommand, .version:
+      .settingsFile, .appLog, .copyTerminalCommand, .copyJoinCommand, .version, .removeTalos:
       return .setup
     }
   }

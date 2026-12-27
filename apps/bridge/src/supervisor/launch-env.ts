@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { MAIN_ENV } from '@talos-app/protocol'
-import { ALWAYS_DROP, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
+import { ALWAYS_DROP, BILLING_ENV, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
 import { realFileOrNull } from '../real-file.ts'
 import { parseProcArgs2Environ, readProcArgs2 } from './proc-args.ts'
 
@@ -116,13 +116,14 @@ export function buildMainEnv(
  * terminal or another Claude session sets, with the owner's `env` from the settings on top (never a session marker), and a
  * colour terminal. Main adds MAIN_ENV; a thread session's spec strips what a worker must not have.
  */
+const BILLING: ReadonlySet<string> = new Set(BILLING_ENV)
 export function buildLaunchEnv(
   shellEnv: Record<string, string>,
   overrides: Record<string, string>,
 ): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(shellEnv))
-    if (!TERMINAL_ONLY.has(k) && !isWorkerChannelSwitch(k, v) && !isInheritedClaudeVar(k)) env[k] = v
+    if (!TERMINAL_ONLY.has(k) && !BILLING.has(k) && !isWorkerChannelSwitch(k, v) && !isInheritedClaudeVar(k)) env[k] = v
   for (const [k, v] of Object.entries(overrides)) if (!isSessionMarker(k)) env[k] = v
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'

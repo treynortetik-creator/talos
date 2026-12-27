@@ -1,8 +1,8 @@
 // #2428: the background helper's LaunchAgent names a bun that is still there after `brew upgrade bun` and its cleanup, and the doctor
 // says so when it is not. A scratch Homebrew folder and a fake launchctl: nothing here touches the real ones.
 import { afterEach, describe, expect, it } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -40,8 +40,8 @@ function world() {
   /** A program that answers --version the way bun does. */
   const program = (path: string, version: string) => {
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, `#!/bin/sh\necho ${version}\n`)
-    chmodSync(path, 0o755)
+    writeFileSync(path, `#!/bin/sh\necho ${version}\n`, { mode: 0o755 })
+    spawnSync(path) // a Mac may check a new program at its first start, and `versionOf` waits 5 s: that is not what is tested here
     return path
   }
   const cellar = (version: string, formula = 'bun') =>

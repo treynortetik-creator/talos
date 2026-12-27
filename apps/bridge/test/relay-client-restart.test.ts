@@ -1,10 +1,10 @@
 // A relay that stops for a deploy closes with 1012 ("Service Restart"): the bridge redials on a short fixed delay for 30 s,
 // without growing the backoff. Every other code keeps the backoff. RelayClient is real; the socket and the clock are fake.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { generateBridgeKey, WS_CLOSE } from '@talos-app/protocol'
+import { closeMoved, generateBridgeKey, newUlid, WS_CLOSE } from '@talos-app/protocol'
 import type { Clock } from '../src/clock.ts'
 import type { Logger } from '../src/log.ts'
-import { backoffMs, RelayClient } from '../src/relay-client.ts'
+import { backoffMs, type DialEnd, RelayClient } from '../src/relay-client.ts'
 
 class FakeSocket {
   static readonly OPEN = 1
@@ -13,17 +13,20 @@ class FakeSocket {
   readyState = FakeSocket.OPEN
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: ((ev: { code: number }) => void) | null = null
+  onclose: ((ev: { code: number; reason?: string }) => void) | null = null
   onerror: (() => void) | null = null
   constructor(readonly url: string) {
     FakeSocket.made.push(this)
   }
-  send() {}
+  sent = 0
+  send() {
+    this.sent++
+  }
   close() {}
   /** The relay ends this socket with `code` (before any ready). */
-  end(code: number) {
+  end(code: number, reason = '') {
     this.readyState = FakeSocket.CLOSED
-    this.onclose?.({ code })
+    this.onclose?.({ code, reason })
   }
 }
 
@@ -70,10 +73,14 @@ const until = async (ok: () => boolean, what: string) => {
   if (!ok()) throw new Error(`timed out: ${what}`)
 }
 
-async function start(features: string[] = []) {
+async function start(
+  features: string[] = [],
+  onDisconnect: (d: DialEnd) => void = () => {},
+  relayUrl = 'http://127.0.0.1:1',
+) {
   const key = await generateBridgeKey()
   const client = new RelayClient({
-    relayUrl: 'http://127.0.0.1:1',
+    relayUrl,
     loadKeys: async () => [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }],
     client: { name: 'test', version: '0' },
     features: () => features,
@@ -81,7 +88,7 @@ async function start(features: string[] = []) {
     clock,
     log,
     random: () => 0.5,
-    events: { onReady() {}, onFrame() {}, onBadFrame() {}, onDisconnect() {}, onSuperseded() {} },
+    events: { onReady() {}, onFrame() {}, onBadFrame() {}, onDisconnect, onSuperseded() {} },
   })
   clients.push(client)
   client.start()
@@ -131,4 +138,31 @@ test('close 1006 keeps the backoff', async () => {
   FakeSocket.made[1]?.end(1006)
   expect(scheduled().map((s) => s.in_ms)).toEqual([backoffMs(0, () => 0.5), backoffMs(1, () => 0.5)])
   expect(scheduled().map((s) => s.attempt)).toEqual([1, 2])
+})
+
+test('the agent moved: only on the server’s exact answer to this Mac’s own signed hello', async () => {
+  const here = 'relay.example.com'
+  const ends: Array<DialEnd['moved']> = []
+  await start([], (d) => ends.push(d.moved), `https://${here}`)
+  const moved = closeMoved({ at: 0, name: 'New Mac' })
+  let n = 0
+  const dial = async (host: string | null, code: number, reason: string) => {
+    if (n++ > 0) await redial(n)
+    const ws = FakeSocket.made[n - 1] as FakeSocket
+    const c = { v: 1, type: 'challenge', id: newUlid(), ts: new Date(0).toISOString(), protocol: 1, server_time: 0 }
+    if (host) ws.onmessage?.({ data: JSON.stringify({ ...c, nonce: 'n'.repeat(43), relay_host: host }) })
+    if (host === here) await until(() => ws.sent > 0, 'hello')
+    ws.end(code, reason)
+    return ends.at(-1)
+  }
+  for (const [host, code, reason] of [
+    [here, 1006, ''], // an outage
+    [here, 4401, ''], // another refusal, or a server set up anew
+    [here, 4401, 'moved away'],
+    [here, 4400, moved],
+    ['other.example', 4401, moved], // a wrong address
+    [null, 4401, moved], // before this Mac said who it is
+  ] as const)
+    expect(await dial(host, code, reason), `${host} ${code} ${reason}`).toBeUndefined()
+  expect(await dial(here, 4401, moved)).toMatchObject({ name: 'New Mac', key_id: expect.any(String) })
 })

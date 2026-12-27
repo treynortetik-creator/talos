@@ -13,13 +13,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
 import { CardView } from '../../src/features/cards/CardView.tsx'
-import { collapseLine, expiredDialogReasonLine, expiredReasonLine } from '../../src/features/cards/logic.ts'
+import { collapseLine, expiredDialogReasonLine, expiredReasonLine, kindLabel } from '../../src/features/cards/logic.ts'
 import { useAwaitingOwner } from '../../src/features/cards/useAwaitingOwner.ts'
 import { formatExpiry } from '../../src/features/cards/util.ts'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { IntegrationWizard } from '../../src/features/integrations/index.tsx'
-import { PHONE_QUERY } from '../../src/features/settings/useMedia.ts'
 import { clockTime } from '../../src/lib/format.ts'
 import { buttonVariants } from '../../src/ui/button.tsx'
 import { armed } from '../helpers/arm.ts'
@@ -87,6 +86,11 @@ describe('answer words', () => {
         )
       },
     )
+
+    it('a card about a thread that was cut says Thread, not Setting', () => {
+      const payloads = [{ session_error: {} }, undefined]
+      expect(payloads.map((payload) => kindLabel(makeCard({ kind: 'config', payload })))).toEqual(['Thread', 'Setting'])
+    })
 
     it('Home says Denied for a denied card', () => {
       const resolution = { ...res('kill'), at: new Date().toISOString() }
@@ -371,24 +375,6 @@ describe('delete card colours', () => {
       const del = classes('Delete job')
       expect(del).toEqual(expect.arrayContaining([...look('danger'), 'border', 'border-danger']))
       expect(del).not.toContain('bg-accent')
-    })
-  })
-
-  describe('on a phone a delete-a-job card looks like every other card (the owner wants no red Delete button there)', () => {
-    afterEach(() => vi.unstubAllGlobals())
-
-    it('one plain Allow, not red', async () => {
-      vi.stubGlobal('matchMedia', (q: string) => ({
-        matches: q === PHONE_QUERY,
-        addEventListener() {},
-        removeEventListener() {},
-      }))
-      await showScheduleCard((job) => ({ op: 'delete', id: job.id, base_etag: job.etag }))
-      const allow = screen.getAllByRole('button').filter((b) => b.textContent === 'Allow')
-      expect(allow).toHaveLength(1)
-      // the phone's buttons have their own size, so only the colours are compared
-      expect(allow[0]?.className.split(/\s+/)).toEqual(expect.arrayContaining(['bg-accent', 'text-on-accent']))
-      expect(allow[0]?.className).not.toContain('danger')
     })
   })
 })

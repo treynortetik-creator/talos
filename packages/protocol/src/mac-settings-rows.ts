@@ -175,6 +175,7 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
   ]),
   native('sign_out_window', 'accounts', 'Sign out of the Talos window', '', ['log out', 'logout']),
   native('disconnect_this_mac', 'accounts', 'Disconnect this Mac', '', ['forget', 'remove', 'unpair']),
+  native('agent_copy', 'accounts', 'A copy of my agent', '', ['backup', 'back up', 'new mac', 'drive', 'restore']),
 
   native('permission_mode', 'permissions', 'How much my agent asks before it acts', '', [
     'approve',
@@ -257,4 +258,11 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
   native('copy_terminal_command', 'setup', 'Copy the terminal command', '', ['terminal']),
   native('copy_join_command', 'setup', 'Copy the command to join my agent', '', ['terminal', 'attach']),
   native('version', 'setup', 'Version', '', ['build', 'about']),
+  native(
+    'remove_talos',
+    'setup',
+    'Remove Talos from this Mac',
+    "Stops your agent and all that starts by itself. Your agent's things stay.",
+    ['uninstall', 'delete', 'trash'],
+  ),
 ]

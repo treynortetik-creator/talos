@@ -23,6 +23,7 @@ import {
 } from '@talos-app/protocol'
 import { sessionActive, sessionEndReason, sessionPinned } from '../auth/contract.ts'
 import { RateLimiter } from '../auth/limits.ts'
+import { newMacStamp } from '../auth/new-mac-store.ts'
 import type { AppFrameContext, BridgeFrameContext, Bus, RichPushInput } from '../services.ts'
 import { AppRouter } from './apps.ts'
 import { BridgeAlarms } from './bridge-alarms.ts'
@@ -688,18 +689,20 @@ export class Hub implements Bus {
     // its reconnect backoff. Never report it gone for longer than this process has been up (as HealthWatch.downSince clamps), or the app says "asleep, last seen 3 d ago" on a healthy Mac.
     const stored = bridgeSeenAt(this.d.store)
     const last = this.bridgeOnline() ? this.d.clock.now() : stored > 0 ? Math.max(stored, this.upSince) : 0
+    const newMac = newMacStamp(this.d.store.db)
     return {
       bridge_online: this.bridgeOnline(),
       last_seen: last ? new Date(last).toISOString() : null,
       queue_depth: this.d.store.outboxDepth(),
       ...this.bridgeFeatures.presence(),
       ...(isBridgeSuperseded(this.d.store) ? { superseded: true } : {}),
+      ...(newMac === null ? {} : { new_mac: newMac }),
       // Main's state only from a live bridge; without one, whether the Mac can still restart it
       ...(this.bridgeOnline() ? bridgeMainPresence(this.d.store) : this.helperRestart.presence()),
     }
   }
 
-  private broadcastPresence(): void {
+  broadcastPresence(): void {
     this.fanOut(mkFrame(this.d.clock, 'presence', this.presence()))
   }
 

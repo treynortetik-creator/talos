@@ -1,4 +1,4 @@
-// `talos-app supervise launchd install|status|off`: the supervisor as a LaunchAgent in the user's GUI domain, so Main, the thread
+// `talos-app supervise launchd install|status|off` (`off --all`: the scheduler and a relay on this Mac too, launchd-off-all.ts; with `--moved` that relay stays on): the supervisor as a LaunchAgent in the user's GUI domain, so Main, the thread
 // sessions and an SDK Main keep running when the Mac app quits (the app does not own the supervisor; launchd does). The shape is
 // the relay's (relay-local-launchd.ts): an idempotent install (same text, no reload), logs under ~/Library/Logs/Talos, launchctl
 // injected so a test never reaches the real one. Nothing secret is written: the plist holds the Talos home and a PATH.
@@ -9,11 +9,14 @@ import { fileURLToPath } from 'node:url'
 import { bunTooOld } from '../bun-floor.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
+import { MOVED_AWAY_LINE, movedAway } from '../moved-away.ts'
 import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
 import { realFileSync } from '../real-file.ts'
-import { type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
+import { BOOTOUT_UNDER_WAY, type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
+import { validAppPath } from '../status-file.ts'
 import { lockHolder } from './cli.ts'
-import { bunCandidates, type HelperBunState, helperBunState, lastingBun } from './helper-bun.ts'
+import { bunCandidates, type HelperBunState, helperBunState, lastingBun, versionOf } from './helper-bun.ts'
+import { type OffAllDeps, offOthers } from './launchd-off-all.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
 import { isMacAppHome, macAppHome, readSupervisorConfig } from './main-config.ts'
 import { auditTo } from './second-owner.ts'
@@ -52,6 +55,8 @@ export type SuperviseLaunchdDeps = {
   volumesRoot?: string
   /** Tests only: stands in for the real launchctl, home guard and all (so the guard is proved without ever running launchctl). */
   realLaunchctl?: LaunchctlRunner
+  /** What `off --all` runs besides launchctl. */
+  offAll?: OffAllDeps
 }
 
 const xml = (label: string, v: string): string =>
@@ -290,6 +295,23 @@ function bunToRecord(deps: SuperviseLaunchdDeps, userHome: string, io: Pick<CliI
   return bun
 }
 
+/** `off`'s first line when launchd has the helper of another home. The Mac app looks for its first words (SuperviseAgent.foreignHelperPrefix) and says it as it is. */
+export const FOREIGN_HELPER_LINE = 'The background helper belongs to another Talos folder, so it was left on.'
+
+/**
+ * The bun inside the Mac app, for a helper the app sets up: macOS names a login item after whoever signed its program, and only this one is
+ * signed with the app, so only with it does macOS say Talos (#1388). Undefined when the app has none, it does not run or is too old, or the
+ * app itself lies where launchd cannot read it or will not find it again (a privacy folder, macOS's own temporary place for a new download).
+ */
+function appBun(bundle: string | undefined, userHome: string): string | undefined {
+  const app = validAppPath(bundle)
+  if (!app || app.includes('/AppTranslocation/')) return undefined
+  const bun = join(app, 'Contents/Helpers/bun')
+  if (privacyFolderOf(bun, userHome) !== undefined) return undefined
+  const version = existsSync(bun) ? versionOf(bun) : undefined
+  return version !== undefined && bunTooOld(version) === undefined ? bun : undefined
+}
+
 export async function cmdSuperviseLaunchd(
   env: BridgeEnv,
   args: string[],
@@ -301,11 +323,11 @@ export async function cmdSuperviseLaunchd(
     io.err('talos-app supervise launchd: say install, status or off')
     return 2
   }
-  const known = sub === 'install' ? ['--replace', '--app'] : []
+  const known = sub === 'install' ? ['--replace', '--app'] : sub === 'off' ? ['--all', '--moved'] : []
   const bad = flags.find((f) => !known.includes(f))
   if (bad !== undefined) {
     io.err(
-      `talos-app supervise launchd: unknown ${bad} (${known.length ? `install takes ${known.join(' and ')}` : `${sub} takes no flags`})`,
+      `talos-app supervise launchd: unknown ${bad} (${known.length ? `${sub} takes ${known.join(' and ')}` : `${sub} takes no flags`})`,
     )
     return 2
   }
@@ -352,6 +374,16 @@ export async function cmdSuperviseLaunchd(
       `talos-app supervise launchd: ${SUPERVISE_LABEL} is loaded from another LaunchAgent file (${from}), not ${path}; this Talos home is not the user's own, so ${what} nothing was changed.`,
     )
   const fail = (what: string, code: number | null) => `launchctl ${what} failed (exit ${code})`
+  /** Waits until launchd has dropped `label` and no supervisor holds the lock of `lockHome` (a copy that started meanwhile
+   *  would find the lock taken, exit 0 and, by KeepAlive's rule, never be started again). Null: no copy starts, so the lock does not matter. */
+  const waitFree = async (label: string, lockHome: string | null = home): Promise<boolean> => {
+    const until = io.now() + GONE_WAIT_MS
+    for (;;) {
+      if (!(await loaded(label)) && (lockHome === null || !lockHeld(lockHome))) return true
+      if (io.now() >= until) return false
+      await io.sleep(500)
+    }
+  }
 
   if (sub === 'status') {
     const mine = await pidOf(svc)
@@ -385,27 +417,53 @@ export async function cmdSuperviseLaunchd(
   }
 
   if (sub === 'off') {
+    // the helper goes last, and also when another part would not stop
+    const others = flags.includes('--all')
+      ? await offOthers(env, io, {
+          userHome,
+          unitDir,
+          target,
+          ctl,
+          deps: deps.offAll ?? {},
+          keepServer: flags.includes('--moved'),
+        })
+      : true
     const offPlist = readOr(path)
     const offFrom = (await loaded(svc)) ? await loadedElsewhere() : undefined
     if (offFrom !== undefined && !isOwners) {
+      io.err(FOREIGN_HELPER_LINE)
       refuseForeign(offFrom, 'off would stop the helper that is not this home’s;')
       return 1
     }
+    let gone = true
     if (await loaded(svc)) {
       const r = await ctl(['bootout', svc])
-      if (r.code !== 0) {
+      if (r.code !== 0 && r.code !== BOOTOUT_UNDER_WAY) {
         io.err(`talos-app supervise launchd: ${fail('bootout', r.code)}; the LaunchAgent was left as it is.`)
         return 1
       }
+      // the helper ends its agent first, and launchd lists it until then: whoever asks next must not find it still there
+      gone = await waitFree(svc, null)
     }
     rmSync(path, { force: true })
+    if (!gone) {
+      io.err(
+        `talos-app supervise launchd: the background helper was still stopping after ${GONE_WAIT_MS / 1000} seconds. Its LaunchAgent is removed.`,
+      )
+      return 1
+    }
     io.out('The background helper is stopped and its LaunchAgent is removed.')
     for (const l of offLines(plistHome(offPlist) ?? home, userHome)) io.out(l)
-    return 0
+    return others ? 0 : 1
   }
 
   // ---- install ----
-  const bun = bunToRecord(deps, userHome, io)
+  if (movedAway(home)) {
+    io.err(MOVED_AWAY_LINE)
+    return 1
+  }
+  const ownBun = app ? appBun(env.appBundle, userHome) : undefined
+  const bun = ownBun ?? bunToRecord(deps, userHome, io)
   const cli = deps.cli ?? resolve(dirname(fileURLToPath(import.meta.url)), '../cli.ts')
   for (const [what, p] of [
     ['this checkout', cli],
@@ -423,9 +481,10 @@ export async function cmdSuperviseLaunchd(
     io.err(`talos-app supervise launchd: ${cli} is not there`)
     return 1
   }
+  const unit = (b: string) => supervisePlist({ bun: b, cli, home, path: agentPath(userHome, b), logDir: logs, app })
   let text: string
   try {
-    text = supervisePlist({ bun, cli, home, path: agentPath(userHome, bun), logDir: logs, app })
+    text = unit(bun)
   } catch (e) {
     io.err(`talos-app supervise launchd: ${(e as Error).message}`)
     return 1
@@ -457,16 +516,6 @@ export async function cmdSuperviseLaunchd(
     return 1
   }
 
-  /** Waits until launchd has dropped `label` and no supervisor holds the lock of `lockHome` (a copy that started meanwhile
-   *  would find the lock taken, exit 0 and, by KeepAlive's rule, never be started again). */
-  const waitFree = async (label: string, lockHome: string = home): Promise<boolean> => {
-    const until = io.now() + GONE_WAIT_MS
-    for (;;) {
-      if (!(await loaded(label)) && !lockHeld(lockHome)) return true
-      if (io.now() >= until) return false
-      await io.sleep(500)
-    }
-  }
   const notLoaded = `The LaunchAgent is NOT loaded. Load it with: launchctl bootstrap ${target} ${path}`
 
   // the stand-in goes only when it serves this very home
@@ -505,8 +554,12 @@ export async function cmdSuperviseLaunchd(
     refuseForeign(foreignFrom, 'this install would replace the helper that is not this home’s;')
     return 1
   }
-  // a helper that runs from the plist of before that key is left as it is: a new plist would restart it, and cut off what it is doing
-  if (isLoaded && foreignFrom === undefined && oldPlist === text.replace(APP_BUNDLE_KEY, '')) text = oldPlist
+  // a helper that differs only in how macOS names it (the key, the app's own bun) is left as it is: a new plist would restart it, and cut off
+  // what it is doing
+  if (isLoaded && foreignFrom === undefined) {
+    const others = ownBun === undefined ? [text] : [text, unit(bunToRecord(deps, userHome, io))]
+    if (others.some((t) => oldPlist === t || oldPlist === t.replace(APP_BUNDLE_KEY, ''))) text = oldPlist
+  }
   const same = readOr(path) === text
   mkdirSync(unitDir, { recursive: true })
   mkdirSync(logs, { recursive: true })

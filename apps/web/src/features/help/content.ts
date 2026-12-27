@@ -342,6 +342,18 @@ export const HELP_SECTIONS: Section[] = [
             ],
           },
           {
+            id: 'new-mac',
+            q: 'My Mac died or was stolen. How do I get my agent back?',
+            steps: [
+              'You need a copy made earlier. On the Mac, ((Settings → This Mac → Accounts)) shows when the last one was made, and [[Make a copy…]] saves one to a drive you pick.',
+              'Plug that drive into the new Mac, install Talos and open it. On the first screen, press [[I have a copy of my agent]] and choose the file whose name starts “talos”.',
+              'Sign in to Claude, then sign in with your passkey in the browser page that opens. A phone or browser that was connected asks you: if it shows the same four words as the new Mac, press Yes.',
+              'Your phones and browsers stay connected. If your iPhone says “This is not your Mac”, connect it again. If you have none left that is connected, the text file beside the copy has the longer way.',
+              'Your schedules come back paused: turn each one on under ((Schedules)). Talos’s own keys, saved keys, sign-ins and .env files are not in the copy; your agent’s folder is, whole. You sign in to your tools again, enter saved keys again and give webhooks new secrets.',
+              'If the old Mac was stolen, open ((Settings → Account & devices → Your devices)) now and press [[Remove]] on every device you don’t have with you.',
+            ],
+          },
+          {
             id: 'locked-out',
             q: 'I am locked out on my iPhone',
             steps: [
@@ -614,7 +626,15 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'Uninstalling. Turn off [[Open Talos when I log in]] in ((Settings → This Mac → General)), choose [[Disconnect this Mac]] in ((Settings → This Mac → Accounts)), then quit Talos and delete Talos.app from the Applications folder inside your home folder. Your settings are in ~/Library/Application Support/Talos and your logs in ~/Library/Logs/Talos; delete them if you want them gone. To remove the rest, follow “Uninstalling” in docs/SETUP.md. It lists the Talos entry in the agent folder’s .mcp.json, the ~/.config/talos/app folder (your message history is in there) and the Railway project.',
+        text: 'Removing Talos. In ((Settings → This Mac → Setup)), press Remove… next to [[Remove Talos from this Mac]]. Your agent, its threads and its schedules stop, and nothing of Talos starts any more when you log in. Talos then quits and shows you the app in Finder: drag it to the Trash.',
+      },
+      {
+        kind: 'p',
+        text: 'Your agent’s folder, notes, messages and schedules stay on your Mac. Tick [[Also show my agent’s folder, messages and schedules]] before Talos quits if you want to delete them too. If you open Talos again, Talos asks once whether to turn your schedules on again. Later you can do it in Schedules, with [[Turn on]].',
+      },
+      {
+        kind: 'p',
+        text: 'If you have your own Talos server, delete it where it runs, for example the project in Railway. More is under “Uninstalling” in docs/SETUP.md.',
       },
     ],
   },

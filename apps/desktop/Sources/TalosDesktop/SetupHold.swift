@@ -9,6 +9,13 @@ enum SetupHold {
 }
 
 extension WebController {
+  /// The agent moved to another Mac: the page has nothing to show here any more. True when its window was open.
+  func hideForMove() -> Bool {
+    guard let window, window.isVisible else { return false }
+    window.orderOut(nil)
+    return true
+  }
+
   /// During setup the page is loaded (it has a code to take) and, unless this door is let through, its window stays where it is.
   func showUnlessSettingUp(_ door: BigWindowDoor = .unasked) {
     guard SetupHold.holds(door) else { return show() }

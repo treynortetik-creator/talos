@@ -21,6 +21,7 @@ import { orgPageRouteDefs } from './http-org-pages.ts'
 import { peerLinkRouteDefs } from './http-peer-link.ts'
 import { ConnId, DeviceId, HttpsUrl, IntegrationId, IsoTs, MediaId, ThreadId } from './ids.ts'
 import { AttachmentRef, Device, DeviceProof, InboxItem, isAgentCardKind, isAppMessage, JwkP256 } from './models.ts'
+import { newMacRouteDefs } from './new-mac.ts'
 import { PagePublished } from './org-pages.ts'
 import { PeerCreate, PeerCreated, PeerDeleted, PeerList, PeerRotated } from './peer.ts'
 import { Problem } from './problems.ts'
@@ -55,6 +56,8 @@ export type RouteAuth =
   // POST /bridge/join: no cookie and no bridge signature (the Mac has no trusted key yet). The credential is a one-time join
   // code plus the new key's own signature over it (talos-join/1|<relay host>|<code>). One route.
   | 'join-code'
+  // POST /bridge/new-mac: a Mac with a key this relay does not know, signing with it. It gets nothing for it: the owner's passkey does the rest. One route.
+  | 'new-mac'
 export type RouteOwner =
   | 'WP-N0'
   | 'WP1'
@@ -743,6 +746,7 @@ export const routes = {
     note: 'WebSocket upgrade; cookie and Origin are checked before the upgrade',
   },
   ...linkRouteDefs,
+  ...newMacRouteDefs,
   bridgeSocket: {
     id: 'bridgeSocket',
     method: 'GET',

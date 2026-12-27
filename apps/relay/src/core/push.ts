@@ -124,6 +124,8 @@ const SYSTEM_TEMPLATES = new Set<PushIntent['template']>([
   'device_pinned',
   'bridge_key',
   'bridge_takeover',
+  'new_mac',
+  'agent_moved',
   'sign_in',
   'sign_in_unproven',
   'storage_full',
@@ -140,7 +142,13 @@ const SYSTEM_TEMPLATES = new Set<PushIntent['template']>([
  * that another Mac took the bridge. Like the health templates they ignore the master switch: nothing open on the Mac or
  * claimed by a socket can hold them back. They stay out of ntfy and HEALTH_PUSH.
  */
-const SIGN_IN_ALERTS = new Set<PushIntent['template']>(['sign_in', 'sign_in_unproven', 'bridge_takeover'])
+const SIGN_IN_ALERTS = new Set<PushIntent['template']>([
+  'sign_in',
+  'sign_in_unproven',
+  'bridge_takeover',
+  'new_mac',
+  'agent_moved',
+])
 
 /**
  * The agent changed a setting that decides which alerts reach the owner (packages/protocol push.ts). Like a sign-in alert it

@@ -116,7 +116,7 @@ public struct SetupResume: Codable, Equatable, Sendable {
   /// Keeps this place. Nothing is kept (and an older file goes) before the folder is being made, on the first and last screens, or once
   /// the owner closed setup. The same link keeps the time it was first kept at; past its life none is kept until the box was empty once.
   public func save(home: String, now: Date = Date()) {
-    guard OnboardingMarker.isPending(home: home), !OnboardingDismissal.isSet(home: home), step != .welcome, step != .hello else {
+    guard OnboardingMarker.isPending(home: home), !OnboardingDismissal.isSet(home: home), step != .welcome, step != .copy, step != .hello else {
       return Self.clear(home: home)
     }
     var next = self

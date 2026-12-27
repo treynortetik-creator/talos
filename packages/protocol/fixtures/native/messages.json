@@ -2247,6 +2247,13 @@
         "line": ""
       },
       {
+        "id": "agent_copy",
+        "tab": "accounts",
+        "draw": "native",
+        "title": "A copy of my agent",
+        "line": ""
+      },
+      {
         "id": "permission_mode",
         "tab": "permissions",
         "draw": "native",
@@ -2511,6 +2518,13 @@
         "draw": "native",
         "title": "Version",
         "line": ""
+      },
+      {
+        "id": "remove_talos",
+        "tab": "setup",
+        "draw": "native",
+        "title": "Remove Talos from this Mac",
+        "line": "Stops your agent and all that starts by itself. Your agent's things stay."
       }
     ],
     "sequences": [

@@ -10,6 +10,7 @@ import {
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { say } from '../owner-words.ts'
+import { ownersMessage } from '../worker/busy-line.ts'
 import type { RouteRow } from '../worker/store.ts'
 
 export const failureReason = (e: WorkerEntryT): ErrorCodeT =>
@@ -34,6 +35,7 @@ export const REASON_TEXT: Partial<Record<ErrorCodeT, string>> = {
  * still finishing that turn, and a missing or unreadable date proves nothing.
  */
 export function runEnded(e: WorkerEntryT, at: number): boolean {
+  if (e.cut_turn?.goes_on) return false // cut, but the session goes on with it by itself (sdk-thread/rerun.ts)
   if (e.state === 'parked' || e.state === 'failed' || e.state === 'off') return true
   if (!e.started_at || !WORKER_LIVE_STATES.includes(e.state)) return false
   return Date.parse(e.started_at) > at
@@ -56,7 +58,7 @@ export function goneRows(
   file: WorkersFileT | null,
   now: number,
   rows: RouteRow[],
-  reach: (thread: string) => { to: string; reason?: ErrorCodeT },
+  reach: (thread: string, ownerWroteAt?: number) => { to: string; reason?: ErrorCodeT },
   staleSeenBefore = false,
 ): [RouteRow, ErrorCodeT][] {
   if (!file) return []
@@ -66,7 +68,8 @@ export function goneRows(
   const out: [RouteRow, ErrorCodeT][] = []
   for (const row of rows) {
     if (row.notification.meta.kind === 'handoff') continue
-    const d = reach(row.thread_id)
+    // the owner's own message may be what starts a failed thread now: gone only once that start failed too (reach.ts)
+    const d = reach(row.thread_id, ownersMessage(row.notification) ? row.woke_at : undefined)
     if (d.to === 'fallback' && d.reason && d.reason !== 'usage_governor') out.push([row, d.reason])
   }
   return out

@@ -7,12 +7,12 @@
 // A session that came back but has not read the message by then is given the usual claim deadline, counted from then.
 import { CLAIM_DEADLINE_COLD_MS, CLAIM_DEADLINE_MS } from '@talos-app/protocol'
 import type { Notification } from '../notify.ts'
-import { offerReason } from '../worker/busy-line.ts'
+import { offerReason, ownersMessage } from '../worker/busy-line.ts'
 import type { RouteRow } from '../worker/store.ts'
 import type { Decision } from './reach.ts'
 import type { ThreadRouter } from './router.ts'
 import { codeReason } from './thread-offer-words.ts'
-import { failedWhy, WORKER_KINDS } from './thread-offers.ts'
+import { failedWhy } from './thread-offers.ts'
 
 /** How long an owner message waits for a restarting or flagged session before it is parked. */
 export const HOLD_MS = 60_000
@@ -22,8 +22,7 @@ export const HOLD_GROUP_MS = 10_000
 const HOLD_WHY = new Set(['deaf_thread_flagged', 'stopping_restart'])
 
 /** Is this a plain owner message (text or file), held for one of those causes? A card tap, a run, a wake or a hand-off is not. */
-const holdsFor = (n: Notification, why: string): boolean =>
-  HOLD_WHY.has(why) && n.meta.trust === 'owner' && WORKER_KINDS.has(n.meta.kind ?? '')
+const holdsFor = (n: Notification, why: string): boolean => HOLD_WHY.has(why) && ownersMessage(n)
 
 /** The router's own look at a message it cannot hand to the thread's session: true when it was stored to wait (see the header). */
 export function tryHold(

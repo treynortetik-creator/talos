@@ -2609,6 +2609,12 @@ class RunError(Exception):
 
 ENV_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TZ", "PATH", "CHRONOS_CONFIG", "TALOS_PYTHON")   # TALOS_PYTHON: the app's python, a path
 ENV_KEEP_PREFIX = ("LC_", "CHRONOS_", "ANTHROPIC_", "CLAUDE_")
+# a key, a provider or an endpoint: `claude -p` would use it without asking, and not the owner's plan. The same list as BILLING_ENV in
+# apps/bridge/src/claude-env.ts. Only its own name in `env_pass` lets one through, never a PREFIX*.
+BILLING_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL",
+               "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
+               "ANTHROPIC_VERTEX_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+               "AWS_BEARER_TOKEN_BEDROCK")
 
 
 def scrubbed_env(cfg, extra=None):
@@ -2617,6 +2623,8 @@ def scrubbed_env(cfg, extra=None):
     pass_names = [str(x) for x in (cfg.get("env_pass") or [])]
     out = {}
     for k, v in os.environ.items():
+        if k in BILLING_ENV and k not in pass_names:
+            continue
         if k in ENV_KEEP or k.startswith(ENV_KEEP_PREFIX) or any((k == n) or (n.endswith("*") and k.startswith(n[:-1])) for n in pass_names):
             out[k] = v
     out.update(extra or {})

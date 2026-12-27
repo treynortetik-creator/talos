@@ -576,6 +576,9 @@ public enum AutoUpdate {
   public static let helperRestartFailedLine =
     "Talos could not restart your agent's background helper onto the new version, so the update is being undone and Talos goes back to the previous version. Restart your Mac to be sure your agent runs the version Talos ends on."
 
+  /// The line when, at launch, the background helper still runs an older version and could not be restarted: nothing is undone.
+  public static let staleHelperLine = "A part of Talos in the background still runs the old version. Restart your Mac to finish the update."
+
   /// The bridge's commit is not the release's yet: Main still runs older code and must restart onto it.
   public static func bridgeOnOlderCode(_ bridge: BridgeStatus?, commit: String) -> Bool {
     guard let c = bridge?.bridgeCommit, c.count >= 7 else { return true }

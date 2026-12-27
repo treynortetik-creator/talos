@@ -12,7 +12,7 @@ import Foundation
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
 /// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: String, Codable, Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, awake, hello }
+  public enum Step: String, Codable, Equatable, Sendable { case welcome, copy, ready, appleTools, readiness, takeOver, thisMac, broughtBack, phone, pair, join, awake, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
@@ -50,6 +50,23 @@ public struct OnboardingFlow: Equatable, Sendable {
     case failed(String)
   }
 
+  /// "I have a copy of my agent": the chosen file is read, shown, and brought back.
+  public enum Copy: Equatable, Sendable {
+    case checking(pct: Int)
+    case found(AgentRestore.Found)
+    case bringing(AgentRestore.Found, pct: Int)
+    /// An earlier Talos left schedules, settings, messages or conversations here: only the person's press puts them aside.
+    case oldSettings(AgentRestore.Found)
+    case failed(AgentRestore.Trouble)
+  }
+
+  /// The brought-back agent's server lets this Mac in: a connected device says yes.
+  public enum TakeOver: Equatable, Sendable {
+    case starting
+    case asking(words: [String])
+    case failed(String)
+  }
+
   public enum Mac: Equatable, Sendable {
     /// The button Connect this Mac waits for the owner's press; nothing has been started.
     case offer
@@ -74,6 +91,21 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   public enum Event: Equatable, Sendable {
     case getStarted
+    /// A copy was chosen and is being read.
+    case copyChosen
+    case copyProgress(pct: Int)
+    case copyFound(AgentRestore.Found)
+    case copyFailed(AgentRestore.Trouble)
+    case bringBackPressed
+    case putAsidePressed
+    /// The agent's folders are in place.
+    case copyDone(hasServer: Bool)
+    case takeOverWords([String])
+    case takeOverDone
+    case takeOverFailed(String)
+    case takeOverAgain
+    /// Continue on "Your agent is back".
+    case broughtBackSeen
     case toolsAsked
     /// After the tries to bring Apple's window forward: true, it runs but stayed behind Talos's window; false, it is in front (or not up).
     case appleWindowBehind(Bool)
@@ -150,6 +182,10 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// What the app must do now. The coordinator is the only place that does any of it.
   public enum Effect: Equatable, Sendable {
     case startDownload
+    case bringBack(putAside: Bool)
+    case stopCopy
+    case askServer
+    case stopAsking
     /// Update the older agent folder `dir` (the installer's own apply), then go on as a finished download does.
     case updateFolder(dir: String)
     /// The setup finished while the owner was on Apple's step: "Getting Talos ready" shows with its ticks done and Continue lit, and
@@ -185,6 +221,10 @@ public struct OnboardingFlow: Equatable, Sendable {
   }
 
   public private(set) var step: Step = .welcome
+  public private(set) var copy: Copy = .checking(pct: 0)
+  public private(set) var takeOver: TakeOver = .starting
+  /// The agent came back from a copy: its phones are connected already, and no invite is asked for.
+  public private(set) var restored = false
   public private(set) var download: Download = .running(pct: 0)
   public private(set) var tools: Tools = .asking
   public private(set) var signIn: SignIn = .idle
@@ -224,24 +264,25 @@ public struct OnboardingFlow: Equatable, Sendable {
   public private(set) var choseLocalSetup = false
 
   /// `choseLocalSetup`: the owner chose, earlier in this setup, to go on without a server (kept across a relaunch by `OnboardingMarker`).
-  public init(needsInviteChoice: Bool = false, choseLocalSetup: Bool = false) {
-    self.needsInviteChoice = needsInviteChoice
+  public init(needsInviteChoice: Bool = false, choseLocalSetup: Bool = false, restored: Bool = false) {
+    self.needsInviteChoice = needsInviteChoice && !restored
+    self.restored = restored
     self.choseLocalSetup = choseLocalSetup
   }
 
   /// The flow of a setup that a restart cut short, at the earliest step that is true now, with what it takes to get there again. Finished
   /// work is not repeated, and Join is never pressed. `configured`: the agent's folder and `desktop.json` are there.
-  public static func resumed(_ saved: SetupResume, configured: Bool, choseLocalSetup: Bool) -> (flow: OnboardingFlow, effects: [Effect]) {
-    var f = OnboardingFlow(needsInviteChoice: saved.inviteChoice, choseLocalSetup: choseLocalSetup)
+  public static func resumed(_ saved: SetupResume, configured: Bool, choseLocalSetup: Bool, restored: Bool = false) -> (flow: OnboardingFlow, effects: [Effect]) {
+    var f = OnboardingFlow(needsInviteChoice: saved.inviteChoice, choseLocalSetup: choseLocalSetup, restored: restored)
     f.joinedDuringSetup = saved.joined
     f.phoneConnected = saved.phoneConnected == true
     switch saved.step {
-    case .welcome, .hello:
+    case .welcome, .hello, .copy:
       return (f, [])
     case .ready, .appleTools:
       f.step = .ready
       return (f, [.startDownload])
-    case .readiness, .thisMac, .phone, .pair, .join, .awake:
+    case .readiness, .takeOver, .thisMac, .broughtBack, .phone, .pair, .join, .awake:
       // the folder is gone: the download's screen is the earliest true one
       guard configured else {
         f.step = .ready
@@ -259,7 +300,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         return (f, [])
       }
       f.step = .readiness
-      if saved.step == .readiness { return (f, [.checkReadiness]) }
+      if saved.step == .readiness || saved.step == .takeOver { return (f, [.checkReadiness]) }
       // past Start (or a join from the phone step): Talos is started again, and its answer leads on to where the owner was
       if saved.step == .join, saved.inviteChoice {
         f.needsInviteChoice = false
@@ -273,6 +314,11 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// A step that runs by itself right now (the download, an install, Talos starting).
   public var isWorking: Bool {
     switch step {
+    case .copy:
+      switch copy {
+      case .checking, .bringing: return true
+      case .found, .oldSettings, .failed: return false
+      }
     case .ready: if case .running = download { return true }
     case .appleTools: if case .installing = tools { return true }
     case .readiness: return claude == .installing || start == .starting
@@ -288,11 +334,11 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// Which of the three bars is current (1...3); nil on the welcome and hello screens, which have no progress bar.
   public var stepNumber: Int? {
     switch step {
-    case .welcome, .hello: return nil
+    case .welcome, .copy, .hello: return nil
     case .ready, .appleTools: return 1
     case .readiness: return 2
     case .join: return needsInviteChoice ? 2 : 3
-    case .thisMac, .phone, .pair, .awake: return 3
+    case .takeOver, .thisMac, .broughtBack, .phone, .pair, .awake: return 3
     }
   }
 
@@ -308,7 +354,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public var isActive: Bool {
     switch step {
     case .welcome, .hello: return false
-    case .appleTools, .readiness, .thisMac, .phone, .pair, .join, .awake: return true
+    case .copy, .appleTools, .readiness, .takeOver, .thisMac, .broughtBack, .phone, .pair, .join, .awake: return true
     case .ready:
       switch download {
       case .running, .offline: return true
@@ -328,6 +374,69 @@ public struct OnboardingFlow: Equatable, Sendable {
       step = .ready
       download = .running(pct: 0)
       return [.startDownload]
+
+    case .copyChosen:
+      guard step == .welcome || step == .copy else { return [] }
+      step = .copy
+      copy = .checking(pct: 0)
+      return []
+
+    case .copyProgress(let pct):
+      guard step == .copy else { return [] }
+      switch copy {
+      case .checking: copy = .checking(pct: pct)
+      case .bringing(let f, _): copy = .bringing(f, pct: pct)
+      default: break
+      }
+      return []
+
+    case .copyFound(let found):
+      guard step == .copy, case .checking = copy else { return [] }
+      copy = .found(found)
+      return []
+
+    case .copyFailed(let why):
+      guard step == .copy else { return [] }
+      if why == .oldSettings, case .bringing(let f, _) = copy { copy = .oldSettings(f) } else { copy = .failed(why) }
+      return []
+
+    case .bringBackPressed:
+      guard step == .copy, case .found(let f) = copy else { return [] }
+      copy = .bringing(f, pct: 0)
+      return [.bringBack(putAside: false)]
+
+    case .putAsidePressed:
+      guard step == .copy, case .oldSettings(let f) = copy else { return [] }
+      copy = .bringing(f, pct: 0)
+      return [.bringBack(putAside: true)]
+
+    case .copyDone(let hasServer):
+      guard step == .copy, case .bringing = copy else { return [] }
+      return startRestored(hasServer: hasServer)
+
+    case .takeOverWords(let words):
+      guard step == .takeOver, takeOver == .starting, words.count == 4 else { return [] }
+      takeOver = .asking(words: words)
+      return []
+
+    case .takeOverDone:
+      guard step == .takeOver else { return [] }
+      joinedDuringSetup = true
+      return enterStart()
+
+    case .takeOverFailed(let why):
+      guard step == .takeOver else { return [] }
+      takeOver = .failed(why)
+      return []
+
+    case .takeOverAgain:
+      guard step == .takeOver, case .failed = takeOver else { return [] }
+      takeOver = .starting
+      return [.askServer]
+
+    case .broughtBackSeen:
+      guard step == .broughtBack else { return [] }
+      return askAwake()
 
     case .toolsAsked:
       // only while the download is running: a late message from a download that already stopped or finished is not news
@@ -459,17 +568,29 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .startPressed:
       guard startEnabled else { return [] }
+      if restored, !choseLocalSetup, !joinedDuringSetup {
+        step = .takeOver
+        takeOver = .starting
+        return [.askServer]
+      }
       start = .starting
       return [.startAgent]
 
     case .back:
       switch step {
+      case .copy:
+        if case .bringing = copy { return [] }
+        step = .welcome
+        return [.stopCopy]
+      case .takeOver:
+        _ = backToStart()
+        return [.stopAsking, .checkReadiness]
       case .readiness:
         // Talos is starting: the start is not left running behind a Back
         if start == .starting { return [] }
         let was = signIn
         signIn = .idle
-        if choseLocalSetup, !joinedDuringSetup {
+        if choseLocalSetup, !joinedDuringSetup, !restored {
           choseLocalSetup = false
           needsInviteChoice = true
         }
@@ -480,6 +601,10 @@ public struct OnboardingFlow: Equatable, Sendable {
         return backToStart()
       case .awake:
         if start == .starting { return [] }
+        if restored {
+          step = .broughtBack
+          return []
+        }
         // without a server there was no phone step: back to Start
         if choseLocalSetup { return backToStart() }
         step = .phone
@@ -508,7 +633,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       }
       guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
-      if choseLocalSetup, !hasServer { return askAwake() }
+      if choseLocalSetup, !hasServer { return afterStart() }
       if hasServer, !pinned {
         step = .thisMac
         if macPressed {
@@ -519,8 +644,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         mac = .offer
         return [.offerMacConnect]
       }
-      step = .phone
-      return []
+      return afterStart()
 
     case .agentFailed(let message):
       guard step == .readiness || step == .awake, start == .starting else { return [] }
@@ -545,8 +669,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .macPaired:
       guard step == .thisMac else { return [] }
-      step = .phone
-      return []
+      return afterStart()
 
     case .macFailed(let message):
       guard step == .thisMac else { return [] }
@@ -580,7 +703,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .setUpWithoutServer:
       guard offersSetUpWithoutServer else { return [] }
       choseLocalSetup = true
-      return askAwake()
+      return step == .takeOver ? enterStart() : afterStart()
 
     case .choosePhone:
       guard step == .phone else { return [] }
@@ -720,6 +843,23 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// double click began on the screen before (the cards lie where the phone cards were).
   public static func answersQuestion(mouseClicks: Int?) -> Bool { (mouseClicks ?? 1) <= 1 }
 
+  /// The agent is in place: fetch Talos for it, as for a new one.
+  public mutating func startRestored(hasServer: Bool) -> [Effect] {
+    restored = true
+    needsInviteChoice = false
+    choseLocalSetup = !hasServer
+    step = .ready
+    download = .running(pct: 0)
+    return [.startDownload]
+  }
+
+  /// Talos runs, and this Mac's window is connected or stays without a server: the phone is next, or what came back.
+  private mutating func afterStart() -> [Effect] {
+    if !restored, choseLocalSetup { return askAwake() }
+    step = restored ? .broughtBack : .phone
+    return []
+  }
+
   /// The last screen, on every way through setup.
   private mutating func askAwake() -> [Effect] {
     step = .awake
@@ -773,6 +913,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// `startNoServer`), which no Try again cures when the server is gone.
   public var offersSetUpWithoutServer: Bool {
     if step == .thisMac, case .failed = mac { return true }
+    if step == .takeOver, case .failed = takeOver { return true }
     if step == .readiness, case .failed(let why) = start, why == OnboardingCopy.startNoServer { return true }
     return false
   }

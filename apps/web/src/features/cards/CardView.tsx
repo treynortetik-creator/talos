@@ -65,8 +65,8 @@ import {
   isDeleteCard,
   isExpiredNow,
   isFailure,
-  KIND_LABEL,
   killRefuses,
+  kindLabel,
   renderedHash,
 } from './logic.ts'
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
@@ -546,12 +546,12 @@ function CardView({
     })
   }
 
-  const kindInfo = Object.hasOwn(KIND_LABEL, card.kind) ? KIND_LABEL[card.kind] : KIND_LABEL.generic
+  const label = kindLabel(card)
   const header = (
     <div className="flex items-center gap-2 text-sm text-text-2">
-      <KindIcon kind={card.kind} />
+      <KindIcon card={card} />
       <span className="text-xs font-semibold uppercase tracking-[var(--tracking-caps)]">
-        {ownThread ? kindInfo.label : `${kindInfo.label} · ${threadName}`}
+        {ownThread ? label : `${label} · ${threadName}`}
       </span>
       <span className="ml-auto flex items-center gap-1">
         {live && !decided ? (

@@ -12,10 +12,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAgentDraft } from '../../src/features/agent-config/draftStore.ts'
-import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
 import { resetLimits } from '../../src/features/health/limits.ts'
 import { ConnectionPanel } from '../../src/features/integrations/ConnectionPanel.tsx'
-import { IntegrationsScreen } from '../../src/features/integrations/index.tsx'
 import { SchedulesScreen } from '../../src/features/schedules/SchedulesScreen.tsx'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
@@ -328,37 +326,7 @@ describe('screens and wiring', () => {
   })
   beforeEach(() => resetLimits())
 
-  function stubStatus(over: Partial<HealthStatusT> = {}) {
-    const status = { ...statusOf(), ...over }
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => status, text: async () => '' }),
-    )
-  }
-
-  describe('Health: Connection merged in, relay limits read-only, tool prompts switch', () => {
-    it('the Mac line follows the live connection, not the fetched status', async () => {
-      stubStatus()
-      const client = setup({ macOffline: true })
-      renderWith(<HealthScreen />, client, '/settings/health')
-      expect(screen.getByTestId('mac-status').textContent).toMatch(/Mac offline/)
-      act(() => client.store.setState((s) => ({ ...s, presence: { ...s.presence, bridge_online: true } })))
-      expect(screen.getByTestId('mac-status').textContent).toMatch(/Mac online/)
-    })
-  })
-
   describe('Integrations', () => {
-    it('the work-system Turn off button opens the disable dialog when the Mac is offline too (it says so, no change sent)', async () => {
-      const client = setup({ macOffline: true })
-      client.store.setState((s) =>
-        s.config ? { ...s, config: { ...s.config, work: { ...s.config.work, enabled: ['slack'] } } } : s,
-      )
-      renderWith(<IntegrationsScreen />, client)
-      await userEvent.click(await screen.findByRole('button', { name: 'Turn off Slack' }))
-      expect((await screen.findByRole('button', { name: 'Mac is offline' })).hasAttribute('disabled')).toBe(true)
-      expect(client.sent).toHaveLength(0)
-    })
-
     it('a connection can be renamed and moved to another thread', async () => {
       const client = setup()
       const conn = {

@@ -111,6 +111,13 @@ class JobsKeepTheAppsPythonFirst(unittest.TestCase):
         self.addCleanup(os.environ.pop, "TALOS_PYTHON", None)
         self.assertEqual(C.scrubbed_env({}).get("TALOS_PYTHON"), "/x/python/bin/python3")
 
+    def test_scrubbed_env_leaves_out_what_replaces_the_plan(self):
+        for k in C.BILLING_ENV:
+            os.environ[k] = "made-up"
+            self.addCleanup(os.environ.pop, k, None)
+        kept = C.scrubbed_env({"env_pass": ["AWS_*", "ANTHROPIC_BASE_URL"]})
+        self.assertEqual([k for k in C.BILLING_ENV if k in kept], ["ANTHROPIC_BASE_URL"])
+
 
 if __name__ == "__main__":
     unittest.main()

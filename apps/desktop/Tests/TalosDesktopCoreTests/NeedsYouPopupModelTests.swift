@@ -122,7 +122,7 @@ struct NeedsYouPopupWordsTests {
     #expect(trust.map(\.action) == [.choose(0, label: "No, exit"), .choose(1, label: "Yes, I trust this folder")])
     let mcp = NeedsYouPopupContent.make(item(idA, kind: .mcpConsent, subject: "harmless")).buttons
     #expect(mcp.count == 3)
-    #expect(mcp.map(\.text) == ["Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server"])
+    #expect(mcp.map(\.text) == ["Use this connected tool", "Use this and all future connected tools in this project", "Continue without using this connected tool"])
     #expect(mcp.map(\.action) == [
       .choose(0, label: "Use this MCP server"), .choose(1, label: "Use this and all future MCP servers in this project"),
       .choose(2, label: "Continue without using this MCP server"),
@@ -157,11 +157,17 @@ struct NeedsYouPopupScreenTests {
     func settle() { clock += NeedsYouPopupCoordinator.clickDelay + 0.1 }
   }
 
-  @Test func oneOfferIsOnePopupWithItsWords() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    let p = h.c.refresh()
-    #expect(p.count == 1 && p[0].phase == .asking && p[0].content == NeedsYouPopupContent.make(item(idA)))
+  /// The owner's name for the agent, in the question and after a click that pressed nothing; a thread keeps its own.
+  @Test(arguments: [("Juniper", "Talos · Juniper needs you"), ("Talos", "Talos needs you")])
+  func theAgentsOwnQuestionCarriesItsName(_ agent: String, _ header: String) {
+    var failed: ((PopupAnswerResult) -> Void)?, clock = 0.0
+    let main = NeedsYouPopupItem(thread: NeedsYouPopupContent.mainThreadId, threadName: "Main", dialog: offer(idA), first: true), offers = [main, item(idB)]
+    let c = NeedsYouPopupCoordinator(offers: { offers }, quiet: { false }, now: { clock }, mainName: { agent }, answer: { failed = $3 })
+    #expect(c.refresh().map(\.content.header) == [header, "Talos · Garden needs you"])
+    clock = 1
+    c.click(dialogId: idA, button: 0)
+    failed?(.nothing(.typing))
+    #expect(c.refresh().first?.phase == .failed("You were typing in \(agent)'s session, so Talos left it alone."))
   }
 
   @Test func severalDialogsAreSeveralPopupsAtMostThreeTheRestWait() {

@@ -110,10 +110,10 @@ export function HealthBanner({
           data-issue={banner.code}
           className="flex items-center gap-3 border-b border-line bg-surface-2 px-4 py-2.5 text-sm"
         >
-          <Mascot state="worried" size={24} decorative animate={false} />
+          {banner.button === 'turn_on' ? null : <Mascot state="worried" size={24} decorative animate={false} />}
           <span className="min-w-0 flex-1">{banner.text}</span>
-          {banner.button === 'update' ? (
-            <UpdateSchedulerButton onResult={onNotice} />
+          {banner.button === 'update' || banner.button === 'turn_on' ? (
+            <UpdateSchedulerButton turnOn={banner.button === 'turn_on'} onResult={onNotice} />
           ) : (
             <Button variant="outline" disabled={busy || (banner.button === 'resume' && !macOnline)} onClick={press}>
               {label}

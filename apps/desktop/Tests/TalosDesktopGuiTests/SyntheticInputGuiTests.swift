@@ -15,10 +15,16 @@ import WebKit
 /// `nextEvent` leaves a block behind that stops the run loop it finds, and in a test process that is the outermost one: the run ends with
 /// `exit(0)` in the middle (see `click`). Once this is up, an inner loop takes such a stop, and goes on. Started from a run loop block, not
 /// from a main-queue one, so the main queue still drains inside it.
-@MainActor private enum StopShield {
+@MainActor enum StopShield {
   static let up: Void = CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
     while true { CFRunLoopRunInMode(.defaultMode, 1, false) }
   }
+}
+
+/// Handles `event` the way the app does, so that it is `NSApp.currentEvent` meanwhile. `StopShield.up` first.
+@MainActor func appHandles(_ event: NSEvent) {
+  NSApp.postEvent(event, atStart: false)
+  while let e = NSApp.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.2), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
 }
 
 /// WebKit gives a click only to the key window of the active app, and AppKit hears of either only through its event queue, which nothing

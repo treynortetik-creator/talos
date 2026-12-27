@@ -14,6 +14,14 @@ public enum LoginShellEnv {
     "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "SHLVL", "PWD", "OLDPWD", "_",
   ]  // Claude Code and tmux markers are `ClaudeEnvScrub`'s.
 
+  /// Never taken from the login shell: a key, a provider or an address that Claude would use instead of the owner's plan. desktop.json `env`
+  /// can still set one. The twin of BILLING_ENV (claude-env.ts).
+  public static let billing: Set<String> = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_BEARER_TOKEN_BEDROCK",
+  ]
+
   /// Parses `env -0` output that follows the marker. nil when the marker is missing (the shell failed or timed out).
   public static func parse(_ data: Data) -> [String: String]? {
     let bytes = [UInt8](data)
@@ -70,7 +78,7 @@ public enum LoginShellEnv {
     return name.isEmpty ? nil : name
   }
 
-  /// shell env − denylist − inherited Claude Code markers (`ClaudeEnvScrub`), USER and LOGNAME set to `processAccount`, then `overrides` (desktop.json `env`) on
+  /// shell env − denylist − `billing` − inherited Claude Code markers (`ClaudeEnvScrub`), USER and LOGNAME set to `processAccount`, then `overrides` (desktop.json `env`) on
   /// top, then TERM and COLORTERM. THE one place every launch path builds the agent's environment.
   /// `bundledTools`: the app's own bun and tmux folder, added to the end of the PATH (a Mac's own copies come first); the owner's `PATH` in
   /// `overrides` still replaces the whole thing. `appBundle`: this app's folder, set as `TALOS_APP_BUNDLE` (nil: the key is removed). `appPython`: the app's own python, see above.
@@ -78,7 +86,7 @@ public enum LoginShellEnv {
     shellEnv: [String: String], overrides: [String: String], bundledTools: String? = BundledTools.dir, appBundle: String? = AppBundle.path,
     appPython: String? = BundledPython.current
   ) -> [String: String] {
-    var env = ClaudeEnvScrub.scrub(shellEnv.filter { !denylist.contains($0.key) && !isWorkerChannelSwitch($0.key, $0.value) })
+    var env = ClaudeEnvScrub.scrub(shellEnv.filter { !denylist.contains($0.key) && !billing.contains($0.key) && !isWorkerChannelSwitch($0.key, $0.value) })
     if let p = BundledTools.appending(toPath: env["PATH"], dir: bundledTools) { env["PATH"] = p }
     // #1567: a sudo or su shell hands down another account's name, and Claude Code finds its sign-in by `$USER`; desktop.json still wins
     if let account = processAccount { env["USER"] = account; env["LOGNAME"] = account }

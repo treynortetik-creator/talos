@@ -504,6 +504,16 @@ export const WorkerEntry = z.object({
   /** When the plan's limit that cut the last turn of an SDK session resets; gone when a turn runs again. */
   limit_reset: IsoTs.nullish().catch(undefined),
   /**
+   * An SDK session's turn that a crash or a restart cut in the middle of its work. `goes_on`: the session goes on with it by itself, so
+   * its run has not ended. Otherwise the owner is asked, and `why` is a fixed word for the reason. Gone with the next message.
+   */
+  cut_turn: z
+    .object({ at: IsoTs, goes_on: z.boolean(), why: z.string().max(20).optional() })
+    .nullish()
+    .catch(undefined),
+  /** When a newer message ended that question, and the thread was told so: what was read before is not reported again. */
+  cut_left: IsoTs.nullish().catch(undefined),
+  /**
    * What runs this entry: `sdk` = an Agent SDK session inside the bridge (apps/bridge/src/sdk-thread/), no tmux pane; absent = a
    * Claude Code pane, as always. An older reader strips the key (it is not in its schema) and reads the entry as a pane that is
    * not there; a value this build does not know reads as none.

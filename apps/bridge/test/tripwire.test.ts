@@ -177,6 +177,7 @@ describe('tripwire and a device the bridge already told of', () => {
     pin(d, 'Gone')
     told(d)
     s.store.revoke(d?.deviceId ?? '', at)
+    s.store.revoke('d_bbbbbbbbbbbbbbbbbbbb', at) // one this Mac never knew: no device was added
     await s.wire.check()
     expect(s.alerts.map((l) => l.split("'")[1]).sort()).toEqual(['Gone', 'Second', 'Swapped'])
     // forgotten by the check that used it, and by one that had no use for it

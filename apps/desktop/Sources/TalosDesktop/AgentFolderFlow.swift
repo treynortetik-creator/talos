@@ -145,6 +145,8 @@ final class AgentFolderFlow: ObservableObject {
   /// The new setup starts the agent itself once the owner reaches its end (sign-in and phone come first), so `finish` makes the folder
   /// and the setup file and starts nothing.
   var holdStart = false
+  /// The agent that came back from a copy, while its setup runs.
+  var restored: RestoredAgent?
   /// nil until the owner picks one: a flow with no picker (Advanced setup, the menu) writes no permission flag.
   var firstRunPermissionMode: PermissionMode?
   var busy: Bool {
@@ -181,9 +183,10 @@ final class AgentFolderFlow: ObservableObject {
     schedulerNote = nil
     let env = deps.environment
     let home = deps.home
+    let back = restored != nil
     // ONE installer run does everything, the scheduler included; the app never runs it a second time
     let result = await Task.detached {
-      AgentFolderInstaller.create(repo: repo, dir: dir, env: env(), home: home, log: { DesktopLog.setup($0) })
+      AgentFolderInstaller.create(repo: repo, dir: dir, env: env(), home: home, restored: back, log: { DesktopLog.setup($0) })
     }.value
     switch result.outcome {
     case .done: finish(dir, repo: repo, schedulerLater: result.schedulerLater)
@@ -589,7 +592,7 @@ final class AgentFolderFlow: ObservableObject {
   /// folder that was adopted (`kitUpdate`) also gets the update card; one Create just installed is current.
   private func finish(_ dir: String, repo: String, kitUpdate: Bool = false, schedulerLater: Bool = false) {
     let wasConfigured = model.configured
-    if let why = model.useAgentFolder(dir, launchArgs: AgentFolderSetup.launchArgs(repo: repo, permissionMode: firstRunPermissionMode)) {
+    if let why = model.useAgentFolder(dir, launchArgs: AgentFolderSetup.launchArgs(repo: repo, permissionMode: firstRunPermissionMode), restored: restored) {
       step = .failed(why)
       return
     }

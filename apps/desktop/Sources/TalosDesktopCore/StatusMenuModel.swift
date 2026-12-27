@@ -18,6 +18,8 @@ public enum StatusMenuModel {
 
   /// Everything the status line is decided from.
   public struct Facts: Equatable, Sendable {
+    /// The agent is on another Mac now: the line that says so (`MovedAway.title`).
+    public var moved: String?
     public var quitStopping = false
     /// Setup has still to be done (the same rule that opens the setup screens).
     public var setupNeeded = false
@@ -52,7 +54,7 @@ public enum StatusMenuModel {
 
   /// The one button that may stand under the status line. None of them ends anything.
   public enum Fix: Equatable, Sendable, CaseIterable {
-    case setUp, seeBlocked, startAgent, seeAgent, showScreen, signIn, connectMac, tryAgain, showWaiting
+    case setUp, seeBlocked, startAgent, seeAgent, showScreen, signIn, connectMac, tryAgain, showWaiting, seeMoved
   }
 
   public struct Status: Equatable, Sendable {
@@ -70,6 +72,7 @@ public enum StatusMenuModel {
 
   /// First match wins: what stops Talos, then what waits for the owner, then what is worth a look, then "working".
   public static func status(_ f: Facts) -> Status {
+    if let moved = f.moved { return Status(moved, .seeMoved) }
     if f.quitStopping { return Status(stopping) }
     if f.setupNeeded { return Status("Talos isn't set up yet", .setUp) }
     if f.configUnreadable { return look }  // nothing was started and nothing will be: never "off" with a Start that cannot work
@@ -191,7 +194,7 @@ public enum StatusMenuModel {
   public static func title(_ fix: Fix) -> String {
     switch fix {
     case .setUp: return OnboardingCopy.menuSetUp
-    case .seeBlocked, .seeAgent, .showScreen: return "See what to do\u{2026}"
+    case .seeBlocked, .seeAgent, .showScreen, .seeMoved: return "See what to do\u{2026}"
     case .startAgent: return MacWords.startMyAgent
     case .signIn: return MacWords.signInToClaude
     case .connectMac: return MacWords.connectThisMac

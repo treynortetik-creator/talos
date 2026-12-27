@@ -40,4 +40,7 @@ struct OpenWindowAtLaunchTests {
     #expect(!firstRun && !rescue && normal)
   }
 
+  @Test func aCopyWarnsUnlessFileVaultSaysTheDriveHasAPassword() {  // `Encryption` alone is only the Mac's chip
+    #expect(AgentCopy.volume(["Encryption": true]) == .drive(password: nil) && AgentCopy.volume(["FileVault": false]) == .drive(password: false))
+  }
 }

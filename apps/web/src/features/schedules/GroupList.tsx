@@ -85,7 +85,9 @@ function Row({
       }
     : t.status(s)
   // a held job has no switch at all: it will not run, and the scheduler refuses every change to it but the review
-  const canPause = !off && !held && t.macOnline
+  // one that is paused by itself (all of them, on a new Mac) is turned on here, also when it runs a command or on events
+  const resumable = s.enabled && s.paused && !paused
+  const canPause = (!off || resumable) && !held && t.macOnline
   const eventsOnly = s.when.type === 'events'
   const [turnOn, setTurnOn] = useState(false)
 
@@ -178,7 +180,7 @@ function Row({
           )}
         </>
       )}
-      {off && !held && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
+      {off && !resumable && !held && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
         <Switch
           aria-label={fill(COPY.switchOn, { name: s.name })}
           checked={false}

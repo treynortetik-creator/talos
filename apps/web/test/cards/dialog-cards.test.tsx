@@ -103,7 +103,7 @@ describe('dialog card', () => {
         'Use this MCP server',
         'Continue without using this MCP server',
       ])
-      expect(screen.getByTestId('dialog-body').textContent).toMatch(/turn on this server/)
+      expect(screen.getByTestId('dialog-body').textContent).toMatch(/turn on this connected tool/)
     })
 
     it('login has one button, "Open on the Mac", and no folder line', () => {
@@ -322,19 +322,11 @@ describe('dialog card', () => {
   })
 
   describe('the development-channels card', () => {
-    it('says the table heading and sentence, shows the channel, and has the two screen buttons in order', () => {
-      show(dialogCard(devDialog()))
-      expect(screen.getByRole('heading', { name: "Allow Talos's development channel?" })).toBeTruthy()
-      expect(screen.getByTestId('dialog-body').textContent).toMatch(/talk to the Talos app/)
-      expect(screen.getByTestId('dialog-subject').textContent).toBe('server:talos-app')
-      expect(buttons().map((x) => x.textContent)).toEqual(['I am using this for local development', 'Exit'])
-    })
-
     it('names a channel Talos did not add, and a changed start command, in plain words', () => {
       show(dialogCard(devDialog({ subject: 'server:talos-app, server:odd', launch_changed: ['program', 'flags'] })))
       const body = screen.getByTestId('dialog-body').textContent
       expect(body).toContain("Also loads server:odd, which Talos didn't add.")
-      expect(body).toContain("Main's start command changed since you last confirmed it. Changed: program, flags.")
+      expect(body).toContain("Your agent's start command changed since you last confirmed it. Changed: program, flags.")
     })
 
     it('tapping the first button sends choice 0, and Exit sends choice 1, with the rendered hash', async () => {

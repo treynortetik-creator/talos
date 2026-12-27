@@ -72,11 +72,12 @@ extension SupervisorController {
   /// Create, Adopt and Choose end here: name the folder. Before setup this makes `desktop.json` with the Talos launch flags; after
   /// it only the folder changes (the launch command is the owner's, and a running session keeps its folder until it restarts).
   /// nil = saved; a string is the reason it was not.
-  func useAgentFolder(_ dir: String, launchArgs: [String]) -> String? {
+  func useAgentFolder(_ dir: String, launchArgs: [String], restored: RestoredAgent? = nil) -> String? {
     let home = NSHomeDirectory()
     let shown = dir.hasPrefix(home + "/") ? "~" + dir.dropFirst(home.count) : dir
     guard configured else {
       var c = PreSetup.base(for: settledConfig(), configured: false, store: store)
+      restored?.apply(to: &c)
       c.agentDir = shown
       c.args = launchArgs
       c.env = BridgeEnv.merged(c.env)

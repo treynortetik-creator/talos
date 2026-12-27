@@ -44,8 +44,19 @@ public enum SuperviseAgent {
     let ours = lines.filter { $0.hasPrefix("talos-app:") }
     return (ours + lines.filter { !$0.hasPrefix("talos-app:") }).joined(separator: "\n")
   }
-  /// The seam for reset/uninstall: nothing in the app resets the install today, so nothing calls this yet (`SuperviseAgentHost.turnOff`).
-  public static let offArguments = ["supervise", "launchd", "off"]
+  /// "Remove Talos from this Mac" (`SuperviseAgentHost.turnOff`). `--all`: Talos's scheduler and a Talos server on this Mac stop too.
+  public static let offArguments = ["supervise", "launchd", "off", "--all"]
+  /// With it a Talos server on this Mac stays on: the agent moved (`MovedAway`), and the Mac it is on now may work with that server. Not for "Remove Talos".
+  public static let movedFlag = "--moved"
+
+  /// The first words of what `off` says when the helper is another Talos folder's (FOREIGN_HELPER_LINE, launchd.ts): trying again does not help.
+  public static let foreignHelperPrefix = "The background helper belongs to another Talos folder"
+  /// That is all that is still on (another part that would not stop has a `talos-app` line before it).
+  public static func onlyForeignHelper(_ problem: String) -> Bool { problem.hasPrefix(foreignHelperPrefix) }
+
+  /// The bridge leaves this file in the Talos home when Talos is removed and schedules were on (ASK_SCHEDULES_FILE, launchd-off-all.ts).
+  public static let askSchedulesFile = "ask-schedules-on"
+  public static let schedulesOnArguments = ["schedules", "on"]
 
   public enum State: Equatable, Sendable {
     /// launchd does not have it (not installed, or booted out).

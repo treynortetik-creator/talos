@@ -221,13 +221,21 @@ struct AutoUpdaterRetryTests {
   }
 
   @Test func aRetiredUpdaterStartsNoCheckWhoeverAsks() throws {
-    let r = try Rig()
-    try r.publish(version: "1.4.0")
-    let u = r.updater()
-    #expect(u.retireIfFree())
-    u.tick()
-    u.checkNow()
-    u.queue.sync {}
-    #expect(!u.isChecking && r.fetches.get() == 0 && Self.checks(r) == 0 && u.status == .idle)
+    for removing in [false, true] {  // another Talos home, then Remove Talos
+      let r = try Rig()
+      try r.publish(version: "1.4.0")
+      let u = r.updater()
+      if removing {
+        u.phase = .applying(pid: 1)
+        #expect(!u.holdForRemoval() && !u.isRetired, "a new version that is going in is not cut")
+        u.phase = .idle(next: 0)
+      }
+      #expect(removing ? u.holdForRemoval() : u.retireIfFree())
+      u.tick()
+      u.checkNow()
+      u.updateNow()
+      u.queue.sync {}
+      #expect(!u.isChecking && r.fetches.get() == 0 && Self.checks(r) == 0 && u.status == .idle, "removing \(removing)")
+    }
   }
 }

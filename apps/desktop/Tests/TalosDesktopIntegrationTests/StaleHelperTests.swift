@@ -178,11 +178,15 @@ struct StaleHelperTests {
   // the switch must not go on while the old process is still the one that would host Main
   @Test func aSwitchKickThatTimesOutWithTheOldProcessStillThereIsRefusedAndTriedAgain() throws {
     let l = FakeLaunchd()
-    let r = SdkHelperRestarter(uid: 501, via: l.run)
+    let r = SdkHelperRestarter(uid: 501, via: l.run, newProcessWait: 0)
     let old = Self.record(pid: 100, commit: Self.old)
     l.stuck.set(true)
     #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .refused))
     #expect(l.pid.get() == 100)
+    #expect(l.calls.get().filter { $0.hasPrefix("kickstart") }.count == 2, "tried once more before it is given up")
+    #expect(r.restart(for: "update") == .refused, "an update's restart that timed out on the old process is no start either")
+    let came = SdkHelperRestarter(uid: 501, via: l.run, newProcessWait: 0, started: { _ in .distantFuture })
+    #expect(came.restart(for: "update") == .started, "a new process after the timeout counts")
     l.stuck.set(false)
     #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .started))
     #expect(l.pid.get() == 101)

@@ -8,6 +8,8 @@ APP="${1:?usage: bundle-modes-check.sh <Talos.app>}"
 [ -d "$APP" ] || { echo "bundle-modes-check: $APP is not a folder" >&2; exit 2; }
 ALLOWED=(
   "Contents/Resources/claude-install.sh"
+  "Contents/Resources/pack-folders.py"
+  "Contents/Resources/unpack-folders.py"
   "Contents/Resources/talos-hooks/permission-relay.py"
   "Contents/Resources/talos-hooks/_talos_common.py"
   "Contents/Resources/talos-hooks/thread-state.py"

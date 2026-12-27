@@ -77,9 +77,18 @@ export class UnansweredReport {
         settled.push(c.message_id)
         continue
       }
+      // cut off, and the owner is asked by a card of its own whether it goes on (session-error-cards.ts `offerGoOn`): no second offer
+      const run = file.threads[c.thread_id]
+      // the same once a newer message came first: the thread has said that the old work was left
+      const told = !!run?.cut_turn || Date.parse(run?.cut_left ?? '') >= c.at
+      if ((c.kind === 'text' || c.kind === 'file') && run && told && runEnded(run, c.at)) {
+        settled.push(c.message_id)
+        continue
+      }
       // a turn the Mac's Update now cut off (it named this thread before the swap) is OFFERED again, whether or not the agent had already
-      // answered: Talos cannot tell what else it did. Never sent by itself (update-resend.ts).
-      if ((c.kind === 'text' || c.kind === 'file') && marker?.threads.has(c.thread_id)) {
+      // answered: Talos cannot tell what else it did. Never sent by itself (update-resend.ts). Not for an SDK session: it went on with the
+      // turn itself, or asked (above), and a second run would repeat it
+      if ((c.kind === 'text' || c.kind === 'file') && marker?.threads.has(c.thread_id) && run?.runtime !== 'sdk') {
         const e = file.threads[c.thread_id]
         if (
           e &&

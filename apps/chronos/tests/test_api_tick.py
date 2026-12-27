@@ -294,7 +294,7 @@ class LaunchStall(unittest.TestCase):
 
 class StatusFile(unittest.TestCase):
     def test_the_status_file_is_refreshed_while_a_run_is_going_and_closed_at_the_end(self):
-        e = Env([job("alpha", time="09:00")], timeout_min=0.1, launch_timeout_s=600)        # a 6 s watchdog; the launch watchdog stays out of it
+        e = Env([job("alpha", time="09:00")], timeout_min=0.4, launch_timeout_s=600)        # 24 s, about 3 s with fast-sleep.sh: updated_at counts whole seconds
         try:
             e.run(["/bin/bash", TICK], CHRONOS_NOW=NOW, FAKE_MODE="hang")
             p = os.path.join(e.cfg["state_dir"], "run-alpha-%s.json" % D)

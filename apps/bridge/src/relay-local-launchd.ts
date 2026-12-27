@@ -9,6 +9,7 @@ import type { CliIO } from './cli-main.ts'
 import { notOwnHome, notOwnHomeLine, passwdHome } from './own-home.ts'
 import {
   type Backend,
+  BOOTOUT_UNDER_WAY,
   type LaunchctlRunner,
   noControl,
   type RelayLocalDeps,
@@ -188,7 +189,8 @@ export function launchdBackend(deps: RelayLocalDeps): Backend {
       if (no !== undefined) return { lines: [], fail: no }
       if (await isLoaded()) {
         const r = await ctl(['bootout', svc])
-        if (r.code !== 0) return { lines: [], fail: `${fail('bootout', r.code)}; the LaunchAgent was left as it is.` }
+        if (r.code !== 0 && r.code !== BOOTOUT_UNDER_WAY)
+          return { lines: [], fail: `${fail('bootout', r.code)}; the LaunchAgent was left as it is.` }
       }
       rmSync(path, { force: true })
       return {

@@ -263,6 +263,7 @@ final class NeedsYouPopupController {
   convenience init(source workers: NeedsYouPopupSource, quiet: @escaping () -> Bool?, interval: TimeInterval = 0.5) {
     let c = NeedsYouPopupCoordinator(
       offers: { workers.popupOffers() }, quiet: quiet, now: { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
+      mainName: { MainActor.assumeIsolated { StatusCoordinator.shared.agentName } },
       answer: { thread, id, action, done in
         let back = MainBox(done)
         workers.popupAnswer(thread: thread, dialogId: id, action: action) { r in DispatchQueue.main.async { back.value(r) } }

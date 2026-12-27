@@ -380,6 +380,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// `manual`: the owner clicked (`checkNow()`): a release that failed today is tried again. A request file is anyone's to write, so it
   /// runs the same check the timer would, with the same backoff.
   func manualCheckLocked(manual: Bool = false) {
+    guard !isRetired else { return }
     let s = hooks.settings()
     guard s.on || once else { return setStatus(.off) }
     // "Check again" after a failure: the failure is cleared and the look is made again
@@ -396,6 +397,7 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   func tickLocked() {
+    guard !isRetired else { return }
     _ = setupUnfinished  // notes the first finish of setup (AutoUpdaterSetup.swift)
     reportHealthIfDue()
     checkStaleHelper()

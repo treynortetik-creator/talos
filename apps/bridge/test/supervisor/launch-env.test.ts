@@ -1,9 +1,10 @@
 // An adopted Main's environment, from /proc/<pid>/environ: what its process really has.
 import { afterAll, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildMainEnv, dropTokenEnv } from '../../src/supervisor/launch-env.ts'
+import { BILLING_ENV } from '../../src/claude-env.ts'
+import { buildLaunchEnv, buildMainEnv, dropTokenEnv } from '../../src/supervisor/launch-env.ts'
 
 describe('Main’s environment: a fixed list from the login shell (Pantheon, Fable on d3eaec7b)', () => {
   it('what a login profile plants never reaches Main; what supervisor.json’s env names does', () => {
@@ -59,4 +60,14 @@ describe('the token variables (dropTokenEnv)', () => {
     expect(dropTokenEnv(env)).toEqual({ PATH: '/usr/bin' })
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('from-a-profile')
   })
+})
+
+it('a key, a provider or an endpoint of the login shell reaches no session; one in Talos’s own settings does', () => {
+  const shell = Object.fromEntries(BILLING_ENV.map((k) => [k, 'made-up']))
+  const env = buildLaunchEnv(shell, { ANTHROPIC_BASE_URL: 'http://own.example.com' })
+  expect(BILLING_ENV.filter((k) => k in env)).toEqual(['ANTHROPIC_BASE_URL'])
+  for (const f of ['desktop/Sources/TalosDesktopCore/LoginShellEnv.swift', 'chronos/lib/chronoslib.py']) {
+    const text = readFileSync(join(import.meta.dirname, '../../..', f), 'utf8')
+    expect(BILLING_ENV.filter((k) => !text.includes(`"${k}"`))).toEqual([])
+  }
 })

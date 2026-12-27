@@ -192,6 +192,8 @@ export interface SdkThreadPort extends SdkHostPort {
   paneHolds?(threadId: string): boolean
   /** Does a message still wait for this thread's session (worker/waiting.ts)? Null, or no such function: unknown, taken as yes. */
   messageWaits?(threadId: string): boolean | null
+  /** Did the owner tap Go on for the turn that was cut then (worker/waiting.ts)? The message that comes is that tap's. */
+  goneOn?(threadId: string, cutAt: string): boolean
   /** Is a card, a set wake or a job in steps of this thread still open (worker/waiting.ts)? True also when that cannot be told. */
   holdsOpen?(threadId: string): boolean
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */

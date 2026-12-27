@@ -6,10 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { desktopJsonPath } from '../../src/app-managed.ts'
 import type { CliIO } from '../../src/cli-main.ts'
+import { newStoredKey, readKeyPublic, writeKeyFile } from '../../src/keys.ts'
+import { noteMovedAway } from '../../src/moved-away.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
   agentPath,
   cmdSuperviseLaunchd,
+  plistBun,
   plistHome,
   STAND_IN_LABEL,
   SUPERVISE_LABEL,
@@ -17,6 +20,7 @@ import {
   type SuperviseLaunchdDeps,
   supervisePlist,
 } from '../../src/supervisor/launchd.ts'
+import { ASK_SCHEDULES_FILE } from '../../src/supervisor/launchd-off-all.ts'
 
 const UID = 501
 const dirs: string[] = []
@@ -130,6 +134,7 @@ function setup(
   }
   return {
     root,
+    env: env as object,
     userHome,
     unitDir,
     logDir,
@@ -222,6 +227,17 @@ describe('install', () => {
     s.loaded.clear()
     expect(await s.run('install', '--app')).toBe(0)
     expect(readFileSync(s.plistPath, 'utf8')).toBe(text)
+    // with the bun inside the app, signed with it, a new helper starts that one; the running one is not restarted for it either
+    const appBundle = join(s.userHome, 'Applications/Talos.app')
+    const own = join(appBundle, 'Contents/Helpers/bun')
+    mkdirSync(join(own, '..'), { recursive: true })
+    writeFileSync(own, `#!/bin/sh\necho ${Bun.version}\n`, { mode: 0o755 })
+    Object.assign(s.env, { appBundle })
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(text)
+    s.loaded.clear()
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(plistBun(readFileSync(s.plistPath, 'utf8'))).toEndWith(own) // by its real path
   })
   it('is idempotent: the same contents, loaded, means no bootout and no bootstrap', async () => {
     const s = setup()
@@ -385,6 +401,18 @@ describe('off', () => {
     expect(await s.run('off')).toBe(0)
     expect(ctl(s).some((c) => c.startsWith('bootout'))).toBe(false)
   })
+  it('says it is off only once launchd has let it go', async () => {
+    const s = setup()
+    await s.run('install')
+    const inner = s.deps.launchctl as NonNullable<typeof s.deps.launchctl>
+    let goneAt = Number.POSITIVE_INFINITY
+    s.deps.launchctl = async (a) => {
+      if (a[0] === 'bootout') goneAt = s.clock() + 2000
+      if (s.clock() >= goneAt) s.loaded.delete(SUPERVISE_LABEL)
+      return a[0] === 'bootout' ? { code: 36, stdout: '', stderr: '' } : inner(a)
+    }
+    expect([await s.run('off'), s.loaded.has(SUPERVISE_LABEL)]).toEqual([0, false])
+  })
   it('a failed bootout keeps the plist and says so', async () => {
     const s = setup({ failBootout: SUPERVISE_LABEL })
     await s.run('install')
@@ -392,6 +420,20 @@ describe('off', () => {
     expect(existsSync(s.plistPath)).toBe(true)
     expect(s.err.join('\n')).toContain('left as it is')
   })
+})
+
+it('the agent moved to another Mac: nothing sets the helper up again, and a server on this Mac stays on; with a new key all is as before', async () => {
+  const s = setup()
+  const key = async () => writeKeyFile(join(s.home, 'bridge.key'), await newStoredKey())
+  await key()
+  expect(await s.run('install')).toBe(0)
+  const relay = join(s.unitDir, 'com.talos.relay-local.plist')
+  writeFileSync(relay, `<string>${join(s.home, 'relay-local/data')}</string>`)
+  noteMovedAway(s.home, { key_id: readKeyPublic(join(s.home, 'bridge.key'))?.keyId ?? '' })
+  expect(await s.run('off', '--all', '--moved')).toBe(0)
+  expect([existsSync(relay), s.loaded.has(SUPERVISE_LABEL), await s.run('install')]).toEqual([true, false, 1])
+  await key()
+  expect(await s.run('install')).toBe(0)
 })
 
 describe('R1-1: one label, two homes', () => {
@@ -724,5 +766,56 @@ describe('the real launchctl and a home that is not your own', () => {
       expect(r.calls).toEqual([])
       expect(r.err.join('\n')).toContain('not your own')
     }
+  })
+})
+
+describe('off --all (Remove Talos from this Mac)', () => {
+  it("takes the helper, Talos's scheduler and this home's relay out of the login items and deletes nothing else; what stays on is no success", async () => {
+    const s = setup({ appHome: true })
+    expect(await s.run('install', '--app')).toBe(0)
+    const talos = join(s.userHome, '.config/talos')
+    const scheduler = join(s.userHome, '.local/share/chronos')
+    const clone = join(s.userHome, 'Talos')
+    const tick = join(s.unitDir, 'io.github.chronos.tick.plist')
+    const relay = join(s.unitDir, 'com.talos.relay-local.plist')
+    const jobs = join(s.userHome, '.config/chronos/jobs.json')
+    for (const d of [scheduler, join(clone, 'apps/chronos'), join(clone, 'kit'), join(jobs, '..')])
+      mkdirSync(d, { recursive: true })
+    writeFileSync(join(clone, 'kit/install.sh'), '')
+    writeFileSync(join(talos, 'chronos-dir'), join(clone, 'apps/chronos'))
+    writeFileSync(jobs, '[{"id":"daily","enabled":true}]')
+    writeFileSync(join(jobs, '../config.json'), '{}')
+    const removed = join(s.userHome, '.chronos/timer-removed')
+    mkdirSync(join(removed, '..'))
+    writeFileSync(tick, `<string>${scheduler}/bin/chronos-tick.sh</string>`)
+    writeFileSync(relay, `<string>${join(s.home, 'relay-local/data')}</string>`)
+    s.loaded.set('io.github.chronos.tick', 1)
+    const done: string[] = []
+    s.deps.offAll = {
+      raw: {},
+      uninstallScheduler: async (script) => done.push(script.split('/').slice(-3).join('/')),
+      relayOff: async () => {
+        rmSync(relay)
+        return 0
+      },
+    }
+    expect(await s.run('off', '--all')).toBe(1)
+    expect(s.err.join('\n')).toContain('the scheduler could not be stopped')
+    s.deps.offAll.uninstallScheduler = async () => {
+      rmSync(tick)
+      writeFileSync(removed, '')
+      s.loaded.delete('io.github.chronos.tick')
+    }
+    expect(await s.run('off', '--all')).toBe(0)
+    expect(done).toEqual(['apps/chronos/uninstall.sh'])
+    expect(readdirSync(s.unitDir)).toEqual([])
+    expect(s.loaded.size).toBe(0)
+    expect([s.home, jobs, scheduler, removed, join(s.home, ASK_SCHEDULES_FILE)].every((p) => existsSync(p))).toBe(true)
+    // a scheduler of the owner's own is not touched
+    writeFileSync(tick, '<string>/elsewhere/bin/chronos-tick.sh</string>')
+    done.length = 0
+    s.deps.offAll.uninstallScheduler = async (script) => done.push(script)
+    expect(await s.run('off', '--all')).toBe(0)
+    expect(done).toEqual([])
   })
 })

@@ -17,6 +17,7 @@ import { cardGoneState } from './features/home/CardGoneNotice.tsx'
 import { SnoozeSync } from './features/home/SnoozeSync.tsx'
 import { BootScreen } from './features/launch/BootScreen.tsx'
 import { dropTap, signInFrom } from './features/launch/pushRef.ts'
+import { NewMacPage } from './features/new-mac/NewMacPage.tsx'
 import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
 import { startFollowOnOpen } from './features/pwa/followActivity.ts'
@@ -352,6 +353,7 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
               <AudioOnLeave />
               <Routes>
                 <Route path="/join" element={<JoinInvitePage />} />
+                <Route path="/new-mac" element={<NewMacPage />} />
                 <Route path="/enroll" element={FAKE ? <Navigate to="/" replace /> : <EnrollPage />} />
                 <Route path="/login" element={FAKE ? <Navigate to="/" replace /> : <LoginPage />} />
                 <Route

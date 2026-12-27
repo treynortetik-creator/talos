@@ -34,6 +34,7 @@ export function rig(
   o: Parameters<typeof fakeSdkQuery>[0] = {},
   thread: () => WorkerThread = () => THREAD,
   start: Start = {},
+  more: Partial<SdkThreadPort> = {},
 ) {
   const clock = fakeClock()
   const sdk = fakeSdkQuery({ commands: [{ name: 'compact' }], ...o })
@@ -74,6 +75,7 @@ export function rig(
     pinnedClaudeVersion: () => null,
     options: { realFile: (p) => p },
     trace: { append: (_thread, m) => void traced.push(m), error: () => undefined },
+    ...more,
   }
   const runner = new SdkThreadRunner(port)
   const sent = (n = sdk.children.length - 1) => (sdk.children[n]?.inputs ?? []) as Sent[]

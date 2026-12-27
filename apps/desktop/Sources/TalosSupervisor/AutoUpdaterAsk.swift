@@ -27,6 +27,7 @@ extension AutoUpdater {
   /// with nothing moved. The app's own health is not asked first (`ownerSkipsHealth`); the check the new app passes after the swap is not skipped.
   public func updateNow() {
     queue.async {
+      guard !self.isRetired else { return }
       switch self.phase {
       case .waiting where self.forced:
         self.forcedThreads.byOwner = true

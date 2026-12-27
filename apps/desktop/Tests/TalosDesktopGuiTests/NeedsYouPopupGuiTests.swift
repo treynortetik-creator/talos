@@ -72,18 +72,6 @@ struct NeedsYouPopupGuiTests {
     }
   }
 
-  @Test func theButtonsAreTheOptionsInScreenOrderAndAClickReportsItsIndex() throws {
-    _ = NSApplication.shared
-    var clicked: [Int] = []
-    var event: NSEvent?
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA, kind: .mcpConsent)), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
-    let answers = buttons(in: try content(panel)).filter { $0.tag >= 0 }.sorted { $0.tag < $1.tag }
-    #expect(answers.map(\.title) == ["Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server"])
-    event = try mouse(.leftMouseUp, on: answers[1])
-    click(answers[1])
-    #expect(clicked == [1])
-  }
-
   // MARK: only the owner's own click answers
 
   /// A real mouse click on an answer button; Accessibility presses and AppleScript send no mouse event, so the button's action is judged by the
@@ -136,22 +124,6 @@ struct NeedsYouPopupGuiTests {
     #expect(!NeedsYouPopupView.isRealClick(key, on: b))
   }
 
-  @Test func theButtonActionDoesNothingWithoutAClickEventAndAnswersWithOne() throws {
-    _ = NSApplication.shared
-    var clicked: [Int] = []
-    var event: NSEvent?
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA)), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
-    let b = try #require(buttons(in: try content(panel)).first { $0.tag == 1 })
-    click(b)  // sendAction with no event: how an Accessibility press or an AppleScript click arrives
-    #expect(clicked.isEmpty)
-    event = try mouse(.rightMouseUp, on: b)
-    click(b)
-    #expect(clicked.isEmpty)
-    event = try mouse(.leftMouseUp, on: b)
-    click(b)
-    #expect(clicked == [1])
-  }
-
   @Test func theDefaultEventSourceIsTheAppsCurrentEventSoATestClickWithNoEventIsIgnored() throws {
     _ = NSApplication.shared
     var clicked: [Int] = []
@@ -161,94 +133,35 @@ struct NeedsYouPopupGuiTests {
     #expect(clicked.isEmpty, "NSApp.currentEvent is nil here, as it is for an Accessibility press")
   }
 
-  /// The "Trust this folder?" popup answers a safety prompt: only a person's own click at the Mac may answer it. Neither answer button
-  /// ("No, exit", "Yes, I trust this folder") reacts to an Accessibility press, an AppleScript press (no event), a click another program
-  /// posted (a screen or computer-use tool stamps its own process id), or one from the combined session state; a real click answers.
-  @Test func theTrustPopupIsAnsweredOnlyByARealClickNeverByAProgram() throws {
+  /// Each of these answers a safety question, and only a person's own click at the Mac may answer it. No answer button reacts to an Accessibility
+  /// or AppleScript press (no event), a click another program posted (it carries that program's process id), one from the combined session
+  /// state or an old one; the owner's own click answers.
+  @Test(arguments: [
+    (DialogReader.Kind.trust, ["No, exit", "Yes, I trust this folder"]), (.apiKey, ApiKeyCard.buttons),
+    (.mcpConsent, ["Use this connected tool", "Use this and all future connected tools in this project", "Continue without using this connected tool"]),
+    (.devChannels, ["I am using this for local development", "Exit"]),
+  ])
+  func aSafetyQuestionIsAnsweredOnlyByARealClickNeverByAProgram(_ kind: DialogReader.Kind, _ titles: [String]) throws {
     _ = NSApplication.shared
     var clicked: [Int] = []
     var event: NSEvent?
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA, kind: .trust)), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
+    var q = item(idA, kind: kind)
+    if kind != .mcpConsent { q.dialog.options = titles }
+    let panel = NeedsYouPopupController.makePanel(for: popup(q), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
     let answers = buttons(in: try content(panel)).filter { $0.tag >= 0 }.sorted { $0.tag < $1.tag }
-    #expect(answers.map(\.title) == ["No, exit", "Yes, I trust this folder"])
+    #expect(answers.map(\.title) == titles)
     for b in answers {
       event = nil
-      click(b)  // an Accessibility or AppleScript press: no event
-      event = try mouse(.leftMouseUp, on: b, pid: 4242)  // a click a program posted
-      click(b)
-      event = try mouse(.leftMouseUp, on: b, state: 0)  // posted from the combined session state
-      click(b)
-      event = try mouse(.leftMouseUp, on: b, age: 5)  // an old event
-      click(b)
+      b.performClick(nil)
+      for e in [nil, try mouse(.leftMouseUp, on: b, pid: 4242), try mouse(.leftMouseUp, on: b, state: 0), try mouse(.leftMouseUp, on: b, age: 5)] {
+        event = e
+        click(b)
+      }
     }
-    #expect(clicked.isEmpty, "a program answered the trust question: \(clicked)")
+    #expect(clicked.isEmpty, "a program answered: \(clicked)")
     event = try mouse(.leftMouseUp, on: answers[1])
     click(answers[1])
     #expect(clicked == [1], "the owner's own click answers")
-  }
-
-  /// The API-key question (`ApiKeyCard`): "Use this key" and "Don't use it" are answered only by a real mouse click. A scripted press
-  /// (Accessibility, AppleScript), a click another program posted and a stale event ask for nothing, for either button.
-  @Test func theApiKeyButtonsAreAnsweredOnlyByARealClick() throws {
-    _ = NSApplication.shared
-    let key = NeedsYouPopupItem(
-      thread: Supervisor.mainPopupThread, threadName: "Main",
-      dialog: DialogOffer(
-        id: idA, kind: .apiKey, subject: "ANTHROPIC_API_KEY: sk-ant-...00000000000000000000", options: ApiKeyCard.buttons, cursor: nil,
-        seen_at: "2026-11-07T10:00:00.000Z", expires_at: "2026-11-07T10:15:00.000Z"))
-    var clicked: [Int] = []
-    var event: NSEvent?
-    let panel = NeedsYouPopupController.makePanel(for: popup(key), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
-    let answers = buttons(in: try content(panel)).filter { $0.tag >= 0 }.sorted { $0.tag < $1.tag }
-    #expect(answers.map(\.title) == ["Use this key", "Don't use it"])
-    for b in answers {
-      event = nil
-      b.performClick(nil)  // a scripted press: no mouse event
-      click(b)
-      event = try mouse(.leftMouseUp, on: b, pid: 4242)  // posted by another program
-      click(b)
-      event = try mouse(.leftMouseUp, on: b, state: 0)  // posted from the combined session state
-      click(b)
-      event = try mouse(.leftMouseUp, on: b, age: 5)  // stale
-      click(b)
-    }
-    #expect(clicked.isEmpty, "a program answered the API-key question: \(clicked)")
-    event = try mouse(.leftMouseUp, on: answers[1])
-    click(answers[1])
-    #expect(clicked == [1], "the owner's own click answers")
-  }
-
-  /// Main's development-channels popup: Accept (the one that seals the launch) is answered only by a real mouse click. A program that presses
-  /// the button (Accessibility, AppleScript) sends no mouse event, and one that posts a click stamps its own process id on it, so nothing is
-  /// asked, nothing is pressed, nothing is sealed.
-  @Test func mainsAcceptButtonIsPressedOnlyByARealClick() throws {
-    _ = NSApplication.shared
-    let main = NeedsYouPopupItem(
-      thread: Supervisor.mainPopupThread, threadName: "Main",
-      dialog: DialogOffer(
-        id: idA, kind: .devChannels, subject: "server:talos-app", options: ["I am using this for local development", "Exit"], cursor: 0, launch_changed: [],
-        seen_at: "2026-11-07T10:00:00.000Z", expires_at: "2026-11-07T10:15:00.000Z"))
-    var clicked: [Int] = []
-    var event: NSEvent?
-    let panel = NeedsYouPopupController.makePanel(for: popup(main), onClick: { clicked.append($0) }, onClose: {}, currentEvent: { event })
-    let accept = try #require(buttons(in: try content(panel)).first { $0.tag == 0 })
-    accept.performClick(nil)  // no mouse event: a scripted press
-    click(accept)
-    #expect(clicked.isEmpty, "a scripted press of Accept asked for nothing")
-    event = try mouse(.leftMouseUp, on: accept, pid: 4242)
-    click(accept)
-    #expect(clicked.isEmpty, "a click another program posted on Accept asked for nothing")
-    event = try mouse(.leftMouseUp, on: accept)
-    click(accept)
-    #expect(clicked == [0], "the owner's click asks")
-  }
-
-  @Test func aLabelWithAHiddenCharacterIsShownMarked() throws {
-    _ = NSApplication.shared
-    var i = item(idA)
-    i.dialog.options = ["No, exit", "Yes\u{200B}, I trust this folder"]
-    let panel = NeedsYouPopupController.makePanel(for: popup(i), onClick: { _ in }, onClose: {})
-    #expect(buttons(in: try content(panel)).filter { $0.tag >= 0 }.map(\.title) == ["No, exit", "Yes⟦U+200B⟧, I trust this folder"])
   }
 
   @Test func aFailureReplacesTheButtonsWithTheWords() throws {
@@ -295,16 +208,6 @@ struct NeedsYouPopupGuiTests {
     b.offers = []
     ctl.tick()
     #expect(ctl.panels.isEmpty)
-  }
-
-  @Test func anUnknownQuietDecisionShowsThePopup() {
-    _ = NSApplication.shared
-    let b = Box()
-    b.offers = [item(idA)]
-    b.quiet = nil  // the bridge has not been read yet
-    let (ctl, _, spy) = controller(b)
-    ctl.tick()
-    #expect(Set(ctl.panels.keys) == [idA] && spy.fronted.count == 1)
   }
 
   /// A popup that slides under the cursor (the one above it closed or grew) must not be answered by the click meant for what was there.

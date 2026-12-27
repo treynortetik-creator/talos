@@ -94,6 +94,16 @@ enum OnboardingLive {
     deps.appleApps = LiveApps()
     deps.askAppleAgain = { _ = ProcessRunner.run(["/usr/bin/xcode-select", "--install"], timeout: 15) }
     deps.hasRelay = { web.hasRelay }
+    deps.chooseCopy = { AgentRestoreRunner.choose() }
+    deps.loadRestored = { RestoredAgent.load(home: home) }
+    deps.saveRestored = { $0.save(home: home) }
+    deps.useRestored = { back in
+      agent.restored = back
+      agent.path = back.agent
+      // the settings that made this Mac look set up before are aside: the rest of setup is a new Mac's
+      if back.put_aside?.isEmpty == false, !model.configured { model.newInstall = true }
+    }
+    deps.config = { model.configNow }
     wireOldRelay(
       &deps, userHome: home, talosHome: { model.workersHome }, configPath: SupervisorController.configPath,
       dropRelay: { web.configure(relayUrl: "", configEnv: model.supervisor.currentConfig().env) })

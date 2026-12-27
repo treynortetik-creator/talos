@@ -82,6 +82,15 @@ public final class WorkerLaunchEnv: @unchecked Sendable {
     return good != nil
   }
 
+  /// The login shell has an API key or another provider, and it is left out of the agent's environment (`LoginShellEnv.billing`).
+  public var leavesOutKey: Bool {
+    cond.lock()
+    let shell = good ?? appEnv
+    cond.unlock()
+    let own = overrides()
+    return LoginShellEnv.billing.contains { !(shell[$0] ?? "").isEmpty && own[$0] == nil }
+  }
+
   private func startIfDueLocked() {
     guard !inFlight, clock() >= nextAttempt else { return }
     inFlight = true

@@ -270,3 +270,25 @@ export function sessionMarkerInherited(
   }
   return clean()
 }
+
+/**
+ * The variables that would take the owner's login's place (a key, a provider, an endpoint): taken out of a session's
+ * environment, never read from the login shell, refused in Claude's settings. Talos's own settings (`env`) can still set one. Its twins:
+ * LoginShellEnv.billing (the Mac app) and BILLING_ENV in apps/chronos/lib/chronoslib.py.
+ */
+export const BILLING_ENV = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_AWS_BASE_URL',
+  'ANTHROPIC_BEDROCK_BASE_URL',
+  'ANTHROPIC_BEDROCK_MANTLE_BASE_URL',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_BASE_URL',
+  'ANTHROPIC_GOOGLE_CLOUD_BASE_URL',
+  'ANTHROPIC_VERTEX_BASE_URL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'AWS_BEARER_TOKEN_BEDROCK',
+] as const

@@ -479,9 +479,11 @@ export class Bridge {
             else this.inbound?.onFrame(raw, frame)
           },
           onBadFrame: (raw, message) => this.inbound?.onBadFrame(raw, message),
-          onDisconnect: ({ code, authed }) => {
+          onDisconnect: ({ code, authed, moved }) => {
             this.ctx.watches?.go()
             this.log.info('relay socket closed', { code, authed })
+            // an old or unfinished key that a move ended says nothing about the one in use
+            if (moved && moved.key_id === this.keyRef?.keyId) opts.onMovedAway?.(moved)
             this.endViews()
             this.statusWriter?.poke()
           },

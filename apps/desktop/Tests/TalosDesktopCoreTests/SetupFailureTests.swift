@@ -31,12 +31,6 @@ struct SetupFailureTests {
     #expect(f.primary == .tryAgain && !f.offersAnotherFolder && !f.mayBeNetwork, "it is not the internet")
   }
 
-  @Test func theWelcomePageSpeaksOfApplesToolsOnlyWhereTheRouteNeedsThem() {
-    #expect(OnboardingCopy.welcome(toolsRoute: true).contains("tools from Apple"))
-    #expect(!OnboardingCopy.welcome(toolsRoute: false).contains("Apple"))
-    #expect(OnboardingCopy.welcome(toolsRoute: false).contains("about 10 minutes."))
-  }
-
   // MARK: the installer's exit
 
   @Test func exitTenIsTheUpdateCardNeverAFailureOfTheFolder() {

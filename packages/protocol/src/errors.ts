@@ -92,6 +92,9 @@ export function refusalWhy(code: string, message: string, other = ''): string {
   return OWN_WORDS.includes(code) ? message : (REFUSAL_WHY[code] ?? other)
 }
 
+/** Close reason beside 4401: the owner let a new Mac take over, so this Mac's key is over for good (`closeMoved`, new-mac.ts, adds where to). */
+export const CLOSE_MOVED = 'moved'
+
 /** WebSocket close codes (3.4). */
 export const WS_CLOSE = {
   /** Standard 1012 "Service Restart": the relay is stopping for a deploy; come back at once. */

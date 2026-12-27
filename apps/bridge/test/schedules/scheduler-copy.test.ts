@@ -23,6 +23,7 @@ import {
   runRefresh,
   STILL_UPDATING,
   schedulerCopy,
+  timerOut,
   updateRunning,
 } from '../../src/schedules/scheduler-copy.ts'
 import { retryUpdate } from '../../src/schedules/service-runner.ts'
@@ -195,7 +196,8 @@ esac`,
       copy: {
         repo: m.env.repo,
         raw: {},
-        run: (s, env) => runRefresh(s, { ...env, CHRONOS_TEST_MODE: '1', CHRONOS_PRINT_TRIES: '1' }, 50_000),
+        run: (s, env, _ms, args) =>
+          runRefresh(s, { ...env, CHRONOS_TEST_MODE: '1', CHRONOS_PRINT_TRIES: '1' }, 50_000, args),
       },
     })
     const calls = () => readFileSync(join(m.home, 'calls'), 'utf8').trim().split('\n')
@@ -208,6 +210,21 @@ esac`,
     expect(schedulerCopy(m.env)?.state).toBe('current')
     expect(m.isLoaded()).toBe(true)
     expect(m.calls()).not.toContain('kickstart')
+  })
+
+  test('opened again after "Remove Talos": the timer is put back, with the jobs; another scheduler than Talos\u2019s is not', async () => {
+    const m = realMac({ loaded: false })
+    const tick = join(m.home, 'Library/LaunchAgents/io.github.chronos.tick.plist')
+    m.put('.config/chronos/jobs.json', '[{"id":"daily"}]')
+    rmSync(tick)
+    m.put('.chronos/timer-removed', '')
+    expect(await m.a.schedulesOff()).toBe(true)
+    expect(await m.a.restartScheduler()).toEqual({ ok: true, text: 'Your schedules are on again.' })
+    expect([m.isLoaded(), existsSync(tick), await m.a.schedulesOff()]).toEqual([true, true, false])
+    expect(readFileSync(join(m.home, '.config/chronos/jobs.json'), 'utf8')).toBe('[{"id":"daily"}]')
+    rmSync(tick)
+    m.record(m.checkout('other', 'v1'))
+    expect(timerOut(m.env)).toBe(false)
   })
 
   test('launchctl refuses to load it (exit 14): the files are new, and it is not called updated', async () => {

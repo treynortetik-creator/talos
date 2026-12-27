@@ -12,6 +12,7 @@ import {
   PROJECT_CODE_FIND,
   programFile,
   RUNS_FIND,
+  readCommand,
   runnableFile,
   TOO_LONG_FIND,
 } from '@talos-app/protocol'
@@ -123,18 +124,14 @@ function readFinds(tool: string, input: unknown, cwd: string | undefined, home: 
   ])
 }
 
+type Homes = Pick<BridgeContext['env'], 'home' | 'userHome' | 'claudeConfigDir'>
+
 /** Whether the thread's session was started as a project: only then does each command start in `cwd` (supervisor/worker-spec.ts); another keeps an earlier `cd`. */
 const asProject = (home: string, thread: string | undefined): boolean =>
   thread !== undefined && new WorkersReader(home).read()?.threads[thread]?.launched?.project !== undefined
 
 /** `thread`: the proven thread whose session makes the call; none: Main. */
-export function seenIn(
-  tool: string,
-  input: unknown,
-  cwd: string | undefined,
-  env: BridgeContext['env'],
-  thread?: string,
-): CardSeenT {
+export function seenIn(tool: string, input: unknown, cwd: string | undefined, env: Homes, thread?: string): CardSeenT {
   let finds: string[] = []
   let looks = false
   let author: CardSeenT['author']
@@ -170,6 +167,18 @@ export function seenIn(
     ...(author === undefined ? {} : { author }),
     finds: [...new Set(finds)].slice(0, 60),
   }
+}
+
+/**
+ * Whether a command is one the cards say only looks: Talos knows every program in it, and nothing it saw in it changes, sends or runs
+ * anything. What it doesn't know is no.
+ */
+export function onlyLooks(command: string, cwd: string, env: Homes): boolean {
+  // most commands: nothing is read from the disk. A document that `open` puts on the screen is more than a look
+  if (/^\s*open\s/.test(command) || !readCommand(command, env.userHome, false, true)) return false
+  const seen = seenIn('Bash', { command }, cwd, env)
+  const read = readCommand(command, env.userHome, false, seen.git_looks)
+  return read !== null && read.runs === false && read.writes.length === 0 && seen.finds.length === 0
 }
 
 /** What a card carries beside the call: what Talos saw, and that an explanation follows when an explainer is on. */

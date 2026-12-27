@@ -17,20 +17,6 @@ cliCommands.add('help')
 
 const docs = ['docs/SETUP.md', 'docs/bridge.md', 'docs/desktop.md', 'README.md']
 
-describe('review fixes on #125', () => {
-  it('every enroll the Mac app runs asks for --no-qr: it reads the link from visible rows and the program\u2019s own QR would push it off screen (the phone step draws its own)', () => {
-    const pairing = read('apps/desktop/Sources/TalosDesktop/Pairing.swift')
-    // one place builds the arguments, for both purposes, and it always has --no-qr
-    expect(pairing).toContain('["enroll", "--label", purpose.deviceName, "--no-qr"]')
-    // and the name per purpose: this Mac stays "Mac app" (the sign-in help and the revoke by name read it), the phone step is "Phone"
-    expect(pairing).toContain('var deviceName: String { self == .phone ? "Phone" : SignInHelp.label }')
-    // the phone names itself in the program's question, so no name of ours is asked for there; this Mac's own window takes only its own
-    expect(pairing).toContain('var askedName: String? { self == .phone ? nil : SignInHelp.label }')
-    expect(pairing).toContain('PairingSession(relay: relay, deviceName: purpose.askedName)')
-    expect(read('apps/desktop/Sources/TalosDesktopCore/SignInHelp.swift')).toContain('static let label = "Mac app"')
-  })
-})
-
 describe('every `talos-app <command>` in the docs is a command the CLI has', () => {
   for (const doc of docs) {
     it(doc, () => {

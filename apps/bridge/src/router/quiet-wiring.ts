@@ -187,6 +187,7 @@ export function wireQuiet(
       turn.setRelayFeatures(features)
     },
     tick: (file, dedicated) => {
+      ctx.sessionErrors?.offerGoOn(file, dedicated)
       errors.tick(file, dedicated)
       stop.tick(file, dedicated)
       mainStop.tick(stop.awakeFrom()) // after the stop watch: it keeps the awake clock

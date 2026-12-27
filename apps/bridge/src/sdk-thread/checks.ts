@@ -7,6 +7,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
+import { BILLING_ENV } from '../claude-env.ts'
 import { smallText } from '../fsutil.ts'
 import { say, TRAY } from '../owner-words.ts'
 import { sessionSettingsFolders } from '../worker/project-settings.ts'
@@ -22,24 +23,6 @@ export const billingSettingLine = (names: string[], session: 'thread' | 'main' =
     ? `${setting} would bill Main per token, so remove it before starting Main.`
     : `${setting} would bill this thread per token, so its session did not start. Remove it, then send the message again.`
 }
-
-/** The variables that would take the owner's login's place (a key, a provider, an endpoint): taken out of the child, refused in settings. */
-export const BILLING_ENV = [
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_AWS_BASE_URL',
-  'ANTHROPIC_BEDROCK_BASE_URL',
-  'ANTHROPIC_BEDROCK_MANTLE_BASE_URL',
-  'ANTHROPIC_FOUNDRY_API_KEY',
-  'ANTHROPIC_FOUNDRY_BASE_URL',
-  'ANTHROPIC_GOOGLE_CLOUD_BASE_URL',
-  'ANTHROPIC_VERTEX_BASE_URL',
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-  'CLAUDE_CODE_USE_FOUNDRY',
-  'AWS_BEARER_TOKEN_BEDROCK',
-] as const
 
 const readText = (p: string): string | null => {
   try {
@@ -239,7 +222,7 @@ const otherAccount = (): string => {
 const accountSentences = (): Record<AccountProblemCode, string> => ({
   'no account report': `${SUBSCRIPTION} Talos could not read which Claude account this computer is using, so it won't start. Try again. If that does not help, ${signInWay()}.`,
   'not a first-party login': `${SUBSCRIPTION} This computer's Claude is using another provider or a custom endpoint, so Talos won't start. Remove the provider setting (for example CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or ANTHROPIC_BASE_URL), then try again.`,
-  'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key, so Talos won't start. Remove ANTHROPIC_API_KEY (or the apiKeyHelper setting), then try again.`,
+  'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key saved in Claude's own settings, which costs extra on top of your plan, so Talos won't start. Ask whoever set it up to take it out, then try again.`,
   'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. To sign in with your Pro or Max account, ${signInWay()}.`,
   'not the claude.ai login': `${SUBSCRIPTION} This computer's Claude is signed in some other way than a claude.ai account, so Talos won't start. Remove ANTHROPIC_AUTH_TOKEN and any other token setting, then ${signInWay()}.`,
   'not a paid plan': `${SUBSCRIPTION} This computer's Claude is on a free or API plan, so Talos won't start. ${otherAccount()}`,

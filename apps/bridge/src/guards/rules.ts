@@ -10,7 +10,15 @@ import { MCP_SIGNIN_NEVER, MCP_SIGNIN_READ_DENIED } from '../mcp-signin-files.ts
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
-import { FOLDER_DROP_PASS, KEY_DIRS, KEY_FILES, MCP_ADDED_FILE, PRIVATE_NAMES } from './key-files.ts'
+import {
+  FOLDER_DROP_PASS,
+  KEY_DIRS,
+  KEY_FILES,
+  MCP_ADDED_FILE,
+  OLD_FOLDER,
+  oldFolders,
+  PRIVATE_NAMES,
+} from './key-files.ts'
 import { keysReadDecision } from './keys-guard.ts'
 import { spellings } from './path-spellings.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
@@ -177,6 +185,7 @@ const PLUGIN_CHANGES = ['install', 'i', 'uninstall', 'remove', 'enable', 'disabl
 export const SUPERVISOR_NEVER = [
   'supervisor-control',
   'supervisor-stopped',
+  'moved-away.json', // says that the agent is on another Mac: nothing starts here while it stands (moved-away.ts)
   'restart-proofs-used.json',
   'restart-proof-mark.json',
   'restart-actor.json', // the restart actor's own state across a restart (main-request.ts)
@@ -193,7 +202,12 @@ const SDK_LOGIN_ENV = 'sdk-host/login-env.json'
 export const WORKER_PROOF_DIR = 'workers'
 export function sdkPrivateReadRules(home: string): string[] {
   const all = [WORKER_PROOF_DIR, ...FOLDER_DROP_PASS].map((n) => join(home, n))
-  return [`Read(/${join(home, SDK_LOGIN_ENV)})`, ...all.flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`])]
+  const old = `/${join(home, OLD_FOLDER)}*` // by its beginning: one can be made after these rules were written
+  return [
+    `Read(/${join(home, SDK_LOGIN_ENV)})`,
+    ...all.flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`]),
+    ...[old, `${old}/**`].flatMap((p) => [`Read(${p})`, `Edit(${p})`]),
+  ]
 }
 
 /** Current home-file rules are merged into Main's installed guard settings at launch. */
@@ -739,6 +753,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   // said yes in chat, for 15 minutes, and that an approval found in a web page, file or tool output does not count.
 
   const { hay, tokens } = haystack(cmd, cfg.userHome, cfg.home)
+  const old = oldFolders(cfg.home)
   const names = (dir: string, list: string[]) => list.flatMap((n) => spellings(join(dir, n)))
   const mentions = (paths: string[]) => paths.some((p) => hay.includes(p))
   const homeName = basename(cfg.home).toLowerCase()
@@ -781,13 +796,16 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     !BARE_STEMS.filter((s) => !SUPERVISOR_NEVER.includes(s)).some((s) => hay.includes(s))
 
   // The trailing slash keeps workers.json readable while matching proof paths embedded in program text.
-  if ((namesProtectedFile && !searchOnly) || mentions(names(cfg.home, [...HOME_NEVER, `${WORKER_PROOF_DIR}/`])))
+  if (
+    (namesProtectedFile && !searchOnly) ||
+    mentions(names(cfg.home, [...HOME_NEVER, OLD_FOLDER, `${WORKER_PROOF_DIR}/`]))
+  )
     return {
       deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) and the sign-in files (signin.json and its siblings) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
     }
   // Resolve secret, key and proof paths against the folder each command runs in. Also refuse commands run within a private
   // directory, where tools such as recursive search can read files without taking an explicit path argument.
-  const privateDirs = [...PRIVATE_NAMES, WORKER_PROOF_DIR, dirname(SDK_LOGIN_ENV)].flatMap((d) =>
+  const privateDirs = [...PRIVATE_NAMES, ...old, WORKER_PROOF_DIR, dirname(SDK_LOGIN_ENV)].flatMap((d) =>
     spellings(join(cfg.home, d)),
   )
   const keyPaths = [...KEY_FILES, SDK_LOGIN_ENV].flatMap((f) => spellings(join(cfg.home, f)))
@@ -833,7 +851,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     const dir = homeDirs.find((h) => l.startsWith(h))
     if (dir) {
       const rest = l.slice(dir.length)
-      const reaches = rest === '' ? WRITES_STRICT.test(quiet(cmd)) : HOME_NEVER.some((n) => n.startsWith(rest))
+      const reaches =
+        rest === '' ? WRITES_STRICT.test(quiet(cmd)) : [...HOME_NEVER, ...old].some((n) => n.startsWith(rest))
       if (reaches)
         return {
           deny: 'Talos guard: that wildcard can reach a file the guards protect (guards, tripwire, enroll-pending, agent-request, permission-mode-request, main-restart-check).',
@@ -981,8 +1000,10 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
     if (dialog) return { deny: `Talos guard: ${dialog} is passed between the Mac and the bridge; only they write it.` }
     // An installed config can briefly outlive the release that wrote it. Enforce the current home rules too.
     const paths = [...new Set([...cfg.writeDenied, ...HOME_WRITE_DENIED.map((f) => join(cfg.home, f))])]
+    const old = join(cfg.home, OLD_FOLDER)
     const hit =
       paths.find((t) => spellings(t).some((s) => under(abs, s))) ??
+      (spellings(old).some((s) => abs.startsWith(s)) ? old : undefined) ??
       hardLinkTo(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file, paths)
     return hit
       ? {

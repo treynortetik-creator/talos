@@ -249,6 +249,7 @@ describe('presence fields', () => {
     main: 'signin',
     superseded: true,
     restart_helper: true,
+    new_mac: 1,
   }
 
   const applied = (p: PresenceT) => {

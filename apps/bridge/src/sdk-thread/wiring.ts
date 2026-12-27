@@ -21,7 +21,7 @@ import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import { readNonce, takeWarm } from '../worker/files.ts'
-import { holdsOpen, messageWaits } from '../worker/waiting.ts'
+import { goneOn, holdsOpen, messageWaits } from '../worker/waiting.ts'
 import {
   decideControl,
   giveSession,
@@ -174,6 +174,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
     messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
+    goneOn: (id, at) => goneOn(p.home, id, at),
     holdsOpen: (id) => p.threads() === null || holdsOpen(p.home, id), // null: config.json cannot be read now
     handoff: {
       peek: (id) => peekHandoff(p.home, id),

@@ -15,6 +15,40 @@ export const BUTTONS = { retry: 'Retry', clear: 'Clear session' } as const
 /** The one button a card without a message to send again has next to Clear session. */
 export const DISMISS_BUTTON = 'Dismiss'
 
+/**
+ * The card for a turn that a crash or a restart cut, where Talos can't tell how far its last step got, or it was cut again
+ * (sdk-thread/rerun.ts `askWhy` gives the word for why).
+ */
+export const GO_ON = {
+  button: 'Go on',
+  title: (name: string) => `${name} was cut off`,
+  /** The card's first line: which work it is, in the first words of the owner's own message. */
+  summary: (asked: string | undefined) => (asked ? `You asked: “${asked}”` : 'Its work is unfinished.'),
+  /** How the message starts that a tap on Go on sends: not what the owner asked for. */
+  tapped: 'Go on. (The owner tapped "Go on".',
+  what: (name: string, why: string | undefined): string => {
+    switch (why) {
+      case 'command':
+        return `${name} was cut off while it ran a command, and Talos can't tell whether that finished.`
+      case 'helper':
+        return `${name} was cut off while a helper worked for it, and Talos can't tell how far that got.`
+      case 'answer':
+        return `${name} was cut off while it sent you an answer, and Talos can't tell whether that was sent.`
+      case 'twice':
+        return `${name} was cut off twice, so its work is unfinished.`
+      case 'old':
+        return `${name} was cut off more than a day ago, so its work is unfinished.`
+      case 'start':
+        return `${name} was cut off and could not start again, so its work is unfinished.`
+      default:
+        return `${name} was cut off in the middle of its work, and Talos can't tell whether its last step finished.`
+    }
+  },
+  looksFirst: 'With Go on it looks first at what is already done, and then carries on.',
+  done: 'It goes on.',
+  already: 'It was already told to go on.',
+} as const
+
 /** The card's title: `<thread name> stopped: <what>`. */
 export const TITLE_WHAT: Record<Exclude<ErrorKind, 'auth'>, string> = {
   refusal: 'safety filter',

@@ -1,0 +1,182 @@
+import Foundation
+
+/// What the "copy of your agent" card in Mac settings says, state by state. The copy itself is `scripts/pack-folders.py --app`, which
+/// prints one JSON line per step; this reads those lines. A name of a drive or a folder is only ever shown, never run.
+public enum AgentCopy {
+  /// The last copy that finished and was read back from the drive.
+  public struct Last: Codable, Equatable, Sendable {
+    public var at: Date
+    /// The drive as macOS calls it, and where it was mounted.
+    public var drive: String
+    public var path: String
+    public var leftOut: [String]
+    public var broken: Int
+    public init(at: Date, drive: String, path: String, leftOut: [String] = [], broken: Int = 0) {
+      self.at = at
+      self.drive = drive
+      self.path = path
+      self.leftOut = leftOut
+      self.broken = broken
+    }
+  }
+
+  public enum Failure: Equatable, Sendable {
+    case full, tooBig, readOnly, denied, driveGone, check, inside, setup, onThisMac, noTools, other
+    case unreadable(String?), missing(String?), damaged(String?)
+  }
+
+  public enum State: Equatable, Sendable {
+    case idle
+    /// `protected` nil: macOS could not say whether the drive asks for a password.
+    case noPassword(drive: String, protected: Bool?)
+    case running(drive: String, bytes: Int64, started: Date, checking: Bool)
+    case stopping
+    case stopped
+    case notThere(drive: String)
+    case failed(Failure)
+  }
+
+  /// One line of the script's answer.
+  public enum Line: Equatable, Sendable {
+    case copied(Int64)
+    case checking
+    case done(leftOut: [String], broken: Int)
+    case failed(Failure)
+  }
+
+  /// What `diskutil info -plist` says of the chosen volume.
+  public enum Volume: Equatable, Sendable {
+    case onThisMac
+    /// Whether it opens only with a password. nil: it does not say.
+    case drive(password: Bool?)
+  }
+
+  /// A volume on the internal disk is this Mac. For the rest `FileVault` alone says whether there is a password: `Encryption` is
+  /// also true for a volume that only the Mac's chip encrypts and that opens without one.
+  public static func volume(_ info: [String: Any]) -> Volume {
+    info["Internal"] as? Bool == true ? .onThisMac : .drive(password: info["FileVault"] as? Bool)
+  }
+
+  public static func line(_ text: String) -> Line? {
+    guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
+    if o["done"] is String {
+      return .done(leftOut: o["left_out"] as? [String] ?? [], broken: (o["broken"] as? NSNumber)?.intValue ?? 0)
+    }
+    if let why = o["failed"] as? String { return .failed(failure(why, name: o["name"] as? String)) }
+    if let n = o["copied"] as? NSNumber { return .copied(n.int64Value) }
+    return o["checking"] as? Bool == true ? .checking : nil
+  }
+
+  /// "stopped" is not a failure and is read by the caller before this.
+  static func failure(_ why: String, name: String?) -> Failure {
+    switch why {
+    case "full": return .full
+    case "too_big": return .tooBig
+    case "read_only": return .readOnly
+    case "denied": return .denied
+    case "drive_gone": return .driveGone
+    case "check": return .check
+    case "inside": return .inside
+    case "setup": return .setup
+    case "stopped": return .other
+    case "read": return .unreadable(name)
+    case "missing": return .missing(name)
+    case "damaged": return .damaged(name)
+    default: return .other
+    }
+  }
+
+  // MARK: the words
+
+  public static let makeCopy = "Make a copy\u{2026}"
+  public static let copyAgain = "Copy again"
+  public static let tryAgain = "Try again"
+  public static let stop = "Stop"
+  public static let chooseDrive = "Choose a drive\u{2026}"
+  public static let chooseAnother = "Choose another drive"
+  public static let otherDrive = "Use another drive\u{2026}"
+  public static let copyAnyway = "Copy anyway"
+  public static let cancel = "Cancel"
+  public static let howBack = "How to get it back"
+  public static let openSystemSettings = "Open System Settings"
+  public static let panelMessage = "Choose the drive for the copy of your agent"
+
+  public static let what =
+    "Saves your agent\u{2019}s notes and conversations, the messages kept on this Mac, schedules and settings to a drive you pick."
+  public static let notIn =
+    "Not in the copy: Talos\u{2019}s own keys and .env files, saved keys, sign-ins, the passwords your Mac keeps for you, website sign-ins in your agent\u{2019}s browser, and tools and skills you added to Claude yourself. Files with keys in your own folders, like .env, are in the copy too. Keys written in prompts, notes or messages can be as well. Keep the drive as safe as this Mac."
+  public static let eject = "Eject the drive before you unplug it."
+  public static let keepIn = "Keep the drive plugged in and Talos open. You can keep working."
+  public static let stoppedNote = "Stopped. The unfinished copy was removed."
+  public static let stoppingNote = "Stopping\u{2026}"
+  public static let checkingNote = "Checking the copy on the drive\u{2026}"
+  public static let brokenNote = "Some files changed, disappeared or were damaged, so they may be broken or missing. Copy again later."
+  public static let stayedNote = "Some things stayed on this Mac. The text file beside the copy lists them."
+  public static let oldNote = "Everything since then exists only on this Mac."
+
+  public static func noPasswordTitle(_ drive: String, protected: Bool?) -> String {
+    protected == false ? "\u{201C}\(drive)\u{201D} has no password." : "Talos can\u{2019}t tell if \u{201C}\(drive)\u{201D} has a password."
+  }
+  public static let noPasswordBody = "Without one, anyone who finds this drive can read your messages and your agent\u{2019}s folder, passwords in its .env files too."
+
+  public static func notThereNote(_ drive: String) -> String {
+    "\u{201C}\(drive)\u{201D} is not plugged in. Plug it in and unlock it, or choose another."
+  }
+
+  public static func copying(to drive: String) -> String { "Copying to \u{201C}\(drive)\u{201D}\u{2026}" }
+
+  public static func progress(bytes: Int64, started: Date, now: Date) -> String {
+    let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    let minutes = Int(now.timeIntervalSince(started) / 60)
+    return minutes < 1 ? "\(size) so far" : "\(size) so far \u{00B7} \(minutes) \(minutes == 1 ? "minute" : "minutes")"
+  }
+
+  public static func leftOutNote(_ names: [String]) -> String? {
+    guard !names.isEmpty else { return nil }
+    let shown = names.prefix(3).map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
+    let more = names.count > 3 ? " and \(names.count - 3) more" : ""
+    return "Also not in it: \(shown)\(more). Copy \(names.count == 1 ? "that folder" : "those folders") yourself."
+  }
+
+  public static func failed(_ f: Failure) -> String {
+    let lead = "The new copy did not finish"
+    func named(_ n: String?) -> String { n.map { "\u{201C}\($0)\u{201D}" } ?? "a file" }
+    switch f {
+    case .full: return "\(lead): the drive is full. Delete an older copy on it, or use another drive."
+    case .tooBig: return "\(lead): this drive can\u{2019}t hold a file that large. Use a drive set up for a Mac."
+    case .readOnly: return "\(lead): Talos can\u{2019}t write to this drive. Use another drive."
+    case .denied: return "\(lead): macOS did not let Talos use a folder or the drive."
+    case .driveGone, .other: return "\(lead). An unfinished file may still be on the drive; the next copy removes it."
+    case .check: return "\(lead): what arrived on the drive did not match. Try another drive."
+    case .inside: return "That drive holds folders that are being copied. Pick another one."
+    case .setup: return "\(lead): Talos did not find what it needs to copy."
+    case .onThisMac: return "That folder is on this Mac, not on a drive. Pick a drive."
+    case .noTools: return "\(lead): Talos could not start it. Apple\u{2019}s developer tools may be missing."
+    case .unreadable(let n): return "\(lead): \(named(n)) could not be read."
+    case .missing(let n): return "\(lead): \(named(n)) was not found. If it is on another drive, plug that in."
+    case .damaged(let n): return "\(lead): \(named(n)) is damaged."
+    }
+  }
+
+  /// More than a month old: the line turns to a warning.
+  public static func isOld(_ at: Date, now: Date, calendar: Calendar = .current) -> Bool {
+    calendar.date(byAdding: .month, value: 1, to: at).map { $0 < now } ?? false
+  }
+
+  /// "Last copy: never", "Last copy: today, 2:20 PM, on “Backup”", "Last copy: December 3".
+  public static func lastLine(_ last: Last?, now: Date, calendar: Calendar = .current) -> String {
+    guard let last else { return "Last copy: never" }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US")
+    f.calendar = calendar
+    f.timeZone = calendar.timeZone
+    if calendar.isDate(last.at, inSameDayAs: now) {
+      f.dateStyle = .none
+      f.timeStyle = .short
+      return "Last copy: today, \(f.string(from: last.at)), on \u{201C}\(last.drive)\u{201D}"
+    }
+    let sameYear = calendar.component(.year, from: last.at) == calendar.component(.year, from: now)
+    f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMMd" : "yMMMMd")
+    return "Last copy: \(f.string(from: last.at))"
+  }
+}

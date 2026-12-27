@@ -22,6 +22,11 @@ export const LIMITS: Record<string, Limit[]> = {
   ],
   // Device revoke is a rare tap. Its own bucket, so a stranger hammering it cannot spend the sign-in budget.
   revoke: [{ capacity: 20, windowMs: MIN }],
+  // A new Mac asks to take over: starting is rare, asking how it stands comes every few seconds. Per address; what the owner is shown has its
+  // own, stricter limit (new-mac-store.ts). A device's answer is a tap or two.
+  new_mac: [{ capacity: 6, windowMs: HOUR }],
+  new_mac_poll: [{ capacity: 60, windowMs: MIN }],
+  new_mac_answer: [{ capacity: 10, windowMs: MIN }],
   ws: [{ capacity: 30, windowMs: MIN }],
   bridge_ws: [{ capacity: 10, windowMs: MIN }],
   bridge_http: [{ capacity: 600, windowMs: MIN }],

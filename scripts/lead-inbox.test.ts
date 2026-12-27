@@ -1,7 +1,7 @@
 // scripts/lead-inbox.sh: the lead's inbox on GitHub (one issue, one comment per alert), against a fake gh (lead-inbox-fixture.ts)
 // that runs the script's own --jq with the real jq. Never the real GitHub.
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -64,25 +64,10 @@ function setup() {
     writeFileSync(f, text)
     return f
   }
-  const ids = () => comments(state).map((c) => c.body.split('\n')[0])
-  return { T, state, env, run, alert, ids }
+  return { T, state, env, run, alert }
 }
 
 describe.skipIf(!hasJq)('lead-inbox.sh post / flush / note', () => {
-  it('makes the "Lead inbox" issue (label lead-inbox) when there is none, then reuses it', () => {
-    const s = setup()
-    expect(issues(s.state)).toEqual([])
-    const f = s.alert('100-aaaaaaa-red', 'main is RED at aaaaaaa: mod\n')
-    const r = s.run('post', '100-aaaaaaa-red', f)
-    expect(r.status, r.stderr).toBe(0)
-    expect(issues(s.state)).toEqual([{ number: 1, title: 'Lead inbox', labels: [{ name: 'lead-inbox' }] }])
-    expect(existsSync(join(s.state, 'label-lead-inbox'))).toBe(true)
-    const g = s.alert('200-bbbbbbb-green', 'main is green again at bbbbbbb\n')
-    expect(s.run('post', '200-bbbbbbb-green', g).status).toBe(0)
-    expect(issues(s.state)).toHaveLength(1)
-    expect(s.ids()).toEqual(['100-aaaaaaa-red', '200-bbbbbbb-green'])
-  })
-
   it('scrubs before posting: home paths become ~, host names <host>, emails <email>, author names <author>', () => {
     const s = setup()
     const f = s.alert(

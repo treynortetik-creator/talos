@@ -19,9 +19,9 @@ import type { z } from 'zod'
 import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
 import { changeWaitingForMain, waitingForMain } from './main-inbound.ts'
 import type { Notification } from './notify.ts'
-import { WORKER_KINDS } from './router/thread-offers.ts'
 import { askedAgain } from './router/update-resend.ts'
 import { ReadError } from './v2-seams.ts'
+import { WORKER_KINDS } from './worker/busy-line.ts'
 import type { WorkerStore } from './worker/store.ts'
 
 type Result = Pick<z.infer<typeof WaitingResultFrame>, 'thread_id' | 'items' | 'outcome'>

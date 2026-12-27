@@ -105,7 +105,7 @@ Even before you open the app, it can send your agent made-up messages from outsi
 server. With that key another computer can pose as your Mac. Talos alerts you to some signs of this, but not to every case.
 
 **An unlocked phone or browser.** It can read your chats, write to your agent, approve cards and open a terminal.
-It can also turn on "Fewer questions" and remove your other devices. A sign-in ends after 90 days without use. Remove a lost device from another one, in Settings under Account & devices: its sign-in and its
+It can also turn on "Fewer questions" and remove your other devices. It can't let a new Mac take over by itself: that needs a passkey. But it can open a terminal on your Mac, connect another device there first, and say yes on that one. A sign-in ends after 90 days without use. Remove a lost device from another one, in Settings under Account & devices: its sign-in and its
 notifications stop. Chats saved on it are erased only when it next connects.
 If your server is put back to an older backup, a device you removed since then can get in again until your Mac has reconnected.
 
@@ -174,6 +174,19 @@ second bridge with the same key replaces the first.
   **Connect this Mac** pairs the Mac app's own window without them. The Mac checks that window's whole key instead.
 - Sessions are 32 random bytes; the relay stores only the hash. The cookie is `__Host-`, `Secure`, `HttpOnly` and
   `SameSite=Strict`. Changes made with the cookie also need a matching `Origin` and a CSRF header.
+- A new Mac without the old Mac's key can ask to take over. The owner signs in with a passkey on it, then says yes with a passkey on a paired
+  phone or browser, where four words must match. A request lasts ten minutes, and the devices are asked at most three times an hour. The old Mac's key ends at once, and
+  every other device is told. The Mac app's window can't answer. The phones and browsers paired at that moment stay paired: the new Mac takes their
+  keys from the server, once, in that answer, and shows you the list with **Remove** next to each. A server that is taken over could add one
+  there, so look at the list.
+- After such a move the old Mac turns its agent, threads and schedules off, and nothing there starts them again. It does so only on the server's
+  exact answer about the key it uses, given to its own signed hello or removal: not on an outage, another refusal, a new server or another
+  address. It deletes nothing. So whoever controls the server can stop an agent this way, as they can by refusing it. The new Mac's name and the
+  time go only to a Mac that proves it held the old key. A Talos server that runs on the old Mac stays on
+  until someone chooses **Remove Talos from this Mac** there.
+- A copy of your agent that comes back on a new Mac goes only into Talos's own folders, your agent's, its conversations and the folders
+  you packed, replaces nothing, brings no list of devices and none of Talos's own keys, and leaves all schedules paused. Your agent's folder is
+  what tells your agent what to do, so use only a copy you made yourself.
 - A passkey that two devices share works until both are removed.
 - Any signed-in, paired device can remove another. No passkey is asked again for that, or for approving a card.
 - `DEVICE_PROOF_REQUIRED` is `0` by default. A device that never proved its key can then still sign in, and you get a push.

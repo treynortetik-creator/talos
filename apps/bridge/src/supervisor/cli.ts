@@ -27,6 +27,7 @@ import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
 import { isDirectory } from '../fsutil.ts'
+import { MOVED_AWAY_LINE, movedAway } from '../moved-away.ts'
 import { findTranscript } from '../session-transcript.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
@@ -529,6 +530,11 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   if (process.env.TALOS_SUPERVISE_APP === '1' && !isMacAppHome(home, userHome)) return refusedMoved(io, audit, home)
   // the mark is the plist's word to this process alone: no login-shell read, thread session or tool below may inherit it
   delete process.env.TALOS_SUPERVISE_APP
+  if (movedAway(home)) {
+    audit('moved_away') // the agent is on another Mac: ends with 0, so launchd leaves it stopped, also after a restart of this Mac
+    io.err(MOVED_AWAY_LINE)
+    return 0
+  }
   const first = readSupervisorConfig(home, userHome)
   if ('error' in first) return refusedSettings(io, audit, first.error, superviseHost.platform === 'darwin')
   if (!takeLockRecorded(home, audit)) return refusedSecond(io, audit, lockHolder(home))
@@ -816,6 +822,11 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       if (lockLost()) {
         audit('lock_lost') // proven, or five failed probes in a row (lock.ts): two must never restart or signal one Main
         await quit('lock lost')
+        return
+      }
+      if (movedAway(home)) {
+        await main.stop({ quiet: true })
+        await quit('moved away')
         return
       }
       if (!(await pollControl())) return

@@ -1,12 +1,53 @@
 # Changelog
 
+## The Mac app says version 0.1.61
+
+- The entries below, down to version 0.1.60, are new in this version.
+
+## Your agent back on a new Mac
+
+- On a new Mac, press "I have a copy of my agent" on the first screen and choose the copy you made. Talos checks it and shows its date and what does not come back. Then you sign in to Claude, sign in with your passkey, and say yes on a phone or browser that is connected to your agent. No Terminal and no server settings are needed, and the new Mac's account may have another name.
+- Your phones and browsers stay connected. The new Mac lists them with "Remove" next to each, and every device is told that your agent moved. An iPhone app that says "This is not your Mac" has to be connected again.
+- The old Mac says where your agent went, in its window, in the menu bar and once as a notice. Your agent, its threads and its schedules stop there, also when that Mac was off during the move, and nothing is deleted. From there you can remove Talos from that Mac, or press "Bring my agent back to this Mac" and say yes on a connected device. If a Talos server runs on the old Mac, it stays on until you remove Talos there.
+- If your threads used project folders outside your agent's folder that are not in the copy, the new Mac says so before you bring your agent back. Copy them yourself.
+- Your schedules come back paused. Turn on the ones you want under Schedules; the switch in the list now also works for a paused schedule that runs a command or waits for an event. A schedule that was running while the copy was made shows as stopped and is not started again.
+- If a folder you added to the copy can't come back, such as a hidden one, the last screen names it. It is still in your copy.
+- If this Mac still has schedules, settings, messages, conversations or keys from an earlier Talos, setup says so, also after a normal uninstall. Press "Put the old ones aside and go on", and Talos puts them under a name with today's date and brings your agent back. Nothing is deleted, old keys and devices are not used anymore, and the last screen says where everything is. If an agent is already set up on this Mac, Talos says so and changes nothing.
+- This works with copies made from this version on. For an older copy, use the steps in the text file beside it, or make a new copy first.
+
+## A copy of your agent on a drive
+
+- On your Mac, in Settings, This Mac, Accounts, "Make a copy…" saves your agent's notes and conversations, messages, schedules and settings to a drive you pick, and shows when you last did. Talos's own keys, saved keys and sign-ins stay out of it: on a new Mac you connect your phone, sign in and enter saved keys again.
+
+## Setting up and removing Talos
+
+- To take Talos off your Mac, choose "Remove Talos from this Mac" in Settings, This Mac, Setup. Your agent and its schedules stop and nothing starts by itself anymore; then you drag the app to the Trash. Your agent's folder, notes, messages and schedules stay unless you delete them. If you open Talos again, it asks once whether to turn your schedules on again. Until you say yes they stay off, and Schedules has a button, "Turn on".
+- When you set up Talos, macOS should list its background part as Talos, also on a Mac that already has developer tools. Before, it could show a stranger's name.
+- An API key on your Mac, or a setting that sends Claude through another provider, no longer stops the setup. Your agent and your schedules run on your Claude plan without it, and Settings, This Mac, Setup says so under Details.
+- After an update, Talos counts the restart of its background part only when the new one is really there. If it isn't, Talos tries once more, and then tells you what to do.
+
+## Threads go on after a crash
+
+- When Talos, your agent or your Mac stops in the middle of a thread's work, the thread goes on by itself afterwards, once. It looks first at what is already done.
+- When Talos can't tell whether the last step finished, such as a message being sent, it doesn't try again. The thread says what you had asked for and what is unfinished, with a button "Go on".
+- When a thread doesn't start, your next message tries again, once. Before, only Restart did. Where only Restart helps, the line above the message box says so.
+- Helpers that your agent starts in a thread with its own folder now follow that folder's rules too, and the thread's own.
+
+## Calmer cards for a look
+
+- Before the first save in a project's history, your agent looks up which name and address it carries. The card now says that this only looks something up. Before, it said that Talos can't tell what it does.
+
+## Repaired
+
+- In Settings, This Mac, the keyboard now reaches every button on macOS 15 too, and on macOS 26 also when "Keyboard navigation" is off on your Mac. Tab goes to them in the order you see them, and Space or Return presses them. Before, Tab passed some buttons by.
+
 ## The Mac app says version 0.1.60
 
 - The entries below, down to version 0.1.59, are new in this version.
 
-## Six new colour themes
+## Six new color themes
 
-- Settings, Appearance has six new colour themes, each light and dark: Clear, with the strongest contrast, Villa, Ink, Rose, Olive and Night. Your other devices follow your choice.
+- Settings, Appearance has six new color themes, each light and dark: Clear, with the strongest contrast, Villa, Ink, Rose, Olive and Night. Your other devices follow your choice.
 
 ## Projects ask you less
 
@@ -25,7 +66,7 @@
 - "Your message hasn't reached…" goes away once the answer is there.
 - A thread no longer says "Stuck · needs a restart" when none of your messages is waiting for it.
 - After an update, the line about threads that restart later says that they also finish their background work first.
-- The red dot, the other dots and the numbers in the menu stand out in every colour theme. In light mode some were hard to see.
+- The red dot, the other dots and the numbers in the menu stand out in every color theme. In light mode some were hard to see.
 - When every part of Talos was in use on your Mac, it could stop asking for a password on a private card and stop showing an answer while it was being written. Both stay now.
 - The buttons in the Talos popup react on every Mac.
 
@@ -62,7 +103,7 @@
 - When you connect your Mac and the words match, the Talos window goes on to your agent. Before, it could jump back to "Connect this device", and you had to press Continue again.
 - When you choose "Make it in your home folder instead" for a new project, Talos says if a folder with that name is already there.
 - Schedules names the right place for restarting your agent.
-- In Settings, This Mac, the keyboard now works on every button: Tab goes to them in the order you see them, and Space or Return presses them. If you press Stop twice by mistake, your agent keeps running.
+- In Settings, This Mac, the keyboard now reaches every button on macOS 26: Tab goes to them in the order you see them, and Space or Return presses them. On macOS 15, Tab still passes some buttons by. If you press Stop twice by mistake, your agent keeps running.
 - When Claude asks whether your agent may work in a folder or use a new connected tool, the Talos popup comes again and you can answer there. With newer versions of Claude it never came, and the agent stood still.
 - When Claude asks something that Talos can't show in a popup, "See what to do…" now opens your agent's screen, where you can answer.
 - When Claude asks about several new connected tools at once, the thread says that it is waiting for you and where to answer. Before, it said nothing.

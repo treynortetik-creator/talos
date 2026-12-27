@@ -2,12 +2,14 @@
 // a hello and a close change (the old socket superseded, presence, stale statuses, the outbox resend).
 // Handlers of the Hub class (hub.ts), which forwards to them. The frame-by-frame work is in hub-bridge-frames.ts.
 import {
+  CLOSE_MOVED,
   type Frame,
   MAX_FRAME_BYTES,
   MAX_FRAME_BYTES_UNAUTH,
   newChallengeNonce,
   newUlid,
   parseFrameText,
+  readCloseMoved,
   WS_CLOSE,
 } from '@talos-app/protocol'
 import { bridgeKeyActive, verifyBridgeHello } from '../auth/contract.ts'
@@ -59,9 +61,9 @@ export type BridgeConnCtx = {
  * until the peer answers it (or the library gives up, 30 s later) its frames keep arriving, and each one used to be
  * parsed, and a hello among them checked, logged and counted as a failure. One refusal is the end of the socket.
  */
-function refuseBridge(b: BridgeConn, code: number): void {
+function refuseBridge(b: BridgeConn, code: number, reason?: string): void {
   b.refused = true
-  b.conn.close(code)
+  b.conn.close(code, reason)
 }
 
 /** The ctx of each hub's bridge sockets, set by its first attachBridge, so a rotation reaches the connected bridge. */
@@ -73,10 +75,16 @@ export const KEY_ROTATED_CLOSE_DELAY_MS = 1500
  * A rotation made `activeKeyId` the bridge key: a connected bridge that signed in with another key is closed with 1012, which
  * the real bridge answers by dialling straight back with its new key (not with 4409, which would park it as a standby). The
  * close comes after the rotation's answer is on its way, and looks at the socket again when it fires.
+ * `moved` (the close reason): the owner let another Mac take over, so the old one's socket ends at once and is told why: nothing more is read or sent on it.
  */
-export function closeBridgeNotOnKey(d: HubDeps, activeKeyId: string): void {
+export function closeBridgeNotOnKey(d: HubDeps, activeKeyId: string, moved?: string): void {
   const ctx = ctxByDeps.get(d)
   if (!ctx) return // no bridge socket has ever attached
+  if (moved) {
+    const b = ctx.getBridge()
+    if (b && b.keyId !== activeKeyId) refuseBridge(b, WS_CLOSE.UNAUTHORIZED, b.authed ? moved : CLOSE_MOVED)
+    return
+  }
   ctx.timers.later(() => {
     const b = ctx.getBridge()
     if (b?.authed && !b.closed && b.keyId !== activeKeyId) b.conn.close(WS_CLOSE.RESTARTING, 'key rotated')
@@ -186,7 +194,7 @@ export const bridgeConnFrames = {
       })
       if (!res.ok) {
         this.d.log.warn({ ip: b.ip }, 'bridge hello refused')
-        return refuseBridge(b, WS_CLOSE.UNAUTHORIZED)
+        return refuseBridge(b, WS_CLOSE.UNAUTHORIZED, readCloseMoved(res.reason) ? res.reason : undefined)
       }
       // The socket may have gone while the signature was being checked: closed by the 10 s handshake deadline, or by the peer.
       // Either way it stays gone; a socket that closed must never become the bridge (it would hold the slot as a ghost).

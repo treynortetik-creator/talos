@@ -80,6 +80,7 @@ describe('http', () => {
     it('every /bridge route uses bridge-sig; every /api route (except auth bootstrap) needs a session', () => {
       for (const r of ROUTE_LIST) {
         if (r.path === '/bridge/join') expect(r.auth, r.path).toBe('join-code')
+        else if (r.path === '/bridge/new-mac') expect(r.auth, r.path).toBe('new-mac')
         else if (r.path.startsWith('/bridge/')) expect(r.auth, r.path).toBe('bridge-sig')
       }
       const open = new Set([
@@ -88,6 +89,8 @@ describe('http', () => {
         '/api/auth/enroll/session',
         '/api/auth/login/options',
         '/api/auth/login/verify',
+        '/api/auth/new-mac/options',
+        '/api/auth/new-mac/verify',
         '/api/bridge/attest', // public: a phone asks before it has any session (BYOR phase 4)
       ])
       // The v2 share bearer has its own auth mode, for exactly one route

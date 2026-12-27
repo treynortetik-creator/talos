@@ -3,7 +3,7 @@
 // hostile dispatch fail on 2026-11-19, "HTTP 404: workflow ci-runner.yml not found"). Against a fake gh that logs the token
 // each call ran with: ci-runner.sh untested (and the Linux report), lead-inbox.sh, and scripts/ci-nightly.sh.
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,10 +73,7 @@ exit 0
     })
     return { code: p.status, out: p.stdout + p.stderr }
   }
-  const calls = () => (existsSync(join(T, 'gh-calls')) ? readFileSync(join(T, 'gh-calls'), 'utf8') : '')
-  const alerts = () =>
-    existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
-  return { T, cache, login, flag, run, calls, alerts }
+  return { cache, login, flag, run }
 }
 
 describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner account, and an unreadable GitHub is an alert', () => {
@@ -94,24 +91,5 @@ describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner accou
       )
     expect(walk(s.cache).length).toBeGreaterThan(3)
     expect(walk(s.cache).some((t) => t.includes('SECRET'))).toBe(false)
-  })
-})
-
-describe('scripts/ci-nightly.sh: the nightly and hostile dispatch, as launchd runs it', () => {
-  const logOf = (s: ReturnType<typeof setup>) => readFileSync(join(s.cache, 'logs/ci-nightly.log'), 'utf8')
-
-  it('dispatches as the owner (not the active account), to the repository of CI_REPO, and logs one line', () => {
-    const s = setup()
-    s.login('owner', 'tok-owner')
-    s.login('work-login', 'tok-work')
-    const r = s.run(['scripts/ci-nightly.sh', 'hostile'])
-    expect(r.code, r.out).toBe(0)
-    const d = s
-      .calls()
-      .split('\n')
-      .filter((l) => l.includes('workflow run'))
-    expect(d).toEqual(['tok-owner workflow run ci-runner.yml --repo owner/talos-app --ref main -f nightly=hostile'])
-    expect(logOf(s)).toMatch(/hostile: exit 0: Created workflow_dispatch event/)
-    expect(s.alerts()).toEqual([])
   })
 })

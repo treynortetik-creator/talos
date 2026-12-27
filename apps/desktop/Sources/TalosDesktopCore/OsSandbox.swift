@@ -31,7 +31,7 @@ public enum OsSandbox {
     "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
-    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised", "supervisor.json",
+    "supervisor-control", "supervisor-stopped", "moved-away.json", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised", "supervisor.json",
     "launch", "workers", "workers.json", "sdk-workers.json", "threads", dirName,
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
@@ -43,9 +43,17 @@ public enum OsSandbox {
     "undo", // the undo copy store: folder copies only the bridge reads and writes
     "folder-drop-request.json", "folder-drops", // what the bridge asks this app about a dropped folder, the answer, and the copy under way
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
-    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised",
+    "supervisor-control", "supervisor-stopped", "moved-away.json", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised",
     "sdk-host/login-env.json", "workers",
   ]
+  /// What an earlier Talos left here, put aside in one folder with its date (scripts/unpack-folders.py, OldRelayLeftovers): its keys, devices and
+  /// messages lie in it, so no command reads or writes there. The ones that are there now, real folders only, in the order of the TypeScript
+  /// twin's (guards/key-files.ts `oldFolders`).
+  static func oldFolders(_ home: String) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [])
+      .filter { $0.lowercased().hasPrefix("app-old-") && lmode(home + "/" + $0)?.mode == S_IFDIR }
+      .sorted { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) }
+  }
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt, and the `session-handoff` between the SDK and the pane engine).
   public static let workerControlNames = [
@@ -192,6 +200,7 @@ public enum OsSandbox {
     let home = try resolveReal(i.talosHome, "the Talos home")
     let folder = try resolveReal(i.folder, "the session's folder")
     func under(_ names: [String]) throws -> [String] { try names.flatMap { forms(try protectedPath(home, $0)) } }
+    let old = try under(oldFolders(home))  // not in the preflight: nothing reads them, and what an earlier Talos left may hold links
     let excludesPath = OsSandboxPaths.join(OsSandboxPaths.join(home, dirName), excludesName)
     let n = max(i.gitConfigCount, 0)
     var env: [String: String] = [:]
@@ -211,9 +220,9 @@ public enum OsSandbox {
         // nothing is added to what Claude Code lets a session write by default (its folder and tmp): the Talos home is NOT writable from a
         // session. The agent's Talos work goes through the talos-app MCP server, which runs outside the sandbox.
         "allowWrite": [String](),
-        "denyWrite": try under(denyWriteNames) + OsSandboxFolder.denyWrite(folder, userHome: i.userHome, kitDir: i.kitDir, trusted: i.trustedBridge?.asTrusted).flatMap(forms),
+        "denyWrite": try under(denyWriteNames) + old + OsSandboxFolder.denyWrite(folder, userHome: i.userHome, kitDir: i.kitDir, trusted: i.trustedBridge?.asTrusted).flatMap(forms),
         // and the user's login Keychains folder (`security` then sees only the System keychain), by real path, even when missing
-        "denyRead": try under(denyReadNames) + forms(OsSandboxFolder.realOf(i.userHome + "/Library/Keychains")),
+        "denyRead": try under(denyReadNames) + old + forms(OsSandboxFolder.realOf(i.userHome + "/Library/Keychains")),
       ] as [String: Any],
     ]
     return Pieces(sandbox: sandbox, env: env, excludesPath: excludesPath, excludesLines: lines)

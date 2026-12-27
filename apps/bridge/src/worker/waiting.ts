@@ -36,6 +36,23 @@ export function messageWaits(home: string, thread: string, now: number): boolean
   }
 }
 
+/** Where the bridge keeps that the owner tapped Go on for this cut turn (router/session-error-cards.ts), written before its message goes. */
+export const goneOnKey = (thread: string, cutAt: string): string => `cut_gone_on:${thread}:${cutAt}`
+
+/** Did they? False also when that cannot be told: a line too many is better than a cut turn nobody hears of. */
+export function goneOn(home: string, thread: string, cutAt: string): boolean {
+  let db: Database | undefined
+  try {
+    db = new Database(join(home, 'history.sqlite'), { readonly: true })
+    db.exec('PRAGMA busy_timeout = 1000')
+    return db.query('SELECT 1 FROM kv WHERE key = ?').get(goneOnKey(thread, cutAt)) !== null
+  } catch {
+    return false
+  } finally {
+    db?.close()
+  }
+}
+
 /**
  * Is something of this thread still open: a card (its own, or one its session raised), a set wake or a job in steps? A session with one
  * is not compacted on its way to sleep (sdk-thread/sleep-compact.ts). True also when that cannot be told.

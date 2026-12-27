@@ -216,6 +216,12 @@ final class SupervisorController: ObservableObject {
     if supervisor.status.configUnreadable {
       // Nothing starts: not Main, not a thread session (the workers were built from the defaults too). The menu says why.
       notice = SupervisorNotice.configUnreadable
+    } else if configured, MovedAwayController.shared.holds(home: workersHome) {
+      // The agent is on another Mac. Nothing is started; what may still run in a window from before is joined, so that it can be stopped (`look`)
+      supervisor.startTicking()
+      supervisor.attachOrStart(allowColdStart: false)
+      workers?.startTicking()
+      autoUpdater?.launchLook()
     } else if configured {
       supervisor.startTicking()
       // A rescue relaunch (Quit & Reopen) joins a live session but never starts a new one by itself.
@@ -223,6 +229,7 @@ final class SupervisorController: ObservableObject {
       workers?.startTicking()
       startAutoUpdater()
       startSuperviseAgent()
+      SchedulesAgain.askIfDue(config: cfg, home: SuperviseAgent.expandedHome(Self.talosHome(cfg: cfg, env: launchEnv), userHome: NSHomeDirectory()))
       let relaunch = RelaunchWatchdog.isRelaunch(CommandLine.arguments)
       Task { @MainActor [weak self] in await self?.startSdkMainAfterQuitStop(relaunch: relaunch) }
     } else {
@@ -240,6 +247,7 @@ final class SupervisorController: ObservableObject {
   /// desktop.json now names another Talos home. Lock reads only; nothing here waits on a queue.
   func refreshNow() {
     status = supervisor.status
+    if configured { MovedAwayController.shared.look(model: self) }
     if let w = workers {
       WorkersRunningPoll.poll(w) { running in if self.workersRunning != running { self.workersRunning = running } }
     }
@@ -382,6 +390,7 @@ final class SupervisorController: ObservableObject {
       return src
     }
     m.hasLoginEnv = { launchEnv.hasLoginEnv }
+    m.leavesOutKey = { launchEnv.leavesOutKey }
     // restart on update: desktop.json `env` as it is now is part of a thread session's launch spec (`launch-env`)
     m.updateRestart.launchEnv = { now().env }
     m.mainRunsNarrowed = mainNarrowed
@@ -597,7 +606,8 @@ final class SupervisorController: ObservableObject {
 
   /// Why no start would work right now (`HostChoice.startBlock`); nil: go ahead.
   var startBlock: String? {
-    HostChoice.startBlock(saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable, onSdk: mainOnSdkNow)
+    if MovedAwayController.shared.moved != nil { return MovedAway.menuLine + "." }
+    return HostChoice.startBlock(saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable, onSdk: mainOnSdkNow)
   }
 
   /// Every start (Start, Restart, a new conversation) asks this first. The saved terminal host applies at the next launch; until

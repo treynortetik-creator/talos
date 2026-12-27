@@ -334,6 +334,7 @@ const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^shows the project's history/i, "See the project's history?"],
   [/^switches /i, 'Switch to another version of the project?'],
   [/^lists the project's versions/i, "See the project's versions?"],
+  [/^looks up the name and address /i, "See the project's name and address?"],
   [/^opens /i, 'Open a file?'],
   [/^gets the newest /i, 'Get the newest version of the project?'],
 ]
@@ -529,7 +530,7 @@ const WORTH_SAYING =
   /\b(download|install|execut|launch|delet|upload|send|internet|password|secret|credential|automatic|hidden)\w*|\bruns?\b|\b(by itself|every time)\b|\b(ssh|api|access|private) keys?\b|\b(at|when|after|on) (you )?(start|log ?in|sign ?in)/i
 
 const LOOK_ONLY =
-  /^(?:lists what is in|lists the project's versions|shows (?:which|what|the project's history)|looks for files in) /i
+  /^(?:lists what is in|lists the project's versions|shows (?:which|what|the project's history)|looks for files in|looks up the name and address) /i
 /** What the words Talos wrote for a command already say. */
 function commandTag(card: CardT): ExplainTag | null {
   const said = toolOf(card) === 'Bash' ? plainSentence(card) : null

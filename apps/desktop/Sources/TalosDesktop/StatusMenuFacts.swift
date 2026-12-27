@@ -6,6 +6,7 @@ import TalosSupervisor
 extension SupervisorController {
   func menuFacts(web: WebController, status coordinator: StatusCoordinator, helper: SuperviseAgentHost) -> StatusMenuModel.Facts {
     var f = StatusMenuModel.Facts()
+    f.moved = MovedAwayController.shared.moved?.title
     f.quitStopping = helper.quitStopping || helper.stopping
     f.setupNeeded = OnboardingMarker.isNeeded(configured: configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
     f.configUnreadable = status.configUnreadable

@@ -16,6 +16,15 @@ export const TICK_MISSING_FIX = {
   windows: '1. Check this PC is awake. 2. On the PC, run Talos Setup again; it repairs the scheduler.',
 }
 
+/** tick_missing's words when the timer is not on this Mac (scheduler-copy.ts timerOut), as after "Remove Talos from this Mac". No `fix`:
+ * the app offers a button that turns them on (it sends `restart_scheduler`), and no steps. */
+export const TIMER_OUT = {
+  severity: 'warn' as const,
+  text: 'Your schedules are off. Nothing runs on its own.',
+  fix: null,
+}
+export const TIMER_NOT_BACK = 'Your schedules could not be turned on. Restart your Mac, then try again.'
+
 /** S7.2: severity, text, fix per code. */
 export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | null]> = {
   session_runner_conflict: [

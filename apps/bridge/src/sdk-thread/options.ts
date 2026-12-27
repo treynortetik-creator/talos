@@ -22,11 +22,11 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Options, PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { WorkerPlan } from '@talos-app/protocol'
+import { BILLING_ENV } from '../claude-env.ts'
 import { realFileSync } from '../real-file.ts'
 import { dropTokenEnv } from '../supervisor/launch-env.ts'
 import { clean as cleanLaunchEnv } from '../supervisor/tmux-host.ts'
 import { CHANNEL_TOOLS, fleetToolsFor } from '../supervisor/worker-allow.ts'
-import { BILLING_ENV } from './checks.ts'
 import { claudeQueryEnvironment, claudeToolSearchOverride } from './query-environment.ts'
 
 export type LaunchPlan = Extract<WorkerPlan, { launch: unknown }>

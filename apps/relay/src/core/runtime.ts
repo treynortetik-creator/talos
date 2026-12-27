@@ -294,7 +294,8 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     clock,
     log,
     env,
-    onBridgeKeyRotated: (newKeyId) => closeBridgeNotOnKey(hubDeps, newKeyId),
+    onBridgeKeyRotated: (newKeyId, opts) => closeBridgeNotOnKey(hubDeps, newKeyId, opts?.moved),
+    newMacChanged: () => hub.broadcastPresence(),
   }
   registerNyxSignIn(services) // the Mac's pending Nyx sign-ins (the browser's return is GET /oauth/nyx, routes.ts)
   runtimes.set(services, {

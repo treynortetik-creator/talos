@@ -36,6 +36,7 @@ export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void 
       ...(frame.features ? { features: frame.features } : {}),
       ...(frame.features_at ? { features_at: frame.features_at } : {}),
       ...(frame.superseded ? { superseded: true } : {}),
+      ...(frame.new_mac !== undefined ? { new_mac: frame.new_mac } : {}), // a new Mac asks to take over, or did (NewMacAsk)
       ...(frame.main ? { main: frame.main } : {}), // Main's state on the agent's computer: the sign-in banner
       ...(frame.restart_helper ? { restart_helper: true } : {}), // the agent is away, but its Mac can restart it
     },

@@ -10,8 +10,10 @@ const KEY2 = 'j'.repeat(43)
 // The mod's work after a timer tick includes real async crypto (`crypto.subtle.digest` for the HMAC and input hashes), which
 // the mocked clock's settle does not wait for: on a loaded machine the sync lands a few real milliseconds after
 // `clock.advance` returns. So a test waits for the condition, in real time, with a bound, instead of assuming it.
-const until = async (done: () => boolean, ms = 5000) => {
-  for (let waited = 0; !done() && waited < ms; waited += 5) await new Promise((r) => setTimeout(r, 5))
+const until = async (done: () => boolean, ms = 5000, clock?: { advance: (ms: number) => unknown }) => {
+  // with `clock`, each round moves it on: the mod skips a tick while the last one still runs, so one step can be lost
+  for (let waited = 0; !done() && waited < ms; waited += 5)
+    await Promise.all([clock?.advance(2000), new Promise((r) => setTimeout(r, 5))])
 }
 
 const text = (value: unknown) => ({
@@ -80,10 +82,9 @@ test('an ask becomes prompt_open, and the finished call prompt_closed, in the ne
   on('tool.call', () => ({ result: {} }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.advance(2000)
 
   const sync = () => calls.filter((c) => c.tool === 'talos_mod_sync')
-  await until(() => sync().length > 0)
+  await until(() => sync().length > 0, 5000, clock)
   expect(calls[0]?.tool).toBe('talos_mod_hello')
   expect(sync().length).toBeGreaterThan(0)
   const first = sync()[0]?.args as {
@@ -104,12 +105,9 @@ test('an ask becomes prompt_open, and the finished call prompt_closed, in the ne
   expect(first.inventory.commands[0]).toMatchObject({ name: 'model', source: 'builtin' })
 
   await $.tool.call({ tool: 'Bash', command: 'git push' })
-  await clock.advance(2000)
-  await until(() =>
-    sync().some(
-      (c) => Array.isArray(c.args.events) && c.args.events.some((e: { type: string }) => e.type === 'prompt_closed'),
-    ),
-  )
+  const closed = (c: { args: Record<string, unknown> }) =>
+    Array.isArray(c.args.events) && c.args.events.some((e: { type: string }) => e.type === 'prompt_closed')
+  await until(() => sync().some(closed), 5000, clock)
   const events = sync().flatMap((c) => (c.args.events as Array<Record<string, unknown>> | undefined) ?? [])
   expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['prompt_open', 'prompt_closed']))
   const open = events.find((e) => e.type === 'prompt_open')

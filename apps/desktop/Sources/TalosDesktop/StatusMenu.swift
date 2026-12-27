@@ -13,6 +13,7 @@ struct StatusMenuContent: View {
   @ObservedObject var updates: UpdateController
   @ObservedObject var allowUpdates: CloneConfirmCenter
   @ObservedObject var helper = SuperviseAgentHost.shared
+  @ObservedObject private var movedAway = MovedAwayController.shared
   /// A test seam: the facts and the update dot, for a picture of a state this Mac is not in.
   var factsForTest: StatusMenuModel.Facts?
   var updateReadyForTest: Bool?
@@ -31,9 +32,11 @@ struct StatusMenuContent: View {
     Button(MacWords.openTalos) { if !SetupForward.takes(model: model, via: { openWindow(id: $0) }) { web.show() } }
       .onAppear { web.refreshDevicePinned(useCachedId: true) }
       .keyboardShortcut("t")
-    Button(MacWords.sendQuickMessage) { QuickCompose.shared.show(anchor: QuickCompose.shared.anchorProvider?()) }
-      .keyboardShortcut("n")
-    if StatusMenuModel.showsRestart(configured: model.configured, fix: line.fix) {
+    if facts.moved == nil {
+      Button(MacWords.sendQuickMessage) { QuickCompose.shared.show(anchor: QuickCompose.shared.anchorProvider?()) }
+        .keyboardShortcut("n")
+    }
+    if StatusMenuModel.showsRestart(configured: model.configured && facts.moved == nil, fix: line.fix) {
       Button(MacWords.restartMyAgent) { model.restartFromPress(site: .statusMenu) }.disabled(
         helper.quitStopping || helper.stopping || model.agentPlace.moveWaits || !RestartAgentMenu.enabled(
           configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow,
@@ -41,10 +44,10 @@ struct StatusMenuContent: View {
     }
     Divider()
     // never twice: not here while it is the fix button under the status line
-    if StatusMenuModel.showsSignIn(onSdk: model.mainOnSdk, signedOut: facts.signedOut, fix: line.fix) {
+    if facts.moved == nil, StatusMenuModel.showsSignIn(onSdk: model.mainOnSdk, signedOut: facts.signedOut, fix: line.fix) {
       Button(MacWords.signInToClaude) { model.showSignIn(startNow: true) }
     }
-    if StatusMenuModel.showsConnect(setupNeeded: facts.setupNeeded, notConnected: facts.notConnected, fix: line.fix) {
+    if facts.moved == nil, StatusMenuModel.showsConnect(setupNeeded: facts.setupNeeded, notConnected: facts.notConnected, fix: line.fix) {
       Button(MacWords.connectThisMac) { SignInAction.start(model: model) }
     }
     if updateReadyForTest ?? updates.menuDot {
@@ -58,7 +61,7 @@ struct StatusMenuContent: View {
     Button(MacWords.macWindowItem) { SettingsRouter.openMacWindow { openWindow(id: $0) } }
     Divider()  // Quit stands apart, so nobody hits it on the way to Settings
     // one item, worded by what runs: a host that keeps the agent, or one that stops it with the app
-    let keeps = model.hostKind == .tmux || model.mainOnSdk
+    let keeps = model.hostKind == .tmux || model.mainOnSdk || facts.moved != nil
     Button(StatusMenuModel.quitTitle(keepsAgent: keeps)) {
       if keeps { model.quitFromMenu() } else { model.stopThenQuit() }
     }
@@ -87,6 +90,7 @@ struct StatusMenuContent: View {
     case .tryAgain:
       web.retryNow()
       status.pollRelay()
+    case .seeMoved: web.show()
     case .showWaiting:
       web.show()
       web.sendWhenReady(.navigate(path: StatusMenuModel.waitingPath), reveal: false)

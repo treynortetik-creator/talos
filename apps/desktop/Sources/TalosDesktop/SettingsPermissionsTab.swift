@@ -112,6 +112,7 @@ extension SettingsView {
       .contentShape(RoundedRectangle(cornerRadius: 14))
     }
     .buttonStyle(.plain)
+    .keyStop(radius: 14) { chooseMode(m) }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(m.settingsName). \(m.settingsBlurb)")
     .accessibilityValue(Text(picked ? "Selected" : ""))

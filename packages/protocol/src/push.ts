@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { payloadHash } from './canonical.ts'
 import { CardId, DeviceId, IsoTs, ownValue, ThreadId } from './ids.ts'
 import { bindingFrom, type CardT, cardExpiryMs } from './models.ts'
+import { NEW_MAC_TTL_MS } from './new-mac.ts'
 import { clipUnits } from './untrusted.ts'
 import {
   liveSessionWait,
@@ -44,6 +45,8 @@ export type PushTemplate =
   | 'device_pinned' // New device pinned
   | 'bridge_key' // Your bridge key may be in use somewhere else
   | 'bridge_takeover' // Another Mac took over your Talos bridge at {HH:MM}
+  | 'new_mac' // A new Mac wants to take over {agent}: answered in the app, within ten minutes
+  | 'agent_moved' // {agent} moved to a new Mac
   | 'sign_in' // New sign-in to Talos
   | 'sign_in_unproven' // A sign-in named a device without proving it holds the key
   | 'storage_full' // The relay's storage is nearly full
@@ -94,6 +97,8 @@ const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
   device_pinned: true,
   bridge_key: true,
   bridge_takeover: true,
+  new_mac: true,
+  agent_moved: true,
   sign_in: true,
   sign_in_unproven: true,
   storage_full: true,
@@ -184,6 +189,9 @@ function threadLabel(intent: PushIntent, config: PushConfig): string {
 
 export const MAC_ALERT_TAG = 'mac'
 export const MAC_MESSAGES_TAG = 'mac-messages'
+/** The question is worth nothing after ten minutes; that the agent moved is kept for a day. */
+export const NEW_MAC_TAG = 'new-mac'
+export const AGENT_MOVED_TAG = 'agent-moved'
 /** One tag, so a summary that is sent again (a send that ran out of time may still arrive) replaces itself. */
 export const QUIET_SUMMARY_TAG = 'quiet-summary'
 /**
@@ -194,6 +202,8 @@ const MAC_ALERT_TAGS: Partial<Record<PushTemplate, string>> = {
   session_stopped: MAC_ALERT_TAG,
   mac_back: MAC_ALERT_TAG,
   messages_waiting: MAC_MESSAGES_TAG,
+  new_mac: NEW_MAC_TAG,
+  agent_moved: AGENT_MOVED_TAG,
 }
 /**
  * How long a push may wait for a device that is offline or asleep, and how urgently it is delivered. A card push is the
@@ -212,6 +222,8 @@ export function pushTtlSeconds(
   secondsLeft?: number,
 ): number {
   const tag = p.notification?.tag
+  if (tag === NEW_MAC_TAG) return NEW_MAC_TTL_MS / 1000
+  if (tag === AGENT_MOVED_TAG) return PUSH_TTL_S.card
   const digest = p.talos.kind === 'digest' || tag === MAC_ALERT_TAG || tag === MAC_MESSAGES_TAG
   const base = pushIsCard(p)
     ? PUSH_TTL_S.card
@@ -231,8 +243,10 @@ export function secondsUntil(iso: string | undefined, nowMs: number): number | u
   const t = Date.parse(iso)
   return Number.isFinite(t) ? (t - nowMs) / 1000 : undefined
 }
-export function pushUrgency(p: Pick<PushPayloadT, 'talos'>): 'high' | 'normal' {
-  return pushIsCard(p) ? 'high' : 'normal'
+export function pushUrgency(
+  p: Pick<PushPayloadT, 'talos'> & { notification?: { tag?: string | undefined } },
+): 'high' | 'normal' {
+  return pushIsCard(p) || p.notification?.tag === NEW_MAC_TAG ? 'high' : 'normal'
 }
 
 /** "3 replies, 1 card waiting". Counts only: the numbers are clamped to whole, non-negative values. */
@@ -341,6 +355,11 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
         intent.time && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(intent.time)
           ? `Another Mac took over your Talos bridge at ${intent.time}`
           : 'Another Mac took over your Talos bridge',
+      kind: 'system',
+    },
+    new_mac: { body: 'A new Mac wants to take over your agent', kind: 'system' },
+    agent_moved: {
+      body: 'Your agent moved to a new Mac. To remove a device: Settings, Account & devices',
       kind: 'system',
     },
     sign_in: { body: 'New sign-in to Talos', kind: 'system' },

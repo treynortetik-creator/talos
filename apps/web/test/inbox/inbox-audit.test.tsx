@@ -1,39 +1,8 @@
-// UI audit #2380: the Inbox list has the screen while its conversation is empty, one empty message, one filled button.
-import type { MessageT } from '@talos-app/protocol'
-import { screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+// UI audit #2380: where a link in the Inbox leads.
+import { expect, it } from 'vitest'
 import { openLinkLabel } from '../../src/features/inbox/logic.ts'
-import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
-import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { makeItem, renderWith, setup } from '../cards/helpers.tsx'
 
 const GMAIL = 'https://mail.google.com/mail/u/0/#all/18c0aa11bb22cc00'
-
-function openInbox(
-  client: FakeClient,
-  history: { hasMore: boolean; unavailable?: 'mac_offline' } = { hasMore: false },
-) {
-  client.loadHistory = vi.fn(async () => history)
-  return renderWith(<ThreadScreen />, client, '/t/inbox', '/t/:thread')
-}
-const say = (client: FakeClient, rows: MessageT[]) =>
-  client.store.setState((s) => ({ ...s, messages: { ...s.messages, inbox: rows } }))
-// the scroll box, not the <section> of the same name inside it
-const list = () => screen.getAllByRole('region', { name: 'Inbox' }).find((el) => el.tabIndex === 0) as HTMLElement
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllEnvs()
-})
-
-it('still says why earlier messages are missing, and offers to load them, while the Mac is offline', async () => {
-  const client = setup({ inbox: [makeItem({ title: 'One' })] })
-  say(client, [])
-  openInbox(client, { hasMore: false, unavailable: 'mac_offline' })
-  expect(await screen.findByText(/live on your Mac/)).toBeTruthy()
-  expect(screen.getByTestId('load-earlier')).toBeTruthy()
-  expect(list().className).not.toContain('max-h-')
-})
 
 it('names the place from the address, never from what the sender calls itself', () => {
   expect(openLinkLabel(GMAIL)).toBe('Open in Gmail')

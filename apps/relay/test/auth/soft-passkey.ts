@@ -37,6 +37,8 @@ export function softAuthenticator(credIdBytes: Uint8Array = crypto.getRandomValu
   }
   return {
     credId,
+    /** As the relay stores it, for a test that skips the registration. */
+    publicKey: isoCBOR.encode(cose as never),
     register(challenge: string) {
       const clientData = JSON.stringify({ type: 'webauthn.create', challenge, origin: ORIGIN, crossOrigin: false })
       const len = new Uint8Array([credIdBytes.length >> 8, credIdBytes.length & 0xff])
