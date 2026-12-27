@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talos: an agent of your own, on your Mac</title>
+<meta name="description" content="An agent of your own that lives on your Mac, works while you are away, and that you reach from your phone. Free and open source.">
+<meta property="og:title" content="Talos: an agent of your own, on your Mac">
+<meta property="og:image" content="https://treynortetik-creator.github.io/talos/share.png">
+<link rel="canonical" href="https://treynortetik-creator.github.io/talos/">
+<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+@font-face { font-family: Cinzel; src: url(cinzel.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: Inter; src: url(inter.woff2) format("woff2"); font-weight: 400 600; font-display: swap; }
+:root { --orange: #d9692b; --black: #141110; --cream: #f3e6cf; --paper: #f8f1e4; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--cream); color: var(--black); font: 400 1.125rem/1.55 Inter, sans-serif; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p, ol, figure { margin: 0; padding: 0; }
+h2 { font: 600 1.9rem/1.25 Cinzel, serif; }
+h3 { font-size: 1.25rem; line-height: 1.35; font-weight: 600; }
+a { color: inherit; text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--black); outline-offset: 4px; }
+img, svg { display: block; max-width: 100%; }
+.wrap { width: min(100% - 3rem, 68rem); margin-inline: auto; }
+
+.top { background: var(--orange); }
+.top .wrap { display: grid; grid-template-columns: 1.05fr 1fr; gap: 3rem; align-items: end; padding-top: 3.5rem; }
+.intro { align-self: center; padding-bottom: 3.5rem; }
+h1 svg { width: min(100%, 25rem); height: auto; }
+.what { margin-top: 1.75rem; font-size: 1.5rem; line-height: 1.42; max-width: 25em; }
+.button { display: inline-block; margin-top: 2rem; padding: 1rem 1.75rem; border-radius: 8px; background: var(--black); color: var(--paper); font-size: 1.25rem; line-height: 1.4; font-weight: 600; text-decoration: none; }
+.button:hover { text-decoration: underline; }
+.needs { margin-top: 1rem; }
+.robot { width: min(100%, 26rem); height: auto; justify-self: center; margin-bottom: -4px; }
+.key { height: 44px; background: var(--black) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Cpath d='M0 35H44M38 35V9H9V26H28V18H18' fill='none' stroke='%23d9692b' stroke-width='4'/%3E%3C/svg%3E") repeat-x center / 44px 44px; }
+
+/* A Mac has no touch screen, so a touch-only screen is a phone or a tablet. */
+.phone { display: none; }
+@media (hover: none) and (pointer: coarse) { .phone { display: block; } .mac { display: none; } }
+
+.how { display: grid; grid-template-columns: 1.05fr 1fr; gap: 4rem 3rem; padding-block: 5rem; align-items: start; }
+ol { list-style: none; margin-top: 2.25rem; display: grid; gap: 2.5rem; }
+li { display: grid; grid-template-columns: 7rem 1fr; gap: 1.5rem; align-items: start; }
+li svg { width: 7rem; height: auto; }
+li p { margin-top: .35rem; }
+.good { margin-top: 3rem; padding-top: 2rem; border-top: 1px solid var(--black); max-width: 34rem; }
+.good p + p { margin-top: .75rem; }
+.thread { justify-self: center; width: min(100%, 23.5rem); }
+.thread img { width: 100%; height: auto; border: 1px solid var(--black); border-radius: 8px; }
+.thread figcaption { margin-top: 1rem; font-size: 1rem; }
+
+footer { background: var(--black); color: var(--cream); }
+footer .wrap { padding-block: 3rem; display: grid; gap: 1rem; }
+footer :focus-visible { outline-color: var(--cream); }
+.links { display: flex; flex-wrap: wrap; gap: .25rem 2rem; }
+.links a { padding-block: .5rem; }
+.small { font-size: 1rem; }
+
+@media (max-width: 760px) {
+  .top .wrap { grid-template-columns: 1fr; gap: 0; padding-top: 2.5rem; }
+  .intro { padding-bottom: 2rem; }
+  h1 svg { width: 14rem; }
+  .what { font-size: 1.3rem; }
+  .robot { width: min(70%, 18rem); }
+  .how { grid-template-columns: 1fr; padding-block: 3.5rem; }
+  .thread { justify-self: start; }
+}
+@media (max-width: 480px) {
+  li { grid-template-columns: 5rem 1fr; gap: 1.1rem; }
+  li svg { width: 5rem; }
+  .button { display: block; text-align: center; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="intro">
+      <h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -19 3734 733" role="img" aria-label="Talos"><path fill="currentColor" d="M442,3V700H237V3ZM679,-1V49H0V-1ZM679,46V187L669,186V179Q669,119 635,84.5Q601,50 540,49V46ZM679,-19V10L557,-1Q579,-1 603.5,-4Q628,-7 649,-11Q670,-15 679,-19ZM240,627V700H160V690Q160,690 166.5,690Q173,690 173,690Q199,690 217.5,671.5Q236,653 237,627ZM439,627H442Q443,653 461.5,671.5Q480,690 506,690Q506,690 512.5,690Q519,690 519,690V700H439ZM139,46V49Q78,50 44,84.5Q10,119 10,179V186L0,187V46ZM0,-19Q10,-15 30.5,-11Q51,-7 76,-4Q101,-1 122,-1L0,10Z M1148,0 803,694.2H1043L1236,247.5ZM1148,0V150.8L1394,697.1H1475L1214,144.1Q1210,135.4 1201,116.5Q1192,97.7 1182.5,75.4Q1173,53.2 1166,32.9Q1159,12.6 1157,0ZM1363,629.4Q1377,658.4 1361,674.4Q1345,690.3 1325,690.3H1316V700H1539V690.3Q1539,690.3 1534.5,690.3Q1530,690.3 1530,690.3Q1508,690.3 1483.5,676.3Q1459,662.3 1443,629.4ZM1071,629.4H835Q819,662.3 794.5,676.3Q770,690.3 747,690.3Q747,690.3 743,690.3Q739,690.3 739,690.3V700H1118V690.3H1109Q1090,690.3 1075.5,674.4Q1061,658.4 1071,629.4Z M1881,0V700H1676V0ZM2141,649 2181,700H1878V649ZM2222,468 2184,700H1968L2004,649Q2052,649 2093.5,627.5Q2135,606 2166,565.5Q2197,525 2212.4,468ZM1679,627V700H1599V690Q1599,690 1605.5,690Q1612,690 1612,690Q1638,690 1656.5,671.5Q1675,653 1676,627ZM1679,73H1676Q1675,47 1656.5,28.5Q1638,10 1612,10Q1612,10 1605.5,10Q1599,10 1599,10V0H1679ZM1878,73V0H1958V10Q1957,10 1951,10Q1945,10 1945,10Q1919,10 1900.5,28.5Q1882,47 1881,73Z M2697,-14Q2826,-14 2919.5,29.5Q3013,73 3063,154Q3113,235 3113,350Q3113,464 3063,545.5Q3013,627 2919.5,670.5Q2826,714 2697,714Q2568,714 2475,670.5Q2382,627 2332,546Q2282,465 2282,350Q2282,236 2332,154.5Q2382,73 2475,29.5Q2568,-14 2697,-14ZM2697,664Q2759,664 2802.5,626.5Q2846,589 2869,519Q2892,449 2892,350Q2892,251 2869,181Q2846,111 2802.5,73.5Q2759,36 2697,36Q2636,36 2592.5,73.5Q2549,111 2526,181Q2503,251 2503,350Q2503,449 2526,519Q2549,589 2592.5,626.5Q2636,664 2697,664Z M3422.3,-14Q3444.3,-14 3481.3,-12Q3518.3,-10 3558.3,-6.5Q3598.3,-3 3628.3,0.5Q3658.3,4 3667.3,8L3647.3,159H3637.3Q3637.3,104 3594.8,70Q3552.3,36 3478.3,36Q3417.3,36 3381.3,59.5Q3345.3,83 3342.3,120Q3339.3,156 3366.8,176Q3394.3,196 3431.3,213L3618.3,300Q3674.3,325 3706.3,373Q3738.3,421 3733.3,494Q3726.3,601 3643.8,657.5Q3561.3,714 3419.3,714Q3361.3,714 3314.3,705Q3267.3,696 3233.8,681.5Q3200.3,667 3182.3,649Q3171.3,624 3173.3,588Q3175.3,552 3186.8,516.5Q3198.3,481 3214.3,460H3223.3Q3220.3,512 3245.3,559Q3270.3,606 3320.3,635Q3370.3,664 3440.3,664Q3512.3,664 3546.8,634Q3581.3,604 3581.3,566Q3581.3,534 3556.8,508Q3532.3,482 3475.3,456L3312.3,380Q3243.3,348 3211.8,292Q3180.3,236 3189.3,165Q3196.3,107 3226.3,67Q3256.3,27 3305.8,6.5Q3355.3,-14 3422.3,-14ZM3669.3,-4 3666.3,17H3521.3V-4Z"/></svg></h1>
+      <p class="what">An agent of your own that lives on your Mac, works while you are away, and that you reach from your phone.</p>
+      <div class="mac">
+        <a class="button" href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg">Download for Mac</a>
+        <p class="needs">About 130 MB. macOS 14 or later, needs a paid Claude plan.</p>
+      </div>
+      <div class="phone">
+        <a class="button" id="send" href="mailto:?subject=Talos%20for%20Mac&amp;body=Open%20this%20on%20your%20Mac%3A%20https%3A%2F%2Ftreynortetik-creator.github.io%2Ftalos%2F">Send yourself the link</a>
+        <p class="needs">You set Talos up on a Mac: macOS 14 or later, with a paid Claude plan.</p>
+      </div>
+    </div>
+    <img class="robot" src="talos.webp" width="607" height="760" alt="Little Talos, a round black robot with a Greek helmet crest and glowing orange eyes, waves one claw.">
+  </div>
+  <div class="key"></div>
+</header>
+
+<main class="wrap how">
+  <section aria-labelledby="steps">
+    <h2 id="steps">How you start</h2>
+    <ol>
+      <li>
+        <svg viewBox="0 0 112 88" aria-hidden="true"><rect width="112" height="88" rx="8" fill="#141110"/><rect x="12" y="24" width="36" height="36" rx="8" fill="#d9692b"/><path d="M20 47a10 10 0 0 1 20 0v3H20zM29 37c0-6 8-7 11-1" fill="#141110" stroke="#f8f1e4" stroke-width="2"/><circle cx="26" cy="45" r="2" fill="#ffb15c"/><circle cx="34" cy="45" r="2" fill="#ffb15c"/><path d="M53 42h10m-4-4 4 4-4 4" fill="none" stroke="#f8f1e4" stroke-width="2.5"/><path d="M68 28h12l4 5h17v27H68z" fill="none" stroke="#f8f1e4" stroke-width="2.5" stroke-linejoin="round"/></svg>
+        <div><h3>1. Open it</h3><p>Open Talos.dmg from your Downloads and drag Talos onto Applications. Open it there.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 112 88" aria-hidden="true"><rect width="112" height="88" rx="8" fill="#141110"/><rect x="16" y="14" width="80" height="60" rx="4" fill="#f8f1e4"/><path d="M16 26h80" stroke="#141110" stroke-width="2.5"/><rect x="28" y="34" width="56" height="9" fill="none" stroke="#141110" stroke-width="2"/><rect x="28" y="51" width="56" height="13" rx="2" fill="#d9692b"/><path d="M48 57.5h15m-4-4 4 4-4 4" fill="none" stroke="#141110" stroke-width="2.5"/></svg>
+        <div><h3>2. Sign in to Claude</h3><p>Talos installs what it needs. Then your browser opens and you sign in with your own account.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 112 88" aria-hidden="true"><rect width="112" height="88" rx="8" fill="#141110"/><path d="M34 14h64v28H46l-9 9v-9h-3z" fill="#d9692b" stroke="#f8f1e4" stroke-width="2.5" stroke-linejoin="round"/><path d="M44 24h44M44 32h28" stroke="#141110" stroke-width="3"/><path d="M14 58h44v16H14z" fill="none" stroke="#f8f1e4" stroke-width="2.5" stroke-linejoin="round"/><path d="m21 66 4 4 8-8M39 66h12" fill="none" stroke="#f8f1e4" stroke-width="2.5"/></svg>
+        <div><h3>3. Tell it what to take off your plate</h3><p>For example: “Every Friday at four, remind me to send the invoices.”</p></div>
+      </li>
+    </ol>
+    <div class="good">
+      <p>Your Mac has to be on and awake for Talos to work.</p>
+      <p>To use it on your phone you also need a Talos server: an invite from someone who runs one, or <a href="https://github.com/treynortetik-creator/talos/blob/main/SETUP.md">one you set up yourself</a>. That takes about an hour and some technical steps.</p>
+    </div>
+  </section>
+  <figure class="thread">
+    <img src="thread.webp" width="390" height="814" alt="A Talos thread on a phone. Alex writes: Every Friday at four, remind me to send the invoices. The agent answers with a card, New scheduled job: Send the invoices, with the buttons Don't make it and Create job.">
+    <figcaption>A thread on the phone. Alex asked for a reminder and gets a card to tap. The data is made up.</figcaption>
+  </figure>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Talos is free and open source, under the <a href="https://github.com/treynortetik-creator/talos/blob/main/LICENSE">MIT license</a>.</p>
+    <p class="links"><a href="https://github.com/treynortetik-creator/talos">See the code on GitHub</a> <a href="https://github.com/treynortetik-creator/talos/blob/main/docs/SECURITY.md">What is protected, and what is not</a></p>
+    <p class="small">Typefaces: Cinzel and Inter, under the <a href="fonts-license.txt">SIL Open Font License</a>.</p>
+  </div>
+</footer>
+<script>
+// Without this script the button opens a mail with the link in it.
+document.getElementById("send").addEventListener("click", function (event) {
+  if (!navigator.share) return;
+  event.preventDefault();
+  navigator.share({ title: "Talos for Mac", url: "https://treynortetik-creator.github.io/talos/" }).catch(function (error) {
+    if (error.name !== "AbortError") location.href = event.target.href;
+  });
+});
+</script>
+</body>
+</html>
