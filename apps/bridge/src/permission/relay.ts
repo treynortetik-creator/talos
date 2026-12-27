@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import {
   alwaysToolHash,
   CARD_OPENS_FEATURE,
+  type CardT,
   cleanDenyNote,
   cleanSessionRules,
   composePermissionCard,
@@ -27,6 +28,7 @@ import {
   sessionRulesHash,
   validSessionOffer,
 } from '@talos-app/protocol'
+import { saidWhole } from '@talos-app/protocol/plain-call'
 import type { LedgerRow } from '../cards-ledger.ts'
 import type { BridgeContext } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
@@ -58,7 +60,7 @@ import {
   type RelayNote,
   type ResolveOutcome,
 } from './relay-types.ts'
-import { OPENS_NOT_SHOWN, sdkSessionOk } from './sdk-ask.ts'
+import { NOBODY_TO_ASK, OPENS_NOT_SHOWN, sdkSessionOk, WINDOW_FRESH_MS, WINDOW_WAIT_MS } from './sdk-ask.ts'
 import { besideCall } from './seen.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
 
@@ -130,6 +132,22 @@ export class PermissionRelay {
     this.showsOpens = features.includes(CARD_OPENS_FEATURE)
   }
 
+  /** When the Mac app's small window last looked for a card (local-chat.ts). Only on a Mac without a relay. */
+  private windowAt = Number.NEGATIVE_INFINITY
+  windowLooked(): void {
+    this.windowAt = this.ctx.clock.now()
+  }
+  /** This card is an open question of this run that the small window shows. */
+  askedHere = (cardId: string): boolean => this.pending.get(cardId)?.here === true
+  /** The whole card of an open question: the ledger keeps only what is signed. */
+  cardOf = (cardId: string): CardT | undefined => this.pending.get(cardId)?.card
+  private async windowOpen(): Promise<boolean> {
+    const { clock } = this.ctx
+    const fresh = () => clock.now() - this.windowAt < WINDOW_FRESH_MS
+    if (!fresh()) await new Promise<void>((r) => void clock.setTimeout(r, WINDOW_WAIT_MS))
+    return fresh()
+  }
+
   setSender(fn: VerdictSender) {
     this.sender = fn
   }
@@ -176,11 +194,13 @@ export class PermissionRelay {
     void (async () => {
       // The reason (a fixed set), the tool and the length only: never the call. An MCP tool's name carries a server name
       // the owner chose, so it is logged as `mcp`; a stop (the bridge shutting down) is not a failure worth a line.
-      const explain = await explainToCard(explainer, req, (reason) => {
+      const failed = (reason: string) => {
         if (reason === 'closed') return
         const tool = req.tool.startsWith('mcp__') ? 'mcp' : req.tool.slice(0, 40)
         ctx.log.warn('card explanation failed', { reason, tool, input_chars: req.input.length })
-      })
+      }
+      const card = this.pending.get(cardId)?.card
+      const explain = await explainToCard(explainer, req, failed, card !== undefined && saidWhole(card))
       if (!this.pending.has(cardId) || ctx.ledger.get(cardId)?.state !== 'pending') return
       // a call the explainer says does not match what it claims takes no "for this session" tap (onResolved)
       const open = this.pending.get(cardId)
@@ -748,6 +768,9 @@ export class PermissionRelay {
     const { ctx } = this
     const none = (reason: string): HookDecision => ({ decision: 'none', reason })
     // an open AskUserQuestion is mirrored as a card per question and answered through the hook (permission/question.ts); any other input shape is an ordinary prompt
+    // no relay: a question form can be shown nowhere, a permission only in the Mac app's small window (a pane's prompt has its own popup)
+    const here = req.sdk === true && !ctx.env.relayUrl
+    if (here && (req.tool_name === 'AskUserQuestion' || !(await this.windowOpen()))) return none(NOBODY_TO_ASK)
     if (req.tool_name === 'AskUserQuestion' && (ctx.questions || req.sdk)) {
       const asked = (req.sdk ? parseSdkQuestions : parseQuestions)(req.tool_input)
       if (asked && ctx.questions) return ctx.questions.ask(req, asked, signal)
@@ -816,10 +839,14 @@ export class PermissionRelay {
       ctx.config.config.os_sandbox === true &&
       PATH_EDIT_TOOLS.has(req.tool_name) &&
       !(mainSession && !mainLockApplied(ctx.env.home))
-    const careful = `${onceOnly ? 'The extra lock is on, so this can only be allowed once. ' : ''}${
+    const careful = `${onceOnly && !here ? 'The extra lock is on, so this can only be allowed once. ' : ''}${
       found.length > 0 ? `Careful: ${found.join('; ')}. ` : ''
     }`
-    const shown = [req.note, call.description, who].filter(Boolean).join(' ')
+    // the small window says first what the agent wants to do, and nothing about a session or a rule: its yes counts one time
+    const words = here
+      ? [call.description.replace(/[^.!?]$/u, '$&.'), req.note_once ?? req.note, who]
+      : [req.note, call.description, who]
+    const shown = words.filter(Boolean).join(' ')
     const request = {
       request_id: requestId,
       tool_name: req.tool_name,
@@ -868,7 +895,15 @@ export class PermissionRelay {
     assertFrameFits(frame)
     ctx.ledger.create(card)
     const ended = ctx.hookCards?.open(req, nowMs + this.hookMaxWaitMs)
-    this.pending.set(card.id, { card, requestId, hook: true, ended, ...(scope ? { scope } : {}), ack: req.ack })
+    this.pending.set(card.id, {
+      card,
+      requestId,
+      hook: true,
+      ended,
+      ...(scope ? { scope } : {}),
+      ...(here ? { here } : {}),
+      ack: req.ack,
+    })
     const open = this.pending.get(card.id)
     if (open && req.ask_again) open.askAgain = true
     this.watchResult(card.id, req)

@@ -30,7 +30,7 @@ import { FilterBar, GroupSection, NextUp } from './GroupList.tsx'
 import { HealthBanner, OfflineBanner } from './Health.tsx'
 import { HeartbeatSection } from './heartbeat/HeartbeatRow.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
-import { emptyKind, groupByThread, type JobFilter, organize, pickBanner, runnerOf } from './logic.ts'
+import { emptyKind, groupByThread, type JobFilter, neverUsed, organize, pickBanner, runnerOf } from './logic.ts'
 import { CAPS, Notice, refusal, useSchedTime } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 
@@ -137,6 +137,12 @@ export function SchedulesScreen() {
     }
   }
 
+  const filtering = filters.size > 0 || query.trim() !== ''
+  // jobs that came with Talos and were never used are left out of the plain list; a filter or the search still finds them
+  const jobs = useMemo(
+    () => snap?.schedules.filter((x) => !isHeartbeat(x) && (filtering || !neverUsed(x))) ?? [],
+    [snap, filtering],
+  )
   // the heartbeat is pinned above the groups, never inside them
   const hbRows = useMemo(() => snap?.schedules.filter(isHeartbeat) ?? [], [snap])
   // grouped by the thread a job runs in: Main first, then each thread, each saying who runs its jobs
@@ -147,7 +153,7 @@ export function SchedulesScreen() {
   const groups = useMemo(
     () =>
       snap
-        ? groupByThread({ ...snap, schedules: snap.schedules.filter((x) => !isHeartbeat(x)) }, t.now, {
+        ? groupByThread({ ...snap, schedules: jobs }, t.now, {
             threads,
             agent,
             defaultThread: config?.default_thread ?? 'general',
@@ -161,10 +167,9 @@ export function SchedulesScreen() {
                   }),
           })
         : null,
-    [snap, t.now, threads, agent, config, workers, sessionsSupported],
+    [snap, jobs, t.now, threads, agent, config, workers, sessionsSupported],
   )
   const listed = useMemo(() => snap?.schedules.filter((x) => !isHeartbeat(x)) ?? [], [snap])
-  const filtering = filters.size > 0 || query.trim() !== ''
   const shown = useMemo(
     () => (groups && snap ? organize(groups, { nowMs: t.now, health: snap.health, filters, query }) : null),
     [groups, snap, t.now, filters, query],

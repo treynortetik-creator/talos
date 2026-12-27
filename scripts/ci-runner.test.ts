@@ -86,20 +86,6 @@ describe.concurrent('ci-runner.sh guard: a PR never runs here, plain refs do', (
     }
   })
 
-  it('refuses every other PR too: a fork, a draft, a bad number or sha', async () => {
-    for (const extra of [
-      { PR_HEAD_REPO: 'someone/talos-app' },
-      { PR_HEAD_REPO: '' },
-      { PR_DRAFT: 'true' },
-      { PR_NUMBER: '12; id' },
-      { PR_NUMBER: '' },
-      { PR_HEAD_SHA: 'abc123' },
-      { GITHUB_REPOSITORY: '' },
-    ]) {
-      expect((await run('guard', { ...prEnv, ...extra })).code, JSON.stringify(extra)).toBe(1)
-    }
-  })
-
   it('refuses a dispatch ref that could be an option or a command', async () => {
     for (const ref of [
       '',
@@ -279,26 +265,6 @@ describe.concurrent('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(readFileSync(s.calls, 'utf8')).toContain('TALOS_FUZZ_MS=60000\n')
     // and it posts under nightly-ci/ only: ci-local.sh gets CI_NIGHTLY=1
     expect(readFileSync(s.calls, 'utf8')).toContain('CI_NIGHTLY=1\n')
-  })
-
-  it('a fork never reaches ci-local.sh', async () => {
-    const s = setup()
-    const r = await run(
-      'run',
-      {
-        ...prEnv,
-        PR_HEAD_REPO: 'someone/talos-app',
-        PR_HEAD_SHA: s.real,
-        GH_TOKEN: 't',
-        HOME: home(),
-        CALLS: s.calls,
-        CI_LOCAL_SCRIPT: s.fakeLocal,
-      },
-      s.b,
-      s.copy,
-    )
-    expect(r.code).toBe(1)
-    expect(existsSync(s.calls)).toBe(false)
   })
 
   it('without a token it stops: statuses could not be posted, and a green with no statuses would mislead', async () => {

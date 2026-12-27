@@ -21,9 +21,11 @@ import {
   useNetworkBlocked,
   useRestartNote,
 } from '../health/agentAway.tsx'
+import { CopyForIT } from '../health/CopyForIT.tsx'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
 import { macMessage, OWN_LINK_DOWN, presenceMacState } from '../health/rows.ts'
+import { useNetworkAsk } from '../settings/thismac/agentNow.ts'
 import { type BannerEntry, BannerLine } from './BannerLine.tsx'
 import { StartAgentButton } from './StartAgentButton.tsx'
 
@@ -67,6 +69,7 @@ export function Banners() {
   })
   const stoppedHere = useAgentStoppedHere()
   const blocked = useNetworkBlocked()
+  const network = useNetworkAsk()
   // the Mac app's own window: the owner is sitting at the Mac, so the words are about this Mac
   const ownMac = getShell() !== null
   const entries: BannerEntry[] = []
@@ -84,6 +87,24 @@ export function Banners() {
               : "You're offline. Messages send later.",
           }),
       action: retryButton('Retry', () => client.reconnect()),
+    })
+  } else if (network && connection === 'unreachable') {
+    entries.push({
+      key: 'relay',
+      icon: 'worried',
+      cause: network.reason,
+      detail: (
+        <>
+          Talos keeps trying by itself. Ask your IT team: "{network.ask}"
+          <Countdown at={retryAt} />
+        </>
+      ),
+      action: (
+        <span className="inline-flex flex-wrap justify-end gap-2">
+          <CopyForIT ask={network.ask} />
+          {retryButton('Retry now', () => client.reconnect())}
+        </span>
+      ),
     })
   } else if (blocked) {
     // also while a first dial hangs ('connecting'): on such a network that is nearly all the time

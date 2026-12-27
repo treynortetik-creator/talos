@@ -19,8 +19,11 @@ const ID = (n: number) => `01JBF3V7Q8K2M4N6P8R0S2T4${n.toString(36).toUpperCase(
 const text = (value: unknown) => ({
   value: { content: [{ type: 'text', text: JSON.stringify(value) }], isError: false },
 })
-const until = async (done: () => boolean, ms = 5000) => {
-  for (let waited = 0; !done() && waited < ms; waited += 5) await new Promise((r) => setTimeout(r, 5))
+const until = async (done: () => boolean, ms = 5000, clock?: { advance: (ms: number) => unknown }) => {
+  // `clock` moves on at once and then every 20th round: the mod skips a tick while the last one still runs, so one step can be lost.
+  // Not each round: on a busy machine that would reach the mod's own 15 s and 30 s waits.
+  for (let waited = 0; !done() && waited < ms; waited += 5)
+    await Promise.all([waited % 100 === 0 && clock?.advance(2000), new Promise((r) => setTimeout(r, 5))])
 }
 
 /** Boots the mod against a fake engine. `h.abort/run/compact` are the engine methods the test swaps per case. */
@@ -114,10 +117,8 @@ const connect = async ($: { session: { start(a: Json): Promise<unknown> } }, h: 
 const deliver = async (h: Wired, id: string, ...controls: Json[]) => {
   h.queue.push(controls)
   const before = h.syncs().length
-  await h.clock.advance(2000)
-  await until(() => h.syncs().length > before)
-  await h.clock.advance(2000) // the next sync carries the results
-  await until(() => h.resultFor(id) !== undefined, 1500)
+  await until(() => h.syncs().length > before, 5000, h.clock)
+  await until(() => h.resultFor(id) !== undefined, 1500, h.clock) // the next sync carries the results
 }
 
 test('stop aborts the named turn and is not reported as stopped_at_mac', async ($, on) => {
@@ -128,8 +129,7 @@ test('stop aborts the named turn and is not reported as stopped_at_mac', async (
   expect(h.aborted).toEqual(['t1'])
   expect(h.resultFor(ID(1))).toMatchObject({ ok: true })
   await $.turn.complete({ turnId: 't1', ...done, isAborted: true, reason: 'aborted' })
-  await h.clock.advance(2000)
-  await until(() => h.events().some((e) => e.type === 'turn_complete'))
+  await until(() => h.events().some((e) => e.type === 'turn_complete'), 5000, h.clock)
   expect(h.events().map((e) => e.type)).not.toContain('stopped_at_mac')
 })
 
@@ -153,8 +153,7 @@ test('compact mid-turn waits, then runs once the 2 s tick sees the session idle'
   expect(h.resultFor(ID(4))).toMatchObject({ ok: true, text: 'Compacts after this turn.' })
   expect(h.compacted).toEqual([])
   await $.turn.complete({ turnId: 't1', ...done })
-  await h.clock.advance(2000)
-  await until(() => h.compacted.length > 0)
+  await until(() => h.compacted.length > 0, 5000, h.clock)
   expect(h.compacted).toEqual(['keep the plan'])
   await h.clock.advance(6000)
   expect(h.compacted.length).toBe(1)
@@ -227,16 +226,14 @@ test('a model ticket allows exactly one matching switch made while the mod runs 
   const g = gate(h)
   await connect($, h)
   h.queue.push([modelControl(11, 'sonnet')])
-  await h.clock.advance(2000)
-  await until(g.started)
+  await until(g.started, 5000, h.clock)
   const first = await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))
   expect(first.permissionDecision).toBe('allow')
   const second = await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))
   expect(second.permissionDecision).toBeUndefined()
   await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-sonnet-5-5' } as never) // R2: the engine confirms
   g.release()
-  await h.clock.advance(2000)
-  await until(() => h.resultFor(ID(11)) !== undefined)
+  await until(() => h.resultFor(ID(11)) !== undefined, 5000, h.clock)
   expect(h.resultFor(ID(11))).toMatchObject({ ok: true, text: 'Switched.' })
 })
 
@@ -248,8 +245,7 @@ test("the mod's /model writes a one-shot ticket file for the kit's PreModelSwitc
   const g = gate(h)
   await connect($, h)
   h.queue.push([modelControl(15, 'sonnet')])
-  await h.clock.advance(2000)
-  await until(g.started)
+  await until(g.started, 5000, h.clock)
   const file = '/opt/talos-home/state/model-ticket.json'
   const written = h.writes.filter((w) => w.path === file)
   expect(written.length).toBe(1)
@@ -265,8 +261,7 @@ test("the mod's /model writes a one-shot ticket file for the kit's PreModelSwitc
   expect(t.to_model).toBe('sonnet')
   expect(t.control_id).toBe(ID(15))
   g.release()
-  await h.clock.advance(2000)
-  await until(() => h.resultFor(ID(15)) !== undefined)
+  await until(() => h.resultFor(ID(15)) !== undefined, 5000, h.clock)
   await until(() => h.writes.filter((w) => w.path === file).length === 2)
   expect(h.writes.filter((w) => w.path === file).at(-1)?.text).toBe('')
 })
@@ -277,8 +272,7 @@ test('a switch to another model, or with no ticket, gets no opinion', async ($, 
   await connect($, h)
   expect((await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))).permissionDecision).toBeUndefined()
   h.queue.push([modelControl(12, 'sonnet')])
-  await h.clock.advance(2000)
-  await until(g.started)
+  await until(g.started, 5000, h.clock)
   expect((await $.classic.PreModelSwitch(sw('claude-haiku-5-5'))).permissionDecision).toBeUndefined()
   g.release()
 })
@@ -308,7 +302,7 @@ test('effort runs the command and reports effort_changed', async ($, on) => {
   })
   expect(h.ran).toEqual([{ command: 'effort', args: 'high' }])
   expect(h.resultFor(ID(17))).toMatchObject({ ok: true })
-  await until(() => h.events().some((e) => e.type === 'effort_changed'))
+  await until(() => h.events().some((e) => e.type === 'effort_changed'), 5000, h.clock)
   expect(h.events().find((e) => e.type === 'effort_changed')).toMatchObject({ effort: 'high' })
 })
 

@@ -12,18 +12,9 @@ struct OnboardingJoinStepTests {
     return f
   }
 
-  @Test func theChoiceOpensTheJoinStepAndStartsNothing() {
-    var f = atPhone()
-    #expect(f.step == .phone)
-    #expect(f.apply(.chooseJoin) == [])
-    #expect(f.step == .join)
-    #expect(f.stepNumber == 3)
-    #expect(f.isActive)
-  }
-
   @Test func startTalosRestartsTheAgentOntoTheNewServerAndGoesOnFromStartingTalos() {
     var f = atPhone()
-    f.apply(.chooseJoin)
+    #expect(f.apply(.chooseJoin).isEmpty && f.step == .join)
     #expect(f.apply(.joinDone) == [.restartAgent, .startAgent])
     #expect(f.step == .readiness && f.start == .starting)
     // then as for a Mac that had a server from the start: this Mac's chat window, then the phone
@@ -34,14 +25,4 @@ struct OnboardingJoinStepTests {
     #expect(!f.offersJoinChoice)  // a server is joined: the phone step is two cards
     #expect(atPhone().offersJoinChoice)
   }
-
-  @Test func aRestartThatFailsOffersStartAgainLikeAnyStart() {
-    var f = atPhone()
-    f.apply(.chooseJoin)
-    f.apply(.joinDone)
-    f.apply(.agentFailed("It did not come up."))
-    #expect(f.start == .failed("It did not come up."))
-    #expect(f.apply(.startAgainPressed) == [.startAgent])
-  }
-
 }

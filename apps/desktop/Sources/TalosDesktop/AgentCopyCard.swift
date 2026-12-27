@@ -18,8 +18,52 @@ struct AgentCopyCard: View {
         SettingsCard { rows(now: max(context.date, Date())) }
       }
     }
+    .background(GrowsIntoView(step: step))
+    .onAppear { copy.lookForProjects(config: model.configNow) }
     .accessibilityIdentifier("agent-copy")
     .settingsRow(.agentCopy)
+  }
+
+  /// What the card shows, without how far a copy is: the card grows with it.
+  private var step: Int {
+    switch copy.state {
+    case .idle: return 0
+    case .noPassword: return 1
+    case .running: return 2
+    case .stopping: return 3
+    case .stopped: return 4
+    case .notThere: return 5
+    case .failed: return 6
+    }
+  }
+
+  /// "Take my project folders along", with which they are, and the ones that can only be named.
+  @ViewBuilder private var projects: some View {
+    if copy.looking {
+      caption(AgentCopy.looking)
+    } else if let p = copy.projects {
+      if !p.names.isEmpty {
+        Toggle(AgentCopy.takeProjects(p), isOn: Binding(get: { copy.takesProjects }, set: { copy.takeProjects($0, config: model.configNow) }))
+          .toggleStyle(.checkbox).settingsFont(14).foregroundStyle(SP.ink).tint(SP.accent)
+          .padding(.horizontal, edge).padding(.bottom, 4)
+          .accessibilityIdentifier("agent-copy-projects")
+        caption(AgentCopy.projectNames(p))
+        if copy.tooLarge { caption(AgentCopy.largeNote, SP.orange) }
+      }
+      if let refused = AgentCopy.refusedNote(p.refused) {
+        caption(refused, SP.orange)
+        systemSettings
+      }
+      // the last copy's own line says the same afterward
+      if let named = AgentCopy.namedNote(p.named.filter { copy.last?.leftOut.contains($0) != true }) { caption(named) }
+    }
+  }
+
+  private var systemSettings: some View {
+    Button(AgentCopy.openSystemSettings) {
+      if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") { NSWorkspace.shared.open(u) }
+    }
+    .buttonStyle(SettingsLinkStyle()).padding(.horizontal, edge).padding(.bottom, 10)
   }
 
   @ViewBuilder private func rows(now: Date) -> some View {
@@ -30,6 +74,7 @@ struct AgentCopyCard: View {
       row(AgentCopy.copying(to: drive)) { button(AgentCopy.stop) { copy.stop() } }
       ProgressView().progressViewStyle(.linear).tint(SP.accent).padding(.horizontal, edge)
       caption(checking ? AgentCopy.checkingNote : AgentCopy.progress(bytes: bytes, started: started, now: now))
+      if copy.takesProjects, let with = AgentCopy.withProjects(copy.projects?.names.count ?? 0) { caption(with) }
       caption(AgentCopy.keepIn)
     case .stopping:
       row(lastLine) { EmptyView() }
@@ -47,7 +92,8 @@ struct AgentCopyCard: View {
       }
       .padding(.horizontal, edge).padding(.bottom, 14)
     case .idle, .stopped, .notThere, .failed:
-      row(lastLine, old ? SP.orange : SP.ink) { action(old: old) }
+      row(lastLine, old ? SP.orange : SP.ink) { action(old: old).disabled(copy.looking) }
+      projects
       notes(old: old)
       links
     }
@@ -73,17 +119,11 @@ struct AgentCopyCard: View {
     case .notThere(let drive): caption(AgentCopy.notThereNote(drive), SP.orange)
     case .failed(let why):
       caption(AgentCopy.failed(why), SP.danger)
-      if why == .denied {
-        Button(AgentCopy.openSystemSettings) {
-          if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-            NSWorkspace.shared.open(u)
-          }
-        }
-        .buttonStyle(SettingsLinkStyle()).padding(.horizontal, edge).padding(.bottom, 10)
-      }
+      if why == .denied { systemSettings }
     default:
       if let last = copy.last {
         if old { caption(AgentCopy.oldNote, SP.orange) }
+        if let taken = AgentCopy.projectsIn(last.projects ?? 0) { caption(taken) }
         if let left = AgentCopy.leftOutNote(last.leftOut) { caption(left, SP.orange) }
         if last.broken > 0 { caption(AgentCopy.brokenNote, SP.orange) }
         caption(AgentCopy.stayedNote)
@@ -126,5 +166,37 @@ struct AgentCopyCard: View {
 
   private func caption(_ text: String, _ color: SettingsColour = SP.muted) -> some View {
     SettingsCaption(text, color: color, size: 12).padding(.horizontal, edge).padding(.bottom, 10)
+  }
+}
+
+/// Scrolls the card it lies behind into view when a new step made it grow: its buttons would else lie below the window's edge. Not when the
+/// card grows by itself, or when it was scrolled away.
+private struct GrowsIntoView: NSViewRepresentable {
+  var step: Int
+  func makeNSView(context: Context) -> Place { Place(step: step) }
+  func updateNSView(_ view: Place, context: Context) {
+    if view.step != step { (view.step, view.waits) = (step, true) }
+  }
+
+  final class Place: NSView {
+    var step: Int
+    var waits = false
+    init(step: Int) {
+      self.step = step
+      super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func setFrameSize(_ new: NSSize) {
+      let grew = new.height > frame.height, seen = !visibleRect.isEmpty
+      super.setFrameSize(new)
+      guard waits, grew, seen else { return }
+      waits = false
+      // after this pass, when the page around it has its new height too
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.scrollToVisible(self.bounds.insetBy(dx: 0, dy: -16))
+      }
+    }
   }
 }

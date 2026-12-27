@@ -32,6 +32,18 @@ import {
 } from './service-shared.ts'
 import { notYourJob, pendingFor, type WorkerScope } from './worker-scope.ts'
 
+/** No relay, and no Talos window here that could ask. */
+const NO_ONE_TO_ASK = () =>
+  say({
+    mac: "Nothing was proposed: Talos on this Mac can't ask the owner yet. It may still be starting, so try once more in a minute. If it stays like this, tell them in one line that reminders don't work here right now, and offer something you can do at once. They have no server: don't tell them to update one.",
+    linux:
+      'Nothing was proposed: this computer has no Talos server, and reminders need one here. Tell the owner so in one line, and offer something you can do at once, like a list or a note. There is nothing for them to update.',
+  })
+
+/** What the agent says when the small window on this Mac asks. No phone and no card in the chat are mentioned. */
+const ASKED_HERE = (button: string) =>
+  `This Mac has no Talos server, so a small Talos window on this Mac asks the owner now. Tell them in one line: "Press "${button}" in the small Talos window, then it's set." A yes in the chat doesn't save it. If they see no such window, Talos isn't open on this Mac: they open it, and it asks.\n`
+
 /** The agent's proposal: validate, then mint a card (S6.1). It never writes the registry. */
 export function toolPropose(
   this: ScheduleService,
@@ -41,6 +53,7 @@ export function toolPropose(
   return this.enqueue(async () => {
     const d = await this.ensure()
     if (d.state !== 'ready') return fail((d.adapter as ClosedAdapter).agentText())
+    if (!this.relaySupports() && !this.ctx.env.relayUrl) return fail(NO_ONE_TO_ASK())
     if (!this.relaySupports())
       return fail(
         "The relay doesn't support Schedules yet. Ask the owner to update the relay first; nothing was proposed.",
@@ -128,7 +141,8 @@ export function toolPropose(
         `${told}card ${minted.card.id} approved without a card (the owner always allows schedule changes); it is being saved`,
       )
     await this.publishCard(minted.card)
-    return yes(`${told}card ${minted.card.id} pending, expires ${minted.card.expires_at}`)
+    const here = this.ctx.env.relayUrl ? '' : ASKED_HERE(minted.card.primary_label)
+    return yes(`${told}${here}card ${minted.card.id} pending, expires ${minted.card.expires_at}`)
   })
 }
 

@@ -5,7 +5,7 @@ import TalosDesktopCore
 
 /// What the screens show besides the flow's own state: facts the app knows (the sign-in page's link, a code box).
 struct OnboardingExtras: Equatable {
-  /// What Welcome's menu starts on: the choice this setup was already given; nil: none yet.
+  /// How much the agent asks, when this setup or an earlier one was already told; nil: not yet, so Auto. Welcome doesn't ask.
   var savedPermissionMode: PermissionMode?
   var signInLink: String?
   var signInWantsCode = false
@@ -20,6 +20,8 @@ struct OnboardingExtras: Equatable {
   var replaceHelperOffered = false
   /// #1393: "Fix it and start" is running (up to two minutes): the screen says so and Start again waits.
   var replacing = false
+  /// Stop was pressed while Talos started, and was not taken.
+  var stopFailed = false
   /// The last question's words differ on a Mac without a battery.
   var hasBattery = true
   /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
@@ -39,7 +41,7 @@ struct OnboardingExtras: Equatable {
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
 struct OnboardingActions {
   var getStarted: (PermissionMode) -> Void = { _ in }
-  /// "I have a copy of my agent", with what Welcome's menu shows.
+  /// "I have a copy of my agent".
   var haveCopy: (PermissionMode) -> Void = { _ in }
   var chooseCopy: () -> Void = {}
   var bringBack: () -> Void = {}
@@ -63,6 +65,9 @@ struct OnboardingActions {
   var addPastChats: @MainActor ([String]) async -> PastChatsAdded? = { _ in nil }
   /// Start, lit only when the Claude row is Ready.
   var startTalos: () -> Void = {}
+  /// Stop, while Talos starts.
+  var stopStart: () -> Void = {}
+  var startAnyway: () -> Void = {}
   var openSignInPage: () -> Void = {}
   var submitCode: (String) -> Void = { _ in }
   var back: () -> Void = {}
@@ -99,6 +104,9 @@ struct OnboardingActions {
   var updateFolder: () -> Void = {}
   /// Opens the folder picker; the setup goes on with the folder chosen.
   var chooseAnotherFolder: () -> Void = {}
+  /// The answers about a copy of Talos that setup found.
+  var useFoundCopy: () -> Void = {}
+  var getFreshCopy: () -> Void = {}
   var reportBug: () -> Void = {}
 }
 
@@ -164,14 +172,9 @@ private struct Robot: View {
 // MARK: 1 Welcome
 
 private struct WelcomeScreen: View {
-  @State private var permissionMode: PermissionMode
+  /// What an earlier choice was: it stays. Without one it is Auto, and Settings changes it.
+  var saved: PermissionMode?
   var actions: OnboardingActions
-
-  /// `saved`: what this setup was told before it was cut short; only the owner changes it.
-  init(saved: PermissionMode?, actions: OnboardingActions) {
-    _permissionMode = State(initialValue: saved ?? .auto)
-    self.actions = actions
-  }
 
   var body: some View {
     OBFrame(flow: nil) {
@@ -193,17 +196,13 @@ private struct WelcomeScreen: View {
             }
           }
           .padding(.top, 8)
-          Picker(PermissionModeSetting.title, selection: $permissionMode) {
-            ForEach(PermissionMode.allCases, id: \.self) { mode in Text(mode.settingsName).tag(mode) }
-          }
-          Text(OnboardingCopy.welcomeMode(permissionMode)).font(OB.body(14)).fixedSize(horizontal: false, vertical: true)
         }
       }
       .padding(.horizontal, 64)
     } footer: {
-      Button(AgentRestore.haveCopy) { actions.haveCopy(permissionMode) }.buttonStyle(LinkStyle())
+      Button(AgentRestore.haveCopy) { actions.haveCopy(saved ?? .auto) }.buttonStyle(LinkStyle())
       Spacer()
-      Button(OnboardingCopy.getStarted) { actions.getStarted(permissionMode) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+      Button(OnboardingCopy.getStarted) { actions.getStarted(saved ?? .auto) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }
   }
 }
@@ -409,9 +408,10 @@ private struct StoppedScreen: View {
     } footer: {
       HStack(spacing: 12) {
         if let label = failure.primaryLabel {
-          Button(label, action: failure.primary == .updateIt ? actions.updateFolder : actions.tryAgain).buttonStyle(PillStyle())
-            .keyboardShortcut(.defaultAction)
+          Button(label, action: failure.primary == .updateIt ? actions.updateFolder : failure.primary == .getFresh ? actions.getFreshCopy : actions.tryAgain)
+            .buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
         }
+        if failure.kind == .copyFound { PillRealClickButton(title: SetupFailure.useCopyLabel, width: 150, action: actions.useFoundCopy) }
         if failure.offersAnotherFolder {
           Button(SetupFailure.chooseAnotherFolderLabel, action: actions.chooseAnotherFolder)
             .buttonStyle(PillStyle(kind: failure.primary == nil ? .primary : .outline))
@@ -572,8 +572,23 @@ struct JoinStepScreen: View {
   var actions: OnboardingActions
 
   private var mayGoBack: Bool {
+    if flow.needsInviteChoice, flow.together { return false }  // the first page after Welcome
     if flow.needsInviteChoice, case .joined = model.screen.phase { return false }
     return true
+  }
+
+  /// The invite page offers to go on without one: while the field waits, and at once when an invite was refused.
+  private var mayGoOn: Bool {
+    guard flow.needsInviteChoice else { return false }
+    switch model.screen.phase {
+    case .entering, .refused: return true
+    default: return false
+    }
+  }
+  private var title: String {
+    guard flow.needsInviteChoice else { return JoinCopy.title }
+    if case .refused = model.screen.phase { return JoinCopy.refusedTitle }
+    return mayGoOn ? JoinCopy.firstRunTitle : JoinCopy.title
   }
 
   /// What Close does on the screen after going back to an earlier server: leaves the join screen, as Back does.
@@ -585,20 +600,27 @@ struct JoinStepScreen: View {
         JoinServerContent(
           model: model,
           joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
-          title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, intro: flow.needsInviteChoice ? JoinCopy.firstRunBody : JoinCopy.body, back: Self.close(actions))
-        if let warning, flow.needsInviteChoice, case .entering = model.screen.phase {
+          title: title, intro: flow.needsInviteChoice ? JoinCopy.firstRunBody : JoinCopy.body, explains: flow.needsInviteChoice, back: Self.close(actions),
+          mayUndo: !flow.loading)
+        if let warning, mayGoOn {
           Text(warning).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 64).accessibilityIdentifier("old-server-warning")
         }
       }
+      // the wide heading a little lower, below macOS's notes on a small screen too; the warning needs that room itself
+      .padding(.top, flow.needsInviteChoice && warning == nil ? 36 : 0)
     } footer: {
       if mayGoBack {
         Button(JoinCopy.back, action: actions.joinBack).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
           .disabled(model.screen.busy).accessibilityIdentifier("join-back")
       }
       Spacer()
-      if flow.needsInviteChoice, case .entering = model.screen.phase {
-        Button(JoinCopy.withoutInvite, action: actions.withoutInvite).buttonStyle(LinkStyle())
+      if mayGoOn {
+        if model.screen.text.isEmpty {
+          Button(JoinCopy.goOn, action: actions.withoutInvite).buttonStyle(PillStyle()).accessibilityIdentifier("join-without")
+        } else {
+          Button(JoinCopy.withoutInvite, action: actions.withoutInvite).buttonStyle(LinkStyle()).accessibilityIdentifier("join-without")
+        }
       }
     }
   }

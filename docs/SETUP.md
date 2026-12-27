@@ -313,7 +313,7 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 - **If a bridge says "superseded".** Two bridges used the same key. The relay logs a warning and the app says Talos on another computer took your Mac's place, until the older one rejoins by itself (within a minute or two). If you did not start a second bridge, stop it or run `talos-app rotate`.
 - **Moving to a new address.** Change `PUBLIC_ORIGIN` and `RP_ID` on Railway, press **Deploy**, then run `talos-app enroll` for
   each device and `talos-app devices revoke <id>` for the old ones. Passkeys cannot be moved; they must be recreated.
-- **Uninstalling.** On a Mac: Settings > This Mac > Setup > **Remove Talos from this Mac**. The agent, its threads and its schedules stop, and nothing of
+- **Uninstalling.** On a Mac: Settings > This Mac > Setup > **Remove Talos from this Mac**. The agent, its threads and its schedules stop, one that is running too, and nothing of
   Talos starts at login any more. Talos then quits and shows the app in Finder: drag it to the Trash.
   The agent's folder, notes, messages and schedules stay until you delete them yourself. Opened again, Talos starts the agent and asks once
   whether to turn the schedules on again; until then they stay off, also after an update (Schedules has **Turn on**).
@@ -427,6 +427,9 @@ Steps marked **(not tested)** come from reading the code and the other guides.
    ```bash
    python3 scripts/pack-folders.py "/Volumes/Backup" ~/.claude/skills ~/.claude/commands ~/.claude/CLAUDE.md
    ```
+
+   To take the folders along that your threads work in, add `--projects`. One on another drive, or not downloaded from iCloud, is only
+   named. For one in Documents, on the Desktop or in Downloads, macOS may ask you first.
 
    The agent's own browser is left out, because it locks its files while it runs. On a new Mac, sign in to its sites again.
 2. **Sign in to Railway in your phone's browser** with the Mac switched off. Check: you can open the relay's Variables page.
@@ -543,7 +546,7 @@ What the app tells you, and what to do:
 | Your Mac can't connect: your Talos server doesn't recognize it | The relay refused the bridge's key                       | Run `talos-app doctor --key-details` on the Mac. Copy its `BRIDGE_PUBKEY=` line into Railway and deploy. After a `talos-app rotate`, also set `BRIDGE_PUBKEY_FORCE=1` for that deploy, then remove it. |
 | Your agent may have stopped                                    | The Mac is on but the Talos mod stopped sending          | Check that Claude is running with the mod loaded.                                                                                                                                                      |
 
-The Mac app keeps the Mac awake for you: say yes to **Keep this Mac awake** at the end of its setup, or later turn on
+The Mac app keeps the Mac awake for you: say yes when your agent asks after your first reminder, or turn on
 **Keep my Mac awake while plugged in** in Settings, This Mac, General. It works only while Talos is open. Closing the lid can still put the Mac to sleep, and on battery it
 sleeps as usual. Without the Mac app, keep the Mac plugged in and stop it sleeping in System Settings (Battery, or Lock
 Screen). A message you send while the Mac sleeps waits; the relay pushes

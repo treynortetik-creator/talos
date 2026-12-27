@@ -59,8 +59,6 @@ struct BundledPythonTests {
     }
     #expect(row(nil) == nil, "an app with no python has no row")
     #expect(row(.ready(python: "/p"))?.state == .ok)
-    guard case .fix(let line)? = row(.failed("/home/alex/.config can be written by others"))?.state else { Issue.record("no fix row"); return }
-    #expect(line.contains("/home/alex/.config can be written by others") && line.contains("Try again"), "\(line)")
     #expect(PrereqPlan.fix(for: "python", brew: nil) == .retryPython(label: "Try again"))
     #expect(PrereqPlan.argv(for: .retryPython(label: "x"), uid: 501) == .refused("not a command"), "never run as a command")
   }

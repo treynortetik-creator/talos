@@ -87,7 +87,7 @@ struct LeadBoardTests {
     #expect(boardEnv(s) == nil, "\(why): a board was named: \(commands(s))")
     #expect(!s.settingsJSON.contains("TALOS_APP_THREAD_BOARD"), Comment(rawValue: why))
     // a thread whose folder is the agent folder, or in it, keeps its state file's rules: that file is edited by the session, not a board
-    #expect(perms(s, "allow") == WorkerHook.stateAllowRules(agentDir: t.agentDir, threadId: "trip"), "\(why): \(perms(s, "allow"))")
+    #expect(perms(s, "allow") == WorkerHook.stateAllowRules(agentDir: t.agentDir, threadId: "trip") + [WorkerSpec.noAnswerTool], "\(why): \(perms(s, "allow"))")
     try s.validate()
   }
 

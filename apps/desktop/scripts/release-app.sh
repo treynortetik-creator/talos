@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the prebuilt Talos.app that a second Mac installs instead of building: Developer ID signed with the hardened runtime and a
 # secure timestamp, notarized by Apple, the ticket stapled, zipped, with a .sha256 file and a small manifest beside the zip.
-# The same stapled app also goes into a disk image (make-dmg.sh), signed, notarized and stapled too: a new user opens that and drags
-# Talos onto Applications. Updates and install.sh keep using the zip.
+# The same stapled app also goes into a disk image (make-dmg.sh), signed, notarized and stapled too: a new user opens that and
+# double-clicks Talos. Updates and install.sh keep using the zip.
 #   release-app.sh [--out DIR] [--arch universal|arm64] [--no-notarize]
 #     --out          where the zip, the disk image, their .sha256 files and the manifest go (default: apps/desktop/.build/release)
 #     --arch         universal (default: arm64 + x86_64, one binary) or arm64 (Apple Silicon only; an Intel Mac refuses to open it)
@@ -224,7 +224,7 @@ process.stdout.write(JSON.stringify(m, null, 2) + "\n")' > "$OUT/$BASE.manifest.
 rm -rf "$WORK"
 say "zip:      $ZIP"
 say "sha256:   $SHA"
-say "image:    $DMG (for a new user: open it, drag Talos onto Applications)"
+say "image:    $DMG (for a new user: open it, double-click Talos)"
 say "manifest: $OUT/$BASE.manifest.json"
 say "team:     $TEAM ($GOT_ARCHS; notarized: $NOTARIZED)"
 say "install on another Mac, from its own clone: bash apps/desktop/scripts/install.sh --from-release <https url of the zip> --sha256 $SHA --team $TEAM"

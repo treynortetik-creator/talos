@@ -26,6 +26,8 @@ final class StatusCoordinator: ObservableObject {
   private var bag = Set<AnyCancellable>()
   /// The menu's status line reads these two, and `helperStuck`, beside the summary.
   private(set) var bridge: BridgeStatus.Health?
+  /// The company's network keeps the live bridge off the server: for the page's banner (`tellAgentNow`).
+  private(set) var network: NetworkAsk?
   private(set) var relayOK: Bool?
   private var quiet: QuietWindow?
   private var lastPhase: Supervisor.Phase?
@@ -159,6 +161,9 @@ final class StatusCoordinator: ObservableObject {
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
       let h = BridgeStatus.readHealth(data, now: Date())
+      let trouble = h == .relayDown ? data.flatMap(BridgeStatus.decode)?.relayTrouble : nil
+      let network = trouble?.networkAsk(host: nil) == nil
+        ? nil : trouble?.networkAsk(host: JoinUndo.currentHost(bridgeEnv: try? String(contentsOfFile: home + "/bridge.env", encoding: .utf8)))
       let supStatus = FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile)
       let stopped = SdkMainStop.helperStopped(supStatus)
       let stuck = SdkMainStop.helperStuck(supStatus)
@@ -168,6 +173,7 @@ final class StatusCoordinator: ObservableObject {
         // The agent just lost the Talos server: ask the server now, so the menu does not say "connected" for up to a minute (#1899).
         let justCut = h == .relayDown && self.bridge == .healthy
         self.bridge = h
+        self.network = network
         if justCut { self.pollRelay() }
         self.helperStopped = stopped
         self.helperStuck = stuck

@@ -13,6 +13,7 @@ import Foundation
 /// while the Mac sleeps), so a night asleep is never an outage; a value first seen by this copy counts from when it was seen.
 public struct MainWatch: Equatable, Sendable {
   public var relayDownAfter = MainRestartContract.relayDownS
+  public static let networkDownAfter: Double = 30
   public var unseenAfter = MainRestartContract.unseenS
   public var quietAfter = MainRestartContract.unseenQuietS
   /// tmux reports pane output in whole seconds, and Claude draws a message a moment after the bridge tells it: output this close
@@ -302,10 +303,11 @@ public struct MainWatch: Equatable, Sendable {
   }
 
 
-  /// The bridge has been live and off the relay for `relayDownAfter`: the last close code and the reason it reported, if any,
+  /// The bridge has been live and off the relay for `relayDownAfter` (`networkDownAfter` when it says that the network itself is in the way): the last close code and the reason it reported, if any,
   /// and whether another copy of Talos took its place.
   public func relayDown(awakeNow: Double) -> (down: Bool, closeCode: Int?, trouble: RelayTrouble?, takenOver: Bool) {
-    guard let since = relayDownSince, awakeNow - since >= relayDownAfter, let live = lastLiveAt, awakeNow - live < Self.liveFor
+    let after = relayTrouble?.networkBlocks == true ? min(relayDownAfter, Self.networkDownAfter) : relayDownAfter
+    guard let since = relayDownSince, awakeNow - since >= after, let live = lastLiveAt, awakeNow - live < Self.liveFor
     else { return (false, nil, nil, false) }
     return (true, closeCode, relayTrouble, takenOver)
   }

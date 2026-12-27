@@ -386,10 +386,13 @@ for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.p
   fi
 done
 
-if [ ! -s "$PACK_OUT" ] || [ "$(stat -f %Lp "$PACK_OUT")" != 444 ]; then
-  echo "build-app: $PACK_OUT is missing or not read-only after signing" >&2
-  exit 1
-fi
+for f in pack-folders.py unpack-folders.py; do
+  PACK_OUT="$APP/Contents/Resources/$f"
+  if [ ! -s "$PACK_OUT" ] || [ "$(stat -f %Lp "$PACK_OUT")" != 444 ]; then
+    echo "build-app: $PACK_OUT is missing or not read-only after signing" >&2
+    exit 1
+  fi
+done
 
 # no file but the intended read-only ones that its owner can't write (the move to Applications must be able to clear the download flag)
 bash scripts/bundle-modes-check.sh "$APP" || exit 1

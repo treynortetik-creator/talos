@@ -20,11 +20,19 @@ function isProgram(path: string): boolean {
   }
 }
 
-/** The version the bun at `path` prints, or undefined when it does not run or prints none. Nothing of this process's environment goes to it. */
-export function versionOf(path: string): string | undefined {
-  const r = spawnSync(path, ['--version'], { encoding: 'utf8', timeout: 5000, cwd: '/', env: {}, stdio: 'pipe' })
-  const v = r.status === 0 ? r.stdout.trim() : ''
-  return /^\d+\.\d+\.\d+/.test(v) ? v : undefined
+/**
+ * The version the bun at `path` prints, or undefined when it does not run or prints none. Nothing of this process's environment goes to it.
+ * One that gives no answer in time is asked once more, for longer: right after an update macOS checks each new program at its first start,
+ * and with several waiting that took over 5 s.
+ */
+export function versionOf(path: string, waitsMs: readonly number[] = [5000, 15_000]): string | undefined {
+  for (const timeout of waitsMs) {
+    const r = spawnSync(path, ['--version'], { encoding: 'utf8', timeout, cwd: '/', env: {}, stdio: 'pipe' })
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') continue
+    const v = r.status === 0 ? r.stdout.trim() : ''
+    return /^\d+\.\d+\.\d+/.test(v) ? v : undefined
+  }
+  return undefined
 }
 
 /** Where bun is kept by a path that outlives an upgrade: the places the Mac app looks too (GuardsRefresh.bunCandidates). */

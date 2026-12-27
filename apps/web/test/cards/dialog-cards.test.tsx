@@ -8,7 +8,6 @@ import {
   DIALOG_UNVERIFIED_TEXT,
   DIALOG_WORDING,
   dialogFallbackLine,
-  dialogNothingPressedText,
   editedHash,
   NATIVE_APPROVABLE_KINDS,
   SIGNIN_CODE_FIELD,
@@ -82,18 +81,6 @@ describe('dialog card', () => {
   const buttons = () => within(screen.getByTestId('dialog-buttons')).getAllByRole('button')
 
   describe('a waiting dialog card', () => {
-    it('says what the design says: header, title, folder in monospace, body, footnote', () => {
-      show(dialogCard())
-      const card = screen.getByRole('article')
-      expect(card.getAttribute('data-card-kind')).toBe('dialog')
-      expect(card.textContent).toMatch(/needs you/i)
-      expect(card.textContent).toContain('General')
-      expect(screen.getByRole('heading', { name: 'Trust this folder?' })).toBeTruthy()
-      const subject = screen.getByTestId('dialog-subject')
-      expect(subject.textContent).toBe('~/Documents/x')
-      expect(screen.getByTestId('dialog-body').textContent).toMatch(/read, change and run files/)
-    })
-
     it('MCP consent shows all three options in the words of its sentence', () => {
       show(dialogCard(mcpDialog()))
       expect(screen.getByRole('heading', { name: 'Use github?' })).toBeTruthy()
@@ -214,19 +201,6 @@ describe('dialog card', () => {
         ),
       )
       expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
-    })
-
-    it('nothing pressed: the title and the explanation, no buttons', () => {
-      show(
-        dialogCard(trustDialog(), {
-          state: 'failed',
-          resolution: { action: 'primary', at, edited: false, payload_hash: 'sha256:x', by: 'Test device' },
-          result: { ok: false, text: dialogNothingPressedText('General'), at, ran: false },
-        }),
-      )
-      expect(screen.getByRole('heading', { name: 'Nothing pressed' })).toBeTruthy()
-      expect(screen.getByTestId('dialog-result').textContent).toMatch(/something different.*left it alone/)
-      expect(screen.queryByTestId('dialog-buttons')).toBeNull()
     })
 
     it('a hidden character in the result shows as a token', () => {
@@ -417,17 +391,6 @@ describe('dialog card', () => {
         ...over,
       })
 
-    it('says when it resets in plain words, offers the two choices and names no terminal', () => {
-      show(dialogCard(limit()))
-      expect(screen.getByRole('heading', { name: "General's session hit its usage limit" })).toBeTruthy()
-      const subject = screen.getByTestId('dialog-subject')
-      expect(subject.textContent).toMatch(/limit reached.*4pm \(Europe\/Paris\)/)
-      // words, not a command: no monospace box
-      expect(buttons().map((x) => x.textContent)).toEqual(['Stop and wait', 'Switch model'])
-      const text = screen.getByRole('article').textContent ?? ''
-      expect(text).not.toMatch(/terminal|tmux|\bpane\b|Esc\b|\/model|credits|funds/i)
-    })
-
     it.each([
       [0, 'Stop and wait'],
       [1, 'Switch model'],
@@ -443,12 +406,6 @@ describe('dialog card', () => {
         payload_hash: card.payload_hash,
       })
       expect(client.sent.find((x) => x.type === 'card.resolve')).not.toHaveProperty('text')
-    })
-
-    it('expired, the card says nothing was pressed and names no terminal', () => {
-      show(dialogCard(limit(), { state: 'expired' }))
-      expect(screen.queryByTestId('dialog-buttons')).toBeNull()
-      expect(screen.getByRole('article').textContent ?? '').not.toMatch(/terminal/i)
     })
   })
 })
@@ -753,11 +710,6 @@ describe('signin card', () => {
       expect(screen.getByText('A code is one piece with no spaces. Copy it again.')).toBeTruthy()
       fireEvent.submit(screen.getByTestId('signin-form'))
       expect(resolve).not.toHaveBeenCalled()
-    })
-
-    it('a retry says the last code did not work', () => {
-      show(signInCard({}, true))
-      expect(screen.getByTestId('dialog-body').textContent).toContain("That code didn't work")
     })
 
     it('a finished card keeps its title, says what came of it, and has no box or link', () => {

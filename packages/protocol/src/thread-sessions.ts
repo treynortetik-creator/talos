@@ -506,9 +506,15 @@ export const WorkerEntry = z.object({
   /**
    * An SDK session's turn that a crash or a restart cut in the middle of its work. `goes_on`: the session goes on with it by itself, so
    * its run has not ended. Otherwise the owner is asked, and `why` is a fixed word for the reason. Gone with the next message.
+   * `turn`: when that turn began, the same on two Macs that both have it (a copy of the agent was made while it ran).
    */
   cut_turn: z
-    .object({ at: IsoTs, goes_on: z.boolean(), why: z.string().max(20).optional() })
+    .object({
+      at: IsoTs,
+      goes_on: z.boolean(),
+      why: z.string().max(20).optional(),
+      turn: IsoTs.optional().catch(undefined),
+    })
     .nullish()
     .catch(undefined),
   /** When a newer message ended that question, and the thread was told so: what was read before is not reported again. */

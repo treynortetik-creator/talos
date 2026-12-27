@@ -18,10 +18,18 @@ public enum AgentFolderInstaller {
   }
 
   /// `install.sh --agent-dir <dir> --no-app --yes`. The scheduler marker is looked for in the environment this very child gets.
+  /// `mark`: a file that names the folder while it is being made, written only when nothing was in it before. An install that was cut short
+  /// leaves files the installer takes for somebody's own: with the mark, the next run puts them aside (renamed, never deleted) and starts anew.
   public static func create(
-    repo: String, dir: String, env: [String: String], home: String, restored: Bool = false, timeout: Double = AgentFolderInstaller.createTimeout, log: @Sendable (String) -> Void = { _ in }
+    repo: String, dir: String, env: [String: String], home: String, restored: Bool = false, mark: String? = nil, timeout: Double = AgentFolderInstaller.createTimeout, log: @Sendable (String) -> Void = { _ in }
   ) -> CreateRun {
     let existed = AgentFolderSetup.agentExisted(dir: dir, repo: repo)
+    let cut = mark.map { AgentFolderSetup.cutShort(dir: dir, mark: $0) } ?? false
+    if cut {
+      let aside = dir + "-old-" + String(Int(Date().timeIntervalSince1970))
+      let moved = rename(dir, aside) == 0
+      log("\(dir) is what a stopped setup left: \(moved ? "moved to \(aside)" : "it could not be moved (error \(errno))")")
+    }
     let r = ProcessRunner.run(
       ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir, restored: restored), env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout,
       killGroup: true)
@@ -34,6 +42,7 @@ public enum AgentFolderInstaller {
     let marker = AgentFolderSetup.chronosMarkerPresent(at: AgentFolderSetup.chronosMarkerPath(env: env, fallbackHome: home))
     let res = AgentFolderSetup.installResult(
       status: r.status, stderr: r.err, agentExisted: existed, markerPresent: marker, connected: AgentFolderSetup.connectedToTalos(dir))
+    if res.outcome == .done, let mark { unlink(mark) }
     if res.outcome == .done { return CreateRun(outcome: .done, schedulerLater: res.schedulerLater, failure: nil) }
     log("installer exit \(String(r.status)) for \(dir): \(r.err.suffix(600))")
     return CreateRun(

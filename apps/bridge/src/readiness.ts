@@ -59,8 +59,13 @@ export async function probeClaude(env: BridgeEnv, raw: NodeJS.ProcessEnv = proce
 }
 
 /** A local snapshot for onboarding and doctor. A null measurement means the probe could not establish it. */
-export async function readReadiness(env: BridgeEnv, raw: NodeJS.ProcessEnv = process.env, query?: ProbeQuery) {
-  return readLaunchReadiness(env, resolveClaudeLaunch(env, raw), query)
+export async function readReadiness(
+  env: BridgeEnv,
+  raw: NodeJS.ProcessEnv = process.env,
+  query?: ProbeQuery,
+  check = false,
+) {
+  return readLaunchReadiness(env, resolveClaudeLaunch(env, raw), query, check)
 }
 
 /**
@@ -79,11 +84,12 @@ export async function readLaunchReadiness(
   env: BridgeEnv,
   launch: ReturnType<typeof resolveClaudeLaunch>,
   query?: ProbeQuery,
+  check = false,
 ) {
   const { path, main, launchEnv, lookup } = launch
   const claude = await versionFacts(launch)
   const status = readJsonFile<MainStatus>(join(env.home, SUPERVISOR_FILES.status))
-  const account = path ? await probeAccount(path, launchEnv, query, main?.agentDir) : accountReport()
+  const account = path ? await probeAccount(path, launchEnv, query, main?.agentDir, check) : accountReport()
   // A company rule that would stop Talos comes before the account's own problem (a signed-out Claude is asked to sign in first)
   const rule =
     account.signedIn === false
@@ -110,6 +116,6 @@ export async function readLaunchReadiness(
 
 export async function cmdReady(args: string[], io: CliIO, env: BridgeEnv, raw: NodeJS.ProcessEnv) {
   parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true })
-  io.out(JSON.stringify(await readReadiness(env, raw)))
+  io.out(JSON.stringify(await readReadiness(env, raw, undefined, true)))
   return 0
 }

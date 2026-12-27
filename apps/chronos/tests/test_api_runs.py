@@ -11,6 +11,7 @@ import warnings
 warnings.simplefilter("ignore", ResourceWarning)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from api_helpers import *  # noqa: E402,F401,F403
+import chronos_runlog as RL  # noqa: E402
 
 NOW = "2026-10-05T07:45"           # a Monday; the job fires 07:30, window 180 min
 DS = "2026-10-05"
@@ -453,6 +454,34 @@ class StartHeadless(unittest.TestCase):
 
     def start(self, jid="bg", payload=None, now=NOW, **kw):
         return api(self.e, ["start", jid], payload if payload is not None else {"again": False}, now=now, **kw)[0]
+
+    def test_the_agent_moved_ends_only_the_running_job_and_the_day_is_over(self):
+        self.e.cleanup()
+        self.e = Env([])
+        alone = os.path.join(self.e.tmp, "alone")        # a process of the job in a session of its own
+        leaves = 'import os; os.setsid(); open("%s", "w").write("%%d " %% os.getpid()); os.execv("/bin/sleep", ["sleep", "60"])' % alone
+        self.e.set_jobs([job("alpha", time="09:00", kind="command", command="%s -c '%s' & sleep 60" % (sys.executable, leaves))])
+        st = self.e.cfg["state_dir"]
+        api(self.e, ["start", "alpha"], {})
+        status = os.path.join(st, "run-alpha-%s.json" % DS)
+        self.assertTrue(self.e.wait_for(lambda: os.path.exists(status) and os.path.exists(alone) and open(alone).read().endswith(" ")))
+        group = json.load(open(status))["pid"]
+        other = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+        try:
+            r = cli(["runlog", "interrupt", "--reason", "moved"], self.e.env(CHRONOS_NOW="2026-10-05T09:00", TZ=NY), "")
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "NOTHING RUNS"), r.stderr)
+            self.assertRaises(OSError, os.killpg, group, 0)
+            self.assertRaises(OSError, os.kill, int(open(alone).read()), 0)
+            self.assertIsNone(other.poll())
+            at = RL._processes()[other.pid][4]
+            self.assertEqual([RL._left((), {other.pid: t})[1] for t in (at, "an earlier start")], [{other.pid}, set()])
+        finally:
+            other.kill()
+            other.wait()
+        run = api(self.e, ["detail", "alpha"])[0]["runs"][0]
+        self.assertEqual((run["status"], run["summary"][:12]), ("session_ended", "Interrupted:"))
+        self.assertTrue(os.path.exists(os.path.join(st, "failed-alpha-" + DS)))
+        self.assertFalse(os.path.exists(os.path.join(st, "claim-alpha-" + DS)))
 
     def test_start_runs_the_job_with_a_run_id_a_row_and_a_per_run_report(self):
         out = self.start()

@@ -366,6 +366,10 @@ public final class WorkerManager: @unchecked Sendable {
   /// The wall clock less the awake clock at the last look (`noteClock`, WorkerIdle.swift); nil before the first.
   var wallOffset: Double?
   var dirty = false
+  /// What `workers.json` said at the last write, without the times that move by themselves: anything else that differs is written in its tick.
+  var written: WorkersFile?
+  /// Each thread's last activity at that write.
+  var writtenActive: [String: Double] = [:]
   /// nil until a config has been read: not knowing the settings is not the same as "off".
   var lastSettings: DedicatedSettings?
   /// Restart on update (WorkerUpdateRestart.swift): what it reads from the app, and its own state.
@@ -517,7 +521,7 @@ public final class WorkerManager: @unchecked Sendable {
     wakesRound(settings: settings, fresh: fresh, now: t)
     if mainDialogFeed.changed() { dirty = true }  // Main's card appears (or goes) within the tick
     // abs: after the clock goes back, a heartbeat must not wait for it to catch up
-    if abs(t - lastHeartbeat) >= options.heartbeat || dirty {
+    if abs(t - lastHeartbeat) >= options.heartbeat || dirty || activityUnsaved || Self.withoutTimes(fileModel()) != written {
       writeFile()
       lastHeartbeat = t
       dirty = false
@@ -555,6 +559,17 @@ public final class WorkerManager: @unchecked Sendable {
         subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
         app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true),
       threads: threads)
+  }
+
+  /// A quiet thread is active again: saved in this tick, or an app that goes away now would come back, take it for idle and park it. While it
+  /// goes on, the heartbeat's saves are enough.
+  var activityUnsaved: Bool { rt.contains { $0.value.lastActive - (writtenActive[$0.key] ?? 0) > options.heartbeat } }
+
+  static func withoutTimes(_ file: WorkersFile) -> WorkersFile {
+    var f = file
+    f.supervisor.heartbeat_at = ""
+    for id in f.threads.keys { f.threads[id]?.last_active_at = nil }
+    return f
   }
 
   func tmux(_ id: String) -> TmuxCommands {

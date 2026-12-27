@@ -5,6 +5,9 @@ import Testing
 
 @Suite("Chat with Main on this Mac")
 struct LocalChatTests {
+  @Test func onlyTrulyEmptyLinesAreFolded() {
+    let odd = LocalCard.read(#"{"card":{"kind":"schedule","id":"a","title":"t","destination":[],"fields":[],"primary_label":"y","kill_label":"n","body":"\n\n\n\n\nx\n \udb40\udc61\n \udb40\udc61\n \udb40\udc61\n \udb40\udc61"}}"#)?.details
+    #expect(odd?.contains("U+E0061") == true && odd?.contains("lines") == true, "\(odd ?? "no card")") }
   @Test func theLocalPinVerifiesOnlyTheOriginalText() throws {
     let home = TestTemp.url.appendingPathComponent(UUID().uuidString).path
     defer { try? FileManager.default.removeItem(atPath: home) }

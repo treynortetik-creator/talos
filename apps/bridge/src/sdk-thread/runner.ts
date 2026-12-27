@@ -23,6 +23,7 @@ import { hitForResult, noteLimit } from '../router/stop-reason-words.ts'
 import { continuePrompt } from '../supervisor/main-continuation.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAsks } from './ask-wire.ts'
+import { holdsBackground, reportDue } from './background-tasks.ts'
 import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
@@ -388,6 +389,14 @@ export class SdkThreadRunner {
       this.sayLoopStopped(rec, why)
       await this.endChild(rec, why, 'parked')
     } else if (rec.state === 'stopping') await rec.ending?.done
+  }
+
+  /** Parks a session that is at rest, to free memory: no turn, nothing owed, asked, scheduled or running in it, and nobody typing. */
+  async rest(threadId: string): Promise<void> {
+    const rec = this.recs.get(threadId)
+    if (rec?.state !== 'idle' || rec.owed || rec.hasCrons || rec.warm || this.nap.active(rec)) return
+    if (holdsBackground(rec) || reportDue(rec, this.p.clock.now()) || this.p.messageWaits?.(threadId)) return
+    await this.park(threadId, 'idle')
   }
 
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */

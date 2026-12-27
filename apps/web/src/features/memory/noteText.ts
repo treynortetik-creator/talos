@@ -280,8 +280,8 @@ export function renderNote(
     return String(
       purify.sanitize(md.render(body, { plan } satisfies Env), {
         ALLOWED_TAGS: TAGS,
-        ALLOWED_ATTR: ['href', SLOT_ATTR], // no title: its text is the note's, and a `>` in it must not look like markup
-        ADD_URI_SAFE_ATTR: [SLOT_ATTR], // its value is a number, not an address
+        ALLOWED_ATTR: ['href', 'start', SLOT_ATTR], // no title: its text is the note's, and a `>` in it must not look like markup
+        ADD_URI_SAFE_ATTR: ['start', SLOT_ATTR], // their values are numbers, not addresses
         ALLOW_DATA_ATTR: false,
         ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,
       }),

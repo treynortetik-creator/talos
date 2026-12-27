@@ -369,7 +369,6 @@ describe('ten minutes without an answer', () => {
     expect(NO_ANSWER_YET).toBe(
       '(No answer from the owner. This is Talos, not the owner.) No answer yet; carry on with other work and ask again later.',
     )
-    expect(NO_ANSWER_YET.startsWith('(No answer from the owner. This is Talos, not the owner.) ')).toBe(true)
     await eventually(() =>
       expect(updates(x, b.id).some((u) => u.state === 'expired' && u.reason === 'unblocked')).toBe(true),
     )

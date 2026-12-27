@@ -4,9 +4,11 @@
 // `TALOS_APP_BROWSER_CHROME=off` turns it off, and closes the browser an earlier bridge left running.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { realClock } from '../clock.ts'
 import { type BridgeEnv, defaultHome } from '../config.ts'
 import type { BridgeContext } from '../context.ts'
 import { agentDirFromEnv } from '../last-good.ts'
+import { createLogger } from '../log.ts'
 import { connectCdp } from './cdp.ts'
 import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
 import { findChromeForTesting } from './find-chrome.ts'
@@ -27,8 +29,13 @@ export type ChromeLike = {
   recheck?(): void
   start(): void
   stop(): Promise<void>
+  /** Ends the browser politely and stops keeping it, until `start`. */
+  close?(): Promise<void>
   onChange(fn: () => void): void
 }
+
+/** How long a browser closed to free memory stays closed: the wait before an update and the update itself. */
+export const BROWSER_REST_MS = 30 * 60_000
 
 export type BrowserWiringOptions = {
   /** Test seam: the browser's keeper (a real Chrome in production). */
@@ -74,6 +81,17 @@ export async function closeSwitchedOff(
   if (place && place.port !== 0) await keeper(place).close()
 }
 
+/**
+ * The agent is on another Mac now: closes the browser it left running here. Asked once the bridge that keeps it has ended, or that one would
+ * start it again. Only a browser with this home's port and profile on its command line, which listens there itself, is asked to close.
+ */
+export async function closeLeftBrowser(env: BridgeEnv): Promise<void> {
+  const place = browserPlace(env)
+  if (!place || place.port === 0) return
+  const { browsersDir: _, ...at } = place
+  await new ChromeKeeper({ clock: realClock, log: createLogger(env.home), ...at }).close()
+}
+
 export function createBrowserService(
   ctx: BridgeContext,
   env: BridgeEnv,
@@ -108,6 +126,14 @@ export function createBrowserService(
       installer = new BrowserInstaller({ clock: ctx.clock, log: ctx.log, cacheDir: place.browsersDir, target })
   }
   const chrome = keeper
+  let resting: unknown = null
+  const wake = (): boolean => {
+    if (resting === null) return false
+    ctx.clock.clearTimeout(resting)
+    resting = null
+    chrome.start()
+    return true
+  }
   const service = new BrowserService({
     clock: ctx.clock,
     log: ctx.log,
@@ -116,7 +142,18 @@ export function createBrowserService(
     ...(installer ? { installer } : {}),
     connect: (url) => connectCdp(url, { clock: ctx.clock }),
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
+    rest: async () => {
+      if (!chrome.close) return false
+      if (resting !== null) ctx.clock.clearTimeout(resting)
+      resting = ctx.clock.setTimeout(wake, BROWSER_REST_MS)
+      ;(resting as { unref?: () => void } | null)?.unref?.()
+      await chrome.close()
+      return true
+    },
+    wake,
     dispose: () => {
+      if (resting !== null) ctx.clock.clearTimeout(resting)
+      resting = null
       ctx.chromeImport?.closeAll()
       return chrome.stop()
     },

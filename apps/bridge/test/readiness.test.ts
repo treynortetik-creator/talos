@@ -217,6 +217,9 @@ for await (const line of createInterface({input: process.stdin})) {
     const account = {apiProvider:'firstParty', subscriptionType:'Claude Pro Subscription', tokenSource:'claude.ai'}
     console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:frame.request_id,response:{account}}}))
   }
+  // limits kept from before, as Claude answers when its server does not
+  const response = {rate_limits_available:true, rate_limits:{five_hour:null}}
+  if (frame.request?.subtype === 'get_usage') console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:frame.request_id,response}}))
 }
 `,
       )
@@ -227,6 +230,7 @@ for await (const line of createInterface({input: process.stdin})) {
           tokenSource: 'claude.ai',
           apiProvider: 'firstParty',
           problem: null,
+          checked: false,
         },
       })
       writeFileSync(
@@ -251,17 +255,18 @@ for await (const line of createInterface({input: process.stdin})) {
       }
       expect(readFileSync(join(dir, 'requests'), 'utf8').trim().split('\n')).toEqual([
         '["control_request","initialize"]',
+        '["control_request","get_usage"]',
         '["control_request","initialize"]',
       ])
       // the same stand-in, now reporting an API key: ready --json says why Talos won't start
       fakeProgram(
         executable,
-        readFileSync(`${executable}-text`, 'utf8').replace(
-          "tokenSource:'claude.ai'}",
-          "tokenSource:'claude.ai', apiKeySource:'ANTHROPIC_API_KEY'}",
-        ),
+        readFileSync(`${executable}-text`, 'utf8')
+          .replace("tokenSource:'claude.ai'}", "tokenSource:'claude.ai', apiKeySource:'ANTHROPIC_API_KEY'}")
+          .replace('five_hour:null', 'model_scoped:[]'),
       )
       const keyed = await invoke()
+      expect(keyed.account.checked).toBe(true)
       expect(keyed.account.planLabel).toBeNull()
       expect(keyed.account.problem).toContain("using an API key saved in Claude's own settings")
     } finally {

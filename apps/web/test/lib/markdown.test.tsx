@@ -1,11 +1,18 @@
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { renderNote } from '../../src/features/memory/noteText.ts'
 import { Markdown } from '../../src/features/threads/Markdown.tsx'
 import { markdownPieces } from '../../src/features/threads/markdownPieces.ts'
 import { runBlocks } from '../../src/features/threads/runBlock.ts'
 import { parseFileRef } from '../../src/lib/fileRef.ts'
 import { __loadMathForTests, renderMarkdown, sanitizeMarkdownHtml } from '../../src/lib/markdown.ts'
 import { splitMarkdown } from '../../src/lib/markdownChunks.ts'
+import { replyHtmlForClipboard } from '../../src/lib/replyClipboard.ts'
+
+it('a list keeps the number it begins with, in the thread, in a note and when copied', () => {
+  for (const html of [renderMarkdown('5. yes'), renderNote('5. yes', []), replyHtmlForClipboard('5. yes')])
+    expect(html).toContain('<ol start="5">')
+})
 
 describe('file ref', () => {
   describe('parseFileRef', () => {
@@ -136,17 +143,13 @@ describe('markdown chunks', () => {
   })
 })
 
-describe('markdown 2003', () => {
+describe('markdown: dollars that are no formula', () => {
   const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 
   it('a code span is not eaten by a $ earlier on the line', () => {
     const d = dom(renderMarkdown('The fee is $5; `$?` holds the exit code.'))
     expect(d.querySelector('code')?.textContent).toBe('$?')
   })
-})
-
-describe('markdown 2004', () => {
-  const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 
   it('a "$$x$$ text" line does not swallow the rest of the message', () => {
     const src = '$$E=mc^2$$ is the famous one.\n\nTo see your shell PID:\n\n```sh\necho $$\n```\n'
@@ -297,9 +300,6 @@ describe('markdown d34', () => {
     it('a $$ block right after a line of text is a formula, not raw dollars', () => {
       const d = dom(renderMarkdown('The formula is:\n$$\nE = mc^2\n$$\nand more'))
       expect(d.querySelectorAll('math[display="block"]')).toHaveLength(1)
-      expect(d.body.textContent).not.toContain('$$')
-      expect(d.body.textContent).toContain('The formula is:')
-      expect(d.body.textContent).toContain('and more')
       // a block of its own between two paragraphs, not a formula squeezed into one with line breaks around it
       expect(d.querySelector('math')?.closest('p')).toBeNull()
       expect([...d.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['The formula is:', 'and more'])

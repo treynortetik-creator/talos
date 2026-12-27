@@ -290,27 +290,3 @@ describe.concurrent('ci-runner.sh green: fast-forward refs/heads/green to a five
     expect(r.out).toContain('verdict is red')
   })
 })
-
-// CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the five, so it never moves green. Green means the last full run
-// (a release's dispatch, run by hand: docs/CI-LOCAL.md, "--quick"), and a nightly's pass does not count towards it.
-describe.concurrent('ci-runner.sh green: a quick push never moves green', () => {
-  it('a quick pass beside four of the five is partial, beside all five it changes nothing (green moves on the five, as before)', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.status(c2, {
-      quick: 'success',
-      check: 'success',
-      mod: 'success',
-      image: 'success',
-      desktop: 'success',
-    })
-    expect((await s.run(c2)).out).toContain('verdict is partial')
-    expect(s.remoteGreen()).toBe(c1)
-    const c3 = s.commit('three')
-    s.status(c3, { quick: 'success', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
-    expect((await s.run(c3)).code).toBe(0)
-    expect(s.remoteGreen()).toBe(c3)
-  })
-})

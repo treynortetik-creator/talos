@@ -41,6 +41,7 @@ import {
   startSupervisorSdk,
   superviseHost,
 } from '../../src/supervisor/sdk-mac-host.ts'
+import { findPython3 } from '../../src/supervisor/worker-hook.ts'
 import { writeWake } from '../../src/worker/files.ts'
 
 const flush = async () => {
@@ -293,7 +294,7 @@ describe('the app’s files', () => {
     return Object.assign(h, { audits })
   }
   it('reads the login env; missing or unparseable or non-string is null (not read yet)', () => {
-    expect(host({ [LOGIN_ENV_FILE]: '{"A":"b"}' }).loginEnv()).toEqual({ A: 'b' })
+    expect(host({ [LOGIN_ENV_FILE]: '{"TALOS_APP_HOME":"/x"}' }).loginEnv()?.TALOS_APP_HOME).toBe('/nohome/alex/h')
     expect(host({}).loginEnv()).toBeNull()
     expect(host({ [LOGIN_ENV_FILE]: '{nope' }).loginEnv()).toBeNull()
     expect(host({ [LOGIN_ENV_FILE]: '{"A":1}' }).loginEnv()).toBeNull()
@@ -301,8 +302,8 @@ describe('the app’s files', () => {
   })
   it('the login env is refused (null) when group or other can read it, or it is not a plain file; the audit names the mode, never a value', () => {
     const f = { [LOGIN_ENV_FILE]: '{"A":"secret-value"}' }
-    expect(host(f, { mode: 0o600 }).loginEnv()).toEqual({ A: 'secret-value' })
-    expect(host(f, { mode: 0o400 }).loginEnv()).toEqual({ A: 'secret-value' })
+    expect(host(f, { mode: 0o600 }).loginEnv()).toMatchObject({ A: 'secret-value' })
+    expect(host(f, { mode: 0o400 }).loginEnv()).toMatchObject({ A: 'secret-value' })
     for (const mode of [0o644, 0o640, 0o604, 0o666, 0o660]) {
       const h = host(f, { mode })
       expect(h.loginEnv(), mode.toString(8)).toBeNull()
@@ -384,6 +385,15 @@ describe('the runner hosted on the Mac', () => {
     expect(JSON.stringify(x.audits)).not.toContain('sk-test-not-real')
   })
 
+  it('a login env that names the app’s own python but no TALOS_APP_HOME: the thread’s hook finds that python', async () => {
+    const x = rig()
+    const py = join(x.home, 'python', 'python3')
+    mkdirSync(join(x.home, 'python'))
+    writeFileSync(py, Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), { mode: 0o755 })
+    writeFileSync(join(sdkHostDir(x.home), LOGIN_ENV_FILE), JSON.stringify({ PATH: '', TALOS_PYTHON: py }))
+    await x.run()
+    expect(findPython3(x.sdk.last().options?.env as Record<string, string>)).toBe(py)
+  })
   it('a thread folder that is a link: the profile is the one keyed by the REAL path, and the session runs in the real path', async () => {
     const x = rig({ link: true })
     expect(x.cwd).not.toBe(x.real)

@@ -9,6 +9,8 @@ import TalosSupervisor
 /// app into ~/Applications, clears the download flag on the copy, opens it and quits this one; nothing of Talos is running yet, so the
 /// quit stops nothing. A Talos that is already running is brought forward instead and this one quits without asking. Every failure and
 /// every "left alone" is said in an alert, never skipped (a silent move from /Applications says each kind once).
+/// A first install started from the disk image is not asked either: a small window says what happens while it copies. A move from the disk
+/// image that fails ends this Talos after the alert: it never sets itself up from there.
 @MainActor
 enum AppMovePrompt {
   static let declinedKey = "app.moveToApplications.declined"
@@ -58,24 +60,80 @@ enum AppMovePrompt {
   ) -> AppMoveOffer.Result {
     defaults.removeObject(forKey: retiredMarkerKey)
     let other = (otherRunning ?? { otherInstance() })()
+    let image = isRelease ? TalosDiskImage.volume(of: bundlePath) : nil
+    let declined = defaults.bool(forKey: declinedKey)
+    let byItself = AppMoveOffer.movesByItself(
+      image: image,
+      firstInstall: AppMoveOffer.isFirstInstall(
+        home: home, name: (bundlePath as NSString).lastPathComponent, configPath: SupervisorController.configPath,
+        exists: { FileManager.default.fileExists(atPath: $0) }),
+      declinedBefore: declined)
     return AppMoveOffer.run(
-      bundlePath: bundlePath, home: home, isRelease: isRelease, declinedBefore: defaults.bool(forKey: declinedKey),
+      bundlePath: bundlePath, home: home, isRelease: isRelease, declinedBefore: declined,
       otherInstanceRunning: other != nil,
       ask: ask ?? { askUser($0) },
-      move: move ?? {
-        AppMover.move(
-          from: $0, home: home,
+      move: move ?? { source in
+        if byItself { return moveWithWindow(from: source, home: home) }
+        return AppMover.move(
+          from: source, home: home,
           seam: AppMover.liveSeam(
             runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) },
             terminate: terminate ?? { quit(path: $0) }, confirmReplace: confirmReplace ?? { askReplace() }))
       },
-      relaunch: relaunch ?? { openAndQuit($0) },
+      relaunch: relaunch ?? { openAndQuit($0, eject: image) },
       activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
       report: report ?? { showAlert(title: $0, message: $1) },
       otherPath: other?.bundleURL?.path, facts: { BundleFacts.read(path: $0, team: nil, running: false) },
       alertedBefore: { defaults.bool(forKey: alertedKey($0)) }, rememberAlerted: { defaults.set(true, forKey: alertedKey($0)) },
-      forgetAlerted: { for kind in AppMoveOffer.AlertKind.allCases { defaults.removeObject(forKey: alertedKey(kind)) } })
+      forgetAlerted: { for kind in AppMoveOffer.AlertKind.allCases { defaults.removeObject(forKey: alertedKey(kind)) } },
+      byItself: byItself, startedFrom: TalosDiskImage.realPath(of: bundlePath), stop: { if image != nil { quitNow() } })
+  }
+
+  /// The copy takes some seconds and nothing else of Talos is on screen yet, so a small window says so. It runs off the main thread, and asks
+  /// and quits nothing: whatever turns up at the destination meanwhile is left alone.
+  private static func moveWithWindow(from source: String, home: String) -> AppMover.Outcome {
+    let done = MoveResult()
+    DispatchQueue.global(qos: .userInitiated).async {
+      done.set(
+        AppMover.move(
+          from: source, home: home,
+          seam: AppMover.liveSeam(
+            runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) })))
+    }
+    let title = NSTextField(labelWithString: AppMoveCopy.moving)
+    title.font = .boldSystemFont(ofSize: 14)
+    let spinner = NSProgressIndicator()
+    spinner.style = .bar
+    spinner.startAnimation(nil)
+    let stack = NSStackView(views: [title, spinner, NSTextField(labelWithString: AppMoveCopy.movingNext)])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 12
+    stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 110), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.title = "Talos"
+    window.contentView = stack
+    window.center()
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    let session = NSApplication.shared.beginModalSession(for: window)
+    defer {
+      NSApplication.shared.endModalSession(session)
+      window.orderOut(nil)
+    }
+    while true {
+      if let outcome = done.value { return outcome }
+      _ = NSApplication.shared.runModalSession(session)
+      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+    }
+  }
+
+  private final class MoveResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outcome: AppMover.Outcome?
+    var value: AppMover.Outcome? { lock.withLock { outcome } }
+    func set(_ o: AppMover.Outcome) { lock.withLock { outcome = o } }
   }
 
   private static func askUser(_ reason: AppLocation.Reason) -> Bool {
@@ -111,10 +169,11 @@ enum AppMovePrompt {
   private static func quitNow() { exit(0) }
 
   /// The moved copy opens after this app has quit (a second copy never runs beside the first).
-  private static func openAndQuit(_ dest: String) {
+  private static func openAndQuit(_ dest: String, eject image: String?) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = AppRelaunch.arguments(pid: ProcessInfo.processInfo.processIdentifier, app: dest)
+    p.arguments = AppRelaunch.arguments(pid: ProcessInfo.processInfo.processIdentifier, app: dest, image: image)
+    p.currentDirectoryURL = URL(fileURLWithPath: "/")  // never a folder in the image, which is about to be ejected
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
@@ -122,7 +181,8 @@ enum AppMovePrompt {
       try p.run()
       quitNow()
     } catch {
-      showAlert(title: AppMoveCopy.failedTitle, message: AppMoveCopy.failed("Talos copied itself to \(dest) but couldn't open it."))
+      showAlert(title: AppMoveCopy.failedTitle, message: AppMoveCopy.copiedNotOpened)
+      if image != nil { quitNow() }
     }
   }
 }

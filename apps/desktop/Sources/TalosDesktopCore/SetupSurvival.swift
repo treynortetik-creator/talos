@@ -61,6 +61,24 @@ extension OnboardingLaunch {
   public static func isDeliberateClose(finished: Bool, needed: Bool, appQuitting: Bool) -> Bool { needed && !finished && !appQuitting }
 }
 
+/// Where the setup window opens: centred, but low and far enough left that macOS's three notes ("Background Items Added"), which stack up
+/// at the top right of the screen until somebody closes them, lie beside or above its headings and buttons.
+public enum SetupPlace {
+  /// The three notes, from the top and the right edge of the screen's usable part, as measured on macOS 15.
+  static let notes = CGSize(width: 362, height: 296)
+  /// The window's own title strips and the step bar, which a note may cover.
+  static let aboveHeading: CGFloat = 116
+
+  /// The window's origin in `visible` (the screen without the menu bar and the Dock, y upward). A screen too small for all of it gets the
+  /// window as low and as far left as it goes.
+  public static func origin(window: CGSize, visible: CGRect) -> CGPoint {
+    let centred = CGPoint(x: visible.midX - window.width / 2, y: visible.midY - window.height / 2)
+    let x = min(centred.x, visible.maxX - notes.width - window.width)
+    let y = min(centred.y, visible.maxY - notes.height + aboveHeading - window.height)
+    return CGPoint(x: max(visible.minX, x).rounded(), y: max(visible.minY, y).rounded())
+  }
+}
+
 /// Where a setup in progress was, so a restart goes back there. The pasted invite link holds a secret code: the file is 0600, in the app's
 /// own folder (the agent may read there but not write), never logged, and the link goes after a join, at the end of setup, on a deliberate
 /// close, and at the first save or start after `inviteLife`.
@@ -79,9 +97,12 @@ public struct SetupResume: Codable, Equatable, Sendable {
   public var inviteAt: Double?
   /// A phone was connected, kept so a restart at the last question still says so in the hello.
   public var phoneConnected: Bool?
+  /// The person stopped a start in this setup: Talos doesn't start by itself after a restart either.
+  public var stopped: Bool?
 
   public init(
-    step: OnboardingFlow.Step, inviteChoice: Bool, joined: Bool, invite: String? = nil, inviteAt: Double? = nil, phoneConnected: Bool? = nil
+    step: OnboardingFlow.Step, inviteChoice: Bool, joined: Bool, invite: String? = nil, inviteAt: Double? = nil, phoneConnected: Bool? = nil,
+    stopped: Bool? = nil
   ) {
     self.step = step
     self.inviteChoice = inviteChoice
@@ -89,6 +110,7 @@ public struct SetupResume: Codable, Equatable, Sendable {
     self.invite = invite
     self.inviteAt = inviteAt
     self.phoneConnected = phoneConnected
+    self.stopped = stopped
   }
 
   public static func path(home: String) -> String { AutoSetup.appFolder(home: home) + "/setup-resume.json" }

@@ -1,6 +1,5 @@
-// Renders the blocks of `content.ts`. Only plain structure: lists, headings, details. Nothing here holds any words of its own.
-import { Fragment, type ReactNode } from 'react'
-import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+// Renders the blocks of `help-content.ts`. Only plain structure: lists, headings, details. Nothing here holds any words of its own.
+
 import {
   type Block,
   blockText,
@@ -11,7 +10,9 @@ import {
   rowText,
   stripMarkers,
   type Where,
-} from './content.ts'
+} from '@talos-app/protocol/help-content'
+import { Fragment, type ReactNode } from 'react'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 
 /** Turns [[Name]] and ((Path → Of → Labels)) into bold and {{command}} into code. */
 export function Marked({ text }: { text: string }) {

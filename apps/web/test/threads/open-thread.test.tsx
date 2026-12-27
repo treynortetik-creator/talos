@@ -22,7 +22,12 @@ import { DIAL_WAIT_MS, OFFLINE_WAIT_MS } from '../../src/features/threads/useMis
 import { setChatWidth } from '../../src/lib/chatWidth.ts'
 import { ClientProvider, type ClientState } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
+import {
+  RELAY_DOWN_GRACE_MS,
+  RELAY_UP_STABLE_MS,
+  resetLinkShownForTests,
+  setLinkGraceForTests,
+} from '../../src/lib/linkShown.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -511,6 +516,20 @@ describe('header one row', () => {
       expect(screen.getByTestId('status-word').textContent).toBe('Mac offline')
       setMac(client, true)
       expect(screen.getByTestId('status-word').textContent).toBe('Idle')
+    })
+    it('says Not connected, not Idle, once the drop is shown; Idle again after a stable reconnect', () => {
+      setLinkGraceForTests(null)
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      screenIs(PANES_QUERY)
+      const client = open()
+      const after = (connection: ClientState['connection'], ms: number) => {
+        act(() => client.store.setState({ connection }))
+        act(() => void vi.advanceTimersByTime(ms))
+        return screen.getByTestId('status-word').textContent
+      }
+      expect(after('online', 0)).toBe('Idle')
+      expect(after('unreachable', RELAY_DOWN_GRACE_MS + 1_000)).toBe('Not connected')
+      expect(after('online', RELAY_UP_STABLE_MS + 1_000)).toBe('Idle')
     })
   })
 })

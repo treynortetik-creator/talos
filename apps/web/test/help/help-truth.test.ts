@@ -1,9 +1,9 @@
 // Talos Help names only commands the CLI has, and holds nothing personal.
-// gate-reads: apps/bridge/src/cli-main.ts apps/web/src/features/help/content.ts
+// gate-reads: apps/bridge/src/cli-main.ts packages/protocol/src/help-content.ts
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { allText, HELP_SECTIONS } from '@talos-app/protocol/help-content'
 import { describe, expect, it } from 'vitest'
-import { allText, HELP_SECTIONS } from '../../src/features/help/content.ts'
 
 describe('Talos Help', () => {
   it('every {{command}} is talos-app or a talos-app subcommand the CLI has', () => {

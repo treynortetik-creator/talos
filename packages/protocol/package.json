@@ -7,7 +7,10 @@
     ".": "./src/index.ts",
     "./event-loop-stall": "./src/event-loop-stall.ts",
     "./guarded-fetch": "./src/guarded-fetch.ts",
+    "./help-content": "./src/help-content.ts",
+    "./plain-call": "./src/plain-call.ts",
     "./release-manifest": "./src/release-manifest.ts",
+    "./talos-tool-words": "./src/talos-tool-words.ts",
     "./fixtures/*": "./fixtures/*"
   },
   "scripts": {

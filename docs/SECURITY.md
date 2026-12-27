@@ -90,7 +90,7 @@ of connected services are in your Keychain. Your agent works as you, so it can r
 **Deleting a thread** removes its messages from Talos on your Mac. The server's copy goes when its 7 days are over. Claude's
 own record stays.
 
-**Without a server** Talos works on that Mac only, and nothing goes to a Talos server.
+**Without a server** Talos works on that Mac only, and nothing goes to a Talos server. Your yes to a scheduled job, or to a call of your agent that needs a permission, is your own click in a small Talos window.
 
 ## If something is taken over
 
@@ -180,7 +180,7 @@ second bridge with the same key replaces the first.
   every other device is told. The Mac app's window can't answer. The phones and browsers paired at that moment stay paired: the new Mac takes their
   keys from the server, once, in that answer, and shows you the list with **Remove** next to each. A server that is taken over could add one
   there, so look at the list.
-- After such a move the old Mac turns its agent, threads and schedules off, and nothing there starts them again. It does so only on the server's
+- After such a move the old Mac turns its agent, threads and schedules off, ends a schedule that is running, and nothing there starts them again. It does so only on the server's
   exact answer about the key it uses, given to its own signed hello or removal: not on an outage, another refusal, a new server or another
   address. It deletes nothing. So whoever controls the server can stop an agent this way, as they can by refusing it. The new Mac's name and the
   time go only to a Mac that proves it held the old key. A Talos server that runs on the old Mac stays on

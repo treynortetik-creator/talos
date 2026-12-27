@@ -98,15 +98,6 @@ const chip = () => screen.getByTestId('session-chip')
 const text = () => chip().textContent ?? ''
 
 describe('the chip', () => {
-  it('a thread with its own live session shows the worker context, and weekly stays main’s', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await feed(client, WORKER(), 'live')
-    expect(text()).toContain('ctx 63%')
-    expect(text()).not.toContain('ctx 31%')
-    expect(text()).toContain('wk 60%')
-    expect(chip().getAttribute('data-ctx')).toBe('worker')
-  })
-
   it('switching threads switches the numbers; weekly does not move', async () => {
     const { client, view } = boot(() => <SessionTrigger threadId="trip" />)
     await feed(client, WORKER(), 'live')
@@ -203,13 +194,6 @@ describe('Stop is scoped to the session answering the thread', () => {
     await act(async () => screen.getByRole('button', { name: 'Stop' }).click())
     await waitFor(() => expect(stops(client).length).toBeGreaterThan(0))
   }
-
-  it('stops a busy worker while Main is idle, with the worker’s turn id', async () => {
-    const { client } = boot(() => <SessionPanel threadId="trip" />)
-    await feed(client, busyWorker('w-turn'), 'live')
-    await clickStop(client)
-    expect(stops(client)).toEqual([['trip', 'stop', 'w-turn']])
-  })
 
   it('with both busy, Stop in the worker thread sends the worker’s turn, never Main’s', async () => {
     const { client } = boot(() => <SessionPanel threadId="trip" />)

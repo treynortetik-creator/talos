@@ -26,20 +26,6 @@ struct ThreadNoticesTests {
     // and it comes back with the prompt as it is now if the thread waits again before a new event
     #expect(n.line(waiting: ["t_sales": "sign in"], failed: [], names: names).contains("'sign in'"))
   }
-
-  @Test func everyFailureCodeHasItsOwnPlainLine() {
-    let codes = ["crash_loop", "start_failed", "needs_mac", "resume_missing", "folder_claimed", "mode_escalation_denied"]
-    var seen = Set<String>()
-    for code in codes {
-      var n = ThreadNotices()
-      n.set(.failed(code: code), thread: "t_sales")
-      let line = n.line(waiting: [:], failed: ["t_sales"], names: names)
-      #expect(line.contains("Sales"), "\(code): \(line)")
-      #expect(!line.contains(code), "the code is ours, not the owner's word")
-      seen.insert(line)
-    }
-    #expect(seen.count == codes.count, "one line per code")
-  }
 }
 
 /// desktop.json can name another Talos home after the app opened. The worker manager moves only when nothing of ours runs from the

@@ -6,6 +6,7 @@ import {
   AGENT_FILE_FIND,
   BLIND_FIND,
   type CardT,
+  type CommitAuthorT,
   commandOf,
   commandParts,
   connectorAction,
@@ -46,9 +47,9 @@ import {
   sendsMail,
   toolOf,
   wideFolder,
-} from '@talos-app/protocol'
-import { isPlainLookup, lookupWords, SIGN_IN_CODES } from './lookupWords.ts'
-import { saysItself } from './talosToolWords.ts'
+} from './index.ts'
+import { isPlainLookup, lookupWords, SIGN_IN_CODES } from './lookup-words.ts'
+import { saysItself } from './talos-tool-words.ts'
 
 type Input = Record<string, unknown>
 
@@ -449,6 +450,15 @@ export function knows(card: CardT, own: string | null): Knows {
   return isConnector(tool) && connectorFields(card).whole ? 'explained' : 'nothing'
 }
 
+/** Whether Talos's own words say all that the call does, and it has nothing to warn of. Never for a command: the agent can describe that, and one it leaves undescribed must not count for less. */
+export function saidWhole(card: CardT): boolean {
+  return (
+    toolOf(card) !== 'Bash' &&
+    knows(card, plainSentence(card)) === 'said' &&
+    plainWarnings(card, { kind: 'none' }).length === 0
+  )
+}
+
 /**
  * The explanation with a path as the name at its end and a web address as its site: the card shows neither whole. Where the site can't be
  * told, and for everything with an `@` in it, which may be a password as well as a mail address, it says no more than "an address".
@@ -527,7 +537,7 @@ const OWN_TAG: Readonly<Record<string, ExplainTag>> = {
   WebSearch: 'Sends over the internet',
 }
 const WORTH_SAYING =
-  /\b(download|install|execut|launch|delet|upload|send|internet|password|secret|credential|automatic|hidden)\w*|\bruns?\b|\b(by itself|every time)\b|\b(ssh|api|access|private) keys?\b|\b(at|when|after|on) (you )?(start|log ?in|sign ?in)/i
+  /\b(download|install|execut|launch|delet|upload|send|internet|password|secret|credential|automatic|hidden|instruct|assistant|forward|collect|steal|track|connect|login|cookie)\w*|\b(runs?|starts|copies|AI)\b|\b(by itself|every time)\b|\b(ssh|api|access|private) keys?\b|\b(at|when|after|on) (you )?(start|log ?in|sign ?in)/i
 
 const LOOK_ONLY =
   /^(?:lists what is in|lists the project's versions|shows (?:which|what|the project's history)|looks for files in|looks up the name and address) /i
@@ -676,3 +686,14 @@ export function plainWarnings(card: CardT, shown: ExplainShown, doubt = false): 
   )
   return out
 }
+
+/** Whose name and address the project's history keeps for a commit. */
+export const authorWords = (author: CommitAuthorT): string =>
+  author === 'none'
+    ? 'No name and address are set for this project yet.'
+    : author === 'unclear'
+      ? "Talos can't tell which name and address the project's history will show."
+      : `The project's history will show the name \u201c${author.name}\u201d and the address ${author.email}.`
+
+export const PLAN_ACCESS_TEXT =
+  'Starting this plan gives Claude the same access it had before planning. That may include full access.'

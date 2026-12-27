@@ -36,6 +36,7 @@ import type { Item, Of } from './inbound-shared.ts'
 import { termFrames } from './inbound-term.ts'
 import { WaitingForPair } from './inbound-waiting.ts'
 import { KeyedChain } from './keyed-chain.ts'
+import { isLocalCard } from './local-chat.ts'
 import { noticeRef } from './main-wake/wiring.ts'
 import { say } from './owner-words.ts'
 import { onPluginAddRequest, resendPluginAdd } from './plugins/request.ts'
@@ -65,6 +66,8 @@ const OTHER_DURABLE = FRAME_SETS.deliveredOnly
 const REFUSAL_MUST_ARRIVE = FRAME_SETS.mustHearNo
 
 export const BACKLOG_AFTER_MS = 15 * 60_000
+/** The Mac app signs at the press and hands it over at once: an older answer is a replay. */
+const LOCAL_CARD_MAX_AGE_MS = 2 * 60_000
 /** Most frame types from a newer peer that one process announces; a peer can invent names without limit. */
 const MAX_NEWER_NOTICES = 5
 const NEWER_NOTICE = () =>
@@ -730,6 +733,42 @@ export class Inbound {
       status = 204
     })
     return status
+  }
+
+  /**
+   * The Mac app's signed answer to a card of its small window, on a Mac without a relay: a scheduled job, or a permission question a session
+   * waits on (local-chat.ts isLocalCard). Every other kind stays unanswered here. Everything after the signature is the ordinary path of a
+   * tap (ledger, hash, expiry, apply).
+   */
+  async localCard(raw: Record<string, unknown>, frame: Of<'card.resolve'>, devices: BridgeContext['devices']) {
+    let status = 503
+    await this.lanes.run([`local-card:${frame.card_id}`], async () => {
+      if (this.ctx.closing || this.ctx.env.relayUrl) return
+      const it: Item = { raw, frame, receivedAt: this.ctx.clock.now() }
+      it.owner = await this.verifyOwner(it, LOCAL_CARD_MAX_AGE_MS, devices)
+      status = 403
+      if (!it.owner.ok) return
+      status = 409
+      const row = this.ctx.ledger.get(frame.card_id)
+      if (this.isSeen(frame.id) || row?.state !== 'pending' || !isLocalCard(this.ctx, row)) return
+      await this.onCardResolve(it, frame)
+      const after = this.ctx.ledger.get(frame.card_id)
+      // an Allow the session no longer waited for did nothing: the window says so
+      const lost = after?.binding.kind === 'permission' && after.state === 'failed'
+      if (after?.resolution?.action === frame.action && !lost) status = 204
+    })
+    return status
+  }
+
+  /** The Stop of the Mac app's own chat window, on a Mac without a relay. From here it is the ordinary Stop: the host checks key and turn again. */
+  async localStop(raw: Record<string, unknown>, frame: Of<'session.control'>, devices: BridgeContext['devices']) {
+    if (this.ctx.closing || this.ctx.env.relayUrl) return 503
+    const it: Item = { raw, frame, receivedAt: this.ctx.clock.now() }
+    it.owner = await this.verifyOwner(it, LOCAL_CARD_MAX_AGE_MS, devices)
+    if (!it.owner.ok) return 403
+    if (this.isSeen(frame.id)) return 204
+    this.ctx.session.onControl(frame, () => this.done(it), raw)
+    return this.ctx.session.hasResult(frame.control_id) ? 409 : 204 // answered at once: that turn is over already
   }
 
   /** Leaves the frame on the relay when it may wait for `deviceId` to be paired. Only for a device this Mac never knew. */

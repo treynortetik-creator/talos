@@ -19,6 +19,8 @@ export const plainPlace = (path: string): boolean =>
 type Part = { words: string[]; piped: boolean; after: string }
 /** The programs of a simple command line, and which a pipe feeds; null for anything a shell would do more with. */
 export function commandParts(command: string): Part[] | null {
+  // a card's text has a mark where the call has a line break or a run of blanks (hook-render.ts): no part of a name, and what follows is a command of its own
+  if (/[\u23CE\u240D\u27E8\u27E9]/.test(command)) return null
   if (command.length > 300 || permissionVisibleText(command) !== command) return null
   const text = command.replace(/(\s)2>(?:&1|\/dev\/null)(?=\s|$)/g, '$1')
   const parts: Part[] = [{ words: [], piped: false, after: '' }]

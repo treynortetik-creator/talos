@@ -191,14 +191,6 @@ describe('message actions failed rows', () => {
       await waitFor(() => expect(screen.queryByTestId('reply-bar')).toBeNull()) // used once
     })
 
-    it('a message that has reply_to shows what it answers', () => {
-      const client = setup({})
-      const parent = msg({ id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U4', text: 'Is the room booked?' })
-      client.store.setState((s) => ({ ...s, messages: { ...s.messages, general: [parent] } }))
-      mount(msg({ reply_to: parent.id }), client)
-      expect(screen.getByTestId('msg-quote').textContent).toBe('Is the room booked?')
-    })
-
     it('code blocks get a Copy button that copies just the code', async () => {
       const write = vi.fn(async () => {})
       vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })

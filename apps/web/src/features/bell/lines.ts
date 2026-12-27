@@ -9,12 +9,12 @@ import {
   NEEDS_YOU_UNTYPEABLE,
   type ThreadT,
 } from '@talos-app/protocol'
+import { plainTitle } from '@talos-app/protocol/plain-call'
 import { RECENT_MS } from '../../lib/cardCache.ts'
 import type { ClientState } from '../../lib/client.ts'
 import { hostWords } from '../../lib/hostWords.ts'
 import { awaitsOwner, expiredReasonLine, isAltered } from '../cards/logic.ts'
 import { cardShownTitle } from '../cards/phonePermission.ts'
-import { plainTitle } from '../cards/plainCall.ts'
 import { revealHidden } from '../cards/util.ts'
 import { buildHome, type HomeRow } from '../home/groups.ts'
 import { endedReason, rowReason, rowTitle } from '../home/rowWords.ts'

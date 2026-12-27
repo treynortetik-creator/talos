@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { smallText } from '../fsutil.ts'
-import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
+import { type FolderTrustResult, trustBeside, trustConfigFile } from './folder-trust.ts'
 import { kitVendor } from './worker-hook.ts'
 import { claudeJsonHome } from './worker-mcp.ts'
 
@@ -46,29 +46,55 @@ function kitSwitchedOn(agentDir: string, claudeDir: string, sources: readonly st
 /** How Main's start gets the kit: by the folder's trust, by the kit's path, or null (switched off, or there is none). */
 export type KitWay = 'trust' | 'path' | null
 
-/** Makes this start load the kit. `byPath`: the trust was there and the skills still weren't. */
-export function prepareMainKit(
-  options: Options,
+/** On a new Mac the check of the sign-in ran just before and may still hold Claude Code's lock: this long is waited for it. */
+const TRUST_WAIT_MS = 4_000
+
+/**
+ * The trust for the agent's own folder, asked for early in the start, so that a wait runs beside its other steps. null: no kit to load.
+ * `waitMs` 0: one look. Main has the kit by its path then, but a job that runs `claude -p` in this folder has no skills before the trust is there.
+ */
+export async function trustMainFolder(
+  sources: readonly string[],
   i: {
     agentDir: string
     talosHome: string
     home: string
     claudeDir: string
     env: Record<string, string | undefined>
+  },
+  waitMs = TRUST_WAIT_MS,
+): Promise<FolderTrustResult | null> {
+  if (!kitSwitchedOn(i.agentDir, i.claudeDir, sources)) return null
+  try {
+    return await trustBeside(
+      {
+        configFile: trustConfigFile(claudeJsonHome(i.env, i.home, i.claudeDir), i.claudeDir),
+        folder: realpathSync(i.agentDir),
+        chosen: [i.agentDir],
+        home: i.home,
+        talosHome: i.talosHome,
+        agentDir: i.agentDir,
+        main: true,
+      },
+      waitMs,
+    )
+  } catch (e) {
+    return { ok: false, why: `the agent folder cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'})` }
+  }
+}
+
+/** Makes this start load the kit. `r`: what trustMainFolder came to; `byPath`: the trust was there and the skills still weren't. */
+export function prepareMainKit(
+  options: Options,
+  r: FolderTrustResult | null,
+  i: {
+    home: string
+    env: Record<string, string | undefined>
     byPath: boolean
     audit: (event: string, fields?: Record<string, string>) => void
   },
 ): KitWay {
-  if (!kitSwitchedOn(i.agentDir, i.claudeDir, options.settingSources ?? [])) return null
-  const r = preAcceptFolderTrust({
-    configFile: trustConfigFile(claudeJsonHome(i.env, i.home, i.claudeDir), i.claudeDir),
-    folder: realpathSync(i.agentDir),
-    chosen: [i.agentDir],
-    home: i.home,
-    talosHome: i.talosHome,
-    agentDir: i.agentDir,
-    main: true,
-  })
+  if (!r) return null
   if (!r.ok) i.audit('main_folder_trust_refused', { why: r.why })
   else if (r.wrote) i.audit('main_folder_trust_accepted')
   if (r.ok && !i.byPath) return 'trust'

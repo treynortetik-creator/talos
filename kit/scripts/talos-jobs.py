@@ -19,6 +19,8 @@ agent folder, and never overwrites a job you have already edited.
                                                             upgrade jobs registered by Talos 1.1.1 to restricted
   talos-jobs.py enable  ID [--time HH:MM] [--days SPEC] [--chronos-config FILE]
   talos-jobs.py disable ID [--chronos-config FILE]
+  talos-jobs.py as-shipped --agent-dir DIR [--kit-dir DIR] [--chronos-config FILE]
+                            exit 0 only when every job in the list is one Talos wrote and nobody changed what it does
   talos-jobs.py validate   [--kit-dir DIR]                    check the shipped job templates (no Chronos needed)
   talos-jobs.py hook-add    --agent-dir DIR --chronos-dir DIR [--replace-from OLD]...   register Chronos's SessionStart hook for this agent
                             (a hook naming an OLD Talos Chronos folder is repointed; the owner's wrapper and own hooks are kept)
@@ -65,6 +67,21 @@ LEGACY_PROMPT_HASHES = {
     ("talos-state-sweep", "prompt.md"): "b8215f0a730b577dd7f51588876bbe2afc88867c8e828df6965d07f6aa0c63b3",
     ("talos-state-sweep", "guard.md"): "aa5ebb46e63a94bed2a8384001f4c427fc6858058626731bbbcc685ddcc3f19a",
 }
+
+# job_print() of every shipped job as earlier kits wrote it (from 2026-12-02 on; today's are worked out from jobs/).
+SHIPPED_BEFORE = frozenset((
+    "7752c13f1c327a16f94d0866284330af99e6c7b04bf0c0c8d7b893979d4f9328",  # talos-morning-brief
+    "f3309e701fbcb203a37c855bb4cd18d26811fc8209a9d150652d940424dbb3d8",  # talos-state-sweep
+    "c5dc3d5dfbcabf69b91376fda0f0e923220c2c51a96ddbed4f43e334f1519537",  # talos-dream-cycle
+    "c9df4e5035ea0ffde9d013ef0debde2db75e59a433dda86ba0297e7f99d281b1",  # talos-dream-cycle
+    "d34d54b8eea7213eb96d72f58fc6d20bd05894f06faa349e1cbd31b2273fe0a7",  # talos-dream-cycle
+    "68811ab84b106106bbf981a8dc912e9f0c58031a398e105b99e5169debbc52af",  # talos-morning-brief
+    "7a7774d74ffe35a812b58088439e9b81748c4f56dfb5441316a1744b68f53f81",  # talos-morning-brief
+    "9e33464f3a2dc5852b06eaa8a4d81334dbd8c0fff1a4fc0ba6002a52b4013260",  # talos-morning-brief
+    "f188cee34af60fbbb7377c591a7e864e79cbceb429462d12a92f3b644f868178",  # talos-morning-brief
+))
+# What an owner may set without changing what a job does or may touch.
+LOOSE_KEYS = ("name", "description", "time", "days", "catchup_min", "enabled", "notify", "created", "updated")
 
 # Chronos 0.2.1 added the command job ("kind": "command"): a plain shell command on the schedule, no claude run.
 # talos-memory-index is one, so it spends no Claude usage. An older Chronos cannot run it.
@@ -257,6 +274,48 @@ def legacy_hash(path, agent):
     except OSError:
         return None
     return hashlib.sha256(text.replace(agent, PLACEHOLDER).encode("utf-8")).hexdigest()
+
+
+def job_print(j, prompt, guard):
+    """sha256 of all a job does and may do, in placeholder form: its record without LOOSE_KEYS, its prompt and its guard."""
+    keep = {k: v for k, v in j.items() if k not in LOOSE_KEYS and v is not None}
+    return hashlib.sha256(json.dumps([keep, prompt, guard], sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def read_text(*parts):
+    try:
+        with open(os.path.join(*parts), encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return ""
+
+
+def cmd_as_shipped(a):
+    kit = os.path.abspath(a.kit_dir or kit_dir_default())
+    agent = os.path.abspath(os.path.expanduser(a.agent_dir))
+    jf, jd = load_chronos(a.chronos_config)
+    known = set(SHIPPED_BEFORE)
+    for j in template_jobs(kit):
+        known.add(job_print(j, *(read_text(kit, "jobs", j["id"], f) for f in ("prompt.md", "guard.md"))))
+
+    def plain(text):
+        for path in (shlex.quote(agent), agent, os.path.realpath(agent)):
+            text = text.replace(path, PLACEHOLDER)
+        return text
+
+    jobs = read_jobs(jf)
+    for j in jobs:
+        jid = j.get("id") if isinstance(j, dict) else None
+        if not isinstance(jid, str) or not ID_RE.match(jid):
+            return 1
+        rec = dict(j)
+        if isinstance(rec.get("command"), str):
+            rec["command"] = plain(rec["command"])
+        if isinstance(rec.get("allowed_tools"), list):     # (render_job names a linked agent folder twice)
+            rec["allowed_tools"] = list(dict.fromkeys(plain(str(t)) for t in rec["allowed_tools"]))
+        if job_print(rec, *(plain(read_text(jd, jid, f)) for f in ("prompt.md", "guard.md"))) not in known:
+            return 1
+    return 0 if jobs else 1
 
 
 def parse_version(text):
@@ -948,6 +1007,9 @@ def main(argv):
     p.add_argument("id")
     p = sub.add_parser("validate")
     p.add_argument("--kit-dir", default=None)
+    p = common(sub.add_parser("as-shipped"))
+    p.add_argument("--agent-dir", required=True)
+    p.add_argument("--kit-dir", default=None)
     p = sub.add_parser("hook-add")
     p.add_argument("--agent-dir", required=True)
     p.add_argument("--chronos-dir", required=True)
@@ -965,7 +1027,7 @@ def main(argv):
     return {"register": cmd_register, "unregister": cmd_unregister, "list": cmd_list,
             "enable": lambda x: cmd_enable(x, True), "disable": lambda x: cmd_enable(x, False),
             "access": cmd_access, "allow": cmd_allow, "harden": cmd_harden,
-            "validate": cmd_validate, "hook-add": cmd_hook_add, "hook-remove": cmd_hook_remove}[a.cmd](a)
+            "as-shipped": cmd_as_shipped, "validate": cmd_validate, "hook-add": cmd_hook_add, "hook-remove": cmd_hook_remove}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -12,9 +12,9 @@ import {
   QUOTES,
   type SessionRuleT,
 } from '@talos-app/protocol'
+import { callInput, plainTitle } from '@talos-app/protocol/plain-call'
+import { faceWords, talosToolWordsOf } from '@talos-app/protocol/talos-tool-words'
 import { isAltered } from './logic.ts'
-import { callInput, plainTitle } from './plainCall.ts'
-import { faceWords, talosToolWordsOf } from './talosToolWords.ts'
 import { revealHidden } from './util.ts'
 
 // A plan can carry extra tool arguments. Keep their bound preview on the card too.

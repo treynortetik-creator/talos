@@ -12,6 +12,30 @@ final class AgentCopyController: ObservableObject {
 
   @Published private(set) var state: AgentCopy.State = .idle
   @Published private(set) var last: AgentCopy.Last?
+  /// The threads' own project folders; nil until they were looked at, or when that did not work (then none is offered).
+  @Published private(set) var projects: AgentCopy.Projects?
+  @Published private(set) var looking = false
+  /// The tick as the person set it last; nil: never.
+  @Published private var chosenProjects = UserDefaults.standard.object(forKey: AgentCopyController.projectsKey) as? Bool
+  private static let projectsKey = "agentCopy.projects"
+  private var lookedAt: Date?
+  /// The tick went off by itself once the size was known: nothing was copied yet.
+  @Published private(set) var tooLarge = false
+
+  var takesProjects: Bool {
+    get { projects.map { !$0.names.isEmpty && (chosenProjects ?? $0.suggested) } ?? false }
+    set {
+      chosenProjects = newValue
+      tooLarge = false
+      UserDefaults.standard.set(newValue, forKey: Self.projectsKey)
+    }
+  }
+
+  /// The tick, pressed. Set, the folders macOS asks about are read now.
+  func takeProjects(_ on: Bool, config: DesktopConfig) {
+    takesProjects = on
+    if on { askThenLook(config: config) {} }
+  }
 
   private var chosen: URL?
   private var child: Process?
@@ -26,8 +50,56 @@ final class AgentCopyController: ObservableObject {
     }
   }
 
-  func chooseDrive(config: DesktopConfig) {
+  /// Which project folders there are and how large: when the card comes on screen, at most every five minutes. It writes nothing.
+  func lookForProjects(config: DesktopConfig) {
+    let again = projects?.refused.isEmpty == false  // the person may have changed that in System Settings
+    guard !busy, !looking, again || lookedAt.map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
+    looking = true
+    Task {
+      await look(config: config)
+      looking = false
+    }
+  }
+
+  /// Opens each folder macOS asks about, one after the other: this app does it, so the question names Talos, and what it starts may read
+  /// them after a Yes. Then all are counted. `then` runs unless their size took the tick away.
+  private func askThenLook(config: DesktopConfig, then: @escaping () -> Void) {
+    guard !busy, !looking else { return }
+    guard let before = projects else { return then() }
+    let paths = takesProjects ? before.unread : []
+    if paths.isEmpty, before.refused.isEmpty { return then() }
+    looking = true
+    Task {
+      let asked = await Task.detached { PrivacyPlaces.ask(paths) }.value
+      PrivacyPlaces.remember(asked)
+      await look(config: config)
+      projects = projects ?? before
+      looking = false
+      tooLarge = chosenProjects == nil && before.suggested && projects.map { !$0.names.isEmpty && !$0.suggested } ?? false
+      if !tooLarge { then() }
+    }
+  }
+
+  private func look(config: DesktopConfig) async {
+    let prepared = await Task.detached { Self.prepare(config) }.value
+    var found: AgentCopy.Projects?
+    if let (process, out) = Self.launch(prepared, ["--look", "--app", "--asked=" + PrivacyPlaces.asked.joined(separator: ",")]) {
+      // the script stops counting by itself; a folder that does not answer must not hold the card
+      let pid = process.processIdentifier
+      let limit = DispatchWorkItem { if process.isRunning { kill(pid, SIGKILL) } }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 40, execute: limit)
+      for await text in Self.lines(out) { found = AgentCopy.projects(text) ?? found }
+      limit.cancel()
+    }
+    projects = found
+    lookedAt = Date()
+  }
+
+  func chooseDrive(config: DesktopConfig) { askThenLook(config: config) { self.pickDrive(config: config) } }
+
+  private func pickDrive(config: DesktopConfig) {
     guard !busy else { return }
+    tooLarge = false
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -40,9 +112,12 @@ final class AgentCopyController: ObservableObject {
   }
 
   /// "Copy again" and "Try again": the same place as before, when it is still there.
-  func again(config: DesktopConfig) {
+  func again(config: DesktopConfig) { askThenLook(config: config) { self.useAgain(config: config) } }
+
+  private func useAgain(config: DesktopConfig) {
     guard !busy else { return }
-    guard let url = chosen ?? last.map({ URL(fileURLWithPath: $0.path) }) else { return chooseDrive(config: config) }
+    tooLarge = false
+    guard let url = chosen ?? last.map({ URL(fileURLWithPath: $0.path) }) else { return pickDrive(config: config) }
     guard FileManager.default.fileExists(atPath: url.path) else {
       state = .notThere(drive: chosen.map(Self.name) ?? last?.drive ?? url.lastPathComponent)
       return
@@ -141,35 +216,15 @@ final class AgentCopyController: ObservableObject {
       state = .failed(refused)
       return
     }
-    guard let python = prepared.python, let script = prepared.script else {
-      state = .failed(.noTools)
-      return
-    }
-    let process = Process()
-    let (code, out) = (Pipe(), Pipe())
-    process.executableURL = URL(fileURLWithPath: python)
-    process.arguments = ["-I", "-B", "-", url.path, "--app"]  // "-": the script comes in by its input, so no file is read again
-    process.environment = prepared.env
-    process.currentDirectoryURL = URL(fileURLWithPath: "/")
-    process.standardInput = code
-    process.standardOutput = out
-    process.standardError = FileHandle.nullDevice  // it names files: never into a log
-    do { try process.run() } catch {
+    guard let (process, out) = Self.launch(prepared, [url.path, "--app"] + (takesProjects ? ["--projects"] : [])) else {
       state = .failed(.noTools)
       return
     }
     child = process
     defer { child = nil }
-    // off the main thread: a pipe holds less than the script. A python that ended early must not end Talos with it (SIGPIPE)
-    let input = code.fileHandleForWriting
-    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
-    DispatchQueue.global().async {
-      try? input.write(contentsOf: script)
-      try? input.close()
-    }
     var result: AgentCopy.Line?
     var stopped = false
-    for await text in Self.lines(out.fileHandleForReading) {
+    for await text in Self.lines(out) {
       if text.contains("\"failed\": \"stopped\"") { stopped = true }
       guard let line = AgentCopy.line(text) else { continue }
       switch line {
@@ -179,8 +234,8 @@ final class AgentCopyController: ObservableObject {
     }
     process.waitUntilExit()
     switch result {
-    case .done(let leftOut, let broken) where process.terminationStatus == 0:
-      let done = AgentCopy.Last(at: Date(), drive: Self.name(url), path: url.path, leftOut: leftOut, broken: broken)
+    case .done(let leftOut, let broken, let projects) where process.terminationStatus == 0:
+      let done = AgentCopy.Last(at: Date(), drive: Self.name(url), path: url.path, leftOut: leftOut, broken: broken, projects: projects)
       last = done
       UserDefaults.standard.set(try? JSONEncoder().encode(done), forKey: Self.lastKey)
       state = .idle
@@ -189,6 +244,29 @@ final class AgentCopyController: ObservableObject {
     default:
       state = stopped || state == .stopping ? .stopped : .failed(.other)
     }
+  }
+
+  /// The script with `arguments`, and where its answers come out. nil: it could not be started.
+  private static func launch(_ prepared: Prepared, _ arguments: [String]) -> (Process, FileHandle)? {
+    guard let python = prepared.python, let script = prepared.script else { return nil }
+    let process = Process()
+    let (code, out) = (Pipe(), Pipe())
+    process.executableURL = URL(fileURLWithPath: python)
+    process.arguments = ["-I", "-B", "-"] + arguments  // "-": the script comes in by its input, so no file is read again
+    process.environment = prepared.env
+    process.currentDirectoryURL = URL(fileURLWithPath: "/")
+    process.standardInput = code
+    process.standardOutput = out
+    process.standardError = FileHandle.nullDevice  // it names files: never into a log
+    guard (try? process.run()) != nil else { return nil }
+    // off the main thread: a pipe holds less than the script. A python that ended early must not end Talos with it (SIGPIPE)
+    let input = code.fileHandleForWriting
+    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+    DispatchQueue.global().async {
+      try? input.write(contentsOf: script)
+      try? input.close()
+    }
+    return (process, out.fileHandleForReading)
   }
 
   /// The script's answers, a line at a time, read off the main thread until it closes its end.
@@ -255,4 +333,30 @@ final class AgentCopyController: ObservableObject {
     else { return .drive(password: nil) }
     return AgentCopy.volume(o)
   }
+}
+
+/// The folders of the home folder that macOS asks about, once each, before a program may read what is inside. It says neither beforehand
+/// whether it will ask nor afterward that it did, so Talos keeps which ones it asked for.
+enum PrivacyPlaces {
+  private static let key = "privacyPlaces.asked"
+  static var asked: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+  static func remember(_ places: [String]) { UserDefaults.standard.set(Set(asked + places).sorted(), forKey: key) }
+
+  /// Opens each folder, so macOS asks in this app's name, and waits for the answer: never on the main thread. The places asked for.
+  static func ask(_ paths: [String]) -> [String] {
+    _ = refused(paths)
+    return paths.compactMap { AgentCopy.askedPlace($0, home: home) }
+  }
+
+  /// Those of `paths` that macOS keeps this app out of. One that is not there is not refused.
+  static func refused(_ paths: [String]) -> [String] {
+    paths.filter { path in
+      errno = 0
+      guard let d = opendir(path) else { return errno == EPERM }
+      defer { closedir(d) }
+      errno = 0
+      return readdir(d) == nil && errno == EPERM
+    }
+  }
+  private static var home: String { URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path }
 }

@@ -247,7 +247,8 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
     not_offered -> tell the agent to offer it once, and record `later` in the same moment so the offer is made once;
     later -> offered once more after a week (a time in the future counts as stale), and never again after that: `offers`
     counts the offers made (a file with no readable count has had one); in_progress -> resume at the saved wave,
-    at most once a day (the hook stamps `at`); declined and done print nothing. Only `startup` and `resume` (the Mac relaunches the main session with --resume) print anything: clear, compact and fork do not, and neither does a
+    at most once a day (the hook stamps `at`); done with `asks` (questions answered "later") -> name them, at most once a day;
+    declined and done without them print nothing. Only `startup` and `resume` (the Mac relaunches the main session with --resume) print anything: clear, compact and fork do not, and neither does a
     worker session (TALOS_SESSION_ROLE=worker, which cannot call config_propose). No file and an old agent (see _onb_old_agent) prints nothing
     and writes nothing. Read with the same rules as the IDENTITY file (contained, no symlink, O_NONBLOCK, regular file,
     64 KB cap). A corrupt or hostile file prints nothing and is never rewritten. No file text is echoed: only the state
@@ -270,13 +271,26 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
         state, wave = d["state"], d.get("wave")
         if isinstance(wave, bool) or not isinstance(wave, int) or not 1 <= wave <= 8:
             wave = 1
-        if state in ("declined", "done"):
+        asks = d["asks"] if isinstance(d.get("asks"), list) else []
+        asks = [w for w in asks if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 8][:8]
+        put_off = {"asks": asks} if asks else {}
+        if state == "declined" or (state == "done" and not asks):
             return ""
         age = _onb_age(d)
+        if state == "done":
+            if (age is not None and age < _ONB_RESUME_SECONDS) or not _onb_write(path, "done", wave, **put_off):
+                return ""
+            return (
+                "--- SETUP (put off) ---\n"
+                "In the setup interview the owner answered \"later\" in wave %s (SETUP-INTERVIEW.md has the questions). Ask one of them "
+                "only when today's work makes its answer useful, in one line, after you have helped; otherwise say nothing about it. "
+                "Save the answer with the talos-interview skill's `answer --wave N`; a no is saved as TBD, and it is not asked again.\n"
+                % ", ".join(map(str, asks)) + _ONB_ASK
+            )
         if state == "in_progress":
             if age is not None and age < _ONB_RESUME_SECONDS:
                 return ""
-            if not _onb_write(path, "in_progress", wave):
+            if not _onb_write(path, "in_progress", wave, **put_off):
                 return ""
             return (
                 "--- SETUP (in progress) ---\n"
@@ -295,7 +309,7 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
                 made = 1
             if made >= _ONB_MAX_OFFERS or (age is not None and age < _ONB_REOFFER_SECONDS):
                 return ""
-        if not _onb_write(path, "later", wave, offers=made + 1):
+        if not _onb_write(path, "later", wave, offers=made + 1, **put_off):
             return ""
         last = made + 1 >= _ONB_MAX_OFFERS
         return (

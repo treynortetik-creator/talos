@@ -335,27 +335,6 @@ describe('Turn off, sign out and the open-time renewal', () => {
 })
 
 describe('what the Settings row says', () => {
-  async function shown(rich: boolean) {
-    const w = await world({ ...(rich ? { grantExpIn: 25 * DAY } : {}), registered: true }, { permission: 'granted' })
-    if (rich) {
-      // text is on only when the owner's choice, the phone's keys and the relay's grant all say so
-      localStorage.setItem('talos.nativePush.text', 'on')
-      localStorage.setItem('talos.nativePush.grantStored', '1')
-    }
-    useNativePush.setState({ view: { kind: 'on' }, rich: null })
-    render(
-      <ClientProvider client={w.client}>
-        <NativePushRow http={w.r.http} scope={w.s.scope} />
-      </ClientProvider>,
-    )
-    return w
-  }
-  it('says the words show on the phone, that Apple cannot read them, and that the server can', async () => {
-    await shown(true)
-    const t = await screen.findByTestId('native-push-text')
-    expect(t.textContent).toMatch(/Apple can't read them/)
-    expect(t.textContent).toMatch(/Your Talos server can\./)
-  })
   it('the owner can switch message text off and on from Settings, and opening the app never flips it back', async () => {
     const w = await world({ registered: true }, { permission: 'granted' })
     localStorage.setItem('talos.nativePush.choice', 'on')

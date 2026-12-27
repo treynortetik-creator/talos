@@ -30,7 +30,7 @@ const TEXT_PATHS = [
   'apps/bridge/src/instructions.ts',
   'apps/bridge/src/tools',
   ...RULE_PATHS,
-  'apps/web/src/features/help/content.ts',
+  'packages/protocol/src/help-content.ts',
 ]
 const SERVER = 'talos-sandbox'
 const RUN_SCRIPT = 'echo talos-run-4821'

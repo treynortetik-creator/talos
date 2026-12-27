@@ -74,7 +74,7 @@ function world() {
   }
 }
 
-it('makes a signed image holding Talos, a link to Applications and the drag picture, laid out side by side', () => {
+it('makes a signed image holding Talos, a link to Applications and the picture, with only Talos in sight', () => {
   const w = world()
   const r = w.make()
   expect(r.status, r.stderr).toBe(0)
@@ -84,8 +84,8 @@ it('makes a signed image holding Talos, a link to Applications and the drag pict
   expect(readlinkSync(join(vol, 'Applications'))).toBe('/Applications')
   expect(existsSync(join(vol, '.background/background.tiff'))).toBe(true)
   const layout = readFileSync(join(w.W, 'layout.applescript'), 'utf8')
-  expect(layout).toContain('set position of item "Talos.app" to {166, 214}')
-  expect(layout).toContain('set position of item "Applications" to {474, 214}')
+  expect(layout).toContain('set position of item "Talos.app" to {320, 214}')
+  expect(layout).toContain('set position of item "Applications" to {320, 640}')
   expect(layout).toContain('set icon size of theOptions to 120')
   const calls = w.calls()
   expect(calls).toMatch(/hdiutil convert .* -format UDZO /)

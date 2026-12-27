@@ -288,8 +288,8 @@ public enum NativeToWeb: Equatable, Sendable {
   /// The answer to one `mac_settings_set` (`mac_settings_result`): no reason = it was done.
   case macSettingsResult(req: String, reason: MacSettingReason?)
   /// Whether the person's own Stop keeps the agent of this Mac off (`mac_agent_now`), and how high "My agent now" wants to be in the page;
-  /// nil: not drawn yet.
-  case macAgentNow(stopped: Bool, height: Int?)
+  /// nil: not drawn yet. `network`: only for a page that lists `MacSettingsGate.networkFeature`.
+  case macAgentNow(stopped: Bool, height: Int?, network: NetworkAsk? = nil)
 
   public var object: [String: Any] {
     switch self {
@@ -298,9 +298,10 @@ public enum NativeToWeb: Equatable, Sendable {
       var o: [String: Any] = ["type": "mac_settings_result", "req": r, "ok": reason == nil]
       if let reason { o["reason"] = reason.rawValue }
       return o
-    case .macAgentNow(let stopped, let height):
+    case .macAgentNow(let stopped, let height, let network):
       var o: [String: Any] = ["type": "mac_agent_now", "stopped": stopped]
       if let height { o["height"] = height }
+      if let network { o["network"] = ["reason": network.reason, "ask": network.ask] }
       return o
     case .compose(let t, let x): return ["type": "compose", "thread_id": t, "text": x]
     case .navigate(let p): return ["type": "navigate", "path": p]
@@ -341,7 +342,9 @@ public enum NativeToWeb: Equatable, Sendable {
     switch m {
     case .macSettings(let rev, let rows): return rev >= 0 && MacSettingRow.areValid(rows) ? m : nil
     case .macSettingsResult(let r, _): return CompanionReq.isValid(r) ? m : nil
-    case .macAgentNow(_, let height): return height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
+    case .macAgentNow(_, let height, let network):
+      let fits = network.map { (1...200).contains($0.reason.utf16.count) && (1...500).contains($0.ask.utf16.count) } ?? true
+      return fits && height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
     case .compose(let t, let x):
       return ThreadIdRule.isValid(t) && (1...32_000).contains(x.utf16.count) ? m : nil
     case .navigate(let p): return AppPath.isValid(p) ? m : nil

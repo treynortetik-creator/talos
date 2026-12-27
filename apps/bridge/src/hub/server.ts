@@ -33,6 +33,7 @@ import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { PublicKeyInfo } from '../keys.ts'
+import { ownerIsAsked, restThreads } from '../memory-rest.ts'
 import { nyxHeader } from '../nyx-agents/hub.ts'
 import { removalsOf } from '../owed-removals.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
@@ -517,7 +518,7 @@ export class HubServer {
     if (this.ctx.mode !== 'live') return answer('none', 'not_live')
     const refused =
       msg.sdk === true
-        ? (sdkNoteProblem(msg.note) ?? this.proveSdkAsker(msg, c.peer_pid))
+        ? (sdkNoteProblem(msg.note) ?? sdkNoteProblem(msg.note_once) ?? this.proveSdkAsker(msg, c.peer_pid))
         : this.proveAsker(msg, 'permission request', c.peer_pid)
     if (refused) return answer('none', refused)
     const ack = msg.sdk === true ? this.armAck(c) : undefined
@@ -527,6 +528,7 @@ export class HubServer {
           ? {
               sdk: true as const,
               ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
+              ...(typeof msg.note_once === 'string' ? { note_once: msg.note_once } : {}),
               ...(msg.default_to_no ? { default_no: true as const } : {}),
               ...(msg.ask_again ? { ask_again: true as const } : {}),
               ...(msg.opens !== undefined ? { opens: msg.opens } : {}),
@@ -629,6 +631,9 @@ export class HubServer {
         },
         sendDurable: (f) => ctx.transport.sendDurable(f),
         ...(ctx.slackBots ? { slackBots: ctx.slackBots } : {}),
+        restBrowser: async () => !ownerIsAsked(ctx) && ((await ctx.browser?.rest()) ?? false),
+        wakeBrowser: () => ctx.browser?.wake(),
+        restThreads: () => restThreads(ctx),
         uploadFile: (path, o) => ctx.media.upload(path, { ...o, sender: { worker: false } }),
       },
       m.data.id,

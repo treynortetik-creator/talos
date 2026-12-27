@@ -20,7 +20,7 @@ import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
-import { readNonce, takeWarm } from '../worker/files.ts'
+import { readNonce, takeRest, takeWarm } from '../worker/files.ts'
 import { goneOn, holdsOpen, messageWaits } from '../worker/waiting.ts'
 import {
   decideControl,
@@ -361,6 +361,9 @@ export function createSdkRunner(p: SdkWiringPieces) {
               if (!stop) break
             } else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
+          // before an update on a Mac short of memory; a slash command on its way in goes first
+          if (takeRest(p.home, id, p.clock.now()) && p.clock.now() - (typedAt.get(id) ?? 0) >= TYPING_MS)
+            await runner.rest(id)
           // after the wakes, and not awaited: a message that comes while a warm start is under way is taken by the next pass
           if (takeWarm(p.home, id, p.clock.now()))
             void runner.warm(id).catch(() => p.audit('sdk_warm_error', { thread: id }))

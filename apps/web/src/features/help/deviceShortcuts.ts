@@ -1,5 +1,5 @@
+import type { Key, Section } from '@talos-app/protocol/help-content'
 import { chordLabel, isMacPlatform, type KeyEntry, type Overrides } from '../../lib/keymap.ts'
-import type { Key, Section } from './content.ts'
 
 /** Resolve the guide before searching it, including individual thread numbers if the range changed. */
 export function withDeviceShortcuts(section: Section, keymap: KeyEntry[], overrides: Overrides): Section {

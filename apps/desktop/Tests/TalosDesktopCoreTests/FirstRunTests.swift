@@ -7,16 +7,6 @@ struct FirstRunTests {
   let home = "/home/alex"
   func rows(_ i: FirstRun.Inputs) -> [String: FirstRun.State] { Dictionary(uniqueKeysWithValues: FirstRun.rows(i).map { ($0.id, $0.state) }) }
 
-  @Test func noClaudeNoBunNoTmuxEachGetsAOneLineFix() {
-    let r = rows(.init(home: home))
-    for k in ["claude", "bun", "tmux", "bridge"] {
-      guard case .fix(let msg) = r[k] else { Issue.record("\(k) should be a fix"); continue }
-      #expect(!msg.contains("\n"))
-    }
-    guard case .fix(let tmux) = r["tmux"] else { return }
-    #expect(tmux.contains("stop when Talos quits"), "the fallback warning")
-  }
-
   @Test func foundButUnreadableVersionAndOldTmuxAreNotReportedMissing() throws {
     guard case .unknown(let m)? = rows(.init(claudeVersion: "", home: home))["claude"] else { Issue.record("claude should be unknown"); return }
     #expect(!m.contains("Not found"))

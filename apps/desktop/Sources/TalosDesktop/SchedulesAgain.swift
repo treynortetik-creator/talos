@@ -16,7 +16,9 @@ enum SchedulesAgain {
   static func question() -> NSAlert {
     RemoveTalos.alert(MacWords.schedulesAgainTitle, MacWords.schedulesAgainBody, [MacWords.schedulesAgainYes, MacWords.schedulesAgainNo])
   }
-  static func failed() -> NSAlert { RemoveTalos.alert(MacWords.schedulesFailedTitle, MacWords.schedulesFailedBody, ["OK"]) }
+  static func failed(hasRelay: Bool = WebController.shared.hasRelay) -> NSAlert {
+    RemoveTalos.alert(MacWords.schedulesFailedTitle, hasRelay ? MacWords.schedulesFailedBody : MacWords.schedulesFailedAlone, ["OK"])
+  }
 
   /// True when it is to be asked now. The note goes first, so it is never asked at another start.
   static func due(home: String) -> Bool {

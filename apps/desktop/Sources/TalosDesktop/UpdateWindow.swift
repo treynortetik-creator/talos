@@ -508,6 +508,9 @@ struct UpdateWindow: View {
           .buttonStyle(.plain).font(.custom("Inter", size: 13).weight(.semibold)).foregroundStyle(Color(nsColor: UpdatePalette.accentFillNS))
           .accessibilityIdentifier("update-details")
       }
+      if let ask = s.forIT {
+        CopyForIT(ask: ask).buttonStyle(.plain).font(.custom("Inter", size: 13).weight(.semibold)).foregroundStyle(Color(nsColor: UpdatePalette.accentFillNS))
+      }
       if let note = controller.checkNote {
         Text(note)
           .font(.custom("Inter", size: 14))

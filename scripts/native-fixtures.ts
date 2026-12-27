@@ -200,7 +200,15 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   mac_settings_open: macOpen,
   mac_settings: macState,
   mac_settings_result: { ...macResult, ok: false, reason: 'needs_click' },
-  mac_agent_now: { type: 'mac_agent_now', stopped: true, height: 96 },
+  mac_agent_now: {
+    type: 'mac_agent_now',
+    stopped: true,
+    height: 96,
+    network: {
+      reason: 'Your network does not let Talos through.',
+      ask: 'Please let this Mac reach talos.example.com on port 443, WebSocket included.',
+    },
+  },
   ready: { type: 'ready', shell_api: 1, features: ['notify', 'badge', 'haptic'], signed_in: false },
   notify: { type: 'notify', title: 'Talos', body: 'Your build finished.', navigate: '/t/general', tag: 'general' },
   badge: { type: 'badge', count: 3 },

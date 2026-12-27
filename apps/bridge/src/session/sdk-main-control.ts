@@ -18,6 +18,7 @@ import { realClock } from '../clock.ts'
 import type { BridgeContext } from '../context.ts'
 import { DeviceStore } from '../devices.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { noServer } from '../local-lines.ts'
 import { sdkMainState } from '../main-wake.ts'
 import { NOT_GOING_ON_LINE } from '../sdk-thread/owner-stop.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
@@ -113,7 +114,10 @@ export async function takeMainControl(
   if (!parsed.success || typeof epoch !== 'string') return
   const f = parsed.data
   if (f.action !== 'stop' && f.action !== 'compact' && f.action !== 'agent_stop') return
-  const key = new DeviceStore(join(home, 'devices.json')).pinnedKey(f.device_id)
+  const pinned = (name: string) => new DeviceStore(join(home, name)).pinnedKey(f.device_id)
+  // the Stop of the chat window on a Mac without a relay is signed by the Mac app's own key (local-chat.ts): a Stop, and nothing else
+  const local = f.action === 'stop' && noServer({ ...process.env, TALOS_APP_HOME: home })
+  const key = pinned('devices.json') ?? (local ? pinned(join('run', 'chat-device.json')) : undefined)
   if (!key || !(await verifyOwnerFrame(frame, key))) return
   const db = new Database(join(home, 'history.sqlite'), { readwrite: true })
   try {

@@ -6,9 +6,11 @@ import Foundation
 public enum ProvisionProgress {
   /// (starts at, ends at), in percent. The agent's own folder follows the provisioner (`agentFolder`; its one installer run adds the scheduler too), then `extras`.
   static let shares: [CloneProvisioner.Step: (Int, Int)] = [
-    .developerTools: (0, 6), .lookup: (6, 10), .clone: (10, 40), .verify: (40, 44), .claude: (44, 62), .prerequisites: (62, 68),
+    .developerTools: (0, 6), .lookup: (6, 10), .clone: (10, 40), .verify: (40, 44), .claude: (44, claudeIn), .prerequisites: (62, 68),
     .dependencies: (68, 86), .record: (86, 88),
   ]
+  /// From here on Claude is on this Mac and new enough.
+  public static let claudeIn = 62
   public static let agentFolder = (88, 96)
   public static let extras = (96, 100)
 

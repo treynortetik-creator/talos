@@ -25,7 +25,8 @@
 #  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
 #  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
 #     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
-#     main are unmoved, the downloaded zip and disk image (Talos.dmg too, the name README's button opens) are the built ones and Gatekeeper accepts them. That writes the verify marker.
+#     main are unmoved, the downloaded zip and disk image (Talos.dmg too, the name README's button opens) are the built ones and Gatekeeper accepts them, and the
+#     unpacked app starts and passes its own --selftest. That writes the verify marker.
 #  5. promote: only with the verify marker for this sha: the release is made the latest and its title loses "(release candidate)", the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
 # Resume: run the same command again. Markers are <state>/release-<version>/step-N.done, each starting with the sha. The state folder is
@@ -424,6 +425,11 @@ if mhas 4; then say "done before (marker), skipped"; else
   cmp -s "$SCR/t.zip" "$ZIP" || refuse "the downloaded zip is not the zip that was built"
   ditto -x -k "$SCR/t.zip" "$SCR/x" >/dev/null 2>&1 || refuse "could not unpack the downloaded zip"
   spctl -a -vv -t exec "$SCR"/x/*.app >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the app: $(head -1 "$SCR/spctl.log")"
+  # The app a person downloads must really start (#974): its own check, in made-up folders, for at most a minute. No window opens.
+  mkdir -p "$SCR/home" || refuse "could not make a temp folder"
+  HOME="$SCR/home" TALOS_APP_HOME="$SCR/home/talos" TALOS_AGENT_DIR="$SCR/home/agent" CLAUDE_CONFIG_DIR="$SCR/home/claude" \
+    perl -e 'alarm shift; exec @ARGV or exit 127' 60 "$SCR/x/Talos.app/Contents/MacOS/Talos" --selftest </dev/null >"$SCR/start.log" 2>&1 \
+    || refuse "the downloaded app does not start or fails its own check: $(tail -1 "$SCR/start.log")"
   DMG="${ZIP%.zip}.dmg"
   [ -f "$DMG" ] || refuse "no built disk image in $OUT"
   curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$DMG")" 2>/dev/null || refuse "could not download the release disk image"
@@ -432,6 +438,6 @@ if mhas 4; then say "done before (marker), skipped"; else
   cmp -s "$SCR/stable.dmg" "$DMG" || refuse "the downloaded Talos.dmg is not the disk image that was built"
   spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the disk image: $(head -1 "$SCR/spctl.log")"
   mwrite 4
-  say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and disk image, Gatekeeper accepts them"
+  say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and disk image, Gatekeeper accepts them, the downloaded app starts"
 fi
 echo "release-cut: cut done for $VER at ${SHA:0:7}. Zip: $(ls "$OUT"/*.zip 2>/dev/null | head -1). After the verify: scripts/release-cut.sh promote $VER"

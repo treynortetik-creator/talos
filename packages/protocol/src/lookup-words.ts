@@ -1,7 +1,7 @@
 // Fixed sentences for the look-ups of two well-known connectors, mail and calendar, so such a card stays calm while the explanation is
 // still coming or did not come. Only for the actions named here, by their whole name, and only when every field has words: any other
 // action, field or value gives null, and the card says what it says of any connector. Nothing here writes or sends. Pure.
-import { ordinaryText, SECRET_LIKE } from '@talos-app/protocol'
+import { ordinaryText, SECRET_LIKE } from './index.ts'
 
 type Kind = 'events' | 'calendars' | 'mail' | 'labels'
 const LOOKUPS: Readonly<Record<string, Kind>> = {

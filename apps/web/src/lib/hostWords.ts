@@ -184,6 +184,10 @@ export const PAIR_WAYS = 'on a Mac, open the Talos app and use the code or setup
  */
 export const MAC_APP_CONNECT =
   'In the Talos menu bar item on this Mac, choose Connect this Mac…, or Set up Talos… if it says that.'
+/** The button for the same in that window: the app makes the code and shows the four words in its small window. */
+export const CONNECT_THIS_MAC = 'Connect this Mac'
+export const AGENT_IS_HERE = 'Your agent is on this Mac. Connect this window to it.'
+export const USE_A_LINK = 'Use a link or code instead'
 /** A phone or another browser, for a Mac: the Mac makes the link. */
 export const CONNECT_A_PHONE = 'Connect a phone…'
 /** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, on your Mac, open…"). */

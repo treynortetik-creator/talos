@@ -18,9 +18,14 @@ struct JoinServerContent: View {
   var joined: JoinServerButtons
   var title = JoinCopy.title
   var intro = JoinCopy.body
+  /// First setup: "What is an invite?" stands under the empty field instead of the line for a lost link.
+  var explains = false
   var back: (() -> Void)?
+  /// Talos's code is there: going back to an earlier server needs it.
+  var mayUndo = true
   @FocusState private var fieldFocused: Bool
   @State private var paste = JoinPasteOffer()
+  @State private var explaining = false
 
   private var phase: JoinScreen.Phase { model.screen.phase }
   /// Once joined, the title says so instead of still asking for the link.
@@ -79,15 +84,23 @@ struct JoinServerContent: View {
         paste.look(model.clipboardHasText)
       }
       VStack(spacing: 2) {
-        Text(model.screen.fieldLine ?? JoinCopy.lost).font(OB.body(model.screen.canJoin ? 18 : 14, model.screen.canJoin ? .semibold : .regular))
-          .foregroundStyle(model.screen.canJoin ? OB.ink : OB.muted).multilineTextAlignment(.center)
-          .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("join-line")
+        if explains, model.screen.fieldLine == nil {
+          Button(JoinCopy.whatInvite) { explaining = true }.buttonStyle(LinkStyle()).accessibilityIdentifier("join-what")
+            .popover(isPresented: $explaining, arrowEdge: .bottom) {
+              Text(JoinCopy.whatInviteAnswer).font(OB.body(14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                .frame(width: 320, alignment: .leading).padding(16).foregroundStyle(OB.ink).background(OB.paper)
+            }
+        } else {
+          Text(model.screen.fieldLine ?? JoinCopy.lost).font(OB.body(model.screen.canJoin ? 18 : 14, model.screen.canJoin ? .semibold : .regular))
+            .foregroundStyle(model.screen.canJoin ? OB.ink : OB.muted).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("join-line")
+        }
         if let host = model.screen.fieldHost { address(host) }
       }
       .frame(maxWidth: 480, minHeight: 44)
       Button(JoinCopy.joinButton) { model.send(.join) }.buttonStyle(PillStyle(height: 52, padding: 36, size: 17))
         .keyboardShortcut(.defaultAction).disabled(!model.screen.canJoin).accessibilityIdentifier("join-button")
-      if let host = model.undoHost {
+      if mayUndo, let host = model.undoHost {
         Button(JoinCopy.goBack(host: host)) { model.askUndo() }.buttonStyle(LinkStyle()).accessibilityIdentifier("join-undo")
       }
     }

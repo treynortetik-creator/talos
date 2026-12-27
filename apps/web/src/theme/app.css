@@ -186,6 +186,10 @@ a {
 .prose-talos ol {
   list-style: decimal;
 }
+/* a list that starts at 100 or more ("2026."): room for the longer number, so it is not cut off at the edge */
+.prose-talos ol.md-wide-numbers {
+  padding-left: 3.2em;
+}
 .prose-talos li {
   margin: 0.2em 0;
 }

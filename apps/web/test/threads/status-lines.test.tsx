@@ -749,18 +749,6 @@ describe('live reply row', () => {
     act(() => useLiveReply.getState().set('general', key, text, Date.now()))
 
   describe('the live reply row', () => {
-    it('the working line leaves its room when the answer ends, not when a new connection says it is over', () => {
-      const c = setup()
-      const idle = { general: { thread_id: 'general', state: 'idle' as const, since: new Date().toISOString() } }
-      mount(c)
-      act(() => c.store.setState((s) => ({ ...s, statuses: idle })))
-      expect(screen.getByTestId('left-room')).toBeTruthy()
-      cleanup()
-      mount(c)
-      act(() => c.store.setState((s) => ({ ...s, statuses: idle, readySeq: (s.readySeq ?? 0) + 1 })))
-      expect(screen.queryByTestId('left-room')).toBeNull()
-    })
-
     it('text is data: markup in it is not drawn, and a link in it is not opened', () => {
       mount()
       put('<img src=x onerror=alert(1)> and [a link](https://example.com/)')

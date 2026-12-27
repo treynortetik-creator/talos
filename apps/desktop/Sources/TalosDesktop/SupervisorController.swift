@@ -243,10 +243,36 @@ final class SupervisorController: ObservableObject {
     applyDesktopHandoff()  // the bridge may have left a file while the app was quit
   }
 
+  /// What the menu under the Talos head reads as it is drawn, beside `status`: some of it stands in files, which announce nothing.
+  private struct MenuReads: Equatable {
+    var facts: StatusMenuModel.Facts
+    var place: AgentPlace
+    var helperStopped: Bool
+    var holdsLock: Bool
+  }
+  private var menuReads: MenuReads?
+
+  /// `@Published` announces every assignment, equal or not, and all that shows the agent is then worked out again. So it is assigned when it
+  /// differs, or when what the closed menu will show differs. While one of our own windows or the page's Mac settings are open, it is every
+  /// second: they read more files than the menu does.
+  private func showStatus() {
+    let now = supervisor.status
+    let changed = now != status
+    if changed { status = now }  // before the menu's reads: they start from it
+    let reads = MenuReads(
+      facts: menuFacts(web: .shared, status: .shared, helper: .shared), place: agentPlace, helperStopped: sdkHelperStoppedNow,
+      holdsLock: supervisor.holdsSessionLock)
+    let differ = reads != menuReads
+    menuReads = reads
+    let open = WebController.shared.macPanel.isShown
+      || NSApp?.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is WebNSWindow) && !($0 is TerminalNSWindow) } == true
+    if !changed, differ || open { status = now }
+  }
+
   /// The once-a-second look: the supervisor's status, whether a thread session runs, the thread sessions' menu line, and whether
   /// desktop.json now names another Talos home. Lock reads only; nothing here waits on a queue.
   func refreshNow() {
-    status = supervisor.status
+    showStatus()
     if configured { MovedAwayController.shared.look(model: self) }
     if let w = workers {
       WorkersRunningPoll.poll(w) { running in if self.workersRunning != running { self.workersRunning = running } }

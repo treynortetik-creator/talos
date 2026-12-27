@@ -17,6 +17,20 @@ public enum AgentFolderSetup {
     ["\(repo)/install.sh", "--agent-dir", dir, "--no-app", "--yes"] + (restored ? ["--repoint"] : [])
   }
 
+  /// Whether `dir` holds what a stopped first install left: `mark` names it, and the installer had not come to its version stamp. When nothing
+  /// is in `dir` yet, writes that mark for the run that starts now.
+  public static func cutShort(dir: String, mark: String) -> Bool {
+    let fm = FileManager.default
+    let names = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { $0 != ".DS_Store" }
+    var st = stat()
+    guard lstat(dir, &st) == 0, !names.isEmpty else {
+      try? fm.createDirectory(atPath: (mark as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+      try? dir.write(toFile: mark, atomically: true, encoding: .utf8)
+      return false
+    }
+    return (st.st_mode & S_IFMT) == S_IFDIR && !names.contains(".talos-version") && (try? String(contentsOfFile: mark, encoding: .utf8)) == dir
+  }
+
   /// "Update it": the same installer with its own `--apply` (it repairs, adopts and installs without a terminal; `--yes` is already in
   /// `installArguments`). Run with the app's scrubbed environment: it refuses inside an agent session.
   public static func updateArguments(repo: String, dir: String) -> [String] {

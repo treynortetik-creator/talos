@@ -23,6 +23,7 @@
   chronos claim-event <id> <hash>      atomic claim for one event run: CLAIMED | ALREADY_DONE | RUNNING_ELSEWHERE
   chronos record --raw ... --id ...    usage meter: turn a stream-json run into its log and a runs.jsonl row (used by the run script)
   chronos runlog open|stall|wait-notify ...   run bookkeeping for the run script and the tick (run id + owner file, launch stall, session-wait notice)
+  chronos runlog interrupt --reason moved|removed   end every background run that is going and record why (Talos: the agent moved to another Mac, or Talos was removed); exit 1 when one is left
   chronos disable-once <id> [date]    switch a finished one-shot job off
   chronos notice <id> <date> <log> <report> [status]
   chronos api <verb>                   the JSON interface for other programs (version, snapshot, detail, validate, apply, pause,

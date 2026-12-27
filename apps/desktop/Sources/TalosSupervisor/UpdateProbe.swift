@@ -26,11 +26,12 @@ extension AutoUpdater {
       audit("probe", ["result": "bad_feed"])
       return .problem(.other)
     }
-    guard let bytes = hooks.fetch(mURL, ReleaseManifest.maxBytes, timeout), let sig = hooks.fetch(sURL, ReleaseManifest.maxSigBytes, timeout)
-    else {
+    let bytes = hooks.fetch(mURL, ReleaseManifest.maxBytes, timeout)
+    guard let bytes, let sig = hooks.fetch(sURL, ReleaseManifest.maxSigBytes, timeout) else {
       let off = hooks.offline()
-      audit("probe", ["result": off ? "offline" : "fetch_failed"])
-      return .problem(off ? .offline : .server)
+      let network = off ? nil : hooks.blocked(bytes == nil ? mURL : sURL)
+      audit("probe", ["result": off ? "offline" : network == nil ? "fetch_failed" : "network_blocks"])
+      return .problem(network.map { .network($0) } ?? (off ? .offline : .server))
     }
     switch ReleaseManifest.verify(bytes, sig: sig, trust: keyring()) {
     case .failure(let why):

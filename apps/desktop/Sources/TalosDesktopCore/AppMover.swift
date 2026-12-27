@@ -20,6 +20,17 @@ public enum AppMoveCopy {
   public static func failed(_ why: String) -> String {
     "\(why) You can drag Talos into your Applications folder yourself, then open it from there."
   }
+  /// The folder refused: dragging Talos there by hand would be refused too, so this names what works.
+  public static func noWrite(_ dir: String, other: String?) -> String {
+    let way = other.map { "Drag Talos into \($0) instead, then open it from there." }
+    return "Talos may not write to \(dir). " + (way ?? "Ask someone who is an administrator of this Mac to put Talos there, then open it from there.")
+  }
+  public static let copiedNotOpened = "Talos is in your Applications folder now, but it didn't open by itself. Open it there."
+  /// Talos moves itself out of its disk image on a first install: what stands on the screen meanwhile.
+  public static let moving = "Talos is going into your Applications folder\u{2026}"
+  public static let movingNext = "It opens by itself in a moment."
+  /// A whole sentence with its own way out: dragging Talos over by hand would need the same room.
+  public static let full = "There isn't enough free space on this Mac for Talos. Make some room, then open Talos again."
   /// The same failure for a copy that was already in /Applications: the owner did drag it there, so that advice would send them in a circle.
   public static func failedFromSystemFolder(_ why: String) -> String {
     "\(why) Talos keeps running from /Applications, where it can't update itself. Talos won't say this again."
@@ -37,7 +48,8 @@ public enum AppMoveCopy {
   }
   public static let all = [
     title, bodyElsewhere, bodyTemporary, failedFromSystemFolder("x"), move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
-    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"),
+    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"), moving, movingNext, full, copiedNotOpened,
+    noWrite("x", other: nil), noWrite("x", other: "y"),
   ]
 }
 
@@ -87,6 +99,11 @@ public enum AppVersion {
     return 0
   }
 
+  /// The very same version: short version and build. One that is missing or not a number: we cannot tell, so false.
+  public static func isSame(_ a: BundleFacts, _ b: BundleFacts) -> Bool {
+    compare(a.shortVersion, b.shortVersion) == 0 && compare(a.buildVersion, b.buildVersion) == 0
+  }
+
   /// `existing` is OLDER than `mine`: the short version decides; the build number only breaks a tie between equal short versions
   /// (builds are not comparable across releases: 0.1.11 shipped build 5217.88, 0.1.18 shipped 412). A short version or a tie-break
   /// build that is missing or not a number means we cannot tell, so the answer is false (never replace).
@@ -123,6 +140,8 @@ public enum AppMover {
     public var ownedByMe: (String) -> Bool
     /// Asks once whether an older Talos that is not the same signer's may be replaced. false: leave it.
     public var confirmReplace: () -> Bool
+    /// Half copies in a folder whose Talos is gone (it was ended while it copied).
+    public var leftovers: (_ dir: String) -> [String] = { _ in [] }
 
     public init(
       isWritableDir: @escaping (String) -> Bool, exists: @escaping (String) -> Bool, makeDir: @escaping (String) -> Bool,
@@ -158,6 +177,8 @@ public enum AppMover {
     /// The older Talos at the destination is running and did not quit in time; nothing was changed. Carries the folder.
     case wontQuit(dir: String)
     case failed(String)
+    /// The destination folder may not be written to. `other`: the other Applications folder, when that one can be.
+    case noWrite(dir: String, other: String?)
     /// This copy already is the one at the destination (the same folder through a link): nothing was changed and nothing should open.
     case alreadyInstalled
   }
@@ -183,7 +204,24 @@ public enum AppMover {
     return p == downloads || p.hasPrefix(downloads + "/")
   }
 
-  public static func move(from source: String, home: String, seam: Seam, tag: String = UUID().uuidString.prefix(8).lowercased()) -> Outcome {
+  static let tempPrefix = ".Talos-moving-"
+  /// The hidden copy's name says which process makes it, so a half one can be told from one still being made.
+  public static func freshTag() -> String { "\(ProcessInfo.processInfo.processIdentifier)-" + UUID().uuidString.prefix(8).lowercased() }
+
+  /// The process that makes a hidden copy, from the copy's name; nil for a name without one.
+  static func maker(of name: String) -> Int32? {
+    guard name.hasPrefix(tempPrefix) else { return nil }
+    return name.dropFirst(tempPrefix.count).split(separator: "-").first.flatMap { Int32($0) }
+  }
+
+  static func isOutOfSpace(_ e: Error) -> Bool {
+    let n = e as NSError
+    if n.domain == NSCocoaErrorDomain, n.code == NSFileWriteOutOfSpaceError { return true }
+    if n.domain == NSPOSIXErrorDomain, n.code == Int(ENOSPC) || n.code == Int(EDQUOT) { return true }
+    return (n.userInfo[NSUnderlyingErrorKey] as? Error).map(isOutOfSpace) ?? false
+  }
+
+  public static func move(from source: String, home: String, seam: Seam, tag: String = freshTag()) -> Outcome {
     let name = (source as NSString).lastPathComponent
     let dest = destination(home: home, name: name)
     let dir = (dest as NSString).deletingLastPathComponent
@@ -194,12 +232,15 @@ public enum AppMover {
     {
       return .alreadyInstalled
     }
-    if !seam.exists(dir), !seam.makeDir(dir) { return .failed("Talos couldn't make the folder \(dir).") }
-    guard seam.isWritableDir(dir) else { return .failed("Talos may not write to \(dir).") }
+    guard seam.exists(dir) || seam.makeDir(dir), seam.isWritableDir(dir) else {
+      let other = ["/Applications", AppLocation.destinationFolder(home: home)].first { resolved($0) != resolved(dir) && seam.isWritableDir($0) }
+      return .noWrite(dir: dir, other: other)
+    }
 
     // what is already at the destination decides everything before a byte is copied
     var oldTrashed: String?
-    if seam.exists(dest) {
+    let wasThere = seam.exists(dest)
+    if wasThere {
       let there = seam.facts(dest)
       guard let there, let mine = seam.facts(source) else { return .kept(at: dest, isTalos: there?.bundleID == bundleID) }
       switch verdict(existing: there, mine: mine) {
@@ -216,9 +257,17 @@ public enum AppMover {
     }
 
     // copy beside the final place under a hidden name, so the Applications folder never holds a half copy under Talos's own name
-    let temp = dir + "/.Talos-moving-\(tag).app"
+    for half in seam.leftovers(dir) { seam.remove(half) }
+    let temp = dir + "/" + tempPrefix + tag + ".app"
+    // a second Talos started meanwhile was quicker: its copy stays, and this one's goes
+    func otherWasFirst() -> Outcome? {
+      guard !wasThere, seam.exists(dest) else { return nil }
+      seam.remove(temp)
+      return .kept(at: dest, isTalos: seam.facts(dest)?.bundleID == bundleID)
+    }
     do { try seam.copy(source, temp) } catch {
       seam.remove(temp)
+      if isOutOfSpace(error) { return .failed(AppMoveCopy.full) }
       return .failed("Copying Talos into \(dir) didn't work.")
     }
     guard seam.stripQuarantine(temp) else {
@@ -226,6 +275,7 @@ public enum AppMover {
       seam.remove(temp)
       return .failed("Talos copied itself but couldn't clear the download flag on the copy, so it didn't use it.")
     }
+    if let kept = otherWasFirst() { return kept }
     if seam.exists(dest) {
       guard let t = seam.trash(dest) else {
         seam.remove(temp)
@@ -234,6 +284,7 @@ public enum AppMover {
       oldTrashed = t
     }
     do { try seam.rename(temp, dest) } catch {
+      if let kept = otherWasFirst() { return kept }
       seam.remove(temp)
       if let t = oldTrashed {
         if seam.restore(t, dest) { return .failed("Talos couldn't finish putting itself in \(dir), and put the older Talos back.") }
@@ -243,10 +294,11 @@ public enum AppMover {
     }
     // A copy run from ~/Downloads stays there: the Trash step would need that folder, and macOS asks the owner about it. A copy in
     // /Applications goes to the Trash only when its folder is writable (a standard user can't) and this user owns the bundle (on a shared
-    // Mac, another admin's copy must not land in this user's Trash); otherwise it stays, and nothing offers it again (#1422).
+    // Mac, another admin's copy must not land in this user's Trash); otherwise it stays, and nothing offers it again (#1422). A disk image
+    // can't be written to: the copy in it stays too.
     let trashable = !AutoUpdate.isTranslocated(source) && !isInDownloads(source, home: home)
-      && (!AppLocation.isSystemApplications(source)
-        || (seam.isWritableDir((source as NSString).deletingLastPathComponent) && seam.ownedByMe(source)))
+      && seam.isWritableDir((source as NSString).deletingLastPathComponent)
+      && (!AppLocation.isSystemApplications(source) || seam.ownedByMe(source))
     let original = trashable && seam.trash(source) != nil
     return .moved(to: dest, originalTrashed: original)
   }
@@ -272,7 +324,7 @@ public enum AppMover {
     trash: ((String) -> String?)? = nil, terminate: @escaping (String) -> Bool = { _ in false }, confirmReplace: @escaping () -> Bool = { false }
   ) -> Seam {
     let fm = FileManager.default
-    return Seam(
+    var seam = Seam(
       isWritableDir: { fm.isWritableFile(atPath: $0) },
       exists: { fm.fileExists(atPath: $0) },
       makeDir: { (try? fm.createDirectory(atPath: $0, withIntermediateDirectories: true)) != nil },
@@ -302,24 +354,69 @@ public enum AppMover {
         var st = stat()
         return stat(p, &st) == 0 && st.st_uid == getuid()
       })
+    seam.leftovers = { dir in
+      ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { maker(of: $0).map { !AppQuitWait.pidAlive($0) } ?? false }.map { dir + "/" + $0 }
+    }
+    return seam
   }
 }
 
-/// Opens the moved app once this one has quit. A plain open (no rescue flag): the new copy starts as a normal launch.
+/// The disk image a new Mac opens: `make-dmg.sh` names it "Talos <version> Installer", and it is always read-only.
+public enum TalosDiskImage {
+  struct Mount: Equatable {
+    var from: String
+    var on: String
+    var readOnly: Bool
+  }
+
+  static func mount(of path: String) -> Mount? {
+    var s = statfs()
+    guard statfs(path, &s) == 0 else { return nil }
+    func text<T>(_ field: T) -> String {
+      withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+    return Mount(from: text(s.f_mntfromname), on: text(s.f_mntonname), readOnly: s.f_flags & UInt32(MNT_RDONLY) != 0)
+  }
+
+  /// Where the app really stands: macOS may run it from a temporary copy, a mount that names the real place. nil: it can't be told.
+  static func realPath(of bundlePath: String, mount: (String) -> Mount?) -> String? {
+    guard AutoUpdate.isTranslocated(bundlePath) else { return bundlePath }
+    return mount(bundlePath).flatMap { $0.from.hasPrefix("/") ? $0.from : nil }
+  }
+  public static func realPath(of bundlePath: String) -> String? { realPath(of: bundlePath, mount: mount) }
+
+  /// Where the image is mounted that this app was started from; nil: it was started from somewhere else.
+  static func volume(of bundlePath: String, mount: (String) -> Mount?) -> String? {
+    guard let m = realPath(of: bundlePath, mount: mount).flatMap(mount) else { return nil }
+    let name = (m.on as NSString).lastPathComponent
+    guard m.readOnly, m.on == "/Volumes/" + name, name.hasPrefix("Talos "), name.contains(" Installer") else { return nil }
+    return m.on
+  }
+  public static func volume(of bundlePath: String) -> String? { volume(of: bundlePath, mount: mount) }
+}
+
+/// Opens the moved app once this one has quit. A plain open (no rescue flag): the new copy starts as a normal launch. The disk image it came
+/// from is ejected after that, never by force: one that is still in use (a second copy runs from it) stays.
 public enum AppRelaunch {
   public static let script = """
-    pid="$1"; app="$2"; opener="$3"; settle="$4"; tries=0
+    pid="$1"; app="$2"; opener="$3"; settle="$4"; image="$5"; ejector="$6"; tries=0
     while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 300 ]; do sleep 0.2; tries=$((tries+1)); done
     sleep "$settle"
-    exec "$opener" "$app"
+    [ -n "$image" ] || exec "$opener" "$app"
+    "$opener" "$app" || exit 1
+    cd /; tries=0
+    until "$ejector" detach "$image" -quiet >/dev/null 2>&1 || [ "$tries" -ge 10 ]; do sleep "$settle"; tries=$((tries+1)); done
     """
-  public static func arguments(pid: Int32, app: String, opener: String = "/usr/bin/open", settle: String = "1") -> [String] {
-    ["-c", script, "talos-move-relaunch", String(pid), app, opener, settle]
+  public static func arguments(
+    pid: Int32, app: String, opener: String = "/usr/bin/open", settle: String = "1", image: String? = nil, ejector: String = "/usr/bin/hdiutil"
+  ) -> [String] {
+    ["-c", script, "talos-move-relaunch", String(pid), app, opener, settle, image ?? "", ejector]
   }
 }
 
 /// The question at launch: ask once when the app runs from a place that breaks updates and start-at-login, move on a yes, say so on any
-/// failure. The window, the relaunch and the "asked before" memory are handed in.
+/// failure. The window, the relaunch and the "asked before" memory are handed in. `stop` runs after a failure was said: Talos quits there
+/// when it runs from its disk image, since a setup from the image would break as soon as the image is ejected.
 public enum AppMoveOffer {
   public enum Result: Equatable, Sendable {
     case notNeeded
@@ -331,6 +428,17 @@ public enum AppMoveOffer {
     /// A Talos (or another app) already sits at the destination and was left alone.
     case kept(String)
     case failed(String)
+  }
+
+  /// Nothing of Talos is on this Mac yet: no settings, and no app of this name in either Applications folder.
+  public static func isFirstInstall(home: String, name: String, configPath: String, exists: (String) -> Bool) -> Bool {
+    ![configPath, AppMover.destination(home: home, name: name), "/Applications/" + name].contains(where: exists)
+  }
+
+  /// On a first install, Talos started from its disk image goes into Applications without a question: there is one sensible answer. A
+  /// "Do not move" from before still stands.
+  public static func movesByItself(image: String?, firstInstall: Bool, declinedBefore: Bool) -> Bool {
+    image != nil && firstInstall && !declinedBefore
   }
 
   static func sameApp(_ a: String, _ b: String) -> Bool {
@@ -356,7 +464,8 @@ public enum AppMoveOffer {
     ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (String) -> Void, activateOther: () -> Void,
     rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void, otherPath: String? = nil,
     facts: (String) -> BundleFacts? = { _ in nil }, alertedBefore: (AlertKind) -> Bool = { _ in false },
-    rememberAlerted: (AlertKind) -> Void = { _ in }, forgetAlerted: () -> Void = {}
+    rememberAlerted: (AlertKind) -> Void = { _ in }, forgetAlerted: () -> Void = {}, byItself: Bool = false,
+    startedFrom: String? = nil, stop: () -> Void = {}
   ) -> Result {
     guard let reason = AppLocation.moveReason(bundlePath: bundlePath, home: home, isRelease: isRelease) else { return .notNeeded }
     // a second copy is never started beside the first, and never asks a question the running one already settled; except a copy sitting
@@ -370,6 +479,17 @@ public enum AppMoveOffer {
     func result(_ r: Result) -> Result {
       if replacing { activateOther() }
       return r
+    }
+    // this very version is in Applications already, and nothing runs: there is nothing to move and nothing to ask, that one opens. Never
+    // the copy this one is itself: macOS may run it from a temporary place, and it would open again and again
+    let name = (bundlePath as NSString).lastPathComponent
+    if !otherInstanceRunning, let from = startedFrom ?? (reason == .temporary ? nil : bundlePath), let mine = facts(bundlePath), mine.bundleID == AppMover.bundleID,
+      let same = [AppMover.destination(home: home, name: name), "/Applications/" + name].first(where: { at in
+        !sameApp(at, from) && facts(at).map { $0.bundleID == AppMover.bundleID && AppVersion.isSame($0, mine) } ?? false
+      })
+    {
+      relaunch(same)
+      return .kept(same)
     }
     // a copy that is not temporary, already declined: not asked again. A temporary copy is asked every time: it cannot update.
     // A copy the owner dragged into /Applications is not asked: they just did the move, and it only needs the other folder (#1422). An
@@ -388,7 +508,7 @@ public enum AppMoveOffer {
       }
       report(title, message)
     }
-    if !silent {
+    if !silent, !byItself {
       guard ask(reason) else {
         if reason != .temporary { rememberDecline() }
         return result(.declined)
@@ -404,7 +524,7 @@ public enum AppMoveOffer {
       // this very app, reached through a link: nothing to say and nothing to open
       if sameApp(at, bundlePath) { return result(.kept(at)) }
       // the copy left in /Applications that is opened again: the one in ~/Applications is the one that runs, with no word about it
-      if !(silent && isTalos) { say(.keptOther, AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther) }
+      if !((silent || byItself) && isTalos) { say(.keptOther, AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther) }
       if isTalos, !replacing, !sameApp(at, bundlePath) { relaunch(at) }
       return result(.kept(at))
     case .keptOlder(let at):
@@ -414,10 +534,20 @@ public enum AppMoveOffer {
       // said in its own words: the "drag Talos in yourself" advice does not fit a copy that is merely still running
       let why = AppMoveCopy.wontQuit(dir)
       report(AppMoveCopy.failedTitle, why)
-      return result(.failed(why))
+      let r = result(.failed(why))
+      stop()
+      return r
+    case .noWrite(let dir, let other):
+      let why = AppMoveCopy.noWrite(dir, other: other)
+      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.failedFromSystemFolder("Talos may not write to \(dir).") : why)
+      let r = result(.failed(why))
+      stop()
+      return r
     case .failed(let why):
-      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.failedFromSystemFolder(why) : AppMoveCopy.failed(why))
-      return result(.failed(why))
+      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.failedFromSystemFolder(why) : why == AppMoveCopy.full ? why : AppMoveCopy.failed(why))
+      let r = result(.failed(why))
+      stop()
+      return r
     case .alreadyInstalled:
       return result(.notNeeded)
     }

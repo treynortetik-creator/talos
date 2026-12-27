@@ -22,6 +22,7 @@ import {
   supervisePlist,
 } from '../../src/supervisor/launchd.ts'
 import { ASK_SCHEDULES_FILE } from '../../src/supervisor/launchd-off-all.ts'
+import { REPO_DIR } from '../../src/version.ts'
 
 const UID = 501
 const dirs: string[] = []
@@ -431,6 +432,14 @@ it('the agent moved to another Mac: nothing sets the helper up again, and a serv
   const relay = join(s.unitDir, 'com.talos.relay-local.plist')
   writeFileSync(relay, `<string>${join(s.home, 'relay-local/data')}</string>`)
   noteMovedAway(s.home, { key_id: readKeyPublic(join(s.home, 'bridge.key'))?.keyId ?? '' })
+  // Talos's scheduler, its timer out by now: "off" is said only when no schedule runs any more
+  const chronos = join(s.userHome, '.config/chronos')
+  for (const d of [chronos, join(s.userHome, '.config/talos')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(chronos, 'config.json'), '{}')
+  writeFileSync(join(s.userHome, '.config/talos/chronos-dir'), join(REPO_DIR, 'apps/chronos'))
+  const said = ['STILL RUNNING claim-daily', 'NOTHING RUNS']
+  s.deps.offAll = { raw: {}, endRuns: async (_, e) => (e.HOME === s.userHome ? (said.shift() ?? null) : null) }
+  expect(await s.run('off', '--all', '--moved')).toBe(1)
   expect(await s.run('off', '--all', '--moved')).toBe(0)
   expect([existsSync(relay), s.loaded.has(SUPERVISE_LABEL), await s.run('install')]).toEqual([true, false, 1])
   await key()
@@ -795,6 +804,7 @@ describe('off --all (Remove Talos from this Mac)', () => {
     s.deps.offAll = {
       raw: {},
       uninstallScheduler: async (script) => done.push(script.split('/').slice(-3).join('/')),
+      endRuns: async (_, _env, why) => (why === 'removed' ? 'NOTHING RUNS' : null),
       relayOff: async () => {
         rmSync(relay)
         return 0

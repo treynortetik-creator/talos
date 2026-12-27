@@ -16,7 +16,7 @@ import {
   STEP_JOB_MAX_STEPS,
   TALOS_TOOL_NAMES,
   TALOS_TOOL_PREFIX,
-} from '@talos-app/protocol'
+} from './index.ts'
 
 const TITLE_VALUE_MAX = 60
 const LINE_MAX = 200

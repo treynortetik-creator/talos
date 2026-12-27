@@ -25,7 +25,10 @@ public struct ReadyFacts: Equatable, Sendable {
     public var planLabel: String?
     /// One plain sentence on why Talos will not start on this account; nil for an own login on a paid plan (Pro, Max, Team or Enterprise).
     public var problem: String?
-    public init(signedIn: Bool? = nil, planLabel: String? = nil, problem: String? = nil) {
+    /// Claude's server answered with this sign-in just now. False or nil: not known, since a saved sign-in may have run out.
+    public var checked: Bool?
+    public init(signedIn: Bool? = nil, planLabel: String? = nil, problem: String? = nil, checked: Bool? = nil) {
+      self.checked = checked
       self.signedIn = signedIn
       self.planLabel = planLabel
       self.problem = problem
@@ -48,7 +51,7 @@ public struct ReadyFacts: Equatable, Sendable {
     let a = o["account"] as? [String: Any]
     return ReadyFacts(
       claude: .init(found: found, version: c["version"] as? String, tooOld: c["tooOld"] as? Bool, installPhase: install),
-      account: a.map { .init(signedIn: $0["signedIn"] as? Bool, planLabel: $0["planLabel"] as? String, problem: $0["problem"] as? String) })
+      account: a.map { .init(signedIn: $0["signedIn"] as? Bool, planLabel: $0["planLabel"] as? String, problem: $0["problem"] as? String, checked: $0["checked"] as? Bool) })
   }
 }
 

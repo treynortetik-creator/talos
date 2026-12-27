@@ -12,12 +12,10 @@ public enum OnboardingCopy {
   /// `toolsRoute`: this setup gets Talos by a route that needs Apple's tools.
   public static func welcome(toolsRoute: Bool) -> String {
     "Talos gives you an agent: a Claude assistant that can do things for you on this Mac, not only chat. You need a paid Claude plan. "
-      + "Setup takes about 10 minutes" + (toolsRoute ? ", longer if your Mac first needs tools from Apple." : ".")
+      + "Setup takes about 5 to 10 minutes" + (toolsRoute ? ", longer if your Mac first needs tools from Apple." : ".")
   }
   public static let welcomeSteps = ["Talos gets itself ready", "You sign in to Claude", "You say hello"]
   public static let getStarted = "Get started"
-  /// Under the menu on Welcome, for the choice it shows.
-  public static func welcomeMode(_ m: PermissionMode) -> String { (m == .auto ? "Recommended. " : "") + m.settingsBlurb }
   public static let robotAlt = "Talos, the bronze robot"
 
   // 2 Getting Talos ready
@@ -25,12 +23,22 @@ public enum OnboardingCopy {
   public static let readyBody = "This can take several minutes. It goes on by itself, so you can do something else."
   /// While that runs, macOS announces the login items and checks what was downloaded: none of it asks the person for anything.
   public static let readyNotes = "macOS may show a few notes about Talos meanwhile. You don\u{2019}t have to do anything."
+  /// On the page after it: those notes stay at the top right of the screen, over whatever is there, until somebody closes them.
+  public static let notesOnTop = "macOS may show three notes about Talos at the top right. You can close them."
+  /// The one line under the invite and the sign-in while Talos still loads behind them.
+  public static func loading(pct: Int) -> String { "Talos is still loading: \(pct)%. macOS may show notes about it. You can close them." }
+  public static func loadingThenInvite(pct: Int) -> String { "Talos is still loading: \(pct)%. Then it uses your invite." }
+  public static let inviteNow = "Joining with your invite\u{2026}"
+  /// Kept back until the sign-in is over.
+  public static let loadingOffline = "The internet is gone. Talos waits for it, then goes on by itself."
+  public static let loadingStopped = "Loading has stopped. You see why after the sign-in."
+  public static let inviteLater = "Your invite needs a look. That comes after the sign-in."
   /// The three lines, each named for the work that runs while it spins (`OnboardingFlow.readyLines`).
   public static let readyLines = ["Downloading Talos", "Adding the tools it needs", "Setting up your agent"]
   public static let continueButton = "Continue"
   public static func stepLabel(_ n: Int) -> String { "Step \(n) of 3" }
 
-  // The last question: keep this Mac awake
+  // The last question for an agent from a copy: keep this Mac awake
   public static func awakeTitle(battery: Bool) -> String { battery ? "Keep this Mac awake while it's plugged in?" : "Keep this Mac awake?" }
   public static let awakeBody = "A sleeping Mac can't answer you."
   public static let awakeYes = "Yes, keep it awake"
@@ -102,6 +110,8 @@ public enum OnboardingCopy {
   public static let readinessStartHint = "Start Talos lights up when Claude is ready."
   public static let rowClaude = "Claude"
   public static let rowChecking = "Checking whether you\u{2019}re signed in to Claude\u{2026}"
+  public static let rowGettingClaude = "Getting Claude ready\u{2026}"
+  public static let rowSignedInWaits = "You\u{2019}re signed in. Talos checks it as soon as it has loaded."
   public static let rowInstalling = "Installing Claude on this Mac\u{2026}"
   public static let rowInstall = "Claude isn't on this Mac yet."
   public static let rowUpdate = "Claude on this Mac is out of date."
@@ -114,6 +124,12 @@ public enum OnboardingCopy {
   public static let rowAttention = "Talos can't use this Claude account. It needs a paid Claude plan."
   public static let rowUnreadable = "Talos couldn't check Claude on this Mac."
   public static let rowReady = "Ready"
+  /// A sign-in is saved, but nobody could tell whether it still works: before a start, and before this Mac takes the old one's place.
+  public static let rowNotChecked = "Signed in, not checked"
+  public static let rowSignInUnknown = "Not checked"
+  public static let rowSignInDoubt = "Claude didn\u{2019}t confirm that you are still signed in. Sign in again before this Mac takes over from the old one."
+  public static let signInAgainButton = "Sign in again"
+  public static let startAnyway = "Go on anyway"
   public static func rowReadyPlan(_ plan: String) -> String { "Ready \u{B7} \(plan)" }
   /// One small line under the row, only when there is a server (without one nobody is promised a phone).
   public static let phoneNext = "You can connect your phone after this."
@@ -125,7 +141,9 @@ public enum OnboardingCopy {
   // 3b Starting Talos (the agent starts before any pairing is offered)
   public static let startTitle = "Starting Talos"
   public static let startBody = "Talos is starting your agent on this Mac. This takes a moment."
-  public static let startConnecting = "Starting up\u{2026}"
+  public static let startConnecting = "Starting\u{2026}"
+  public static let stopStart = "Stop"
+  public static let stoppingStart = "Stopping\u{2026}"
   public static let startFailedTitle = "Talos couldn't start"
   public static let startAgain = "Start again"
   public static let copyDetails = "Copy details"
@@ -209,7 +227,7 @@ public enum OnboardingCopy {
   // Offline
   public static let offlineTitle = "You're offline"
   public static let offlineBody =
-    "Talos needs the internet to finish downloading. Check your Wi-Fi; Talos carries on by itself as soon as you're back online."
+    "The internet is gone. Talos waits for it, then goes on by itself."
   public static func offlinePaused(pct: Int) -> String { "Paused at \(pct)%" }
   public static let offlineSafe = "Nothing is lost"
   public static let offlineNote = "Talos checks again every few seconds. You can also try now."
@@ -240,23 +258,24 @@ public enum OnboardingCopy {
   /// Everything above that a screen can show, for the guard.
   public static var all: [String] {
     var s: [String] = [
-      windowTitle, welcomeTitle, welcomeBody, welcome(toolsRoute: false), getStarted, robotAlt, readyTitle, readyBody, readyNotes,
+      windowTitle, welcomeTitle, welcomeBody, welcome(toolsRoute: false), getStarted, robotAlt, readyTitle, readyBody, readyNotes, notesOnTop,
+      loading(pct: 40), loadingThenInvite(pct: 40), inviteNow, loadingOffline, loadingStopped, inviteLater, rowGettingClaude, rowSignedInWaits,
       continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
       phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairPointApp, pairMatch, pairNoMatch, pairFooter, pairCopyHint, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62),
-      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replaceHelperOnly, replacingHelper, dismissNotice, startNoServer, startNoStatus,
+      startTitle, startBody, startConnecting, stopStart, stoppingStart, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replaceHelperOnly, replacingHelper, dismissNotice, startNoServer, startNoStatus,
       startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macOfferBody, macConnect, macNeedsWords,
       macWordsInstead, macClosedFinish, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowChecking, rowInstalling, rowInstall, rowUpdate,
-      rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,
+      rowSignIn, rowAttention, rowUnreadable, rowReady, rowNotChecked, rowSignInUnknown, rowSignInDoubt, signInAgainButton, startAnyway, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,
       helloStatusConnected, helloStatusNoPhone,
       awakeTitle(battery: true), awakeTitle(battery: false), awakeBody, awakeYes, awakeYesBody, awakeNo, awakeNoBody, awakeLidNote,
     ]
-    s += AgentRestore.all + PastChatsCopy.all + PermissionMode.allCases.map(welcomeMode)
+    s += AgentRestore.all + PastChatsCopy.all
     s += readyLines + welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
     return s
   }

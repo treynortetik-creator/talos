@@ -34,7 +34,7 @@ test('no relay URL and no key: the live bridge stays up, lists and calls its too
   mkdirSync(home, { recursive: true })
   expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: home })).toBe(0)
   expect(existsSync(join(home, 'bridge.key'))).toBe(false)
-  const claude = server(home)
+  const claude = server(home, { TALOS_APP_HISTORY_DAYS: '30' })
   await claude.start()
   const tools = await claude.listTools()
   expect(tools.map((x) => x.name)).toContain('list_threads')
@@ -47,6 +47,7 @@ test('no relay URL and no key: the live bridge stays up, lists and calls its too
   expect(status.relay.connected).toBe(false)
   expect(existsSync(join(home, 'bridge.key'))).toBe(false)
   expect(readFileSync(join(home, 'bridge.log'), 'utf8')).toContain('no relay configured')
+  await waitFor(() => readFileSync(join(home, 'config.json'), 'utf8').includes('"chat_keep_days": 30')) // old chats are pruned here too
 })
 
 test('a relay added afterwards (init --relay-url) makes one key, keeps the settings, and the same install connects', async () => {

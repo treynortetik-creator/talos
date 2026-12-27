@@ -55,7 +55,7 @@ HOMEP="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
 LCTL=launchctl; DL=20
 # The kit updater limits the whole refresh to 300 seconds. Leave room for four 20-second checks
-# (stale unhold, hold, busy, final unhold), the two-second tick wait and two seconds for installer rollback.
+# (stale unhold, hold, busy, final unhold), five for the hand-over, the two-second tick wait and two seconds for installer rollback.
 INSTALL_DL=210
 LOG="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-refresh.log"
 log() { mkdir -p "$(dirname "$LOG")" 2>/dev/null; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null; }
@@ -111,6 +111,16 @@ if [ -n "$PY" ] && [ -f "$CFG" ] && [ -f "$SRC/bin/chronos-deadline.sh" ]; then
     log "the scheduler was left paused by an earlier refresh that didn't finish; the hold was lifted and it is running again"
   fi
 fi
+
+# A scheduler that an older Talos set up and left as if another timer ran its jobs is handed to Talos, once: the config then says so, and
+# nobody is asked again. Anything the owner did, or any other timer, keeps the question in the app (chronos_left_by_setup has the list).
+SCOPE="${SRC%/apps/chronos}/kit/scripts/install-chronos-scope.sh"
+if [ -n "$PY" ] && [ -f "$CFG" ] && [ -f "$SCOPE" ]; then (
+  . "$SCOPE"
+  chronos_left_by_setup "$SRC" "$PY" "$CFG" || exit 0
+  if ch_step 5 hand-over chronos_hand_over "$SRC" "$PY" "$CFG"; then log "Talos runs this scheduler's jobs now: an older setup had left it to another timer, and there is none"
+  else log "the scheduler could not be handed to Talos; it will be tried again on the next update"; fi
+) fi
 
 # 0. the clone an older kit made (apps/chronos/old-clone.sh decides; refresh-live.sh, kit/install.sh and the root ./install.sh all use it)
 REC_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir"

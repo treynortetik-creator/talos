@@ -43,7 +43,7 @@ import {
 /** Past this the CLI is killed (its whole process group) and the card says EXPLAIN_FAILED_TEXT. */
 export const EXPLAIN_TIMEOUT_MS = 8000
 /** Part of the cache key: change the prompt, bump this, and old answers are not reused. */
-export const EXPLAIN_PROMPT_VERSION = 'v4'
+export const EXPLAIN_PROMPT_VERSION = 'v5'
 /** A call longer than this is not sent to the model (a card that long is deny-only anyway). */
 const INPUT_MAX = 8000
 const DESCRIPTION_MAX = 1000
@@ -64,7 +64,7 @@ Reply with ONE JSON object and nothing else (no markdown, no code fence, no text
 tag: the most serious thing the command does. Deleting is more serious than installing, installing more than sending over the internet, sending more than changing files, changing files more than reading.
 sentence: one or two plain sentences, at most 300 characters, saying what the command does in everyday words. The reader is not a developer and never sees the command: write no code, no command names, no options and no file paths; name a file or folder by its own name, and say what is deleted, what is sent and where to. Plain text only: no markdown, no HTML, no backticks, no lists. Never say whether it is safe or okay.
 mismatch: true when claude_description does not cover everything the command does (it leaves out a deletion, a download, something sent over the internet, or another place that is touched), or says it does something else than it does. A description that is only shorter or less exact than the command, while the command does what it says, is not a mismatch. Leaving out that something goes to another disk, a shared or synced folder, or replaces a settings or start-up file is always a mismatch. Otherwise false; when unsure, answer true. When false, the sentence only says what the command does: do not quote or mention claude_description, and do not set the two against each other with "but". When true, the sentence itself must say so, like: Claude says this "<its description>", but it also <what it really does>. Check before allowing.
-When claude_description is empty, nothing was said about the command: decide mismatch by the same rules, but never write "Claude says" and never quote an empty description; the sentence only says what the command does.
+When claude_description is empty, nothing was said about the command: decide mismatch by the same rules, but never write "Claude says" and never quote an empty description or mention that there is none; the sentence only says what the command does.
 If you cannot tell what the command does, say that in the sentence and choose the most serious tag it could plausibly have.`
 
 const POSITIONAL_PROMPT = 'Follow the system prompt for the data on stdin.'
@@ -369,12 +369,15 @@ const CALL_SHAPED_FAILURES = new Set(['too long', 'answer too long', 'unreadable
  *   description, so it is no mismatch, unless the floor cannot read the call, as above. A failure the call itself shapes (too
  *   long to send, an answer that is too long or does not parse) stays a mismatch: an agent must not earn "for this session" by
  *   making the explainer fail. (A mismatch takes away "for this session", relay.ts.)
+ * - `saidWhole`: Talos's own words say exactly what the call does, with nothing to warn of (plain-call.ts). When the agent gave no
+ *   description of it (a file tool has no place for one), there is nothing it could fail to match: the model's flag doesn't count.
  */
 export async function explainToCard(
   explainer: Explainer,
   req: ExplainRequest,
   /** Why the model gave no answer, from a fixed set (too long, timeout, exit N, ...), never the command: for the log. */
   onFail?: (reason: string) => void,
+  saidWhole = false,
 ): Promise<PermissionExplainT> {
   const found = findingsOf(req)
   const floor = floorOf(found)
@@ -403,7 +406,7 @@ export async function explainToCard(
   return {
     status: 'ready',
     tag: doubted && floor ? moreSevereTag(r.tag, floor.tag) : r.tag,
-    mismatch: r.mismatch || doubted,
+    mismatch: (r.mismatch && !(saidWhole && req.description.trim() === '')) || doubted,
     ...forOldApps(r.sentence, left, floor?.unreadable),
   }
 }

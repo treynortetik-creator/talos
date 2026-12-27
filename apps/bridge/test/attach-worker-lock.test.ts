@@ -43,7 +43,7 @@ const call = (s: ReturnType<typeof setup>, path: string, worker: boolean, thread
         anotherAgents: () => false,
         config: { threads },
       },
-      env: { userHome: s.base },
+      env: { userHome: s.base, relayUrl: 'https://relay.example' },
       seen: { take: () => [], unansweredIds: () => new Set<string>() },
     } as never,
     { path, thread_id: 'trip' },

@@ -51,7 +51,7 @@ const RUN_WORD: Record<string, string> = {
   failed: 'Failed',
   timed_out: 'Timed out',
   launch_stalled: "Didn't start",
-  session_ended: 'Agent stopped',
+  session_ended: 'Interrupted',
   skipped: 'Skipped',
 }
 
@@ -210,9 +210,10 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   // the banner shows for any outside change; the scheduler may still run one (approval off), so the rest follows onHold
   const held = onHold(s, health)
   const changed = held || s.changed_outside
-  // why it failed, from the very run the status speaks of (its time is last_run's too); the whole text is in Recent runs
+  // why it failed or was ended, from the very run the status speaks of (its time is last_run's too); the whole text is in Recent runs
   const last = s.last_run
-  const why = s.enabled && !held && st.word === 'Failed' && last && failedRun(last.status) ? last.summary : undefined
+  const bad = st.word === 'Failed' || st.word === 'Interrupted'
+  const why = s.enabled && !held && bad && last && failedRun(last.status) ? last.summary : undefined
   const nextShown = !held && !s.paused && detail.next_runs.length > 0
   // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does
   const clocks = nextShown || !health ? null : bothTimes(nextFire(s.when, t.now, t.tz), t.tz, t.hereTz)

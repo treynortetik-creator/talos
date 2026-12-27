@@ -170,6 +170,57 @@ print("the jobs list changed in this run (%s)%s" % ("; ".join(said), rest))
 PYEOF
 }
 
+# chronos_make_ours CHRONOS_DIR PY CONFIG REGISTERED: hands a scheduler Talos has just made to Talos: its shipped jobs are recorded as they
+# were written a moment ago, and Talos runs the jobs, with approval on. REGISTERED is what talos-jobs.py register said. Returns 1, with
+# nothing changed, when the list holds any job this run did not write: that one is the owner's to look at.
+chronos_make_ours() {
+  REG="$4" "$2" - "$3" <<'PYEOF' 2>/dev/null || return 1
+import json, os, re, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    cfg = json.load(fh)
+with open(os.path.expanduser(cfg.get("jobs_file") or "~/.config/chronos/jobs.json"), encoding="utf-8") as fh:
+    ids = [j["id"] for j in json.load(fh)]
+wrote = re.findall(r"^ *registered (talos-[a-z0-9-]+) \(disabled\)$", os.environ["REG"], re.M)
+sys.exit(0 if ids and sorted(ids) == sorted(wrote) else 1)
+PYEOF
+  chronos_hand_over "$1" "$2" "$3"
+}
+# chronos_hand_over CHRONOS_DIR PY CONFIG: records every job as it stands, then turns the switch (the last thing migrate does); one yes for each job
+chronos_hand_over() {
+  local _out; _out="$(printf 'y\n%.0s' {1..60} | CHRONOS_CONFIG="$3" "$2" "$1/bin/chronos" api migrate 2>/dev/null)" || return 1
+  case "$_out" in *'"switched": true'*) ;; *) return 1 ;; esac
+}
+
+# chronos_left_by_setup CHRONOS_DIR PY CONFIG: 0 when this scheduler is one an older Talos (0.1.64 or before) set up for the Mac app and left as
+# if another timer ran its jobs, and nothing says the owner wants it so. Talos's update then hands it over (apps/chronos/refresh-live.sh).
+# Never when any of these holds, and the question in the app stays:
+#   - the config names a runner or an approval rule, or a job has an approved record: somebody has answered;
+#   - Talos's record names another scheduler, its setup did not finish, or the Mac app uses another checkout (or there is no app);
+#   - the owner took the timer out or turned it off, or another file or the crontab starts the scheduler (chronos_timer_kept_out);
+#   - a job is not one Talos wrote, or what it does was changed.
+chronos_left_by_setup() {
+  local _talos="${XDG_CONFIG_HOME:-$HOME/.config}/talos" _root="${1%/apps/chronos}" _d _app="" _agent _plist
+  _plist="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
+  [ "$(cd "$(cat "$_talos/chronos-dir" 2>/dev/null)" 2>/dev/null && pwd -P)" = "$1" ] || return 1
+  if chronos_marker_present; then return 1; fi
+  for _d in app.talos.desktop Talos; do   # (AutoSetup.recordFolders, in this order)
+    [ -n "$_app" ] || _app="$(head -n 1 "$HOME/Library/Application Support/$_d/checkout" 2>/dev/null)"
+  done
+  [ -n "$_app" ] && [ "$(cd "$_app" 2>/dev/null && pwd -P)" = "$_root" ] || return 1
+  grep -qF -e "$1/bin/chronos-tick.sh" -e "$HOME/.local/share/chronos/bin/chronos-tick.sh" "$_plist" 2>/dev/null || return 1
+  if chronos_timer_kept_out >/dev/null; then return 1; fi
+  "$2" - "$3" <<'PYEOF' 2>/dev/null || return 1
+import json, os, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    cfg = json.load(fh)
+approved = os.path.join(os.path.expanduser(cfg.get("state_dir") or "~/.chronos/state"), "approved")
+answered = "session_runner" in cfg or "approval_required" in cfg or (os.path.isdir(approved) and os.listdir(approved))
+sys.exit(1 if answered else 0)
+PYEOF
+  _agent="$(cat "$_talos/agent-dir" 2>/dev/null)"
+  [ -n "$_agent" ] && "$2" "$_root/kit/scripts/talos-jobs.py" as-shipped --agent-dir "$_agent" --chronos-config "$3" >/dev/null 2>&1
+}
+
 # chronos_no_load_asked: 0 when --no-load is among the kit flags given (the owner wants the files written and nothing started)
 chronos_no_load_asked() {
   local _a

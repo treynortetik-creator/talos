@@ -251,7 +251,6 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     const c = t.run({ command: 'compact' })
     await waitFor(() => c.finished(), 4000, 'refusal')
     expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.inputNotClear })
-    expect(TYPED_WORDS.inputNotClear).toBe("The session's input isn't clear: open the terminal to check.")
     expect(pane.writes).toEqual([])
   })
 

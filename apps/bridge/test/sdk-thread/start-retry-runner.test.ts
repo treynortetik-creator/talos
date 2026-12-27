@@ -161,17 +161,14 @@ it('starts the thread on a retry once the kit has appeared', async () => {
 it('backs off 30 s, 2 min, 10 min, 30 min, stops at eight tries and says so once', async () => {
   const r = mk()
   await r.runner.notify(ID)
-  const waits: number[] = []
-  for (let i = 0; i < START_RETRY_DELAYS_S.length; i++) {
-    const s = START_RETRY_DELAYS_S[i]!
-    waits.push(s)
+  for (const [i, s] of START_RETRY_DELAYS_S.entries()) {
     await tick(r, s * 1000 - 1)
     expect(r.state.plans).toBe(i + 1) // not yet
     await tick(r, 1)
     expect(r.state.plans).toBe(i + 2)
   }
-  expect(waits).toEqual([30, 120, 600, 1800, 1800, 1800, 1800, 1800])
-  expect(r.retries().map(([, f]) => f?.delay_s)).toEqual(waits.map(String))
+  expect(START_RETRY_DELAYS_S).toEqual([30, 120, 600, 1800, 1800, 1800, 1800, 1800])
+  expect(r.retries().map(([, f]) => f?.delay_s)).toEqual(START_RETRY_DELAYS_S.map(String))
   const gave = r.audits.filter(([e]) => e === 'sdk_start_retry_gave_up')
   expect(gave).toEqual([['sdk_start_retry_gave_up', expect.objectContaining({ thread: ID, tries: '8' })]])
   await tick(r, 24 * 3600_000)
@@ -203,12 +200,17 @@ it('starts at once on a message, and the wait is gone', async () => {
   expect(r.runner.stateOf(ID)).not.toBe('failed')
 })
 
-it('does not retry a kit that is there but not sealed, linked, writable or changed', async () => {
-  const r = mk({ refusal: 'tamper' })
+it('does not retry a kit that is there but not sealed, linked, writable or changed, but once after an update of Talos', async () => {
+  const store = new MemStore()
+  const r = mk({ store, refusal: 'tamper' })
   expect(await r.runner.notify(ID)).toBe('failed')
   await tick(r, 24 * 3600_000)
-  expect(r.state.plans).toBe(1)
-  expect(r.retries()).toEqual([])
+  expect([r.state.plans, r.retries()]).toEqual([1, []])
+  store.map.set(ID, { ...(store.map.get(ID) as StoredSdk), failedIn: 'before the update' })
+  const next = mk({ store, refusal: 'tamper' })
+  await next.runner.restore()
+  for (const _ of [1, 2]) await tick(next, 24 * 3600_000)
+  expect(next.state.plans).toBe(1)
 })
 
 // #2422: the thread's folder was not there

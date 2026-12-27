@@ -6,7 +6,7 @@ import WebKit
 @MainActor
 final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate {
   let home: String
-  private lazy var signer = LocalChatSigner()
+  private let signer = LocalChatSigner.app
   private(set) var window: NSWindow?
   private var view: WKWebView?
   private var watch: Task<Void, Never>?
@@ -153,6 +153,17 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         case "send":
           guard let frame = args["frame"] else { throw POSIXError(.EINVAL) }
           answer = try await Self.request(home, .message(frame))
+        case "open":
+          guard let target = args["target"] else { throw POSIXError(.EINVAL) }
+          if let file = LocalChatLink.file(target) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+          } else {
+            guard let page = LocalChatLink.web(target), NSWorkspace.shared.open(page) else { throw POSIXError(.EINVAL) }
+          }
+          answer = ""
+        case "stop":
+          guard let thread = args["thread"], let turn = args["turn"] else { throw POSIXError(.EINVAL) }
+          answer = try await Self.request(home, .stop(signer.stop(home: home, thread: thread, turn: turn)))
         default: throw POSIXError(.EINVAL)
         }
         replyHandler(answer, nil)
@@ -184,6 +195,8 @@ extension WebController {
     }
     refreshRelay = { Self.resolveRelay(configured: relayUrl, configEnv: configEnv, home: userHome) }
     configure(relay: refreshRelay?())
+    LocalCardController.shared.start(home: home, hasRelay: { [weak self] in self?.hasRelay ?? true },
+      chatInFront: { [weak self] in self?.localChat?.window?.isKeyWindow == true })
   }
 
   /// Setup ended without a server: forget the relay for this run of the app (a later `configure(relayUrl:)` or launch reads it again).

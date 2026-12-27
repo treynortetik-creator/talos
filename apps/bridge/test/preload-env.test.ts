@@ -22,7 +22,7 @@ test('the session variables are gone and the run is marked with its temp folder'
   expect(process.env.TALOS_TEST_SANDBOX).toBe(runTmp)
 })
 
-// 2026-12-26: tests started from the main folder had no preload, and their bridge deleted the inboxes of real threads
+// 2026-12-26: tests started from the main folder had no preload, and their bridge could have deleted the inboxes of real threads
 test('a test file without the preload is refused; the program itself starts under NODE_ENV=test; with the preload the real places are out of reach', () => {
   const home = testTempDir('bare-')
   const repo = resolve(import.meta.dir, '../../..')

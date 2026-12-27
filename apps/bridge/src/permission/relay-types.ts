@@ -19,6 +19,8 @@ export type Pending = {
   /** The scope an "Always allow" tap on this hook card would keep its rules in: the proven thread, or `main` (always-tools.ts). */
   scope?: string
   mismatch?: boolean
+  /** The Mac app's small window shows this card: an SDK session's ask on a Mac without a relay. */
+  here?: true
   paired?: ChannelRequest
   /** The exact-call watch of this card (`watchResult`); a channel card raised again takes it over from its hook card. */
   armed?: ResultWatch
@@ -62,6 +64,8 @@ export type HookRequest = {
   sdk?: true
   /** With `sdk`: plain words the card shows with the call (what "for the session" would change, and the cautions). */
   note?: string
+  /** With `sdk`: `note` without the session and lasting rules, for the Mac app's small window, whose yes counts one time. */
+  note_once?: string
   /** With `sdk`: the SDK asked that the prompt not open on approve (no notification Approve, Deny first, no session choice). */
   default_no?: true
   /** With `sdk`: a normal tool call of the thread's own agent, the one kind that can be made again after its card ran out. */

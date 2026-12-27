@@ -426,7 +426,7 @@ export async function cmdSuperviseLaunchd(
           target,
           ctl,
           deps: deps.offAll ?? {},
-          keepServer: flags.includes('--moved'),
+          moved: flags.includes('--moved'),
         })
       : true
     const offPlist = readOr(path)
@@ -453,6 +453,7 @@ export async function cmdSuperviseLaunchd(
       )
       return 1
     }
+    if (flags.includes('--moved')) await (await import('../browser/wiring.ts')).closeLeftBrowser(env).catch(() => {}) // the pages of an agent that is elsewhere
     io.out('The background helper is stopped and its LaunchAgent is removed.')
     for (const l of offLines(plistHome(offPlist) ?? home, userHome)) io.out(l)
     return others ? 0 : 1

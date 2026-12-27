@@ -3,7 +3,9 @@
 # (T3's window size, icon places, volume name per version and the picture made at two sizes; T3 hands them to electron-builder, here
 # hdiutil and Finder do the work.) Opening the finished image read-only to check it is from .github/workflows/release-desktop.yml there.
 #
-# Makes the disk image a new Mac user opens: Talos on the left, the Applications folder on the right, an arrow between them.
+# Makes the disk image a new Mac user opens: Talos and the words "Double-click Talos." On a first install Talos then moves itself into
+# Applications (AppMover.swift). The link to Applications is still in the image, below what the window shows, for people who drag; the
+# picture reaches down behind it.
 #   make-dmg.sh <Talos.app> <out.dmg> <signing identity>   the image, signed; release-app.sh has Apple notarize it and staples it
 #   make-dmg.sh --check                                    only ask whether this Mac can make one (release-cut.sh and release-app.sh, before they start)
 # The app goes in as it is: give it the stapled one. Finder draws the window, so this needs a signed-in desktop, and macOS asks once
@@ -45,8 +47,8 @@ mkdir -p "$STAGE/.background"
 ditto "$APP" "$STAGE/Talos.app" || die "could not copy Talos into the image"
 ln -s /Applications "$STAGE/Applications"
 SVG="$HERE/Resources/dmg/dmg-background.svg"
-sips -s format png -z 432 640 "$SVG" --out "$WORK/background-1x.png" >/dev/null || die "could not draw the window's picture"
-sips -s format png -z 864 1280 "$SVG" --out "$WORK/background-2x.png" >/dev/null || die "could not draw the window's picture"
+sips -s format png -z 864 640 "$SVG" --out "$WORK/background-1x.png" >/dev/null || die "could not draw the window's picture"
+sips -s format png -z 1728 1280 "$SVG" --out "$WORK/background-2x.png" >/dev/null || die "could not draw the window's picture"
 tiffutil -cathidpicheck "$WORK/background-1x.png" "$WORK/background-2x.png" -out "$STAGE/.background/background.tiff" >/dev/null 2>&1 \
   || die "could not put the two sizes of the window's picture together"
 
@@ -71,8 +73,8 @@ on run argv
         set icon size of theOptions to 120
         set text size of theOptions to 12
         set background picture of theOptions to file ".background:background.tiff"
-        set position of item "Talos.app" to {166, 214}
-        set position of item "Applications" to {474, 214}
+        set position of item "Talos.app" to {320, 214}
+        set position of item "Applications" to {320, 640}
         update without registering applications
         delay 2
         close
@@ -90,7 +92,7 @@ hdiutil convert "$WORK/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$O
 codesign --force --sign "$ID" --timestamp "$OUT" || die "codesign could not sign the image"
 codesign --verify --strict "$OUT" || die "the image's signature does not verify"
 
-# The finished image, opened read-only: the very app that was given, still signed, beside the link and the layout.
+# The finished image, opened read-only: the very app that was given, still signed, with the link and the layout.
 mkdir "$WORK/check"
 hdiutil attach "$OUT" -readonly -nobrowse -noautoopen -mountpoint "$WORK/check" >/dev/null || die "the finished image does not open"
 MOUNTED="$WORK/check"

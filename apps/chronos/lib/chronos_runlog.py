@@ -18,6 +18,7 @@ raw output as the log; it can never change the outcome of a run.
 The same module reads the file back for the UI (read_rows / summarize).
 """
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -25,6 +26,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -227,6 +229,10 @@ def retry_verdict(cfg, job, ds, kind, hold_s, at):
     return "manual"
 
 
+# why a run was ended from outside (`interrupt_runs`), as its row's `reason` and as the words in the list of runs
+INTERRUPT_SUMMARY = {"moved": "Interrupted: your agent moved to another Mac during the run.",
+                     "removed": "Interrupted: Talos was removed from this Mac during the run."}
+
 LIMIT_SUMMARY = {
     "retry": "It will run again by itself after the reset.",
     "late": "Its catch-up window ends before the reset, so it will not run by itself today; press Run now after the reset.",
@@ -292,6 +298,8 @@ def run_fields(cfg, a, ok):
     """The v0.3.0 fields of a headless run's row: run id, ds, runner, status, trigger_kind, started_at, claude_path."""
     # a usage-limited run keeps `launch_stalled` (the one status an older Talos also reads) and says why in `reason`, which the run object never carries
     status = "launch_stalled" if getattr(a, "launch_stalled", 0) else ("ok" if ok else ("timed_out" if a.timed_out else "failed"))
+    if status == "failed" and getattr(a, "interrupted", ""):
+        status = "session_ended"      # the one status every reader knows for a run that was cut off; the row's `reason` says by what
     claude = ""
     if not getattr(a, "command", 0) and getattr(a, "claude_bin", ""):
         p = shutil.which(a.claude_bin, path=run_path(cfg))
@@ -320,7 +328,7 @@ def record(cfg, a):
     if getattr(a, "launch_stalled", 0):
         ok = False
     signed_out = False
-    if not ok and not a.usage_limited and not getattr(a, "command", 0):
+    if not ok and not a.usage_limited and not getattr(a, "command", 0) and not getattr(a, "interrupted", ""):
         err = ""
         try:
             with open(a.err, encoding="utf-8", errors="replace") as fh:
@@ -333,6 +341,8 @@ def record(cfg, a):
     hold_s, verdict = 0, None
     if signed_out:
         row["reason"] = "not_signed_in"
+    if getattr(a, "interrupted", "") and not ok:
+        row["reason"] = a.interrupted
     if a.usage_limited:
         hold_s = limit_hold_seconds(a.usage_limited, a.end)
         try:
@@ -711,6 +721,8 @@ def schedule_run(cfg, row):
         out["summary"] = ("The plan's usage limit was reached, so it did not start. " + LIMIT_SUMMARY.get(row.get("retry"), LIMIT_SUMMARY["manual"]))[:280]
     if row.get("reason") == "not_signed_in":
         out["summary"] = SIGN_IN_SUMMARY[:280]
+    if row.get("reason") in INTERRUPT_SUMMARY:
+        out["summary"] = INTERRUPT_SUMMARY[row["reason"]]
     note = late_note(cfg, jid, ds, rid)
     if note:
         out["late_note"] = note[:280]
@@ -999,6 +1011,163 @@ def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
                     {"run_id": rid, "id": jid, "ds": ds, "runner": "headless", "claimed_at": C.aware_iso(at), "fire_at": None, "manual": False,
                      "bridge_instance": "", "trigger": trigger, "event_hash": event_hash, **_pid_record(pid)})
     return rid
+
+
+# --------------------------------------------------------------------------- ending what runs (the agent moved to another Mac, or Talos was removed)
+INTERRUPT_TERM_S = 5        # a job's own time to finish after TERM
+INTERRUPT_DONE_S = 25       # a run whose job is over already writes down how it went: the script looks every 10 s, then records
+INTERRUPT_YOUNG_S = 150     # an older claim without a pid has no run behind it: each step before the pid is killed after 60 s
+INTERRUPT_START_S = 10      # a claim that was just taken: its run script writes its pid within a moment
+
+
+def _processes():
+    """{pid: (ppid, pgid, stat, command, start time)} of every process now; raises when ps cannot be read (nothing may be called ended then)."""
+    r = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="], capture_output=True, text=True, errors="replace", timeout=10,
+                       check=True, env={"LC_ALL": "C", "TZ": "UTC0"})
+    out = {}
+    for line in r.stdout.splitlines():
+        f = line.split(None, 9)         # the start time is five words
+        if len(f) == 10:
+            out[int(f[0])] = (int(f[1]), int(f[2]), f[3], f[9], " ".join(f[4:9]))
+    return out
+
+
+def _below(groups, procs):
+    """{pid: start time} of a job: who is in its process groups, and all they started, whatever group that is in by now."""
+    found, more = {}, {p for p, r in procs.items() if r[1] in groups}
+    while more:
+        found.update((p, procs[p][4]) for p in more)
+        more = {p for p, r in procs.items() if r[0] in more} - set(found)
+    return found
+
+
+def _left(groups, below):
+    """What of a job still runs: (its groups, its processes). A number with another start time is another process."""
+    now_ = {p: r for p, r in _processes().items() if not r[2].startswith("Z")}
+    return {r[1] for r in now_.values()} & set(groups), {p for p, at in below.items() if p in now_ and now_[p][4] == at}
+
+
+def _signal(send, target, sig):
+    try:
+        send(target, sig)
+    except OSError:
+        pass                    # gone meanwhile
+
+
+def _run_owner(cfg, name):
+    """The owner file of the claim folder `name` (claim-<id>-<ds>[-<hash>]) when it is a background run's."""
+    own = _read_json(os.path.join(cfg["state_dir"], name + ".owner.json"))
+    return own if own and own.get("runner") == "headless" and C.ID_RE.match(str(own.get("id"))) and C.SLOT_RE.match(str(own.get("ds"))) else None
+
+
+def _is_run_script(own, procs):
+    """The recorded pid is still that very run script: the same process (its start time) and the same program."""
+    pid, ident = own.get("pid"), own.get("pid_id")
+    if type(pid) is not int or pid <= 1 or not ident or "chronos-run.sh" not in procs.get(pid, (0, 0, "", "", ""))[3]:
+        return False
+    return C.proc_identity(pid) == ident
+
+
+def _record_interrupted(cfg, name, own, reason):
+    """What the ended run script would have written itself: its row and log, the day's marker, and the claim given back."""
+    jid, ds, ehash = own["id"], own["ds"], own.get("event_hash") or ""
+    raws = []
+    rx = re.compile(r"^\.(%s-%s-\d{4}%s\.log)\.raw\Z" % (re.escape(jid), re.escape(ds), "-" + re.escape(ehash) if ehash else ""))
+    for n in os.listdir(cfg["logs_dir"]) if os.path.isdir(cfg["logs_dir"]) else []:
+        m = rx.match(n)
+        if m:
+            raws.append((os.path.getmtime(os.path.join(cfg["logs_dir"], n)), m.group(1)))
+    log = os.path.join(cfg["logs_dir"], max(raws)[1] if raws else "%s-%s-%s%s.log" % (jid, ds, C.now().strftime("%H%M"), "-" + ehash if ehash else ""))
+    hidden = os.path.join(cfg["logs_dir"], "." + os.path.basename(log))
+    try:
+        command = C.is_command(_job(cfg, jid))
+    except RunError:
+        command = False         # the job was deleted while it ran
+    end = int(time.time())
+    try:
+        start = int(C.localize(_aware_to_local(own["claimed_at"])).timestamp())
+    except (KeyError, TypeError, ValueError):
+        start = end
+    ran = C.ran_path(cfg, jid, ds)
+    record(cfg, argparse.Namespace(
+        raw=hidden + ".raw", log=log, err=hidden + ".err", id=jid, kind="event" if ehash else "schedule", start=start, end=max(start, end), rc=143, timed_out=0,
+        model_flag="", ttype="", thash=ehash, marker_path=ran, command=int(command), run_id=own.get("run_id") or "", ds=ds,
+        trigger_kind=own.get("trigger") or "", claude_bin="", launch_stalled=0, restricted=0, interrupted=reason))
+    for p in (hidden + ".raw", hidden + ".err"):
+        if os.path.exists(p):
+            os.remove(p)
+    if ehash:
+        return C.remove_claim(os.path.join(cfg["state_dir"], name))
+    if not os.path.exists(ran):
+        _touch(C.failed_path(cfg, jid, ds))      # the day is over for the clock: only Run now starts it again
+    C.end_claim(cfg, jid, ds)
+
+
+def interrupt_runs(cfg, reason):
+    """Ends every background run that is going, and writes down why. Only what the scheduler started: the run script its owner file proves,
+    the process group that script made for the job, and what the job started outside that group. The group gets TERM, all of it a few seconds,
+    then KILL. A job that is over already is left to its script, which records how it went. -> the claims still there afterwards; [] when nothing runs any more."""
+    os.makedirs(cfg["home_dir"], mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(cfg["home_dir"], "interrupt.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)          # the app and the bridge ask at the same moment: the second finds nothing left
+        return _interrupt_runs(cfg, reason)
+    finally:
+        os.close(fd)
+
+
+def _interrupt_runs(cfg, reason):
+    t0 = time.monotonic()
+    while True:
+        waits, ended = [], []
+        procs = _processes()
+        for _jid, name in C.busy_claims(cfg):
+            cp = os.path.join(cfg["state_dir"], name)
+            own = _run_owner(cfg, name)
+            if own is None or not own.get("pid"):
+                # a session's run ends with the agent, and a claim that only holds a job is no run. One without a pid was just taken
+                if not C._session_claim(cp) and C.held_claim(cp) is None and C.claim_age_s(cp) < INTERRUPT_YOUNG_S:
+                    waits.append((name, INTERRUPT_START_S))
+                continue
+            if not _is_run_script(own, procs):
+                waits.append((name, 0))
+                continue
+            script = own["pid"]
+            _signal(os.kill, script, signal.SIGSTOP)            # it starts nothing and records nothing while its job is looked at
+            over = True
+            try:
+                now_ = _processes()
+                groups = [p for p, (pp, pg, st, _c, _at) in now_.items() if pp == script and pg == p and not st.startswith("Z")]
+                status = _read_json(os.path.join(cfg["state_dir"], "run-" + name[len("claim-"):] + ".json")) or {}
+                over = not groups and status.get("run_id") == own.get("run_id")       # it had started its job, and that has ended
+                if not over and _is_run_script(own, now_):
+                    _signal(os.kill, script, signal.SIGKILL)
+                    ended.append((name, own, groups, _below(groups, now_)))      # listed now: nothing leads to the child of a parent that ended
+                else:
+                    waits.append((name, INTERRUPT_DONE_S))
+            finally:
+                _signal(os.kill, script, signal.SIGCONT)
+        mine, below = {g for _n, _o, groups, _b in ended for g in groups}, {p: at for _n, _o, _g, b in ended for p, at in b.items()}
+        for g in mine:
+            _signal(os.killpg, g, signal.SIGTERM)
+        until = time.monotonic() + INTERRUPT_TERM_S
+        while mine and any(_left(mine, below)) and time.monotonic() < until:
+            time.sleep(0.2)
+        groups, pids = _left(mine, below) if mine else ((), ())
+        for g in groups:
+            _signal(os.killpg, g, signal.SIGKILL)
+        for p in pids:
+            _signal(os.kill, p, signal.SIGKILL)
+        for name, own, _g, _b in ended:
+            _record_interrupted(cfg, name, own, reason)
+        if mine:
+            time.sleep(0.2)
+            stuck = sorted(name for name, _o, groups, b in ended if any(_left(groups, b)))
+            if stuck:
+                return stuck
+        if not ended and all(time.monotonic() - t0 >= s for _n, s in waits):
+            return sorted(n for n, _s in waits)
+        time.sleep(0.5)
 
 
 # --------------------------------------------------------------------------- health
@@ -1329,6 +1498,8 @@ def main(argv, cfg=None):
     sr.add_argument("--ds", required=True)
     sr.add_argument("--report", required=True)
     sr.add_argument("--hash", default="")
+    it = sub.add_parser("interrupt")
+    it.add_argument("--reason", required=True, choices=sorted(INTERRUPT_SUMMARY))
     wn = sub.add_parser("wait-notify")
     wn.add_argument("--prev-beat", dest="prev_beat", default="")
     a = ap.parse_args(argv)
@@ -1338,6 +1509,11 @@ def main(argv, cfg=None):
     if a.cmd == "open":
         print(open_run(cfg, a.id, a.ds, a.trigger_kind, a.hash, pid=a.pid or None))
         return 0
+    if a.cmd == "interrupt":
+        with contextlib.redirect_stdout(sys.stderr):
+            left = interrupt_runs(cfg, a.reason)
+        print("STILL RUNNING " + " ".join(left) if left else "NOTHING RUNS")      # Talos reads this line (launchd-off-all.ts)
+        return 1 if left else 0
     if a.cmd == "stall":
         try:
             stall_run(cfg, a.id, a.ds, a.run_id, a.hash)

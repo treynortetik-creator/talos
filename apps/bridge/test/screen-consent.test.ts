@@ -448,9 +448,6 @@ describe('the lock screen and the security prompts are never offered to an agent
       expect(r.isError).toBe(true)
       expect(text(r)).toBe(SCREEN_TEXT.locked)
     }
-    expect(SCREEN_TEXT.locked).toContain(
-      'The Mac is locked (or the screen saver is on); Talos does nothing until the owner unlocks it.',
-    )
     expect(mac.seen).toHaveLength(calls.length)
     await sleep(150) // timing-ok: negative window: a locked Mac makes no card
     expect(screenCards(x)).toHaveLength(0)

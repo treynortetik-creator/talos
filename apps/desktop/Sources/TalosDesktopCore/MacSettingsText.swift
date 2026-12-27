@@ -93,10 +93,10 @@ public enum MacSettingsText {
   /// M23/M24. The relay box shows nothing for the generic placeholder, so its hint is true.
   public static let relayHint = "auto (from bridge.env)"
   public static let noRelayYet = "Talos can't find your Talos server yet. Add its address in \(setupPath)."
-  /// The reason shown at the top of the Connection tab when a door (Help, Show Talos) sent the owner there for want of a relay
-  /// address. Only those two notices, and only while there is still no address: any other notice belongs to other screens.
+  /// The reason shown at the top of the Connection tab when a door (Show Talos) sent the owner there for want of a relay
+  /// address. Only that notice, and only while there is still no address: any other notice belongs to other screens.
   public static func connectionNotice(_ notice: String, hasRelay: Bool) -> String {
-    guard !hasRelay, notice == HelpPage.noRelay || notice == noRelayYet else { return "" }
+    guard !hasRelay, notice == noRelayYet else { return "" }
     return notice
   }
   public static func relayDraft(_ configured: String) -> String {

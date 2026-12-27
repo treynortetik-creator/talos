@@ -131,6 +131,8 @@ export type ComposeScheduleCardOpts = {
    * that session, says where the job runs, and uses the Approve / Not now buttons. Absent = the card is byte-identical to before.
    */
   sessionName?: string
+  /** The person's first job is one their live agent does in the chat: the buttons speak of a reminder. */
+  reminder?: boolean
   /**
    * Whether the installed Chronos can give a background job its memory: `ok` (its version says "memory"), `too_old`, or `not_found`
    * (no Chronos at all). The card of a background job with memory on says which, plainly. Absent = as if it can (a session job never
@@ -814,6 +816,8 @@ const LABELS = {
   adopt: { title: 'Review outside change', primary: 'Approve as it is', kill: 'Keep it on hold' },
 } as const
 
+const REMINDER_LABELS = { ...LABELS.create, primary: 'Save reminder', kill: 'No thanks' } as const
+
 const SESSION_RUNS_IN = "This thread's own session (wakes it if parked), or Main if that session can't take it"
 const SESSION_VERB = { create: 'schedule', update: 'change', delete: 'delete', adopt: 'review' } as const
 
@@ -852,7 +856,7 @@ export function composeScheduleCard(
       throw new ScheduleCardBindingError('content_hash is not the on-disk version the card shows; re-read the job')
   }
   const eff = effective(change, opts.base)
-  const labels = LABELS[change.op]
+  const labels = opts.reminder && change.op === 'create' ? REMINDER_LABELS : LABELS[change.op]
   const ownRisk = scheduleCardRisk(change, opts.base, opts.now)
   const payload: ScheduleCardPayloadT = {
     schema: SCHEDULE_CARD_SCHEMA,

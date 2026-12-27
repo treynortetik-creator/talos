@@ -29,12 +29,13 @@ extension AutoUpdater {
     queue.async {
       guard !self.isRetired else { return }
       switch self.phase {
-      case .waiting where self.forced:
+      case .waiting where self.forced && self.memoryWait == nil:
         self.forcedThreads.byOwner = true
         return  // already asked: a second press (the window's Install again) never restarts the thread wait
       case .waiting(let r, _, _), .notice(let r, _, _):
         let now = self.hooks.awake()
         self.forced = true
+        self.memoryWait = nil
         self.forcedThreads = ForcedThreads(pressedAt: now)
         self.forcedThreads.skip = true  // #1827: Restart now only skips the grace window
         self.forcedThreads.byOwner = true

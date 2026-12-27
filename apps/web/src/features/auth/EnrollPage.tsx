@@ -2,18 +2,28 @@
 // fragment only, and a pasted one only in this page's memory (#2209). On iOS outside the Home Screen app the code is NOT
 // consumed: the page offers [Copy link] and shows the steps (IphoneSteps.tsx).
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { failure } from '../../lib/failure.ts'
-import { hostWords, MAC_APP_CONNECT, macPhoneLink, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
+import {
+  AGENT_IS_HERE,
+  CONNECT_THIS_MAC,
+  hostWords,
+  MAC_APP_CONNECT,
+  macPhoneLink,
+  PAIR_WAYS,
+  USE_A_LINK,
+  useHost,
+} from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
+import { canAskNewPairCode, takeAskedCode } from '../../lib/native/newPairCode.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
-import { Card, EnrollConfirm, EnrollDeadEnd, pairNames, ScanButton } from './EnrollCards.tsx'
+import { AskNewCode, Card, EnrollConfirm, EnrollDeadEnd, pairNames, ScanButton } from './EnrollCards.tsx'
 import { IphoneConnect, IphoneInstall } from './IphoneSteps.tsx'
 import { EnrollError, parseSetupLink, runEnrollment, SETUP_FAILED } from './passkeys.ts'
 import { CONFIRM_WAIT_MS, dropOlderLink, pendingId, readPending, usePendingConfirm } from './pendingConfirm.ts'
@@ -77,9 +87,11 @@ function useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, 
 
 // The iPhone app says so (`talosConnect`, then `talos:connect` when it comes late) after the owner pressed Connect on
 // this code, and only then does pairing start without Continue. The word is used up even when the page is past 'ready',
-// so a later 'ready' asks again.
+// so a later 'ready' asks again. In the Mac app the press is Connect this Mac (or Start again) in this window, and the code is
+// the app's own answer to it (newPairCode.ts).
 function useConnectWord(code: string | null, ready: boolean, start: (code: string) => Promise<void>) {
   useEffect(() => {
+    if (code && takeAskedCode(code) && ready) void start(code)
     if (!isNativeShell()) return
     const go = () => {
       const w = window as { talosConnect?: unknown }
@@ -106,6 +118,7 @@ export function EnrollPage() {
   const { computer, device } = pairNames()
   const [code, setCode] = useState<string | null>(() => parseSetupLink(location.hash))
   const [pasted, setPasted] = useState('')
+  const [byLink, setByLink] = useState((useLocation().state as { byLink?: boolean } | null)?.byLink === true)
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const [step, setStep] = useState<Step>(() => {
@@ -295,6 +308,31 @@ export function EnrollPage() {
           {step.error}
         </p>
       )
+      // The Mac app's own window: its agent is on this Mac, so there is one button; a link or code is behind the quiet line.
+      if (macApp && canAskNewPairCode())
+        return (
+          <Card mascot="pleased" title={CONNECT_THIS_MAC}>
+            <p className="m-0 text-balance text-text-2">{AGENT_IS_HERE}</p>
+            <AskNewCode label={CONNECT_THIS_MAC} />
+            {byLink || problem ? (
+              <>
+                <Button className="w-full" variant="outline" onClick={() => void pasteClipboard()}>
+                  Paste setup link
+                </Button>
+                {typeIt}
+                {problem}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setByLink(true)}
+                className="inline-flex min-h-11 items-center px-2 text-sm text-text-2 underline"
+              >
+                {USE_A_LINK}
+              </button>
+            )}
+          </Card>
+        )
       // From the iPhone's Home Screen there is one button; the rest comes only when that paste did not work.
       if (ios && !shell)
         return (

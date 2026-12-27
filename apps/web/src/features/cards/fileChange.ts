@@ -8,8 +8,8 @@ import {
   permissionRequestOf,
   permissionVisibleText,
 } from '@talos-app/protocol'
+import { callInput } from '@talos-app/protocol/plain-call'
 import { shownCode } from './phonePermission.ts'
-import { callInput } from './plainCall.ts'
 
 type Input = Record<string, unknown>
 

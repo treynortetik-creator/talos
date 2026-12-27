@@ -43,7 +43,7 @@ struct OnboardingFlowTests {
     #expect(f.pair == .connecting)
     #expect(f.closedMidPairing() == [.cancelPairing])
     #expect(f.step == .pair && f.pair == .connecting)
-    #expect(f.apply(.pairConnected).isEmpty && f.step == .awake && f.phoneConnected)
+    #expect(f.apply(.pairConnected) == [.finish] && f.step == .hello && f.phoneConnected)
   }
 
   @Test func getStartedBeginsTheDownloadOnce() {
@@ -53,24 +53,41 @@ struct OnboardingFlowTests {
     #expect(f.apply(.getStarted).isEmpty)  // a second press starts nothing
   }
 
-  @Test func continueIsDarkUntilTheWorkIsDone() {
-    var f = at([.getStarted, .downloadProgress(pct: 90)])
-    #expect(!f.continueLit)
-    #expect(f.apply(.continuePressed).isEmpty)
-    #expect(f.step == .ready)
-    f.apply(.downloadDone)
-    #expect(f.step == .readiness)  // it went on by itself
+  // MARK: Talos's code and Claude load behind the invite and the sign-in
+
+  @Test func theSignInOpensWhileTalosLoadsAndTheInviteWaitsForIt() {
+    var f = OnboardingFlow(needsInviteChoice: true, together: true)
+    #expect(f.apply(.getStarted) == [.startDownload, .getClaude] && f.step == .join && f.loading)
+    f.apply(.downloadProgress(pct: 40))
+    #expect(f.apply(.inviteTaken).isEmpty && f.step == .readiness)
+    #expect(f.loadingLine == OnboardingCopy.loadingThenInvite(pct: 40))
+    #expect(f.apply(.claudeIsHere(signedIn: false)) == [.startSignIn] && f.signIn == .waiting)
+    f.apply(.downloadOffline)
+    #expect(f.step == .readiness, "never in the middle of a sign-in")
+    #expect(f.apply(.signInEnded(success: true, message: nil)).isEmpty && f.step == .ready && f.download == .offline(pct: 40))
+    #expect(f.apply(.tryAgain) == [.startDownload, .getClaude] && f.step == .readiness, "back where it was")
+    #expect(f.apply(.startPressed).isEmpty)
+    #expect(f.apply(.downloadDone) == [.joinNow, .checkReadiness])
+    f.apply(.readinessFacts(claudeReady))
+    #expect(f.apply(.startPressed).isEmpty, "the invite is still being used")
+    var refused = f
+    refused.apply(.joinNeedsYou)
+    #expect(refused.step == .join && refused.apply(.withoutInvite) == [.checkReadiness])
+    #expect(f.apply(.joinDone) == [.checkReadiness] && f.joinedDuringSetup)
+    #expect(f.apply(.startPressed) == [.startAgent])
+  }
+
+  @Test func aSetupQuitWhileThingsLoadComesBackToItsQuestion() {
+    for (step, open) in [(OnboardingFlow.Step.join, true), (.ready, true), (.readiness, true), (.readiness, false)] {
+      let saved = SetupResume(step: step, inviteChoice: open, joined: false)
+      let (f, effects) = OnboardingFlow.resumed(saved, configured: false, choseLocalSetup: !open, together: true)
+      #expect(f.step == (open ? .join : .readiness) && effects == [.startDownload, .getClaude])
+    }
+    let pressed = SetupResume(step: .readiness, inviteChoice: true, joined: false)
+    #expect(OnboardingFlow.resumed(pressed, configured: true, choseLocalSetup: false, together: true).flow.step == .join, "nothing presses Join")
   }
 
   // MARK: skips
-
-  @Test func notSignedInShowsSignInOnTheReadinessScreen() {
-    let f = at(toSignIn)
-    #expect(f.step == .readiness)
-    #expect(f.claude == .signIn)
-    #expect(f.segments == [.done, .current, .todo])
-    #expect(f.stepNumber == 2)
-  }
 
   @Test func toolsMissingShowAskingThenInstallingThenCarryOn() {
     var f = at([.getStarted])
@@ -90,28 +107,17 @@ struct OnboardingFlowTests {
     var f = at(toPhone)
     #expect(f.step == .phone)
     let effects = f.apply(.chooseThisMacOnly)
-    #expect(f.step == .awake && effects.isEmpty)
-    #expect(f.apply(.keepAwake(false)) == [.keepAwake(false), .finish])
-    #expect(f.step == .hello)
+    #expect(f.step == .hello && effects == [.finish])
     #expect(!f.phoneConnected)
-    #expect(!effects.contains(.startPairing))
   }
 
-  @Test func yesOnMyPhoneStartsOnePairing() {
-    var f = at(toPhone + [.phoneLinkKnown(true)])
-    #expect(f.apply(.choosePhone) == [.startPairing])
-    #expect(f.step == .pair)
-    #expect(f.stepNumber == 3)
-  }
-
-  @Test func keepAwakeIsAskedOnceAtTheEndAndAgainAfterARestartUntilAnswered() {
-    var f = at(toPhone + [.chooseThisMacOnly])
-    #expect(f.step == .awake && f.stepNumber == 3)
-    let (again, effects) = OnboardingFlow.resumed(SetupResume(step: .awake, inviteChoice: false, joined: false), configured: true, choseLocalSetup: false)
-    #expect(again.step == .awake && effects == [.startAgent])
+  @Test func keepAwakeIsAskedOnceForAnAgentFromACopyAndAgainAfterARestartUntilAnswered() {
+    var (f, effects) = OnboardingFlow.resumed(SetupResume(step: .awake, inviteChoice: false, joined: true), configured: true, choseLocalSetup: false, restored: true)
+    #expect(f.step == .awake && f.stepNumber == 3 && effects == [.startAgent])
+    f.apply(.agentUp(hasServer: true, thisMacPinned: true))
     f.apply(.back)
-    #expect(f.step == .phone)
-    f.apply(.chooseThisMacOnly)
+    #expect(f.step == .broughtBack)
+    f.apply(.broughtBackSeen)
     #expect(f.apply(.keepAwake(true)) == [.keepAwake(true), .finish])
     #expect(f.apply(.keepAwake(false)).isEmpty && f.step == .hello, "a second press changes nothing")
   }
@@ -138,15 +144,6 @@ struct OnboardingFlowTests {
   }
 
   // MARK: sign-in
-
-  @Test func aFailedSignInStaysWithOneButton() {
-    var f = at(toSignIn)
-    f.apply(.signInPressed)
-    f.apply(.signInEnded(success: false, message: OnboardingCopy.signInNotYet))
-    #expect(f.step == .readiness)
-    #expect(f.signIn == .failed(OnboardingCopy.signInNotYet))
-    #expect(f.apply(.signInPressed) == [.startSignIn])  // the same button tries again
-  }
 
   @Test func backFromReadinessCancelsAWaitingLogin() {
     var f = at(toSignIn)
@@ -192,16 +189,15 @@ struct OnboardingFlowTests {
     #expect(f.apply(.wordsMatch) == [.confirmWords])
     #expect(f.pair == .connecting)
     #expect(f.apply(.wordsMatch).isEmpty)  // a second yes writes nothing
-    #expect(f.apply(.pairConnected).isEmpty)
-    #expect(f.step == .awake)
+    #expect(f.apply(.pairConnected) == [.finish])
     #expect(f.phoneConnected)
   }
 
   /// A phone paired before proves its key and is asked nothing, so setup goes on from the code itself.
   @Test func aPhoneThatSignedInAgainConnectsWithNoWords() {
     var f = at(toPhone + [.phoneLinkKnown(true), .choosePhone, .pairLink("https://relay.example.com/enroll#X")])
-    #expect(f.apply(.pairSignedInAgain).isEmpty)
-    #expect(f.step == .awake && f.phoneConnected)
+    #expect(f.apply(.pairSignedInAgain) == [.finish])
+    #expect(f.step == .hello && f.phoneConnected)
     var early = at(toPhone + [.phoneLinkKnown(true), .choosePhone])  // no code was shown yet: nothing can have used it
     #expect(early.apply(.pairSignedInAgain).isEmpty && !early.phoneConnected)
   }

@@ -9,29 +9,108 @@ body {max-width: 44rem; margin: auto; padding: 1.5rem; display: flex; flex-direc
 h1 {font-size: 1.3rem} #messages {overflow: auto; flex: 1} article {margin: .8rem 0; white-space: pre-wrap; overflow-wrap: anywhere}
 strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap: .6rem} textarea {resize: vertical; flex: 1; padding: .7rem; font: inherit}
 .choices {display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .6rem} .choices button {font: inherit; padding: .5rem .9rem; overflow-wrap: anywhere}
+table {border-collapse: collapse; white-space: normal} th, td {border: 1px solid color-mix(in srgb, currentColor 30%, transparent); padding: .3rem .6rem; text-align: left; vertical-align: top}
+.table {overflow-x: auto; margin: .5rem 0}
+#files {margin: .5rem 0 0; font-size: .8rem; opacity: .7}
+#work {display: flex; align-items: center; gap: .8rem; margin: 0 0 .8rem} #work button {font: inherit; font-size: .85rem}
+/* Empty, it keeps its place: nothing above it jumps while somebody presses */
+#work[hidden] {visibility: hidden} #work button[hidden] {display: block; visibility: hidden}
 </style>
 <h1>Talos</h1>
 <section id="messages" aria-label="Conversation"></section>
 <p id="notice" role="status"></p>
+<p id="work" aria-live="polite" hidden><span></span><button type="button">Stop</button></p>
 <form><textarea id="draft" spellcheck="false" aria-label="Message Talos" placeholder="Message Talos" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
+<p id="files">To share a file, tell me its name and folder.</p>
 <script>
 const api = (request) => window.webkit.messageHandlers.localChat.postMessage(request)
 const notice = document.getElementById('notice')
 const draft = document.querySelector('textarea')
-const send = document.querySelector('button')
+const send = document.querySelector('form button')
+const work = document.getElementById('work')
+const stop = work.querySelector('button')
 const list = document.querySelector('section')
-let thread, sending = false, snapshot
+let agent = 'Talos'
+let thread, sending = false, snapshot, turn, stopping
 // The draft and the tapped answer, each with its signed bytes across an uncertain send. A retry cannot create a second owner message.
 let typed = {}, tapped = {}
-// A reply's **bold** and `code` as elements, the rest as text: built from nodes, never parsed as HTML
+// A web address, or in a named link a file's full path, with one pair of brackets inside it at most; bare in the text it ends before the sentence's own marks
+const MARKS = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*|(?:file:\/\/)?\/[^()\n]+(?:\([^()\n]*\)[^()\n]*)*)\)|https?:\/\/[^\s<>"`|*()]+(?:\([^\s()]*\)[^\s<>"`|*()]*)*)/
+// A line that stays long enough to be read: the look every two seconds clears the others
+let saidUntil = 0
+const say = text => { notice.textContent = text; saidUntil = Date.now() + 6000 }
+function link(name, target) {
+  const a = document.createElement('a')
+  a.textContent = name
+  a.href = target
+  a.title = target // where it goes, whatever its words say
+  a.onclick = event => {
+    event.preventDefault() // this page goes nowhere: the Mac app opens it
+    api({ op: 'open', target }).catch(() => say(/^https?:/.test(target) ? 'Could not open that link.' : 'That file is not there any more.'))
+  }
+  return a
+}
+// *word*, not a file name, a pattern or a sum: a letter or figure begins it, and nothing that belongs to a word or a path touches it
+const SOFT = /((?<![\p{L}\p{N}_*/.\\`])\*[\p{L}\p{N}"'“‘¿¡(](?:[^*`\n]*[^\s*`\n/\\])?\*(?![\p{L}\p{N}_*/(\\`]|\.[\p{L}\p{N}]))/u
+// A reply's **bold**, *italics*, `code` and links as elements, the rest as text: built from nodes, never parsed as HTML
 function marks(text) {
-  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(part => {
+  let fences = 0
+  return text.split(MARKS).filter(Boolean).flatMap(part => {
+    const named = /^\[([^\]\n]+)\]\((.+)\)$/.exec(part)
+    if (named) return [link(named[1], named[2])]
+    if (/^https?:/.test(part)) {
+      const end = part.search(/[.,;:!?'\]]+$/)
+      const target = end < 0 ? part : part.slice(0, end)
+      return [link(target, target), part.slice(target.length)]
+    }
     const tag = part.startsWith('**') && part.length > 4 ? 'b' : part.startsWith('`') && part.length > 2 ? 'code' : null
-    if (!tag) return part
+    if (!tag) {
+      fences += part.split('```').length - 1
+      if (fences % 2) return [part] // inside ``` a star is part of the code
+      return part.split(SOFT).filter(Boolean).map(bit => {
+        if (!SOFT.test(bit)) return bit
+        const em = document.createElement('em')
+        em.textContent = bit.slice(1, -1)
+        return em
+      })
+    }
     const el = document.createElement(tag)
-    el.textContent = tag === 'b' ? part.slice(2, -2) : part.slice(1, -1)
-    return el
+    if (tag === 'b') el.append(...marks(part.slice(2, -2)))
+    else el.textContent = part.slice(1, -1)
+    return [el]
   })
+}
+const cells = line => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll('\\|', '|'))
+const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+// Its tables as tables: a line with | and a line of dashes under it with as many parts. Everything between them, and all of a ``` part, as marks
+function body(text) {
+  const lines = text.split('\n'), out = []
+  let plain = [], fenced = false
+  const flush = () => { if (plain.length) out.push(...marks(plain.join('\n'))); plain = [] }
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i])) fenced = !fenced
+    const next = lines[i + 1] ?? ''
+    const isTable = !fenced && lines[i].includes('|') && next.includes('|') && RULE.test(next) && cells(next).length === cells(lines[i]).length
+    if (!isTable) { plain.push(lines[i]); continue }
+    flush()
+    const table = document.createElement('table'), box = document.createElement('div')
+    const add = (line, tag) => {
+      const row = table.insertRow(), got = cells(line)
+      for (let c = 0; c < cells(next).length; c++) {
+        const cell = document.createElement(tag)
+        cell.append(...marks(got[c] ?? ''))
+        row.append(cell)
+      }
+    }
+    add(lines[i], 'th')
+    for (i += 2; i < lines.length && lines[i].includes('|'); i++) add(lines[i], 'td')
+    i--
+    box.className = 'table'
+    box.append(table)
+    out.push(box)
+  }
+  flush()
+  return out
 }
 const update = () => {
   send.disabled = sending || !thread || !draft.value.trim()
@@ -56,28 +135,66 @@ function choices(messages) {
   }))
   return [row]
 }
+// The name the owner gave the agent, as text
+function named(name) {
+  if (name === agent) return
+  agent = document.title = document.querySelector('h1').textContent = name
+  draft.placeholder = draft.ariaLabel = `Message ${name}`
+}
+// One line while the agent works, with a Stop once its turn can be named; another while it waits for the small window
+function working(doing) {
+  turn = doing?.turn
+  work.hidden = !doing
+  work.firstChild.textContent = doing?.asks ? `${agent} waits for your answer in the small window.` : `${agent} is working…`
+  stop.hidden = !turn
+  stop.disabled = stopping === turn
+  stop.textContent = stop.disabled ? 'Stopping…' : 'Stop'
+}
+stop.onclick = async () => {
+  const asked = turn
+  stopping = asked
+  stop.disabled = true
+  stop.textContent = 'Stopping…'
+  try { await api({ op: 'stop', thread, turn: asked }) }
+  catch { stopping = undefined; working({ turn: asked }) } // still there: the button can be pressed again; over: the next look takes the line away
+}
+// At the newest message the list stays there, whatever changes in it or takes height from it. Only the person's own scrolling ends or resumes
+// that: a scroll event that comes with a new height or new content is the layout's.
+let atEnd = true, tall = 0, high = 0
+const follow = () => {
+  if (atEnd) list.scrollTop = list.scrollHeight
+  tall = list.clientHeight
+  high = list.scrollHeight
+}
+list.onscroll = () => {
+  if (list.clientHeight === tall && list.scrollHeight === high) atEnd = high - tall - list.scrollTop < 8
+  else follow()
+}
+new ResizeObserver(follow).observe(list)
 async function refresh() {
   const result = await api({ op: 'history' })
   const data = JSON.parse(result)
   thread = data.thread
-  if (result !== snapshot) {
-    const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop < 8
+  named(data.agent || 'Talos')
+  working(data.doing)
+  const shown = JSON.stringify([agent, data.messages])
+  if (shown !== snapshot) {
     list.replaceChildren(...data.messages.map(row => {
       const article = document.createElement('article')
       const author = document.createElement('strong')
-      author.textContent = row.author === 'owner' ? 'You' : 'Talos'
-      article.append(author, ...(row.author === 'agent' ? marks(row.text || '') : [row.text || '']))
+      author.textContent = row.author === 'owner' ? 'You' : agent
+      article.append(author, ...(row.author === 'agent' ? body(row.text || '') : [row.text || '']))
       return article
     }), ...choices(data.messages))
-    if (atEnd) list.scrollTop = list.scrollHeight
-    snapshot = result
+    follow()
+    snapshot = shown
   }
   update()
 }
 async function poll() {
   if (!document.hidden) {
-    try { await refresh(); if (!typed.unsure && !tapped.unsure) notice.textContent = '' }
-    catch { thread = null; update(); notice.textContent = 'Waiting for Talos on this Mac…' }
+    try { await refresh(); if (!typed.unsure && !tapped.unsure && Date.now() > saidUntil) notice.textContent = '' }
+    catch { thread = null; update(); working(null); notice.textContent = 'Waiting for Talos on this Mac…' }
   }
   setTimeout(poll, 2000)
 }
@@ -104,6 +221,8 @@ async function deliver(message, done = () => {}) {
     message.frame ??= await api({ op: 'sign', thread, text: message.text })
     await api({ op: 'send', frame: message.frame })
     message.unsure = false
+    atEnd = true
+    follow()
     done()
     notice.textContent = ''
     await refresh().catch(() => {}) // it was delivered; poll shows it when the bridge answers again

@@ -358,6 +358,11 @@ export class SessionControls {
     this.mainInventory.tick() // SDK Main's `/` list goes to the app on the same poll
     this.threadInventory.tick() // and so do the SDK threads' own
     this.liveReply.tick() // a look at the reply being written, in case the file watcher missed it
+    this.pollStop()
+  }
+
+  /** Did Main's host answer the control that waits? The one part of the poll a computer without a relay needs. */
+  pollStop() {
     if (!this.mainPending) return
     const r = mainControlResult(this.ctx.store.kvGet(`ctd:${this.mainPending}`))
     if (r && r.control_id === this.mainPending) this.finishMain(r)

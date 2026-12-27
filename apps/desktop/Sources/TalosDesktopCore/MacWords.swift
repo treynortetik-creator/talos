@@ -90,6 +90,8 @@ public enum MacWords {
   public static let schedulesAgainNo = "Not now"
   public static let schedulesFailedTitle = "Your schedules are still off"
   public static let schedulesFailedBody = "Open Schedules and press Turn on."
+  /// The same without a Talos server: there is no Schedules page.
+  public static let schedulesFailedAlone = "Ask your agent in the chat to turn them on."
   /// Disconnect this Mac ends the approval that signing out keeps, so each of the two alerts says that and names the other.
   public static let disconnectTitle = "Disconnect this Mac?"
   public static let disconnectBody =
@@ -152,7 +154,7 @@ public enum MacWords {
       SupervisorNotice.blocked, SupervisorNotice.restarted, SupervisorNotice.stoppedRestarting,
       SupervisorNotice.startStalledLine(agentName: nil, waited: 120), SupervisorNotice.resumeFailedLine(agentName: nil), SupervisorNotice.couldNotStartLine(agentName: nil), OnboardingText.firstStartStalled,
       SupervisorNotice.bridgeNotLive(nil), SupervisorNotice.relayUnreachable(), SupervisorNotice.relayUnreachable(takenOver: true),
-      HelpPage.noRelay, OnboardingText.firstStartBlocked, OnboardingText.firstStartFolderBusy, OnboardingText.firstStartEarlierSession, BlockedText.folderAgentLine(runsIn: "a background window named \u{201C}x\u{201D}", startedAgain: true), BlockedText.strangeSessionLine(folder: "/x"), BlockedText.folderUnknownLine, BlockedText.alsoOpenLine, BlockedText.telegramHolderLine(pid: 1, command: "bun"), OnboardingText.firstStartTelegramBusy, AgentFolderHooks.line([StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: "x", missing: "the program at /x/bun")]),
+      HelpPage.askTitle, HelpPage.askBody, HelpPage.askButton, schedulesFailedAlone, OnboardingText.firstStartBlocked, OnboardingText.firstStartFolderBusy, OnboardingText.firstStartEarlierSession, BlockedText.folderAgentLine(runsIn: "a background window named \u{201C}x\u{201D}", startedAgain: true), BlockedText.strangeSessionLine(folder: "/x"), BlockedText.folderUnknownLine, BlockedText.alsoOpenLine, BlockedText.telegramHolderLine(pid: 1, command: "bun"), OnboardingText.firstStartTelegramBusy, AgentFolderHooks.line([StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: "x", missing: "the program at /x/bun")]),
       AutoUpdate.relayBehindLine,
       GuardsRefresh.notUpdatedLine, GuardsRefresh.mainHookGoneLine, GuardsRefresh.threadHookGoneLine("Trip"), SignInHelp.noCode,
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.headline,

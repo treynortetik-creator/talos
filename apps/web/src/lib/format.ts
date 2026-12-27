@@ -104,18 +104,27 @@ export function timeLabel(iso: string | null | undefined, nowMs: number = Date.n
   }
 }
 
+/** Writing a date is slow, and a long thread asks for the day of every message each time it is drawn. */
+const dayWords = new Map<string, string>()
+
 /** A day heading by the same rule: "Today", "Yesterday", "Tue, Oct 28", and "Tue, Oct 28, 2025" in another year. */
 export function dayLabel(iso: string, nowMs: number = Date.now()): string {
   const ms = Date.parse(iso)
   const form = dayForm(ms, nowMs)
   if (form === 'today') return 'Today'
   if (form === 'yesterday') return 'Yesterday'
-  return new Date(ms).toLocaleDateString([], {
+  const d = new Date(ms)
+  const key = `${d.getFullYear()} ${d.getMonth()} ${d.getDate()} ${form}`
+  const known = dayWords.get(key)
+  if (known) return known
+  const words = d.toLocaleDateString([], {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     ...(form === 'year' ? { year: 'numeric' } : {}),
   })
+  dayWords.set(key, words)
+  return words
 }
 
 export function formatDuration(ms: number): string {

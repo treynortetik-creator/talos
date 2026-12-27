@@ -151,7 +151,7 @@ struct WorkerFenceTests {
     for rule in WorkerFence.denyRules(talosHome: t.talosHome) { #expect(deny.contains(rule), "\(rule)") }
     #expect(deny.filter { $0 == own }.count == 1, "no repeats")
     let perms = jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any]
-    #expect((perms?["allow"] as? [String]) == ["Bash(ls:*)"], "the guards' other permission keys stay")
+    #expect((perms?["allow"] as? [String]) == ["Bash(ls:*)", WorkerSpec.noAnswerTool], "the guards' other permission keys stay")
     let hooks = jsonObject(spec.settingsJSON)?["hooks"] as? [String: Any]
     #expect(hooks?["PreToolUse"] != nil && hooks?["PermissionRequest"] != nil, "hooks are a union")
   }

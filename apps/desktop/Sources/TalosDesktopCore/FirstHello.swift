@@ -96,7 +96,7 @@ public enum OnboardingMarker {
     FileManager.default.createFile(atPath: p, contents: Data())
   }
 
-  /// How much the agent asks, as chosen on Welcome: kept beside the marker from the press of Get started, because `desktop.json` gets it
+  /// How much the agent asks in this setup: kept beside the marker from the press of Get started, because `desktop.json` gets it
   /// only once the folder is ready and a quit before that must not turn "Ask me" back into Auto.
   public static func permissionModePath(home: String) -> String { AutoSetup.appFolder(home: home) + "/setup-permission-mode" }
 

@@ -5,10 +5,16 @@ public enum JoinCopy {
   public static let choiceTitle = "Join a server"
   public static let choiceBody = "Paste the invite link someone sent you."
   public static let title = "Add your invite link"
-  public static let firstRunTitle = "Paste your invite link, if you have one"
-  public static let firstRunBody =
-    "It links your phone and this Mac through a Talos server, a computer that passes messages between them. No link? Press Continue without an invite. Talos then works on this Mac only. You can add a link later."
+  public static let firstRunTitle = "Got an invite? Paste it. No? Continue."
+  public static let refusedTitle = "This invite didn't work"
+  public static let firstRunBody = "Talos works on this Mac without one, and you can add it later."
+  /// The small link under the field, and what it opens.
+  public static let whatInvite = "What is an invite?"
+  public static let whatInviteAnswer =
+    "A link someone sent you, so that you can use Talos on your phone too. It connects your phone and this Mac through a Talos server, a computer that passes messages between them."
   public static let body = "Paste the link from your email or message. No link? Ask the person who helps you with Talos."
+  /// On the invite screen while its field is empty, and with something in it: a pasted link is never passed over by accident.
+  public static let goOn = "Continue"
   public static let withoutInvite = "Continue without an invite"
   /// On the invite screen, only when going on without an invite would set an earlier server setup aside (`OldRelayLeftovers`). `folder` is the
   /// real place as the owner sees it (the hidden Talos folder, `~/.config/talos/app/app-old-<date>`).
@@ -115,7 +121,7 @@ public enum JoinCopy {
   /// What a screen can show on its own (the command's own sentences come from it and are shown as they are).
   public static var all: [String] {
     [
-      choiceTitle, choiceBody, title, firstRunTitle, firstRunBody, body, withoutInvite, fieldLabel, fieldHint, lost, confirm, joinButton, back,
+      choiceTitle, choiceBody, title, firstRunTitle, refusedTitle, firstRunBody, whatInvite, whatInviteAnswer, body, goOn, withoutInvite, fieldLabel, fieldHint, lost, confirm, joinButton, back,
       joining, joined, startButton, closeButton, tryAgain, switchButton, keepButton,
       goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, copyForIT, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
       oldServerLeftInPlace, oldServerStuck(folder: "~/.config/talos/app/app-old-2026-12-13"), startedNote, restartNote, restartButton, settingsButton,

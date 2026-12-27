@@ -203,7 +203,10 @@ extension WorkerManager {
   func writeFile() {
     guard !fileRefused else { return }
     do {
-      try AtomicFile.write(try WorkersFileRead.encoded(fileModel(), keeping: unreadableKept), to: workersJson, mode: 0o600)
+      let file = fileModel()
+      try AtomicFile.write(try WorkersFileRead.encoded(file, keeping: unreadableKept), to: workersJson, mode: 0o600)
+      written = Self.withoutTimes(file)
+      writtenActive = rt.mapValues(\.lastActive)
       watch.wrote(at: awake(), error: nil)
     } catch {
       // the next tick tries again; the hub reads a stale heartbeat as "supervisor down" and main answers meanwhile, and the watchdog says so

@@ -110,4 +110,38 @@ DRY=0
 printf '{"workspace": "%s", "jobs_file": "~/elsewhere.json"}\n' "$AGENT_DIR" > "$HOME/.config/chronos/config.json"
 JOBS="$HOME/elsewhere.json"
 says "a jobs file named in the config is the one compared" "[$A]" "[$A, $B]" "added: talos-b (on)" "$WAS"
+# a scheduler Talos has just made is Talos's from the start, but never one that holds a job this run did not write
+printf '{"workspace": "%s"}\n' "$AGENT_DIR" > "$HOME/.config/chronos/config.json"; JOBS="$HOME/.config/chronos/jobs.json"
+# the two cases that need the scheduler itself: a kit in an agent folder, where this runs as an upgrade's gate, has none beside it
+CHR="$HERE/../../apps/chronos"; no_chr() { [ ! -f "$CHR/bin/chronos" ] && echo "  skip  $1 (no apps/chronos beside this kit)"; }
+ours() { chronos_make_ours "$CHR" python3 "$HOME/.config/chronos/config.json" "  registered talos-a (disabled)"; }
+job() { printf '{"id": "%s", "name": "x", "kind": "command", "command": "true", "time": "08:00", "days": "daily", "enabled": true}' "$1"; }
+echo "[$(job talos-a), $(job mine)]" > "$JOBS"
+if ours || grep -q session_runner "$HOME/.config/chronos/config.json"; then echo "  FAIL  a list with the owner's own job was taken over"; rc=1; else echo "  ok    a list with the owner's own job is left alone"; fi
+echo "[$(job talos-a)]" > "$JOBS"
+if no_chr "a scheduler Talos just made is Talos's"; then :; elif ours && grep -q '"approval_required": true' "$HOME/.config/chronos/config.json"; then echo "  ok    a scheduler Talos just made is Talos's"; else echo "  FAIL  a scheduler Talos just made is not Talos's"; rc=1; fi
+# a scheduler an older Talos set up for the Mac app and left to "another timer" is handed over at the update, but never when the owner
+# answered, has a timer or a job of their own, or changed what a job does
+KIT="$(cd "$HERE/.." && pwd -P)"; R="$(cd "$REPO" && pwd -P)"; CF="$HOME/.config/chronos/config.json"; ln -s "$KIT" "$REPO/kit"
+mkdir -p "$HOME/Library/Application Support/app.talos.desktop"; echo "$REPO" > "$HOME/Library/Application Support/app.talos.desktop/checkout"
+echo "$AGENT_DIR" > "$HOME/.config/talos/agent-dir"; echo "$REPO/apps/chronos" > "$REC"; echo "$R/apps/chronos/bin/chronos-tick.sh" > "$TICK"
+fresh() {
+  rm -rf "$HOME/.chronos/state" "$HOME/.config/chronos/jobs"; printf '{"workspace": "%s"}\n' "$AGENT_DIR" > "$CF"; echo '[]' > "$JOBS"; CRON=""
+  python3 "$KIT/scripts/talos-jobs.py" register --agent-dir "$AGENT_DIR" --full-access >/dev/null
+  python3 - "$JOBS" <<'PY'
+import json, sys
+p = sys.argv[1]; jobs = [j for j in json.load(open(p)) if j.get("kind") == "command"]
+jobs[0]["enabled"] = True; json.dump(jobs, open(p, "w"))
+PY
+}
+left() {   # NAME yes|no
+  local got=no; if chronos_left_by_setup "$R/apps/chronos" python3 "$CF"; then got=yes; fi
+  if [ "$got" = "$2" ]; then echo "  ok    $1"; else echo "  FAIL  $1 (handed over: $got, wanted $2)"; rc=1; fi
+}
+fresh; left "left by an older setup, nobody answered: handed over" yes
+if no_chr "handed over once, never again"; then :; elif chronos_hand_over "$CHR" python3 "$CF"; then left "handed over once, never again" no; else echo "  FAIL  it could not be handed over"; rc=1; fi
+fresh; printf '{"session_runner": "hook"}\n' > "$CF"; left "the owner chose another timer: asked as before" no
+fresh; CRON='*/5 * * * * /bin/bash /x/bin/chronos-tick.sh'; left "the owner's crontab starts it: asked as before" no
+fresh; sed -i.bak 's/weekly-snapshot.sh/other.sh/g' "$JOBS"; left "a job of Talos's was changed: asked as before" no
+fresh; echo "[$(job mine)]" > "$JOBS"; left "a job of the owner's own: asked as before" no
 exit $rc

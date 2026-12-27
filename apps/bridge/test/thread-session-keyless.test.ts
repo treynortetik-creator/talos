@@ -427,9 +427,6 @@ describe('the main session is not answering', () => {
     const page = await w.callTool('publish_page', { thread_id: 'trip', title: 'T', html: '<p>x</p>' })
     expect(page.isError).toBe(true)
     expect(text(page)).toBe(MAIN_NOT_ANSWERING)
-    expect(MAIN_NOT_ANSWERING).toBe(
-      "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two.",
-    )
     expect(puts(h)).toHaveLength(0)
     expect(pageCalls(h)).toHaveLength(0)
   })

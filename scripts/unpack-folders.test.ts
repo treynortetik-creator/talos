@@ -29,6 +29,9 @@ it('a copy comes back whole and paused, and never over or beside what it may tou
     join(h, '.claude/projects', join(h, d).replace(/[^A-Za-z0-9]/g, '-'), 'mine')
   put(talks(old), 'talks')
   put(join(old, '.config/talos/app/devices.json'), '{}')
+  put(join(old, 'Documents/project/file'), 'project')
+  const inProject = { threads: [{ session_opts: { cwd: join(old, 'Documents/project') } }] }
+  put(join(old, '.config/talos/app/config.json'), JSON.stringify(inProject))
   const jobs = `[{"id":"job","command":"ls ${old}/agent"},{"id":"off","enabled":false}]`
   put(join(old, '.config/chronos/jobs.json'), jobs)
   // the copy is made while the schedule and a thread run, under a process number that some other program has here
@@ -38,7 +41,9 @@ it('a copy comes back whole and paused, and never over or beside what it may tou
   put(join(old, '.chronos/state/run-job-2026-01-02.json'), JSON.stringify({ status: 'running', pid: process.pid }))
   const thread = { state: 'running', pane_pid: process.pid, pane_start: 'then' }
   put(join(old, '.config/talos/app/sdk-workers.json'), JSON.stringify({ v: 1, threads: { a: thread } }))
-  py(old, '', script('pack'), drive)
+  // macOS asks about this place, so a look before the person's press opens nothing there
+  expect(py(old, '', script('pack'), '--look')).toContain(`"unread": ["${old}/Documents/project"]`)
+  py(old, '', script('pack'), drive, '--projects')
   const file = join(drive, fs.readdirSync(drive).find((n) => n.endsWith('.tar')) as string)
   const bring = (to: string, from = file, how = 'bring') => py(to, '', script('unpack'), how, from)
   expect(bring(taken)).toContain('"failed": "exists"')
@@ -61,7 +66,11 @@ it('a copy comes back whole and paused, and never over or beside what it may tou
   expect(fs.globSync(`${had}/.c*{-old-*,/talos/app/app-old-*/app/keys,/talos/app/python}/mine`)).toHaveLength(3)
   expect(fs.globSync(`${had}/.config/talos/app/app-old-*/restored-agent.json`)).toHaveLength(1)
   expect(fs.readdirSync(dirname(join(had, starts)))).toEqual([])
-  expect(bring(home)).toContain('"done": true')
+  put(join(home, 'Documents/project/file'), 'mine')
+  expect(bring(home)).toContain('"failed": "projects_there"')
+  expect(bring(home, file, 'bring-aside-projects')).toContain('"done": true')
+  const projects = fs.globSync(`${home}/Documents/project{,-old-*}/file`).sort((a, b) => a.length - b.length)
+  expect(projects.map((p) => fs.readFileSync(p, 'utf8'))).toEqual(['project', 'mine'])
   expect(fs.readFileSync(join(home, 'agent/note.md'), 'utf8')).toBe('kept')
   expect(fs.readFileSync(join(home, '.config/chronos/jobs.json'), 'utf8')).toContain(`ls ${home}/agent`)
   expect(fs.readdirSync(join(home, '.chronos/paused-jobs'))).toEqual(['job'])

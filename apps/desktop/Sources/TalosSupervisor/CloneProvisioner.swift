@@ -9,6 +9,9 @@ import TalosDesktopCore
 /// Rules it keeps: git by full path with a clean environment and no prompt; https only (a test may widen the list); the clone is
 /// made in a staging folder and renamed into place, so a failure at any point leaves nothing half-done and two runs at once have
 /// one winner; the record exists only when every earlier step passed; it never deletes anything it did not make itself.
+///
+/// A setup that was cut short goes on without a question and without trust in what lies there (`Config.startOver`): the checked archive
+/// is kept beside the record until setup has its code, is hashed again against the signed app, and unpacked anew.
 public struct CloneProvisioner: Sendable {
   public enum Step: String, CaseIterable, Sendable {
     case developerTools, lookup, clone, verify, claude, prerequisites, dependencies, record
@@ -77,6 +80,9 @@ public struct CloneProvisioner: Sendable {
     public var tar = "/usr/bin/tar"
     /// The updater's folder of file lists (`<Talos home>/auto-update/code-files`), outside the code folder. nil: none is written.
     public var fileLists: String?
+    /// A folder already at the destination is not reused, whatever it says about itself: a fresh, checked copy takes its place. For a Mac
+    /// whose setup is not finished (nothing runs from that folder yet).
+    public var startOver = false
     /// bun, for the packages when there is no pnpm (the app's own bundled one included).
     public var bun: String?
     /// Whether Claude Code is on this Mac; false runs `claudeInstaller`. nil: not checked (a test).
@@ -288,7 +294,9 @@ public struct CloneProvisioner: Sendable {
     }
     let parent = (dest as NSString).deletingLastPathComponent
     sweepStaleStaging(in: parent)
-    if fm.fileExists(atPath: dest) {
+    let keep = Self.keptArchive(in: (config.recordFile as NSString).deletingLastPathComponent, tag: tag)
+    dropKeptArchives(but: keep)
+    if fm.fileExists(atPath: dest), !config.startOver {
       if let why = existingProblem(dest, git: git, want: want, tag: tag) { return fail(.clone, why) }
     } else {
       let staging = parent + "/.talos-clone-" + UUID().uuidString
@@ -297,12 +305,16 @@ public struct CloneProvisioner: Sendable {
       let made: String?
       if let sha = config.expectedSourceSHA256 {
         fresh = staging + "/src"
-        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git)
+        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git, keep: keep)
       } else if let git {
         fresh = staging
         made = cloneWithGit(git, tag: tag, want: want, into: staging)
       } else { fresh = staging; made = "Talos can't find git." }
       if let why = made {
+        discard()
+        return fail(.clone, why)
+      }
+      if config.startOver, let why = clearPlace(dest, for: fresh, want: want, bin: staging) {
         discard()
         return fail(.clone, why)
       }
@@ -315,7 +327,7 @@ public struct CloneProvisioner: Sendable {
         if let why = existingProblem(dest, git: git, want: want, tag: tag) { return fail(.clone, why) }
       } else {
         madeHere = true  // this run's own verified download is what is at the destination now
-        if fresh != staging { discard() }  // the archive's staging folder is empty now
+        if fresh != staging { discard() }  // the archive's staging folder holds nothing that is needed now
       }
     }
     progress(.clone, .done)
@@ -382,10 +394,45 @@ public struct CloneProvisioner: Sendable {
     progress(.record, .running)
     if let why = writeRecord(dest) { return fail(.record, why) }
     progress(.record, .done)
+    dropKeptArchives()
     return .ok(clone: dest)
   }
 
   // MARK: pieces
+
+  /// Where the checked archive waits for a second pass. Being there says nothing: it is hashed again before it is used (`downloadSource`).
+  static func keptArchive(in folder: String, tag: String) -> String { folder + "/.talos-source-" + tag + ".tar.gz" }
+
+  /// Removes the kept archives (by their name, links never followed), but for `keep`.
+  private func dropKeptArchives(but keep: String? = nil) {
+    let folder = (config.recordFile as NSString).deletingLastPathComponent
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    where name.hasPrefix(".talos-source-") && name.hasSuffix(".tar.gz") && folder + "/" + name != keep { unlink(folder + "/" + name) }
+  }
+
+  /// Makes room at the destination for `fresh`. What stands there is removed only when it holds nothing but what `fresh` holds and installed
+  /// packages; anything else is moved aside and kept. nil: the place is free.
+  private func clearPlace(_ dest: String, for fresh: String, want: String, bin: String) -> String? {
+    var st = stat()
+    guard lstat(dest, &st) == 0 else { return nil }
+    let same = (st.st_mode & S_IFMT) == S_IFDIR && Self.sameFiles(dest, fresh, commit: want)
+    // removed only after it has left the place, so that a stop half way never leaves half a copy there
+    let to = same && bin != fresh ? bin + "/old" : dest + ".old-" + String(Int(Date().timeIntervalSince1970)) + "-" + UUID().uuidString.prefix(4)
+    guard rename(dest, to) == 0 else { return "Talos couldn't move the earlier copy at \(dest) away (error \(errno)). Nothing was changed." }
+    return nil
+  }
+
+  /// `old` has the same files as `fresh`, byte for byte, and git history of nothing but the release's commit.
+  private static func sameFiles(_ old: String, _ fresh: String, commit: String) -> Bool {
+    guard let a = CodeFileList.lines(of: old, skipping: [".git"]), let b = CodeFileList.lines(of: fresh, skipping: [".git"]), a == b else { return false }
+    let refs = old + "/.git/refs"
+    guard FileManager.default.fileExists(atPath: old + "/.git") else { return true }
+    guard !FileManager.default.fileExists(atPath: old + "/.git/packed-refs"), let names = FileManager.default.enumerator(atPath: refs) else { return false }
+    for case let n as String in names where names.fileAttributes?[.type] as? FileAttributeType != .typeDirectory {
+      guard (try? String(contentsOfFile: refs + "/" + n, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == commit else { return false }
+    }
+    return true
+  }
 
   /// A folder already at the destination: fine when it is a whole copy of this commit (a download's marker or stamp, or git's HEAD);
   /// otherwise it is the owner's to move.
@@ -514,8 +561,9 @@ public struct CloneProvisioner: Sendable {
 
   /// nil: `talos-source-<tag>.tar.gz` was downloaded over https (curl and tar by full path, no .curlrc, https only, size and time
   /// capped), its sha256 equals the stamped one BEFORE anything was unpacked, and it is unpacked in `staging/src`, made read-only for
-  /// everyone else, and marked with the commit. Else why not (nothing is kept by the caller).
-  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String?) -> String? {
+  /// everyone else, and marked with the commit. Else why not (nothing is kept by the caller). `keep`: the archive an earlier pass checked and
+  /// left there is copied and used instead of a download when the copy has that sha256; one that has not is thrown away.
+  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String?, keep: String) -> String? {
     let fm = FileManager.default
     let url = Self.sourceArchiveURL(base: config.sourceBase, tag: tag)
     guard let scheme = URLComponents(string: url)?.scheme?.lowercased(), config.allowedSchemes.contains(scheme) else {
@@ -525,7 +573,47 @@ public struct CloneProvisioner: Sendable {
       return "Talos couldn't make a folder to unpack into: \(error.localizedDescription). Nothing was kept."
     }
     let file = staging + "/source.tar.gz"
+    func hash() -> String? {
+      let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", file], timeout: 120)
+      return sum.ok ? sum.out.split(separator: " ").first.map(String.init) : nil
+    }
+    if !takeKept(keep, to: file) || hash() != sha256 {
+      unlink(keep)
+      unlink(file)
+      if let why = fetchSource(url, scheme: scheme, tag: tag, to: file) { return why }
+      guard hash() == sha256 else {
+        return "The download is not the one this version of Talos was released with (its checksum differs), so Talos did not unpack it. Nothing was kept. Press Retry; if it keeps failing, reinstall Talos."
+      }
+    }
+    let x = ProcessRunner.run([config.tar, "-xzf", file, "-C", staging + "/src", "--strip-components", "1"], env: ["PATH": "/usr/bin:/bin"], timeout: 300)
+    guard x.ok else { return "The download could not be unpacked.\n\(Self.said(x))\nNothing was kept. Press Retry." }
+    // nobody but the owner may write what Talos will run
+    let m = ProcessRunner.run(["/bin/chmod", "-R", "go-w", staging + "/src"], timeout: 60)
+    guard m.ok else { return "Talos couldn't lock the download's permissions.\n\(Self.said(m))\nNothing was kept." }
+    // kept for a setup that is cut short after this; what can't be kept is downloaded again
+    if rename(file, keep) != 0 { unlink(file) }
+    // the released files, listed before anything else writes into the tree (a list that can't be written does not stop setup)
+    if let lists = config.fileLists { CodeFileList.write(of: staging + "/src", commit: commit, into: lists) }
+    // No safe git on this Mac (no developer tools): nothing runs git. The copy is marked with the commit stamped in the signed app and the
+    // sha256 above is the proof; the bridge and the kit read `.talos-commit` and treat that alone as a release checkout.
+    guard let git else { return markWithCommit(at: staging + "/src", commit: commit) }
+    // Make it a git checkout of the stamped commit, which the updater needs, and prove the tarball IS that commit's tree: the commit is
+    // fetched from the public repository, the index set to it, and the working tree (the unpacked files) must show no difference
+    // and no extra file. Any failure and nothing is kept.
+    return makeCheckout(at: staging + "/src", commit: commit, git: git)
+  }
+
+  /// Copies the kept archive, a plain file, to `file`: what is hashed and unpacked is the copy, never the file others know the name of.
+  private func takeKept(_ kept: String, to file: String) -> Bool {
+    var st = stat()
+    guard lstat(kept, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= off_t(Self.sourceMaxBytes) else { return false }
+    return copyfile(kept, file, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_NOFOLLOW | COPYFILE_EXCL)) == 0
+  }
+
+  /// nil: the archive is at `file`, not yet checked.
+  private func fetchSource(_ url: String, scheme: String, tag: String, to file: String) -> String? {
     var args = [config.curl, "-q", "--proto", "=" + scheme, "-fsSL", "--max-time", String(Int(config.gitTimeout)), "--max-filesize", String(Self.sourceMaxBytes)]
+    args += ["--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "20"]  // a line that went dead ends the try, so the page can say so
     if scheme == "https" { args += ["--proto-redir", "=https", "--tlsv1.2"] }
     args += ["-w", "%{http_connect}"]  // the proxy's own answer: with -f curl's words don't say whose 403 it was
     let dl = MacProxy.eitherWay(config.env) {
@@ -536,25 +624,7 @@ public struct CloneProvisioner: Sendable {
       if let why = MacProxy.blocked(dl.err, proxyAnswer: dl.out.trimmingCharacters(in: .whitespacesAndNewlines), address: url) { return why }
       return "The download of Talos's code failed (\(tag)).\n\(Self.said(dl))\nNothing was kept. Check the network connection, then press Retry."
     }
-    let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", file], timeout: 120)
-    guard sum.ok, let got = sum.out.split(separator: " ").first.map(String.init), got == sha256 else {
-      return "The download is not the one this version of Talos was released with (its checksum differs), so Talos did not unpack it. Nothing was kept. Press Retry; if it keeps failing, reinstall Talos."
-    }
-    let x = ProcessRunner.run([config.tar, "-xzf", file, "-C", staging + "/src", "--strip-components", "1"], env: ["PATH": "/usr/bin:/bin"], timeout: 300)
-    guard x.ok else { return "The download could not be unpacked.\n\(Self.said(x))\nNothing was kept. Press Retry." }
-    // nobody but the owner may write what Talos will run
-    let m = ProcessRunner.run(["/bin/chmod", "-R", "go-w", staging + "/src"], timeout: 60)
-    guard m.ok else { return "Talos couldn't lock the download's permissions.\n\(Self.said(m))\nNothing was kept." }
-    try? fm.removeItem(atPath: file)
-    // the released files, listed before anything else writes into the tree (a list that can't be written does not stop setup)
-    if let lists = config.fileLists { CodeFileList.write(of: staging + "/src", commit: commit, into: lists) }
-    // No safe git on this Mac (no developer tools): nothing runs git. The copy is marked with the commit stamped in the signed app and the
-    // sha256 above is the proof; the bridge and the kit read `.talos-commit` and treat that alone as a release checkout.
-    guard let git else { return markWithCommit(at: staging + "/src", commit: commit) }
-    // Make it a git checkout of the stamped commit, which the updater needs, and prove the tarball IS that commit's tree: the commit is
-    // fetched from the public repository, the index set to it, and the working tree (the unpacked files) must show no difference
-    // and no extra file. Any failure and nothing is kept.
-    return makeCheckout(at: staging + "/src", commit: commit, git: git)
+    return nil
   }
 
   /// nil: `dir` holds `.talos-commit` (the commit and a newline, read-only) and no `.git` of its own: a repository that came out of the

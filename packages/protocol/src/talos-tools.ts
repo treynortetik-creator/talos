@@ -1,5 +1,5 @@
 // The tools Talos's own MCP server (`talos-app`) registers, by the name the bridge gives them. A permission card shows plain words only
-// for a name on this list (apps/web/src/features/cards/talosToolWords.ts); the bridge test `talos-tool-names.test.ts` keeps it equal to
+// for a name on this list (talos-tool-words.ts); the bridge test `talos-tool-names.test.ts` keeps it equal to
 // the tool table, so a tool added there without a line here fails that test. `talos-app` itself is reserved in McpAddedName
 // (a tool the owner adds can never take that prefix).
 

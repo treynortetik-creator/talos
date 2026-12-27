@@ -2,6 +2,9 @@
 
 ## Since 0.5.1 (in Talos, no version of its own)
 
+- **`chronos runlog interrupt --reason moved|removed` ends every background run that is going.** Talos asks for it on the old Mac when its agent
+  moves to another one, and when Talos is removed from a Mac (`end-runs.sh`): only the run script an owner file proves, the process group it made for the job and what the job started
+  outside that group, TERM, five seconds, then KILL. The run's row says `session_ended` with the reason, and the day counts as over, so only Run now starts the job again.
 - **Run now no longer pays by an API key from the caller's shell.** A key, another provider or another address for Claude
   reaches the run only when `env_pass` gives its full name.
 - **The Control Room names a hook without its arguments,** as the README says. It showed up to 40 characters of them.

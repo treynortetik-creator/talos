@@ -16,6 +16,7 @@ import * as nap from '../../src/sdk-thread/sleep-compact.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { workerConfigReaders } from '../../src/supervisor/worker-config.ts'
 import { dedicatedThreads } from '../../src/supervisor/workers-wiring.ts'
+import { writeRest } from '../../src/worker/files.ts'
 import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 import { rig as plain, SID, type Start, THREAD } from './rig.ts'
 
@@ -104,6 +105,23 @@ describe('a live background task keeps the session from the idle park', () => {
     expect(x.state()).toBe('idle')
     await x.pass(1)
     expect(x.state()).toBe('parked')
+  })
+
+  it('asked to park for memory, it parks only once no task runs and none is still to be reported', async () => {
+    const x = await rig()
+    const asked = async () => {
+      writeRest(x.home, 'trip', x.clock.now())
+      await x.w.tick()
+      return x.state()
+    }
+    expect(await asked()).toBe('running')
+    await x.level('t1')
+    await x.idle()
+    expect(await asked()).toBe('idle')
+    await x.level()
+    expect(await asked()).toBe('idle')
+    await x.pass(MIN)
+    expect(await asked()).toBe('parked')
   })
 
   it('a task whose end never comes parks at the ceiling after the hold began (the first idle fire that found it)', async () => {

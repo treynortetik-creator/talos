@@ -5,6 +5,7 @@
 // message lines are the owner's own held message (never text from the file), and the payload hash binds the thread, the session, the
 // failed record and what each button does. A turn that a crash or a restart cut has the same card with Go on and Dismiss (`offerGoOn`): it is
 // bound to that cut, and Go on is a message to the thread, never the old one again. A stale card (the thread has another session now) does nothing.
+import { createHash } from 'node:crypto'
 import {
   bindingFrom,
   Card,
@@ -34,6 +35,12 @@ import { STOP_CARD } from './stop-reason-words.ts'
 import type { StopLine } from './stop-watch.ts'
 import { fieldsFor, offerable, shownLine } from './update-resend.ts'
 
+/** 130 bits of `text`'s hash in the shape of a ULID, which every card id has. */
+const ulidOf = (text: string): string =>
+  [...createHash('sha256').update(text).digest().subarray(0, 26)]
+    .map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32])
+    .join('')
+
 /** How long the offer stays on the owner's screen. */
 export const OFFER_EXPIRY_MS = 24 * 60 * 60 * 1000
 type Act = 'retry' | 'clear' | 'dismiss' | 'go_on'
@@ -55,7 +62,7 @@ export type StopFound = {
   /** The transcript's last record at the stop: the card is stale once the session has gone past it (a repeat's key is older than that). */
   last?: string
   /** The turn was cut by a crash or a restart, and the owner is asked whether it goes on: why (a fixed word). `uuid` is that cut's time. */
-  goOn?: { why: string | undefined }
+  goOn?: { why: string | undefined; card: string }
 }
 const isStop = (f: Found | StopFound): f is StopFound => f.kind === 'stuck' || f.kind === 'cut'
 
@@ -173,7 +180,12 @@ export class SessionErrorCards {
       if (ctx.store.kvGet(key) !== undefined) continue
       ctx.store.kvSet(key, String(ctx.clock.now()))
       const ref = threadRef(ctx, thread)
-      const found: StopFound = { kind: 'cut', uuid: cut.at, at: Date.parse(cut.at), goOn: { why: cut.why } }
+      const found: StopFound = {
+        kind: 'cut',
+        uuid: cut.at,
+        at: Date.parse(cut.at),
+        goOn: { why: cut.why, card: this.cutCard(thread, e.session_id, cut) },
+      }
       void this.offer({ thread, name: ref.name, session: e.session_id, found })
         .then((ok) => (ok ? undefined : postSystemNotice(ctx, W.GO_ON.what(ref.name, cut.why), { thread: ref })))
         .catch((err) => {
@@ -183,6 +195,16 @@ export class SessionErrorCards {
           ctx.log.warn('go on offer not made', { thread, error: (err as Error).message })
         })
     }
+  }
+
+  /**
+   * The card about a cut turn has the same id on every Mac that has this turn: after a move, and after the way back, each asks about it, and
+   * the server and the apps then keep one card, the one of the Mac that is connected now. A card this Mac has used already is not made again.
+   */
+  private cutCard(thread: string, session: string, cut: NonNullable<WorkerEntryT['cut_turn']>): string {
+    if (!cut.turn) return newId('c')
+    const id = `c_${ulidOf(`cut\n${thread}\n${session}\n${cut.turn}`)}`
+    return this.ctx.ledger.get(id) ? newId('c') : id
   }
 
   private bodyOf(f: Found): string {
@@ -251,7 +273,7 @@ export class SessionErrorCards {
     const label = (x: Act) =>
       ({ retry: W.BUTTONS.retry, clear: W.BUTTONS.clear, dismiss: W.DISMISS_BUTTON, go_on: W.GO_ON.button })[x]
     const parsed = Card.safeParse({
-      id: newId('c'),
+      id: goOn?.card ?? newId('c'),
       thread_id: a.thread,
       kind: 'config' as const,
       title: clipUnits(

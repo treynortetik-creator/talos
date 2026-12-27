@@ -640,6 +640,7 @@ step "4/7 The agent (kit, default CLAUDE.md, first commit)"
 KARGS=(--agent-dir "$AGENT_DIR") # for kit/install.sh: everything else you passed goes through unchanged
 # Whose Chronos is on this Mac decides what the kit may do to it: a Chronos that is not Talos's own is never taken over (kit/scripts/install-chronos-scope.sh)
 . "$REPO/kit/scripts/install-chronos-scope.sh"; chronos_scope
+export TALOS_ROOT_INSTALL=1   # kit/install.sh: the bridge comes with this install, so a new scheduler is Talos's from the start
 KARGS+=(${KIT_ARGS[@]+"${KIT_ARGS[@]}"}); memsearch_default
 DRYARGS=(--dry-run); [ -e "$PARENT" ] || DRYARGS+=(--parent-will-exist)   # a plan of an install that would create the parent first
 if [ "$ALREADY" = 1 ]; then

@@ -39,6 +39,8 @@ export const HUB_PERM_NOTE_MAX = 4000
 export const HubPermSdk = {
   sdk: z.literal(true).optional().catch(undefined),
   note: z.unknown().optional(),
+  /** `note` for a card that offers a yes for one time only (the Mac app's small window): nothing about the session or a lasting rule. */
+  note_once: z.unknown().optional(),
   default_to_no: z.literal(true).optional().catch(undefined),
   /** What a yes opens for this one call (permission-opens.ts `cleanOpens`). An answer says `opens: true` when the card showed it. */
   opens: z.unknown().optional(),

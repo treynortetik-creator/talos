@@ -65,7 +65,7 @@ export function forgetCut(rec: { entry: WorkerEntryT }): void {
 /** The session could not come up to go on: the owner is asked instead. */
 export function askInstead(rec: { entry: WorkerEntryT }): void {
   const cut = rec.entry.cut_turn
-  if (cut?.goes_on) rec.entry = { ...rec.entry, cut_turn: { at: cut.at, goes_on: false, why: 'start' } }
+  if (cut?.goes_on) rec.entry = { ...rec.entry, cut_turn: { ...cut, goes_on: false, why: 'start' } }
 }
 
 type CutRec = Pick<Rec, 'id' | 'entry' | 'agent' | 'turn' | 'owed' | 'rerunNext'>
@@ -102,7 +102,11 @@ export function cutTurn(
   if (turn.tools || goesOn(rec)) {
     const why = askWhy(rec, turn, nowMs, holds)
     const at = new Date(nowMs).toISOString()
-    rec.entry = { ...rec.entry, cut_turn: { at, goes_on: why === null, ...(why === null ? {} : { why }) } }
+    const began = rec.entry.turn_started_at
+    rec.entry = {
+      ...rec.entry,
+      cut_turn: { at, goes_on: why === null, ...(why === null ? {} : { why }), ...(began ? { turn: began } : {}) },
+    }
     audit(why === null ? 'sdk_turn_goes_on' : 'sdk_turn_not_rerun', {
       thread: rec.id,
       ...(why === null ? {} : { why }),

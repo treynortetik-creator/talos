@@ -103,6 +103,7 @@ describe('an SDK ask becomes the owner card', () => {
     })
     expect(String(l.note)).toContain('Allow Bash(git status) for this session')
     expect(String(l.note)).toContain('A shell command rule is added.')
+    expect(String(l.note_once)).not.toMatch(/session|rule/) // the small window's yes counts one time
     expect(x.traced[0]).toMatchObject({ requestId: 'toolu_1', tool: 'Bash', state: 'pending' })
     p.abort()
     await p.answer

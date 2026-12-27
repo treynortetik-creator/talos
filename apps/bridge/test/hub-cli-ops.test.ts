@@ -65,7 +65,6 @@ describe('asking the live bridge', () => {
     const e = await refusal(callBridge(sock(home), 'digest', {}))
     expect(e).toBeInstanceOf(BridgeNotRunningError)
     expect(e.message).toBe(NOT_RUNNING)
-    expect(NOT_RUNNING).toBe("Talos isn't running on this computer, so nothing was sent. Start Talos and try again.")
   })
 
   test('an unknown operation, a missing argument and an extra argument are refused, and the relay is not called', async () => {

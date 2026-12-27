@@ -17,16 +17,6 @@ struct OnboardingStartFlowTests {
   private let claudeReady = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: true))
   private var toStart: [OnboardingFlow.Event] { [.getStarted, .downloadDone, .readinessFacts(claudeReady), .startPressed] }
 
-  @Test func startStartsTalosAndOffersNoPairingYet() {
-    var f = at([.getStarted, .downloadDone, .readinessFacts(claudeReady)])
-    #expect(f.apply(.startPressed) == [.startAgent])
-    #expect(f.step == .readiness && f.start == .starting)
-    // nothing about pairing is offered or accepted while Talos is starting
-    #expect(f.apply(.choosePhone).isEmpty)
-    #expect(f.apply(.chooseThisMacOnly).isEmpty)
-    #expect(f.step == .readiness)
-  }
-
   @Test func withAServerAndAnUnconnectedChatWindowThisMacIsConnectedFirst() {
     var f = at(toStart)
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.offerMacConnect])
@@ -47,7 +37,7 @@ struct OnboardingStartFlowTests {
     var f = at(toStart)
     #expect(f.apply(.agentUp(hasServer: false, thisMacPinned: false)).isEmpty)
     #expect(f.step == .phone && !f.phoneLinkAvailable)
-    #expect(f.apply(.choosePhone).isEmpty && f.step == .awake)
+    #expect(f.apply(.choosePhone) == [.finish] && f.step == .hello)
   }
 
   @Test func aFailedThisMacStaysAndTryAgainStartsANewOne() {
@@ -78,7 +68,6 @@ struct OnboardingStartFlowTests {
     var late = at(toStart + [.agentUp(hasServer: false, thisMacPinned: true)])
     #expect(late.apply(.agentNeedsSignIn).isEmpty && late.step == .phone, "late news from another step is ignored")
   }
-
 }
 
 @Suite("Agent start wait")
@@ -114,5 +103,4 @@ struct AgentStartWaitTests {
     #expect(AgentStartWait.bridgeRead(status(updated: now, started: now), now: now, notBefore: now.addingTimeInterval(-10)) == .healthy)
     #expect(AgentStartWait.bridgeRead(status(updated: now, started: old), now: now, notBefore: nil) == .healthy, "no start of ours: any live bridge counts")
   }
-
 }

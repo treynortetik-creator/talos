@@ -1,7 +1,7 @@
 // The words of Talos Help. This file is the only copy: the Help page in the app (phone, browser and the Mac app's Talos
 // window) renders it, and the Mac's Help menu items open that page. Plain words for a non-engineer.
 //
-// Two kinds of marker keep the text honest, and `test/help/help-truth.test.ts` checks every one against the code:
+// Two kinds of marker keep the text honest, and `apps/web/test/help/help-truth.test.ts` checks every one against the code:
 //   [[Name]]   a name on screen (a button, a switch, a menu item, a tab). It must exist in the app's own source.
 //   {{talos-app logs}}   a Terminal command. Its first word after `talos-app` must be a command the CLI really has.
 //   ((Settings → My agent & threads → Agent → Timezone))   a path on screen. Its first part must be a real Settings section or
@@ -10,7 +10,9 @@
 // A row's `where` is a path (Settings, then a section, then a label). The test checks the section is a row of the real
 // Settings list and that each label is in that section's own source files.
 
-import { BUG_CAPTURE_LIMITS } from '../bugreport/text.ts'
+/** What the Help page says about the picture, so nobody is surprised by what it cannot show. */
+const BUG_CAPTURE_LIMITS =
+  'The picture is made from the page itself, so a picture from another website, a video or an embedded frame shows as a gray box, and a font may look slightly different.'
 
 export type Place = 'settings' | 'agent' | 'mac' | 'thread' | 'menubar' | 'topmenu' | 'terminal'
 
@@ -639,8 +641,6 @@ export const HELP_SECTIONS: Section[] = [
     ],
   },
 ]
-
-export { HELP_PATH } from './path.ts'
 
 /** A message the Ask button puts in the box. The owner reads and sends it; Talos never sends it for them. */
 export const ASK_DRAFT = 'I need help with Talos. '

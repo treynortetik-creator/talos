@@ -11,8 +11,9 @@ import {
   type SdkApprovalDecisionT,
   type SdkPermissionAskT,
 } from '@talos-app/protocol'
+import { say as words } from '../owner-words.ts'
 import { NO_ANSWER_YET } from '../permission/question-words.ts'
-import { OPENS_NOT_SHOWN } from '../permission/sdk-ask.ts'
+import { NOBODY_TO_ASK, OPENS_NOT_SHOWN } from '../permission/sdk-ask.ts'
 import { approvalPresentation, approvalPrompt, describeSuggestions } from './ask-card.ts'
 import { otherLine } from './ask-line.ts'
 import { answersFromCard, anyAnswered } from './ask-questions.ts'
@@ -83,6 +84,14 @@ const asRequest = (a: ToolAsk): SdkPermissionAskT => ({
 /** The whole refusal when the card could not show what a yes opens. */
 export const OPENS_TOO_OLD =
   'A part of this Talos is too old to show the owner what a yes would open, so the answer is no. Work in your own folder.'
+/** The whole refusal on a computer without a relay, where nothing could show the question. The agent hears it at once. */
+const nobodyToAsk = (a: ToolAsk): string =>
+  a.kind === 'question'
+    ? "Nothing was asked: question forms can't be shown here. Ask the owner the same in the chat now: `reply` with one short question, and its options as `choices`."
+    : `${words({
+        mac: "Not allowed: this needs the owner's own yes, and Talos isn't open on this Mac, so its small window can't ask them.",
+        linux: "Not allowed: this needs the owner's own yes, and nothing on this computer can ask them.",
+      })} Don't try it another way. Tell them in the chat, in one or two plain sentences, what you wanted to do and why, and what works instead: a safer way you can do without asking, or that they do this step themselves${words({ mac: ', or that they open Talos and tell you to try again. The small window then asks', linux: '' })}. A yes in the chat doesn't allow it.`
 const REASON_CAP = 400
 const HEAD_CAP = HUB_PERM_NOTE_MAX - REASON_CAP - 1
 const ONCE_ONLY = 'This can only be allowed once.'
@@ -92,8 +101,9 @@ const LOOK_CLOSELY = 'Claude Code asks you to look closely at this one: approve 
  * The words shown on the card with the call. What the owner must weigh comes first (the caution, the warnings, what "for the session"
  * would change); the reason it asked comes last, with a small cap of its own, so it can never push those out. When the warnings and
  * changes cannot be shown whole, or the SDK asked not to open on approve, there is no session choice: allowed once only.
+ * `once`: the same without all that is about the session or a rule, for the Mac app's small window, whose yes counts one time.
  */
-export function cardNote(a: ToolAsk): { note: string; prompt: string; session: boolean } {
+export function cardNote(a: ToolAsk): { note: string; once: string; prompt: string; session: boolean } {
   const req = asRequest(a)
   const prompt = approvalPrompt(req)
   const shown = approvalPresentation({ permissionMode: a.mode ?? 'default', prompt, ask: req })
@@ -123,7 +133,8 @@ export function cardNote(a: ToolAsk): { note: string; prompt: string; session: b
     head = cutUtf16(build(false), HEAD_CAP)
   }
   const why = shown.reason ? cutUtf16(`Why it asked: ${shown.reason}.`, REASON_CAP) : ''
-  return { note: [head, why].filter(Boolean).join(' '), prompt, session }
+  const once = [a.defaultToNo ? LOOK_CLOSELY : null, override, why].filter(Boolean).join(' ')
+  return { note: [head, why].filter(Boolean).join(' '), once, prompt, session }
 }
 
 export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
@@ -139,11 +150,12 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
       const k = key(a.thread, a.toolUseID)
       // a question or an MCP form rides the same line as an approval (ask-line.ts); only a tool approval can be allowed for the session
       const other = a.kind === undefined ? null : otherLine(a)
-      const { note, prompt, session } =
+      const { note, once, prompt, session } =
         other === null
           ? cardNote(a)
           : {
               note: 'problem' in other ? '' : (other.note ?? ''),
+              once: undefined,
               prompt: 'problem' in other ? '' : other.prompt,
               session: false,
             }
@@ -233,6 +245,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
           tool_name: other !== null && !('problem' in other) ? other.tool_name : a.toolName,
           tool_input: other !== null && !('problem' in other) ? other.tool_input : a.toolInput,
           ...(note ? { note } : {}),
+          ...(once !== undefined ? { note_once: once } : {}),
           ...(a.opens ? { opens: a.opens } : {}),
           ...(session ? { suggest: { rules: offerOf(a) } } : {}),
         }
@@ -251,6 +264,8 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         }
         if (!parsed.success) return declined('unreadable')
         const r = parsed.data
+        if (r.reason === NOBODY_TO_ASK)
+          return finish(a.kind === 'elicitation' ? 'cancel' : 'decline', nobodyToAsk(a), NOBODY_TO_ASK, undefined, true)
         if (a.kind === 'question') {
           // the owner's answers, by card position; none of them is "no answer yet" (nothing is made up for the agent)
           if (r.decision !== 'answer') return declined(r.reason ?? r.decision)

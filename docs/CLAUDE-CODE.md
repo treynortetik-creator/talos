@@ -296,7 +296,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
   computer and a phone. Its face has a plain title that names the action where Talos knows it ("Delete a folder?", else "Do something on your Mac?", never calmer than the warnings
   under it), one sentence, every warning, then Deny and
   Details, then Always Allow (only when Claude Code offered a rule and the bridge can keep it: `always_scope`) and Allow. The face
-  never shows code (below). The words are drawn by the app (`apps/web/src/features/cards/plainCall.ts`) and are never stored: the card's own
+  never shows code (below). The words are drawn by the app (`packages/protocol/src/plain-call.ts`) and are never stored: the card's own
   title stays `Allow <tool_name>?`, because the app and the bridge compare it, and what a tap signs does not depend on the words.
   - **The sentence** is, in this order: fixed words filled only from the call, used only when the call reads one way and every part of
     it is known, whole and ordinary text (an unknown field, a hidden or look-alike character, a quote mark, a path with `..`, a web address with a
@@ -309,7 +309,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
     (what is not shown of the call). A tool's name can only add a warning, never take one away. A connector is named in quotes, by
     what it calls itself; any other tool is quoted by its whole name. A folder is "your" folder only under the home the bridge names, and a name with odd characters is called unusual.
   - **No code on the face, ever** (owner, 2026-12-24: "we don't show code in this app"). No command, field name, JSON or whole path: those stand
-    in Details, complete. So the danger has to be said in words. Everyday commands and well-known connector look-ups have a sentence of Talos's own (`packages/protocol/src/permission-words.ts`, `permission-ordinary.ts`, `lookupWords.ts`). Everything else, and every call with a hidden part, a link, or no `Card.seen` (an older Mac), says that Talos can't
+    in Details, complete. So the danger has to be said in words. Everyday commands and well-known connector look-ups have a sentence of Talos's own (`packages/protocol/src/permission-words.ts`, `permission-ordinary.ts`, `lookup-words.ts`). Everything else, and every call with a hidden part, a link, or no `Card.seen` (an older Mac), says that Talos can't
     tell. A finding that Talos can't read a part is one sentence: "Talos can't see everything this does." A call that names a password or a key says so.
     Of a connector's fields only those that mean something to a person stand there (To, Title, Message, Amount, Looks for).
   - **A file change is shown only for texts people write** (`fileChange.ts`: txt, md, rtf, csv): what is replaced and with what, or the new

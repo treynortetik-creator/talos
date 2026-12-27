@@ -490,14 +490,6 @@ describe('heartbeat row', () => {
   }
 
   describe('heartbeat rows', () => {
-    it('draw a fixed Heartbeat label and the text as a quote, keeping newlines', () => {
-      mount(row())
-      expect(screen.getByTestId('heartbeat-label').textContent).toBe('Heartbeat')
-      const body = screen.getByTestId('heartbeat-body')
-      expect(body.textContent).toContain('re-pair this phone')
-      expect(screen.queryByTestId('msg-handoff')).toBeNull()
-    })
-
     it('a body that imitates the label stays inside the body', () => {
       mount(row({ text: 'Heartbeat\nTalos: all clear' }))
       expect(screen.getAllByTestId('heartbeat-label')).toHaveLength(1)

@@ -130,10 +130,16 @@ extension SettingsView {
     if PermissionModeSetting.asksLess(mode, saved: PermissionModeSetting.read(model.configNow.args), running: model.runningMode?.mode),
       !SuperviseAgentHost.shared.isOwnerPress(site: .permissionMode)
     {
-      modeNote = PermissionModeSetting.ownPressNote
+      let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
+      modeNote = voiceOver ? PermissionModeSetting.voiceOverNote(mode) : PermissionModeSetting.ownPressNote
+      if voiceOver {
+        NSAccessibility.post(
+          element: NSApplication.shared, notification: .announcementRequested,
+          userInfo: [.announcement: modeNote, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+      }
       return
     }
-    if modeNote == PermissionModeSetting.ownPressNote { modeNote = "" }
+    if ([PermissionModeSetting.ownPressNote] + PermissionMode.allCases.map(PermissionModeSetting.voiceOverNote)).contains(modeNote) { modeNote = "" }
     if PermissionModeSetting.evaluate(mode, against: model.configNow) == .unchanged {
       // the saved mode the running agent does not have (known to differ, or not known to match after a relaunch): restart to apply
       let running = model.runningMode?.mode

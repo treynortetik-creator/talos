@@ -1,5 +1,5 @@
 // The live permission card (docs/CLAUDE-CODE.md C3.2, C3.9). Claude Code asked to run a tool; the bridge turned the request into
-// this card. The same card on a computer and a phone: a plain title and one sentence made from the real call (plainCall.ts), else
+// this card. The same card on a computer and a phone: a plain title and one sentence made from the real call (plain-call.ts), else
 // Talos's explanation, else a line that says Talos can't tell. Every warning stands on the face. The exact call and the agent's own
 // words, always in quotes, are behind Details, which opens in place. One tap answers (owner, 2026-11-21: "If I click Approve, it's
 // approved"); nothing has to be opened first, and what is signed is the card as the bridge composed it, whatever words are drawn.
@@ -13,7 +13,6 @@ import {
   alwaysToolWarning,
   BLIND_FIND,
   type CardT,
-  type CommitAuthorT,
   cardExpiryMs,
   cleanDenyNote,
   cleanSessionRules,
@@ -36,6 +35,20 @@ import {
   type SessionRuleT,
   toolOf,
 } from '@talos-app/protocol'
+import {
+  authorWords,
+  connectorFields,
+  explainedMore,
+  type Knows,
+  knows,
+  mailMessage,
+  PLAN_ACCESS_TEXT,
+  plainAction,
+  plainSentence,
+  plainWarnings,
+  withoutPaths,
+} from '@talos-app/protocol/plain-call'
+import { faceWords, saysItself, talosToolWordsOf } from '@talos-app/protocol/talos-tool-words'
 import { Fragment, type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { dropTaps } from '../../lib/ghostTap.ts'
@@ -70,18 +83,6 @@ import {
   unexplained,
   unsigned,
 } from './phonePermission.ts'
-import {
-  connectorFields,
-  explainedMore,
-  type Knows,
-  knows,
-  mailMessage,
-  plainAction,
-  plainSentence,
-  plainWarnings,
-  withoutPaths,
-} from './plainCall.ts'
-import { faceWords, saysItself, talosToolWordsOf } from './talosToolWords.ts'
 import { formatExpiry, revealHidden } from './util.ts'
 
 type Props = {
@@ -175,6 +176,16 @@ export function PermissionCardLive(props: Props) {
   if (opens) lines.unshift({ id: 'opens', text: opens.say })
   if (plan?.hasOtherInputs)
     lines.push({ id: 'plan-more', text: 'There is more in this than the plan you see here. It is in Details.' })
+  // a card that asks for care always says why; every other cause has its own line by now
+  if (careful && !settling && !reason && lines.length === 0 && face.kind !== 'unknown')
+    lines.push({
+      id: 'careful',
+      text: contradicted
+        ? 'An AI that read this has a doubt about it.'
+        : more?.worse
+          ? 'An AI that read this sees more in it than Talos does.'
+          : "Talos couldn't check this one in time.",
+    })
   // the model's words, whatever they say; never among the warnings, which are Talos's
   const unchecked =
     more !== null
@@ -260,9 +271,7 @@ export function PermissionCardLive(props: Props) {
         </p>
       ) : null}
       {allowable && toolOf(card) === 'ExitPlanMode' ? (
-        <p className="mt-2 text-sm text-text-2">
-          Starting this plan gives Claude the same access it had before planning. That may include full access.
-        </p>
+        <p className="mt-2 text-sm text-text-2">{PLAN_ACCESS_TEXT}</p>
       ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger">
@@ -353,14 +362,6 @@ export function PermissionCardLive(props: Props) {
     </article>
   )
 }
-
-/** Whose name and address the project's history keeps for a commit. */
-const authorWords = (author: CommitAuthorT): string =>
-  author === 'none'
-    ? 'No name and address are set for this project yet.'
-    : author === 'unclear'
-      ? "Talos can't tell which name and address the project's history will show."
-      : `The project's history will show the name \u201c${author.name}\u201d and the address ${author.email}.`
 
 type Face =
   | { kind: 'none' }

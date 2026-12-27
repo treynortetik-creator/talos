@@ -138,6 +138,7 @@ final class AgentFolderFlow: ObservableObject {
   /// What the owner pressed when the Talos code had to be fetched first; Retry carries on with it.
   private var pending: CloneAction?
   private var autoTried = false
+  private var leaveRecorded = false
   /// The folder box.
   @Published var path: String
   /// Set by the last Create when the folder is fine but the installer left its "scheduler not added" marker: the plain words, once.
@@ -189,7 +190,9 @@ final class AgentFolderFlow: ObservableObject {
     let back = restored != nil
     // ONE installer run does everything, the scheduler included; the app never runs it a second time
     let result = await Task.detached {
-      AgentFolderInstaller.create(repo: repo, dir: dir, env: env(), home: home, restored: back, log: { DesktopLog.setup($0) })
+      AgentFolderInstaller.create(
+        repo: repo, dir: dir, env: env(), home: home, restored: back, mark: back ? nil : AutoSetup.appFolder(home: home) + "/setup-agent-folder",
+        log: { DesktopLog.setup($0) })
     }.value
     switch result.outcome {
     case .done: finish(dir, repo: repo, schedulerLater: result.schedulerLater)
@@ -352,7 +355,7 @@ final class AgentFolderFlow: ObservableObject {
     // ...but only a clone that is really usable: an old install's record that points at a moved, partial or older tree is ignored (and logged),
     // and a fresh copy is fetched
     if let s = usableStamped() { return await claudeReady(clone: s, progress: progress) }
-    if let r = usableRecorded() { return await claudeReady(clone: r, progress: progress) }
+    if let r = usableRecorded(), !startsOver(r) { return await claudeReady(clone: r, progress: progress) }
     setAsideOldRecord()
     var lines = CloneProvisioner.Step.allCases.map { ProvisionLine(step: $0, state: nil) }
     step = .provisioning(lines)
@@ -362,11 +365,13 @@ final class AgentFolderFlow: ObservableObject {
     let lists = SupervisorController.talosHome(cfg: model.supervisor.currentConfig(), env: model.launchEnv) + "/auto-update/code-files"
     let upgrader = deps.makeUpgrader
     let run = deps.runProvisioner
+    let unfinished = !model.configured
     let outcome = await fetch.run {
       await Task.detached { () -> Provisioned? in
         guard var config = make() else { return nil }
         config.claudeUpgrader = upgrader?()
         config.fileLists = lists
+        config.startOver = unfinished
         let report: @Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void = { s, st in
           progress?(s, st)
           let snapshot = box.set(s, st)
@@ -384,7 +389,7 @@ final class AgentFolderFlow: ObservableObject {
     switch result.result {
     case .ok(let clone):
       guard ownCloneAccepted(clone, madeHere: result.madeHere) else {
-        CloneConfirmCenter.shared.request(clone)
+        CloneConfirmCenter.shared.request(clone)  // says nothing while setup runs: its page asks
         step = .confirmClone(clone: clone, then: pending ?? .acceptOnly)
         return false
       }
@@ -398,6 +403,23 @@ final class AgentFolderFlow: ObservableObject {
       step = .provisionFailed(lines, message: message)
       return false
     }
+  }
+
+  /// A recorded copy nobody accepted, on a Mac whose setup is not finished. The app's own place: a setup that was cut short before its end
+  /// left it, and it is fetched and checked again, never asked about and never used as it lies there. Any other place: only after the
+  /// person asked for a fresh one (`leaveRecorded`). A build that can't check a download uses neither rule.
+  private func startsOver(_ recorded: String) -> Bool {
+    guard !model.configured, deps.expectedCommit()?.isEmpty == false, deps.acceptance.accepted() != recorded else { return false }
+    return leaveRecorded || recorded == AutoSetup.cloneFolder(home: deps.home)
+  }
+
+  /// "Get a fresh one" on setup's page: the copy that was found is left as it is.
+  func getFreshCopy() { leaveRecorded = true }
+
+  /// Claude Code, when this Mac has none, while the Talos code is fetched. true: it was missing and is there now.
+  func getClaude() async -> Bool {
+    guard let make = deps.makeUpgrader else { return false }
+    return await Task.detached { make().installMissing() }.value
   }
 
   /// The clone this app was built from, when it is there and whole; else nil (and the reason in the setup log).
@@ -546,23 +568,9 @@ final class AgentFolderFlow: ObservableObject {
       ?? AgentFolderSetup.cloneProblem(recorded)
   }
 
-  /// Use this clone, on the clone card: remembered only if the record still names the clone that was shown and it still passes,
-  /// then what the owner pressed runs.
+  /// Use this clone, on the clone card: remembered as `acceptShown` says, then what the owner pressed runs.
   func useClone() async {
-    guard case .confirmClone(let shown, let action) = step else { return }
-    let now = deps.recordedRoot() ?? ""
-    guard now == shown else {
-      step = .failed("The recorded clone changed while this card was open (it now says \(now.isEmpty ? "nothing" : now)). Nothing ran.")
-      return
-    }
-    if let why = recordedProblem(shown) {
-      step = .stopped(.needsChoice(log: why))
-      return
-    }
-    guard deps.acceptance.accept(shown) else {
-      step = .failed("Talos couldn't remember this clone in the Keychain, so nothing ran. Try again; if it keeps failing, check that the login keychain is unlocked.")
-      return
-    }
+    guard case .confirmClone(let shown, let action) = step, acceptShown() else { return }
     switch action {
     case .create: await create()
     case .adopt: await adopt()
@@ -570,6 +578,25 @@ final class AgentFolderFlow: ObservableObject {
     case .acceptOnly: step = .done("Talos will use \(shown) and can keep itself up to date.")
     }
     CloneConfirmCenter.shared.clear()
+  }
+
+  /// The yes to the clone that is asked about: remembered only if the record still names the one that was shown and it still passes. Runs nothing.
+  func acceptShown() -> Bool {
+    guard case .confirmClone(let shown, _) = step else { return false }
+    let now = deps.recordedRoot() ?? ""
+    guard now == shown else {
+      step = .failed("The recorded clone changed while this card was open (it now says \(now.isEmpty ? "nothing" : now)). Nothing ran.")
+      return false
+    }
+    if let why = recordedProblem(shown) {
+      step = .stopped(.needsChoice(log: why))
+      return false
+    }
+    guard deps.acceptance.accept(shown) else {
+      step = .failed("Talos couldn't remember this clone in the Keychain, so nothing ran. Try again; if it keeps failing, check that the login keychain is unlocked.")
+      return false
+    }
+    return true
   }
 
   /// The folder box as an absolute path, and the clone. A failure is already on the card.

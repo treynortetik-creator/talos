@@ -5,6 +5,7 @@ import { useState } from 'react'
 import type { ConnectionState } from '../../lib/client.ts'
 import { hostSteps, hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
+import { CopyForIT } from './CopyForIT.tsx'
 import { diagnosticsText } from './diagnostics.ts'
 import { gatherDiagnostics } from './gather.ts'
 import { healthRows } from './rows.ts'
@@ -18,11 +19,14 @@ export function ConnectionDiagnosis({
   connection,
   status,
   step,
+  ask,
   onRetry,
 }: {
   connection: ConnectionState
   status?: HealthStatusT | null
   step: string
+  /** The request for the company's IT team, when its network is in the way. */
+  ask?: string | undefined
   onRetry: () => void
 }) {
   const host = useHost()
@@ -97,6 +101,7 @@ export function ConnectionDiagnosis({
         <Button variant="outline" onClick={onRetry}>
           Retry now
         </Button>
+        {ask && <CopyForIT ask={ask} />}
         <Button variant="outline" onClick={copyFacts}>
           Copy diagnostics
         </Button>

@@ -177,6 +177,8 @@ describe('talos commands', () => {
       says: /usage: talos-app claude install/,
       code: 2,
     },
+    'threads rest': { argv: ['threads', 'rest', '--no-such-flag'], says: /usage: talos-app threads rest/, code: 1 },
+    'browser rest': { argv: ['browser', 'rest', '--no-such-flag'], says: /usage: talos-app browser rest/, code: 1 },
     'relay-local': { argv: ['relay-local', '--no-such-flag'], says: /usage: talos-app relay-local/, code: 2 },
   }
 

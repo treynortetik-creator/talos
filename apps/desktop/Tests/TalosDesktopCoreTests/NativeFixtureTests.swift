@@ -38,7 +38,7 @@ struct NativeFixtureTests {
             MacSettingRow(.notifyThread, .thread(nil)),
           ])),
       ("mac_settings_result", .macSettingsResult(req: "r12", reason: .needsClick)),
-      ("mac_agent_now", .macAgentNow(stopped: true, height: 96)),
+      ("mac_agent_now", .macAgentNow(stopped: true, height: 96, network: .init(reason: "Your network does not let Talos through.", ask: "Please let this Mac reach talos.example.com on port 443, WebSocket included."))),
       ("compose", .compose(threadId: "general", text: "Hello from the shell.")),
       ("navigate", .navigate(path: "/t/general")),
       ("enroll_code", .enrollCode("0123456789ABCDEFGHJKMNPQRS")),
@@ -63,7 +63,7 @@ struct NativeFixtureTests {
           else { return "\(x ?? "")" }
           return String(decoding: d, as: UTF8.self)
         }
-        if let b = ours[k] as? Bool { #expect(b == (v as? Bool), "\(type).\(k)") } else if v is [Any] { #expect(canon(ours[k]) == canon(v), "\(type).\(k)") } else { #expect("\(ours[k] ?? "")" == "\(v)", "\(type).\(k)") }
+        if let b = ours[k] as? Bool { #expect(b == (v as? Bool), "\(type).\(k)") } else if JSONSerialization.isValidJSONObject(v) { #expect(canon(ours[k]) == canon(v), "\(type).\(k)") } else { #expect("\(ours[k] ?? "")" == "\(v)", "\(type).\(k)") }
       }
       #expect(NativeToWeb.validated(msg) == msg)
     }

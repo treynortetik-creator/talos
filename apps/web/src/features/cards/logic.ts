@@ -138,11 +138,19 @@ const REFUSED_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^stop\b/i, 'Stopped'],
   [/^abort\b/i, 'Aborted'],
   [/^(?:don['\u2019]t|do not) send\b/i, 'Not sent'],
+  [/^don't make it$/i, 'Not made'],
+  [/^don't change it$/i, 'Not changed'],
 ]
 /** Labels that refuse but have no word of their own: "Not now", "Don't show", "No". */
 const PLAIN_REFUSAL = /^(?:no|not now|not yet|don['\u2019]t|do not)\b/i
 
 const refusedWord = (label: string) => REFUSED_WORDS.find(([re]) => re.test(label))?.[1]
+
+/** A schedule card is signed with "Kill new job" and "Kill change"; the button says it in plain words. */
+export function shownKillLabel(label: string): string {
+  if (label === 'Kill new job') return "Don't make it"
+  return label === 'Kill change' ? "Don't change it" : label
+}
 
 /**
  * Whether the card's second button says no. On a card the bridge made it can be an action of its own ("Retry", "Keep waiting"):
@@ -155,7 +163,7 @@ export function killRefuses(card: Pick<CardT, 'kill_label'>): boolean {
 
 /** One short word for a card ended with its second button, for a small status label (Home). */
 export function killedWord(card: Pick<CardT, 'kill_label'>): string {
-  return refusedWord(card.kill_label.trim()) ?? (killRefuses(card) ? 'Declined' : 'Answered')
+  return refusedWord(shownKillLabel(card.kill_label.trim())) ?? (killRefuses(card) ? 'Declined' : 'Answered')
 }
 
 const youChose = (label: string) => `You chose: ${label.replace(/\s+/g, ' ').trim()}`
@@ -314,7 +322,7 @@ function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): stri
     case 'done': {
       const r = card.resolution
       if (r?.action === 'kill')
-        return `${killRefuses(card) ? '✕' : '✓'} ${refusedWord(card.kill_label.trim()) ?? youChose(card.kill_label)}${at(r.at)}`
+        return `${killRefuses(card) ? '✕' : '✓'} ${refusedWord(shownKillLabel(card.kill_label.trim())) ?? youChose(card.kill_label)}${at(r.at)}`
       if (r?.action === 'revise') return `↻ Asked ${o.agent} to change it${at(r.at)}`
       if (r?.action === 'expired') return expired()
       if (card.state === 'resolved') {

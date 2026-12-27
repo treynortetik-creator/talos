@@ -1,7 +1,7 @@
 // The owner rule behind docs/PANE-PROMPTS: nothing that needs the owner lives only in a session's terminal. So no text the owner reads may
 // mention a terminal at all: the app ("Terminals", "Terminal"), `tmux attach`, "in its pane", "ssh to", "run claude /login". The rule is the
 // WORD, not an instruction shape: "press Esc in this thread's pane in Terminals" and "Check the session in Terminals" fail as much as "open
-// Terminals". This scans the three trees that make owner-facing text (the Mac app, the bridge, the web app).
+// Terminals". This scans the three trees that make owner-facing text (the Mac app, the bridge, the web app), and the words the last two share.
 //
 // What is NOT owner text and is left alone: comments, and the settings and developer text that is meant for a developer (row `advanced` in the
 // test's allowlist). What is owner text and not converted yet sits in ALLOWED with the plan row (the pane-prompts plan, rows
@@ -36,10 +36,20 @@ export type Allowed = {
   row: string
 }
 
-export const ROOTS = ['apps/desktop/Sources', 'apps/bridge/src', 'apps/web/src'] as const
+export const ROOTS = [
+  'apps/desktop/Sources',
+  'apps/bridge/src',
+  'apps/web/src',
+  // the words the page and the bridge share
+  'packages/protocol/src/help-content.ts',
+  'packages/protocol/src/lookup-words.ts',
+  'packages/protocol/src/plain-call.ts',
+  'packages/protocol/src/talos-tool-words.ts',
+] as const
 const EXT = /\.(swift|ts|tsx)$/
 
 function* walk(dir: string): Generator<string> {
+  if (statSync(dir).isFile()) return yield dir
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)
     const st = statSync(p)

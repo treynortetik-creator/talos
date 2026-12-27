@@ -5,9 +5,10 @@
     python3 scripts/onboarding-state.py start                     # owner said yes (or tapped "Set up my agent"): resume or begin
     python3 scripts/onboarding-state.py set later|declined|done   # keeps the saved wave
     python3 scripts/onboarding-state.py answer --wave N < answer  # keep one answer of wave N at once; the wave stays the one to ask
-    python3 scripts/onboarding-state.py record --wave N < answers # write wave N's answers, then move on to wave N+1
+    python3 scripts/onboarding-state.py record --wave N < answers # write wave N's answers, then move on to the first wave without answers
 
-States: not_offered, later, declined, in_progress, done. `wave` is the wave to ask next (1 to 8). `offers` counts the offers
+States: not_offered, later, declined, in_progress, done. `wave` is the first wave without recorded answers (1 to 8); the interview may record a
+later one before it. `asks` lists the waves with an answer LATER, which the session-start hook brings up on another day. `offers` counts the offers
 the session-start hook made (it makes two at most): `set` keeps it, so "not now" never buys another offer; a yes (`start`,
 `record`) drops it, so an owner who then stops after a wave is offered the rest once more. Every write goes to a
 temp file in the same folder, is flushed to disk, then renamed over the real one, so a kill leaves either the old file or
@@ -96,6 +97,19 @@ def atomic_write(path, text):
         raise
 
 
+def put_off(d, wave, answer):
+    """The state's extra field for the waves whose newest answer is LATER, with this answer counted."""
+    old = d["asks"] if isinstance(d.get("asks"), list) else []
+    asks = {w for w in old if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= LAST_WAVE} - {wave}
+    if re.search(r"^(?:.*:)?\s*LATER\s*$", answer, re.M):
+        asks.add(wave)
+    return {"asks": sorted(asks)} if asks else {}
+
+
+def kept(d, *fields):
+    return {k: d[k] for k in fields if k in d}
+
+
 def save(state, wave, **extra):
     atomic_write(STATE_FILE, json.dumps(dict({"state": state, "wave": wave, "at": now()}, **extra), indent=1) + "\n")
     drop_old_state_line()
@@ -155,8 +169,11 @@ def cmd_answer(wave, answer):
     if not answer.strip():
         sys.exit("no answer on stdin; nothing saved")
     add_block(text, "### Wave %d — answer %s\n%s" % (wave, datetime.date.today().isoformat(), answer.strip()))
+    asks = put_off(d, wave, answer)
     if d["state"] == "not_offered":
-        save("in_progress", d["wave"])
+        save("in_progress", d["wave"], **asks)
+    elif asks != kept(d, "asks"):
+        save(d["state"], d["wave"], **dict(kept(d, "offers"), **asks))
     print("saved an answer of wave %d" % wave)
 
 
@@ -172,17 +189,18 @@ def cmd_record(wave, answers):
         if not answers.strip():
             sys.exit("no answers on stdin; nothing recorded")
         add_block(mark_row(text, wave), "%s %s\n%s" % (header, datetime.date.today().isoformat(), answers.strip()))
+        live += "\n%s" % header
     if replayed and d["state"] == "done":
         print("setup is already done; wave %d was already recorded" % wave)
         return
-    if d["state"] == "in_progress" and d["wave"] > wave:
-        print("state already past wave %d" % wave)
-        return
-    if wave >= LAST_WAVE:
-        save("done", LAST_WAVE)
+    asks = kept(d, "asks") if replayed else put_off(d, wave, answers)
+    open_waves = [w for w in range(1, LAST_WAVE + 1) if not re.search(r"^### Wave %d — done\b" % w, live, re.M)]
+    if wave >= LAST_WAVE or not open_waves:
+        save("done", LAST_WAVE, **asks)
+        print("recorded wave %d; setup is done" % wave)
     else:
-        save("in_progress", wave + 1)
-    print("recorded wave %d; next wave %d" % (wave, min(wave + 1, LAST_WAVE)))
+        save("in_progress", open_waves[0], **asks)
+        print("recorded wave %d; next wave %d" % (wave, open_waves[0]))
 
 
 def main(argv):
@@ -197,11 +215,11 @@ def main(argv):
             return
         ensure_progress()
         if d["state"] != "in_progress":
-            save("in_progress", d["wave"])
+            save("in_progress", d["wave"], **kept(d, "asks"))
         print("in_progress, wave %d" % d["wave"])
     elif cmd == "set" and len(argv) > 2 and argv[2] in ("later", "declined", "done"):
         d = need_state()
-        save(argv[2], d["wave"], **({"offers": d["offers"]} if "offers" in d else {}))
+        save(argv[2], d["wave"], **kept(d, "offers", "asks"))
         print(argv[2])
     elif cmd in ("answer", "record") and len(argv) > 3 and argv[2] == "--wave" and argv[3].isdigit() and 1 <= int(argv[3]) <= LAST_WAVE:
         answers = sys.stdin.read(MAX_BYTES + 1)

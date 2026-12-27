@@ -12,7 +12,8 @@ extension AutoUpdater {
   /// skips the thread wait. True when the window is over and the forced look should follow at once.
   func graceStep(_ ready: Ready, now: Double) -> Bool {
     guard let start = graceStart else {
-      guard gateOK(ready) else { return false }  // not in a state to swap: no line, no window, no prepare
+      // not in a state to swap, or short of memory (#2115): no line that promises an install, no window, no prepare
+      guard gateOK(ready), memoryAllows(ready) else { return false }
       graceStart = now
       hooks.post(AutoUpdate.graceLine(ready.manifest.version))
       audit("grace", ["version": ready.manifest.version, "for_s": "\(Int(AutoUpdate.graceWindow))"])

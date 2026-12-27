@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { ownProgram } from '@talos-app/testkit'
 import { helperBunCheck } from '../../src/doctor-helper.ts'
+import { versionOf } from '../../src/supervisor/helper-bun.ts'
 import {
   cmdSuperviseLaunchd,
   plistBun,
@@ -250,6 +251,15 @@ describe('doctor and status say when the helper cannot start again', () => {
     expect(w.check()?.detail).toContain('1.3.11, older than 1.4.4')
     ownProgram(join(w.brew, 'Cellar/bun/1.3.11/bin/bun'), '#!/bin/sh\nexit 1\n')
     expect(w.check()?.level).toBe('warn')
+  })
+  it('a bun that macOS still checks at its first start is asked once more', () => {
+    const w = world()
+    const seen = join(w.root, 'seen')
+    const bun = ownProgram(
+      join(w.root, 'bun'),
+      `#!/bin/sh\n[ -e '${seen}' ] && exec echo 1.4.4\n: > '${seen}'\nexec sleep 30\n`,
+    )
+    expect(versionOf(bun, [500, 15_000])).toBe('1.4.4')
   })
   it('no row when there is no helper, when it serves another home, or off a Mac', async () => {
     expect(world().check()).toBeUndefined()

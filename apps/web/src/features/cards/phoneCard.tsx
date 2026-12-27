@@ -4,8 +4,10 @@
 import type { AlwaysKind, CardKind, CardT } from '@talos-app/protocol'
 import { type ReactNode, useId } from 'react'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
+import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { isDeleteCard, shownKillLabel } from './logic.ts'
 import { revealHidden } from './util.ts'
 
 export const usePhoneCard = (): boolean => useMediaQuery(PHONE_QUERY)
@@ -27,6 +29,8 @@ const PLAIN_YES: ReadonlySet<string> = new Set<CardKind>([
   'app_action',
 ])
 export const isPlainYes = (kind: string): boolean => PLAIN_YES.has(kind)
+/** A schedule's two buttons say what they do on a phone too ("Create job", "Don't make it"), in the computer's colors. */
+export const namesItsButtons = (kind: string): boolean => kind === 'schedule'
 
 /** What the kind's Always allow covers, said under the buttons. Keyed like ALWAYS_ALLOW_LABEL, so a kind cannot lack one. */
 export const ALWAYS_COVERS: Record<AlwaysKind, string> = {
@@ -106,11 +110,16 @@ export function PhoneCardButtons({
   onAlways: () => void
 }) {
   const coversId = useId()
-  const allowText = edited ? 'Allow edited' : 'Allow'
   const label = revealHidden(card.primary_label)
+  const own = namesItsButtons(card.kind)
+  const removes = isDeleteCard(card)
+  const allowText = own ? label : edited ? 'Allow edited' : 'Allow'
+  const kill = revealHidden(shownKillLabel(card.kill_label))
+  const killText = own ? kill : 'Deny'
   // after an edit the drafted label may name what is no longer true, so it stays and says so
   const named = edited ? `${label} (before your edit)` : label
   const plain =
+    own ||
     label === 'Allow' ||
     (label === 'Send' && (card.kind === 'email' || card.kind === 'message')) ||
     titleSays(revealHidden(card.title), label)
@@ -123,13 +132,13 @@ export function PhoneCardButtons({
       )}
       <ButtonRow>
         <AnswerButton
-          variant="danger"
+          variant={removes ? 'outline' : 'danger'}
           className={PHONE_BUTTON_OUTLINE}
-          aria-label={spokenName('Deny', revealHidden(card.kill_label))}
+          aria-label={spokenName(killText, kill)}
           disabled={busy}
           onClick={onKill}
         >
-          Deny
+          {killText}
         </AnswerButton>
         {canEdit ? (
           <Button
@@ -156,7 +165,8 @@ export function PhoneCardButtons({
           </AnswerButton>
         ) : null}
         <AnswerButton
-          className={PHONE_BUTTON}
+          variant={removes ? 'danger' : 'primary'}
+          className={cn(PHONE_BUTTON, removes && 'border border-danger')}
           aria-label={spokenName(allowText, named)}
           disabled={busy}
           onClick={onAllow}

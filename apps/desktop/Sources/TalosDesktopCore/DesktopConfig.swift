@@ -490,6 +490,16 @@ public enum KeepUnknownJSON {
 }
 
 public enum AtomicFile {
+  /// `write`, but nothing is written when this account's plain file at `path` already has exactly these bytes and rights: for what is
+  /// checked every few seconds and hardly ever changes. A link, another owner or other rights always write.
+  public static func keep(_ data: Data, at path: String, mode: mode_t) throws {
+    var st = stat()
+    if lstat(path, &st) == 0, st.st_mode == S_IFREG | mode, st.st_uid == getuid(), Int(st.st_size) == data.count,
+      FileManager.default.contents(atPath: path) == data
+    { return }
+    try write(data, to: path, mode: mode)
+  }
+
   /// tmp in the same folder (0600 from creation), then rename. The folder is created 0700 if missing.
   public static func write(_ data: Data, to path: String, mode: mode_t = 0o600) throws {
     let dir = (path as NSString).deletingLastPathComponent

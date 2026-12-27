@@ -26,6 +26,7 @@ extension SettingsView {
           }
         }
       }
+      .background(PressWindowReader(site: .startCommand))
       SettingsSection(title: "Talos server") { serverRows }
       SettingsSection(title: "Shortcuts") {
         SettingsCard {
@@ -163,6 +164,17 @@ extension SettingsView {
   }
   private var windowThreadsOnly: String? { model.mainOnSdkNow ? "Used by agents that run in a window." : nil }
 
+  /// Both rows can turn every question off, as the cards under Permissions do. The first command, before there is an agent, is free.
+  private var pressedByHand: Bool { !model.configured || SuperviseAgentHost.shared.isOwnerPress(site: .startCommand) }
+
+  private func saveLaunch() {
+    guard pressedByHand else {
+      typed.launchError = PermissionModeSetting.ownPressCommandNote
+      return
+    }
+    commitLaunch()
+  }
+
   private var startCommandRow: some View {
     SettingsMacRow(.startCommand, line: model.configured ? windowThreadsOnly : SetupText.launchNeedsSetup) {
       EmptyView()
@@ -171,10 +183,10 @@ extension SettingsView {
         TextField("claude --permission-mode auto \u{2026}", text: $typed.launchDraft)
           .settingsField()
           .font(.system(.body, design: .monospaced))
-          .onSubmit { commitLaunch() }
+          .onSubmit { saveLaunch() }
           .accessibilityLabel(MacSettingsNativeRow.startCommand.title)
         HStack(spacing: 8) {
-          Button("Save") { commitLaunch() }.disabled(typed.launchDraft == typed.launchLoaded)
+          Button("Save") { saveLaunch() }.disabled(typed.launchDraft == typed.launchLoaded)
           Button("Revert") { loadLaunch() }.disabled(typed.launchDraft == typed.launchLoaded && typed.launchError == nil)
         }
         .buttonStyle(SettingsPillStyle())
@@ -193,7 +205,9 @@ extension SettingsView {
       TextField("cd ~/agent && claude --dangerously-skip-permissions \u{2026}", text: $typed.importDraft)
         .settingsField()
         .accessibilityLabel(MacSettingsNativeRow.importCommand.title)
-      Button("Import") { typed.importError = model.importCommand(typed.importDraft, thenStart: true) }
+      Button("Import") {
+        typed.importError = pressedByHand ? model.importCommand(typed.importDraft, thenStart: true) : PermissionModeSetting.ownPressCommandNote
+      }
         .buttonStyle(SettingsPillStyle()).disabled(typed.importDraft.isEmpty)
       if let e = typed.importError {
         SettingsCaption(e, color: SP.danger, size: 12)
@@ -201,6 +215,11 @@ extension SettingsView {
         SettingsCaption(model.importNote, color: SP.done, size: 12).accessibilityIdentifier("import-saved")
       }
     }
+  }
+
+  /// The found agent's own start command takes the place of this one, so it is the same choice as an import.
+  private func takeOver() {
+    if pressedByHand { model.continueAdopt() } else { model.adoptNote = PermissionModeSetting.ownPressCommandNote }
   }
 
   private var takeOverRow: some View {
@@ -216,7 +235,7 @@ extension SettingsView {
         SettingsCaption("Session: \(plan.sessionId ?? "none found")", size: 12)
       }
       if !model.adoptNote.isEmpty { SettingsCaption(model.adoptNote, size: 12) }
-      if model.adopt != nil { Button("Continue") { model.continueAdopt() }.buttonStyle(SettingsPillStyle()) }
+      if model.adopt != nil { Button("Continue") { takeOver() }.buttonStyle(SettingsPillStyle()) }
     }
   }
 

@@ -58,12 +58,19 @@ final class OnboardingCoordinator: ObservableObject {
       (
         _ progress: @escaping @Sendable (Int) -> Void, _ tools: @escaping @Sendable (ToolsSignal) -> Void, _ ignoreSpace: Bool
       ) async -> ProvisionOutcome = { _, _, _ in .ok }
+    /// Whether Talos's code and Claude load behind the invite and the sign-in.
+    var loadsTogether: () -> Bool = { false }
+    /// Installs Claude when this Mac has none, beside `provision`. true: it was missing and is there now. False leaves it to `provision`.
+    var getClaude: () async -> Bool = { false }
     /// Whether the internet answers (any reply at all from GitHub counts).
     var isOnline: () async -> Bool = { true }
     /// "Update it" on an older agent folder: the installer's own apply, then the check that the agent's entry launches. `.ok` only when both pass.
     var updateFolder: (_ dir: String) async -> ProvisionOutcome = { _ in .ok }
     /// "Choose another folder": the folder picker; true when a folder was chosen and the setup should go on with it.
     var pickFolder: () -> Bool = { false }
+    /// The two answers about a copy of Talos that setup found: use it (nil: remembered, else what stopped that), or leave it and get a fresh one.
+    var useFoundCopy: () -> ProvisionOutcome? = { nil }
+    var getFreshCopy: () -> Void = {}
     var reportBug: () -> Void = {}
     /// The setup log (raw installer words go here, never on screen).
     var log: (String) -> Void = { _ in }
@@ -104,6 +111,10 @@ final class OnboardingCoordinator: ObservableObject {
     /// Starts the agent (if it does not run yet) and waits until it runs and, with `needsServer`, until its connection to the server is up.
     /// nil: it is up. Otherwise the plain reason it is not (the supervisor's own sentence when it gave one). Before any pairing is offered.
     var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
+    /// Stops a start that is under way. false: the stop was not taken.
+    var stopTalos: () async -> Bool = { true }
+    /// How long "Starting…" stands before a start that nobody pressed really begins.
+    var startHold: TimeInterval = 3
     /// Read after a start fails: the helper refused it because Claude is signed out (#1432), so setup shows its own sign-in step.
     var startNeedsSignIn: () -> Bool = { false }
     /// "Fix it and start": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
@@ -206,7 +217,11 @@ final class OnboardingCoordinator: ObservableObject {
   private(set) var performed: [OnboardingFlow.Effect] = []
 
   /// The Join a server screen. One per setup: it forgets what was typed when the owner goes back.
-  private(set) lazy var join: JoinServerModel = JoinServerModel(deps: deps.join)
+  private(set) lazy var join: JoinServerModel = {
+    let model = JoinServerModel(deps: deps.join)
+    model.holdJoin = { [weak self] in self?.takeInvite() ?? false }
+    return model
+  }()
 
   private var deps: Deps
   private var downloadTask: Task<Void, Never>?
@@ -217,6 +232,11 @@ final class OnboardingCoordinator: ObservableObject {
   private var startTask: Task<Void, Never>?
   private var readinessTask: Task<Void, Never>?
   private var installTask: Task<Void, Never>?
+  private var claudeTask: Task<Void, Never>?
+  private var claudeLooked = false
+  private var autoStartTask: Task<Void, Never>?
+  /// The start of `startTask` has begun; until then there is nothing to stop.
+  private var startBegan = false
   private var signInPollTask: Task<Void, Never>?
   private var signInToken: UUID?
   private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
@@ -229,6 +249,8 @@ final class OnboardingCoordinator: ObservableObject {
   private var joinedServer = false
   private var joinWatch: AnyCancellable?
   private var inputMonitor: Any?
+  /// This run was started again by itself, after a stop that may have been the internet.
+  private var startedAgain = false
   /// Set by "Try anyway" for the one run it starts.
   private var ignoreSpace = false
   /// The copy that was chosen, and the page of the server that asks for the passkey.
@@ -242,11 +264,12 @@ final class OnboardingCoordinator: ObservableObject {
     let restored = deps.loadRestored()
     extras.restored = restored
     // a remembered "no server" answers the invite question and the server wait for the rest of this setup
-    flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered, restored: restored != nil)
+    flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered, restored: restored != nil, together: deps.loadsTogether())
     extras.savedPermissionMode = deps.savedPermissionMode()
     extras.hasBattery = deps.hasBattery()
     if let saved = deps.loadResume() {
-      (flow, resumeEffects) = OnboardingFlow.resumed(saved, configured: deps.configured(), choseLocalSetup: remembered, restored: restored != nil)
+      (flow, resumeEffects) = OnboardingFlow.resumed(
+        saved, configured: deps.configured(), choseLocalSetup: remembered, restored: restored != nil, together: deps.loadsTogether())
       invite = saved.invite
       joinedServer = saved.joined
     } else if let restored, !deps.configured() {
@@ -301,7 +324,7 @@ final class OnboardingCoordinator: ObservableObject {
     deps.saveResume(
       SetupResume(
         step: flow.step, inviteChoice: flow.needsInviteChoice, joined: joinedServer || flow.joinedDuringSetup, invite: invite,
-        phoneConnected: flow.phoneConnected ? true : nil))
+        phoneConnected: flow.phoneConnected ? true : nil, stopped: flow.wasStopped ? true : nil))
   }
 
   /// The invite field is kept as typed until the join worked; then the link goes and the join is remembered.
@@ -313,6 +336,20 @@ final class OnboardingCoordinator: ObservableObject {
     }
     deps.activity.touched(at: deps.now())
     keepPlace()
+    // the invite that waited for Talos's code: joined goes on behind the page, anything that asks the person comes on screen
+    guard flow.invitePending, !flow.loading else { return }
+    switch screen.phase {
+    case .joined: send(.joinDone)
+    case .entering, .joining, .undoing, .discarding: break
+    default: send(.joinNeedsYou)
+    }
+  }
+
+  /// Join was pressed. While Talos's code still loads the invite waits for it, and setup goes on.
+  private func takeInvite() -> Bool {
+    guard flow.step == .join, flow.needsInviteChoice, flow.loading else { return false }
+    send(.inviteTaken)
+    return true
   }
 
   /// What the invite screen showed before the press: the plan, and the words made from it. The press moves only when the plan is still this.
@@ -320,7 +357,8 @@ final class OnboardingCoordinator: ObservableObject {
 
   /// The invite screen says, before the press, that an earlier server setup would be set aside (only when it would be).
   private func refreshOldRelayWarning() {
-    let showing = flow.step == .join && flow.needsInviteChoice
+    // not while things load: the installer works in that folder
+    let showing = flow.step == .join && flow.needsInviteChoice && !flow.loading
     let plan = showing ? deps.oldRelayPlan() : nil
     shownOldRelayPlan = plan
     let warning = plan.map { JoinCopy.oldServerWarning(folder: Self.shownPath($0.folder, userHome: deps.home)) }
@@ -382,7 +420,13 @@ final class OnboardingCoordinator: ObservableObject {
       retryReadiness: { [weak self] in self?.send(.readinessRetry) },
       listPastChats: { [weak self] in await self?.deps.listPastChats() },
       addPastChats: { [weak self] ids in await self?.deps.addPastChats(ids) },
-      startTalos: { [weak self] in self?.send(.startPressed) },
+      startTalos: { [weak self] in
+        // after a Stop the helper starts again only on the person's own press, read inside the button's action
+        if self?.flow.wasStopped == true { SuperviseAgentHost.shared.notePress(site: .setup) }
+        self?.send(.startPressed)
+      },
+      stopStart: { [weak self] in self?.send(.stopStart) },
+      startAnyway: { [weak self] in self?.send(.startAnyway) },
       openSignInPage: { [weak self] in self?.openSignInPage() },
       submitCode: { [weak self] c in self?.submitCode(c) },
       back: { [weak self] in self?.send(.back) },
@@ -398,7 +442,7 @@ final class OnboardingCoordinator: ObservableObject {
         guard let self, flow.step == .join, flow.needsInviteChoice, !join.screen.busy else { return }
         if case .joined = join.screen.phase { return }
         // the one place an earlier install's relay files move: only what the screen showed, and only when plan() says nothing is in use
-        let outcome = deps.setAsideOldRelay(shownOldRelayPlan)
+        let outcome = flow.loading ? .nothing : deps.setAsideOldRelay(shownOldRelayPlan)
         if outcome == .changed {
           refreshOldRelayWarning()  // what would move is not what was shown: nothing moved, the screen says what it is now
           return
@@ -434,6 +478,8 @@ final class OnboardingCoordinator: ObservableObject {
       tryAnyway: { [weak self] in self?.tryAnyway() },
       updateFolder: { [weak self] in self?.send(.updateFolderPressed) },
       chooseAnotherFolder: { [weak self] in self?.chooseAnotherFolder() },
+      useFoundCopy: { [weak self] in self?.answerFoundCopy(use: true) },
+      getFreshCopy: { [weak self] in self?.answerFoundCopy(use: false) },
       reportBug: { [weak self] in self?.deps.reportBug() })
   }
 
@@ -489,7 +535,7 @@ final class OnboardingCoordinator: ObservableObject {
     keepPlace()
     if flow.step == .thisMac, flow.mac == .offer { deps.ownWindow.offer() }
     // a window opened again on the readiness screen looks at Claude again (closing stopped the looking)
-    if flow.step == .readiness, !resume.contains(.checkReadiness) { watchReadiness() }
+    if flow.step == .readiness, !flow.loading, !resume.contains(.checkReadiness) { watchReadiness() }
   }
 
   /// "Join a server": a fresh screen with the field empty.
@@ -523,6 +569,13 @@ final class OnboardingCoordinator: ObservableObject {
     send(.tryAgain)
   }
 
+  /// The question about a copy that setup found. "Use this copy" comes only from a real click (`PillRealClickButton`).
+  private func answerFoundCopy(use: Bool) {
+    guard flow.step == .ready, case .failed(_, let f) = flow.download, f.kind == .copyFound else { return }
+    if !use { deps.getFreshCopy() } else if case .stopped(let why)? = deps.useFoundCopy() { return send(.downloadFailed(why)) }
+    send(.tryAgain)
+  }
+
   func retryPairing() {
     var next = flow
     let effects = next.retryPairing()
@@ -549,7 +602,11 @@ final class OnboardingCoordinator: ObservableObject {
       performed.append(e)
       switch e {
       case .startDownload: runDownload()
-      case .bringBack(let putAside): bringBack(putAside: putAside)
+      case .getClaude: getClaude()
+      case .joinNow:
+        join.send(.join)
+        if !join.screen.busy, flow.invitePending { send(.joinNeedsYou) }
+      case .bringBack(let putAside, let renames): bringBack(renames ? "bring-aside-projects" : putAside ? "bring-aside" : "bring")
       case .stopCopy, .stopAsking: deps.restore.stop()
       case .askServer: askServer()
       case .updateFolder(let dir): runUpdate(dir)
@@ -565,6 +622,8 @@ final class OnboardingCoordinator: ObservableObject {
       case .startPairing: deps.pairing.start()
       case .cancelPairing: deps.pairing.cancel()
       case .startAgent: runStart()
+      case .startAgentSoon: runStart(after: deps.startHold)
+      case .stopAgent: stopStart()
       case .restartAgent: if !join.bridgeWillConnect { deps.restartAgent() }
       case .startMacPairing: deps.macPairing.start()
       case .cancelMacPairing: deps.macPairing.cancel()
@@ -594,11 +653,23 @@ final class OnboardingCoordinator: ObservableObject {
     }
   }
 
-  private func bringBack(putAside: Bool) {
-    guard let file = copyFile else { return }
+  private func bringBack(_ how: String) {
+    guard let file = copyFile, case .bringing(let found, _) = flow.copy else { return }
+    let places = Set(found.asks.map(\.place)).sorted()
+    Task {
+      // this app opens the folders, so macOS asks in its name, and before anything is moved
+      let home = deps.home
+      let no = await Task.detached { PrivacyPlaces.refused(places.map { home + "/" + $0 }).map { ($0 as NSString).lastPathComponent } }.value
+      PrivacyPlaces.remember(places.map { $0.lowercased() })
+      guard case .bringing = flow.copy, copyFile == file else { return }
+      if Set(no).isSubset(of: found.refused) { bringBack(how, file, without: no) } else { send(.copyRefused(no)) }
+    }
+  }
+
+  private func bringBack(_ how: String, _ file: URL, without: [String]) {
     OnboardingMarker.set(home: deps.home)  // a quit from here on opens this setup again
     deps.choosePermissionMode(extras.savedPermissionMode ?? .auto)
-    deps.restore.copy(putAside ? "bring-aside" : "bring", file) { [weak self] line in
+    deps.restore.copy(how, file, without: without) { [weak self] line in
       guard let self else { return }
       switch line {
       case .progress(let pct): send(.copyProgress(pct: pct))
@@ -668,7 +739,7 @@ final class OnboardingCoordinator: ObservableObject {
     offlineTask?.cancel()
     offlineTask = nil
     OnboardingMarker.set(home: deps.home)  // the folder is about to be made: a quit from here on reopens this setup
-    let progress: @Sendable (Int) -> Void = { pct in DispatchQueue.main.async { MainActor.assumeIsolated { self.send(.downloadProgress(pct: pct)) } } }
+    let progress: @Sendable (Int) -> Void = { pct in DispatchQueue.main.async { MainActor.assumeIsolated { self.progressed(pct) } } }
     let tools: @Sendable (ToolsSignal) -> Void = { s in DispatchQueue.main.async { MainActor.assumeIsolated { self.toolsSignal(s) } } }
     let ignore = ignoreSpace
     ignoreSpace = false
@@ -676,6 +747,32 @@ final class OnboardingCoordinator: ObservableObject {
       guard let self else { return }
       let outcome = await self.deps.provision(progress, tools, ignore)
       await self.conclude(outcome)
+    }
+  }
+
+  private func progressed(_ pct: Int) {
+    send(.downloadProgress(pct: pct))
+    if pct >= ProvisionProgress.claudeIn { lookAtClaude() }
+  }
+
+  /// Claude's own install, beside the download of Talos's code. What fails here is tried again, and said, by the download's own step.
+  private func getClaude() {
+    guard claudeTask == nil, !claudeLooked else { return }
+    claudeTask = Task { [weak self] in
+      let here = await self?.deps.getClaude() ?? false
+      self?.claudeTask = nil
+      if here { self?.lookAtClaude() }
+    }
+  }
+
+  /// Claude is there while Talos's code still loads: is somebody signed in? Asked once.
+  private func lookAtClaude() {
+    guard flow.together, flow.download != .done, !claudeLooked else { return }
+    claudeLooked = true
+    Task { [weak self] in
+      guard let c = await self?.deps.checkSignIn(), let self, !self.ended else { return }
+      guard c.claude != nil else { return self.claudeLooked = false }
+      self.send(.claudeIsHere(signedIn: c.signedIn))
     }
   }
 
@@ -701,6 +798,7 @@ final class OnboardingCoordinator: ObservableObject {
     toolsTask?.cancel()
     toolsTask = nil
     guard !ended else { return }
+    let behind = flow.loading
     switch outcome {
     case .needSpace(let have):
       // the install is not asked for yet: the screen says how much is free, and Try again runs the same check again
@@ -719,14 +817,23 @@ final class OnboardingCoordinator: ObservableObject {
       deps.log("setup stopped (\(failure.kind)): \(failure.log)")
       await stop(failure)
     }
+    // the person was told to do something else meanwhile: now it is their turn, so the window comes back in front
+    // but what loaded behind the page never pulls them out of the browser, unless it stopped and needs them
+    if windowOpen, !ended, !behind || flow.step == .ready { deps.showSetup() }
   }
 
-  /// Offline wins for a stop that may be the internet (Talos then checks again by itself); every other stop waits for the owner.
+  /// Offline wins for a stop that may be the internet (Talos then checks again by itself). When the internet is back by then (a short gap,
+  /// a Mac that just woke up), a download is started again once; every other stop waits for the owner.
   private func stop(_ failure: SetupFailure) async {
     if failure.mayBeNetwork, await !deps.isOnline() {
+      startedAgain = false
       send(.downloadOffline)
       watchForInternet()
+    } else if !startedAgain, failure.kind == .download || failure.kind == .versionCheck, case .running = flow.download {
+      startedAgain = true
+      runDownload()
     } else {
+      startedAgain = false
       send(.downloadFailed(failure))
     }
   }
@@ -831,6 +938,7 @@ final class OnboardingCoordinator: ObservableObject {
           if self.installTask == nil {
             if facts != nil { lastAnswer = self.deps.now() }
             self.send(.readinessFacts(facts))
+            self.startByItself()
             // a command that never answers: say so plainly after a while, and stop asking until the owner presses Try again
             if facts == nil, self.deps.now().timeIntervalSince(lastAnswer) >= self.deps.readFailLimit {
               self.send(.readinessFailed)
@@ -838,10 +946,12 @@ final class OnboardingCoordinator: ObservableObject {
             }
           }
         }
-        if self.flow.claude.allowsStart, self.installTask == nil { return }
+        if self.flow.claude.allowsStart, self.installTask == nil, !self.flow.signInDoubt { return }
         // quick while Claude is being checked or installed; slow while it waits on the owner (a sign-in done in another window is noticed)
         let busy = self.flow.claude == .checking || self.flow.claude == .installing
-        try? await Task.sleep(nanoseconds: UInt64((busy ? poll : self.deps.settledPoll) * 1_000_000_000))
+        // slower still for a sign-in in doubt: each look asks Claude's server
+        let wait = busy ? poll : self.deps.settledPoll * (self.flow.signInDoubt || self.flow.signInAgain ? 3 : 1)
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       }
     }
   }
@@ -872,7 +982,7 @@ final class OnboardingCoordinator: ObservableObject {
       signInCheck = await deps.checkSignIn()
       guard flow.signIn == .waiting, !ended else { return }
       let c = signInCheck
-      if !deps.signIn.start(claude: c.claude, env: c.env), !deps.signIn.isRunning {
+      if !deps.signIn.start(claude: c.claude, env: c.env, needed: flow.signInAgain), !deps.signIn.isRunning {
         send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
       }
     }
@@ -882,7 +992,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// says signed in, or the time is up.
   private func submitCode(_ code: String) {
     guard deps.signIn.submit(code: code) else { return }
-    if deps.isSdkRuntime() { pollSignIn() }
+    if deps.isSdkRuntime(), !flow.signInAgain, !flow.loading { pollSignIn() }
   }
 
   /// SDK runtime: `account.signedIn` from `ready --json`, every `readinessPoll`, until it is true or `signInPollLimit` passes. null is "unknown":
@@ -943,7 +1053,9 @@ final class OnboardingCoordinator: ObservableObject {
     case .finished(let o):
       extras.signInLink = nil
       extras.signInWantsCode = false
-      if deps.isSdkRuntime() {
+      // signing in again: `ready --json` says "signed in" all along, so there the login's own end decides. Also while Talos's code still loads:
+      // there is no `ready --json` yet, and it checks this sign-in as soon as it is there
+      if deps.isSdkRuntime(), !flow.signInAgain, !flow.loading {
         // the login's own screen decides nothing here: `ready --json` does (pollSignIn). Only a login that never ran, or was cancelled, is told now.
         switch o {
         case .couldNotRun, .noClaude: send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
@@ -970,15 +1082,42 @@ final class OnboardingCoordinator: ObservableObject {
   // MARK: 3b: Starting Talos
 
   /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
-  private func runStart() {
+  private func runStart(after hold: TimeInterval = 0) {
     startTask?.cancel()
+    startBegan = hold == 0
     askPage = nil
     let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "Continue without an invite" means no server, old or not
     startTask = Task { [weak self] in
-      guard let self else { return }
+      if hold > 0 { try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000)) }
+      guard let self, !Task.isCancelled, !self.ended else { return }
+      self.startBegan = true
       let why = await self.deps.startTalos(needsServer)
       guard !Task.isCancelled, !self.ended else { return }
       if let why { self.send(self.deps.startNeedsSignIn() ? .agentNeedsSignIn : .agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+    }
+  }
+
+  /// The sign-in is there and nothing is left to decide: Talos starts without a press. Chats of this Mac that could come along, or a note about
+  /// an earlier server, are the person's to look at first, so there the button waits.
+  private func startByItself() {
+    guard flow.startsByItself, extras.oldRelayNote == nil, autoStartTask == nil else { return }
+    autoStartTask = Task { [weak self] in
+      let chats = await self?.deps.listPastChats()
+      guard let self, chats?.isEmpty == true, self.windowOpen, !self.ended, self.flow.startsByItself else { return }
+      // the person may still be in the browser: the window that says Starting, with its Stop, comes to the front
+      if self.flow.signInOpened { self.deps.showSetup() }
+      self.send(.startByItself)
+    }
+  }
+
+  private func stopStart() {
+    extras.stopFailed = false
+    startTask?.cancel()
+    guard startBegan else { return send(.startStopped(true)) }
+    Task { [weak self] in
+      guard let ok = await self?.deps.stopTalos(), let self, !self.ended else { return }
+      self.extras.stopFailed = !ok
+      self.send(.startStopped(ok))
     }
   }
 
@@ -1061,7 +1200,10 @@ final class OnboardingCoordinator: ObservableObject {
       flow = next
       perform(effects)
     }
-    if flow.step == .readiness, flow.signIn == .waiting { deps.signIn.cancel() }
+    if flow.step == .readiness, flow.signIn == .waiting {
+      deps.signIn.cancel()
+      if flow.loading { send(.signInEnded(success: false, message: nil)) }  // nothing looks at Claude yet that would end it: the button is back
+    }
     signInPollTask?.cancel()
     signInPollTask = nil
     readinessTask?.cancel()

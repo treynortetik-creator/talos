@@ -3,6 +3,8 @@
 // thread stands still, down to its first letter, and is put back in the same frame after a change of size. The browser's own
 // scroll anchor is off here: the Mac app's engine has none, and none keeps a line that wraps anew.
 
+import { rowsIn } from './farRows.ts'
+
 /** A letter of a text, or a whole row (`at` -1), and how far down the screen it stood. */
 type Spot = { node: Node; at: number; top: number }
 
@@ -48,6 +50,10 @@ function firstLetter(el: Element, top: number, bottom: number): Spot | undefined
 const drawn = (row: Element | undefined): Element | undefined =>
   !row || row.getBoundingClientRect().height > 0 ? row : (row.firstElementChild ?? row)
 
+function* rowsFrom(rows: HTMLCollection, first: number): Generator<HTMLElement> {
+  for (let i = first; i < rows.length; i++) yield* rowsIn(rows[i] as Element)
+}
+
 /** So many rows are remembered. */
 const ROWS = 3
 
@@ -71,14 +77,15 @@ function spotsIn(box: HTMLElement, body: Element): Spot[] {
   }
   const spots: Spot[] = []
   const wholes: Spot[] = []
-  for (let i = low; i < rows.length; i++) {
-    const row = drawn(rows[i])
+  for (const holder of rowsFrom(rows, low)) {
+    const row = drawn(holder)
     const r = row?.getBoundingClientRect()
     if (!row || !r?.height) continue
+    if (r.bottom <= top) continue // in a box that begins above the view
     if (r.top >= bottom) break
     const whole = { node: row, at: -1, top: r.top }
     // not a row of messages: the line of a day goes when older messages of that day come in
-    const line = (rows[i] as HTMLElement).dataset.findRow === undefined ? undefined : firstLetter(row, top, bottom)
+    const line = holder.dataset.findRow === undefined ? undefined : firstLetter(row, top, bottom)
     if (line) spots.push(line)
     if (line && r.top >= top) spots.push(whole)
     else wholes.push(whole)

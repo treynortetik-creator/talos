@@ -124,6 +124,8 @@ export type StoredSdk = {
   workWokeAt?: number
   /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */
   retryable?: true
+  /** The Talos version whose start failed: a newer one tries it again once, since the update may have mended the cause. Absent: an older one. */
+  failedIn?: string
   /** The conversation came from the pane engine without the folder it ran in, and has not been started since. */
   folderUnknown?: true
   /** The pointer turn that was running: whether it had called a tool (a cut one is run again once only if not), and whether it was a re-run. Absent: none. */

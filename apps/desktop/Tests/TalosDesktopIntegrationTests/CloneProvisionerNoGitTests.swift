@@ -35,13 +35,29 @@ struct CloneProvisionerNoGitTests {
     #expect(w.leftovers().isEmpty)
   }
 
-  @Test func aSecondRunReusesTheMarkedCopyAndSaysItDidNotMakeItNow() throws {
+  /// Cut short while the packages were added: what lies there is never used, the kept archive only while it is still the sealed one.
+  @Test func aSetupThatWasCutShortGoesOnWithoutTheInternetAndNeverUsesAChangedFile() throws {
     let w = try AutoCloneWorld(clt: false)
     defer { w.cleanUp() }
-    #expect(w.provisioner({ noGit(w, &$0) }).runReportingOrigin().madeHere)
-    let again = w.provisioner({ noGit(w, &$0) }).runReportingOrigin()
-    #expect(again.result == .ok(clone: w.dest) && !again.madeHere)
-    #expect(w.order() == [])
+    let (script, app) = (w.dest + "/install.sh", AutoSetup.appFolder(home: w.home))
+    let keep = CloneProvisioner.keptArchive(in: app, tag: "mac-v0.1.4")
+    guard case .failed(.dependencies, _) = w.provisioner({ noGit(w, &$0); $0.env["STUB_PNPM_FAIL"] = "1" }).run() else { Issue.record("not cut short"); return }
+    let sealed = try String(contentsOfFile: script, encoding: .utf8)
+    func again() -> (result: CloneProvisioner.Result, madeHere: Bool) {
+      w.provisioner({ noGit(w, &$0); $0.startOver = true; $0.sourceBase = TestTemp.fileURL(w.home + "/offline") }).runReportingOrigin()
+    }
+    try "changed".write(toFile: script, atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(atPath: w.dest + "/node_modules/planted", withIntermediateDirectories: true)
+    let r = again()
+    #expect(r.result == .ok(clone: w.dest) && r.madeHere, "\(r)")
+    #expect(try String(contentsOfFile: script, encoding: .utf8) == sealed)
+    #expect(!FileManager.default.fileExists(atPath: w.dest + "/node_modules/planted") && !FileManager.default.fileExists(atPath: keep))
+    let aside = try FileManager.default.contentsOfDirectory(atPath: app).filter { $0.hasPrefix("talos.old-") }
+    #expect(aside.count == 1, "the changed copy is kept, beside it")
+    // an archive that unpacks well, with one changed file
+    try "changed".write(toFile: script, atomically: true, encoding: .utf8)
+    #expect(ProcessRunner.run(["/usr/bin/tar", "-czf", keep, "-C", app, "talos"], timeout: 30 * waitScale).ok)
+    guard case .failed(.clone, _) = again().result else { Issue.record("a changed archive was used"); return }
   }
 
   @Test func theInstallersCheckSeesTheAppsPythonFromTheEnvironmentTheProvisionerWasGiven() throws {

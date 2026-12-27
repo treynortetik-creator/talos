@@ -550,7 +550,10 @@ export async function postFailure(
   repairing = false,
   slot?: string,
 ) {
-  const why = FAILURE_WORDS[status] ?? status
+  // a run Talos ended itself says by what (chronos_runlog.py INTERRUPT_SUMMARY)
+  const run = this.lastGood?.schedules.find((s) => s.id === jobId)?.last_run
+  const ended = run?.status === status ? /^Interrupted: (.+)\.$/.exec(run.summary ?? '')?.[1] : undefined
+  const why = ended ?? FAILURE_WORDS[status] ?? status
   const text =
     status === 'missed'
       ? `Scheduled job "${safeLine(name)}" was missed: ${this.missedWhy(jobId, ds, slot)}. Open Schedules.`

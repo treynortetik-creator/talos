@@ -1,6 +1,6 @@
 // A test run never uses the person's own folders or programs. The runner's setup says where the run keeps its things (test/preload.ts,
 // vitest.run-tmp.ts, isolatedBridgeEnv). A test file without that setup is refused a place nobody named: on 2026-12-26 tests started
-// from another folder had no preload, and a test bridge took the inboxes of real threads for left-overs. NODE_ENV=test alone is no
+// from another folder had no preload, and a test bridge could have taken the inboxes of real threads for left-overs. NODE_ENV=test alone is no
 // test run: other people's projects and shells set it too, and Talos works there as everywhere.
 import { realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'

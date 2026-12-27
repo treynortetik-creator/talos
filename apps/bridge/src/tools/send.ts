@@ -72,7 +72,22 @@ function checkAll(ctx: BridgeContext, paths: string[]): void {
   }
 }
 
+/** Without a relay no file can go into the chat: the agent hears what works instead, before anything goes out. */
+function noFilesHere(ctx: BridgeContext, paths: string[]): void {
+  if (!ctx.env || ctx.env.relayUrl || paths.length === 0) return
+  checkAll(ctx, paths) // a file that may not be sent gets its own no, not a way around it
+  throw new ToolError(
+    `Nothing was sent: this chat can't carry files. Save the file in a folder the owner can find, like Documents or Downloads, and tell them its name and the folder in a plain message${say(
+      {
+        mac: ', with a link to it: [Report.pdf](file:///the/full/path/Report.pdf). A click on the link shows the file in Finder',
+        linux: '',
+      },
+    )}.`,
+  )
+}
+
 export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<AttachmentRefT[]> {
+  noFilesHere(ctx, paths)
   checkAll(ctx, paths)
   const out: AttachmentRefT[] = []
   for (const p of paths) out.push(await ctx.media.upload(p, { sender: workerOpts(ctx) }))
@@ -287,6 +302,7 @@ export const reply: ToolRecord = {
       const wantVoice = Boolean(voiceText) || wantVoiceReply(cfg, now)
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
       const files = filesFrom(args.files)
+      noFilesHere(ctx, files)
       holdForIphone(ctx, files)
       const attachments = await uploadAll(ctx, files)
       // the thread may have been archived while the files uploaded (issue 1988)
@@ -521,6 +537,7 @@ export const attach: ToolRecord = {
       const caption = str(args.caption)
       if (caption && caption.length > 32_000) throw new ToolError('caption is too long')
       ctx.media.checkUploadable(path, workerOpts(ctx))
+      noFilesHere(ctx, [path])
       holdForIphone(ctx, [path])
       const title = str(args.title)
       const ref = await ctx.media.upload(path, { sender: workerOpts(ctx), ...(title ? { name: title } : {}) })

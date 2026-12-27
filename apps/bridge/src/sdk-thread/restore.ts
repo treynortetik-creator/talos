@@ -2,6 +2,7 @@
 // leaves. Kept apart so the runner stays within its size budget; it reaches the runner only through `RestoreHost`.
 
 import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import { BRIDGE_VERSION } from '../version.ts'
 import { markSaved } from './conversation-gone.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
 import { owesStart } from './held-start.ts'
@@ -49,7 +50,11 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   const tools = rec.turn?.tools === true
   if ((!stuck || tools) && p.first?.recover(id, rec.entry.cwd, rec.entry.session_id, tools) && rec.turn)
     rec.turn = { ...rec.turn, tools: true }
-  if (rec.retryable) retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
+  // a failure that can clear: tried again from the first wait. A refused start too, once, when Talos was updated since: the new one may allow it
+  const updated =
+    was === 'failed' && !stuck && s.failedIn !== BRIDGE_VERSION && rec.entry.error?.code === 'start_failed'
+  if (rec.retryable || (updated && !rec.startCancelled))
+    retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting')
   // run again once if text only; one that had begun to work goes on once, or the owner is asked (rerun.ts)
   if (was === 'running')
     cutTurn(

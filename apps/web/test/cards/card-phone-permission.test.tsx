@@ -7,10 +7,10 @@ import {
   composePermissionCard,
   payloadHash,
 } from '@talos-app/protocol'
+import { siteOf, withoutPaths } from '@talos-app/protocol/plain-call'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { siteOf, withoutPaths } from '../../src/features/cards/plainCall.ts'
 import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'

@@ -3,7 +3,7 @@
 // anywhere else, and for an older Mac app the menu item.
 
 import type { Host } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { MAC_APP_CONNECT } from '../../lib/hostWords.ts'
 import { alreadyOpen, macPlugin, useStripRoom } from '../../lib/macInfo.ts'
 import { askNewPairCode, canAskNewPairCode } from '../../lib/native/newPairCode.ts'
@@ -59,6 +59,32 @@ export function ScanButton({ label }: { label: string }) {
   )
 }
 
+/** Asks the Mac app for a new code. It says it is asking; if none arrives the button comes back. A new code replaces the screen, so it needs no reset. */
+export function AskNewCode({ label }: { label: string }) {
+  const [asked, setAsked] = useState(false)
+  useEffect(() => {
+    if (!asked) return
+    const t = setTimeout(() => setAsked(false), 8000)
+    return () => clearTimeout(t)
+  }, [asked])
+  if (asked)
+    return (
+      <p role="status" className="m-0 text-sm text-text-2">
+        Asking for a new code…
+      </p>
+    )
+  return (
+    <Button
+      className="w-full"
+      onClick={() => {
+        if (askNewPairCode()) setAsked(true)
+      }}
+    >
+      {label}
+    </Button>
+  )
+}
+
 type DeadEnd = { kind: 'timeout'; words: string[] } | { kind: 'denied' } | { kind: 'expired'; why?: string | undefined }
 
 export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean; onPaste: () => void }) {
@@ -66,31 +92,10 @@ export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean;
   const canRestart = macApp && canAskNewPairCode()
   const canScan = typeof macPlugin()?.openAddRelay === 'function'
   const { computer, device } = pairNames()
-  // "Start again" says it is asking; if no new code arrives the button comes back. A new code replaces this screen, so it needs no reset.
-  const [asked, setAsked] = useState(false)
-  useEffect(() => {
-    if (!asked) return
-    const t = setTimeout(() => setAsked(false), 8000)
-    return () => clearTimeout(t)
-  }, [asked])
   const restart = (
     <>
       {macApp && !canRestart && <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>}
-      {canRestart &&
-        (asked ? (
-          <p role="status" className="m-0 text-sm text-text-2">
-            Asking for a new code…
-          </p>
-        ) : (
-          <Button
-            className="w-full"
-            onClick={() => {
-              if (askNewPairCode()) setAsked(true)
-            }}
-          >
-            Start again
-          </Button>
-        ))}
+      {canRestart && <AskNewCode label="Start again" />}
       {!macApp &&
         (canScan ? (
           <ScanButton label="Scan again" />
@@ -171,17 +176,31 @@ export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean;
   )
 }
 
+/** The four words as the Mac's small window shows them: four boxes in one row, or two by two where the card is narrow. */
+function FourWords({ words }: { words: string[] }) {
+  return (
+    <p
+      className="m-0 grid grid-cols-2 gap-1.5 self-stretch min-[480px]:-mx-3 min-[480px]:grid-cols-4"
+      data-testid="fingerprint"
+    >
+      {words.map((w, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a word can come twice, and the four never change places
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span className="rounded-button bg-surface-2 py-2 text-sm font-semibold">{w}</span>
+        </Fragment>
+      ))}
+    </p>
+  )
+}
+
 /**
  * The four words, while the owner compares them. `smallWindow`: the Mac app put this Mac's own code in the address, so its small
  * window asks. A pasted link's words can be on another Mac.
  */
 export function EnrollConfirm({ words, smallWindow }: { words: string[]; smallWindow: boolean }) {
   const { computer, device } = pairNames()
-  const fingerprint = (
-    <p className="m-0 font-mono text-lg font-semibold" data-testid="fingerprint">
-      {words.join(' ')}
-    </p>
-  )
+  const fingerprint = <FourWords words={words} />
   if (smallWindow)
     return (
       <Card mascot="pleased" title="Do the words match?">

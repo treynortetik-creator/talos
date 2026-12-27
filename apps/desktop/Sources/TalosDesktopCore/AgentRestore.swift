@@ -7,13 +7,34 @@ public enum AgentRestore {
     public var madeAt: Date
     /// The Talos server the agent used; nil: none, or one that ran on the old Mac itself.
     public var server: String?
-    /// Threads worked in folders outside the agent's own that are not in the copy.
-    public var outside: Bool
-    public init(madeAt: Date, server: String?, outside: Bool = false) {
+    /// Folders outside the agent's own that threads worked in and that are not in the copy, by name.
+    public var outside: [String]
+    /// How many project folders are in it.
+    public var projects: Int
+    /// Those of them that go where macOS asks first: the name, and which folder of the home folder that is.
+    public var asks: [Ask]
+    /// Those of them that go to a place outside the home folder, with their whole path.
+    public var places: [String]
+    /// The places macOS did not let Talos use when it asked.
+    public var refused: [String] = []
+    public struct Ask: Equatable, Sendable {
+      public var name: String
+      public var place: String
+      public init(name: String, place: String) {
+        self.name = name
+        self.place = place
+      }
+    }
+    public init(madeAt: Date, server: String?, outside: [String] = [], projects: Int = 0, asks: [Ask] = [], places: [String] = []) {
       self.madeAt = madeAt
       self.server = server
       self.outside = outside
+      self.projects = projects
+      self.asks = asks
+      self.places = places
     }
+    /// The project folders that stay in the copy because of `refused`.
+    public var kept: [String] { asks.filter { refused.contains($0.place) }.map(\.name) }
   }
 
   public enum Trouble: Equatable, Sendable {
@@ -24,6 +45,8 @@ public enum AgentRestore {
     case link(String?)
     /// Schedules, settings, messages or keys of an earlier Talos are there; put aside only when the person presses for it.
     case oldSettings
+    /// Folders stand where project folders of the copy go; renamed only when the person presses for it.
+    case projectsThere([String])
     /// An agent is set up on this Mac: nothing is put aside, and there is no button for it.
     case agentHere(String?)
     /// A job of the earlier scheduler did not end within a minute, or something else of the earlier Talos goes on running.
@@ -53,6 +76,7 @@ public enum AgentRestore {
       case "exists_inside": return .failed(.existsInside(o["name"] as? String))
       case "link": return .failed(.link(o["name"] as? String))
       case "old_settings": return .failed(.oldSettings)
+      case "projects_there": return .failed(.projectsThere(o["name"] as? [String] ?? []))
       case "agent_here": return .failed(.agentHere(o["name"] as? String))
       case "job_runs": return .failed(.jobRuns)
       case "talos_runs": return .failed(.talosRuns)
@@ -61,7 +85,9 @@ public enum AgentRestore {
     }
     if o["good"] as? Bool == true {
       guard let at = (o["made_at"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else { return .failed(.damaged) }
-      return .good(Found(madeAt: at, server: o["server"] as? String, outside: o["outside"] as? Bool == true))
+      return .good(
+        Found(madeAt: at, server: o["server"] as? String, outside: o["outside"] as? [String] ?? [], projects: (o["projects"] as? NSNumber)?.intValue ?? 0,
+          asks: (o["asks"] as? [[String]] ?? []).filter { $0.count == 2 }.map { .init(name: $0[0], place: $0[1]) }, places: o["places"] as? [String] ?? []))
     }
     if o["done"] as? Bool == true { return .done(leftOut: o["left_out"] as? [String] ?? []) }
     if let read = o["read"] as? NSNumber, let of = o["of"] as? NSNumber, of.int64Value > 0 {
@@ -120,14 +146,31 @@ public enum AgentRestore {
     d.timeZone = timeZone
     d.dateStyle = .long
     d.timeStyle = .none
-    return "Copied on \(d.string(from: f.madeAt)). Your agent\u{2019}s notes, conversations, messages, schedules and settings come back."
+    let come = f.projects - f.kept.count
+    return "Copied on \(d.string(from: f.madeAt)). Your agent\u{2019}s notes, conversations, messages, schedules and settings come back"
+      + (come < 1 ? "." : come == 1 ? ", and a project folder." : ", and \(come) project folders.")
+      + (f.places.isEmpty ? "" : " Outside your home folder, Talos puts back \(AgentCopy.list(f.places)).")
+      + (f.asks.count == f.kept.count ? "" : " macOS may ask whether Talos may use your \(places(f)).")
       + (f.server == nil ? "" : " Your phones and browsers stay connected.")
+  }
+  private static func places(_ f: Found) -> String {
+    let names = Set(f.asks.map(\.place)).subtracting(f.refused).sorted()
+    return names.joined(separator: " and ") + (names.count == 1 ? " folder" : " folders")
+  }
+  public static func refusedBody(_ names: [String]) -> String {
+    "macOS does not let Talos put \(AgentCopy.list(names)) back. Nothing was changed."
+  }
+  public static func refusedWay(_ names: [String]) -> String {
+    let it = names.count == 1 ? "it" : "them"
+    return "To bring \(it) back too, turn the folder on for Talos in \(AgentCopy.filesAndFolders). Then press the button. Without that, your agent comes back and \(names.count == 1 ? "this folder stays" : "these folders stay") in your copy."
   }
   public static let notBack = "What does not come back"
   public static let keysTitle = "Saved keys and sign-ins"
   public static let keysBody = "Enter keys again, and sign in to your tools and websites."
   public static let outsideTitle = "Project folders outside your agent\u{2019}s folder"
-  public static let outsideBody = "Copy them yourself."
+  public static func outsideBody(_ names: [String]) -> String {
+    "\(AgentCopy.list(names)). Copy \(names.count == 1 ? "it" : "them") yourself."
+  }
   public static let hooksTitle = "Webhooks and other agents"
   public static let hooksBody = "Give each webhook a new secret, and link other agents again."
   public static let phonesTitle = "Your phones and browsers"
@@ -137,6 +180,11 @@ public enum AgentRestore {
   public static let bringBack = "Bring my agent back"
   public static let putAside = "Put the old ones aside and go on"
   public static let putAsideBody = "Talos can put them aside under a name with today\u{2019}s date and stop the old schedules. Nothing is deleted. Keys and devices from then are not used anymore."
+
+  public static let rename = "Rename and go on"
+  public static func renameBody(_ names: [String]) -> String {
+    "Talos can rename \(names.count == 1 ? "the folder that is here" : "the folders that are here"), with \u{201C}old\u{201D} and today\u{2019}s date in the name, and put \(names.count == 1 ? "the one" : "those") from the copy in \(names.count == 1 ? "its" : "their") place. Nothing is deleted."
+  }
 
   public static let troubleTitle = "Talos can\u{2019}t use this copy"
   public static let notMovedTitle = "Your agent is not back yet"
@@ -160,6 +208,8 @@ public enum AgentRestore {
       let what = name.map { "\u{201C}\($0)\u{201D}" } ?? "A folder"
       return "\(what) in your home folder is a link to another place, and Talos can\u{2019}t bring your agent back through a link. Nothing was changed."
     case .oldSettings: return "This Mac still has schedules, settings, messages or conversations from an earlier Talos."
+    case .projectsThere(let names):
+      return "This Mac already has \(names.isEmpty ? "a folder" : AgentCopy.list(names)) where \(names.count > 1 ? "project folders" : "a project folder") of your agent would go. Nothing was changed."
     case .agentHere(let name):
       return "An agent is already set up on this Mac\(name.map { ", in \u{201C}\($0)\u{201D}" } ?? ""), so Talos brought nothing back and changed nothing."
     case .jobRuns: return "A schedule of the earlier Talos is still running. Nothing was changed. Wait until it is done, then try again."
@@ -209,14 +259,28 @@ public enum AgentRestore {
     let place = names.count == 1 ? "a hidden folder" : "\(names.count) hidden folders"
     return "What the earlier Talos left is still on this Mac, in \(place) with \u{201C}old\u{201D} and the date in the name."
   }
+  /// Folders of the person's that were renamed for a project folder: each is still in its old place.
+  public static func renamedLine(_ paths: [String]) -> String? {
+    if paths.isEmpty { return nil }
+    let names = paths.map { ($0 as NSString).lastPathComponent }
+    return names.count == 1
+      ? "The folder that was here is now called \(AgentCopy.list(names))." : "The folders that were here are now called \(AgentCopy.list(names))."
+  }
+  /// Project folders whose old place is not on this Mac: where each is now, from the home folder.
+  public static func elsewhereLine(_ paths: [String]) -> String? {
+    if paths.isEmpty { return nil }
+    let one = paths.count == 1, names = AgentCopy.list(paths.map { ($0 as NSString).lastPathComponent })
+    let folder = paths.allSatisfy { $0.hasPrefix("Talos projects/") } ? "\u{201C}Talos projects\u{201D} in your home folder" : "your home folder"
+    return "\(names) \(one ? "is" : "are") now in \(folder), because \(one ? "its" : "their") old place is not on this Mac. Your threads work there."
+  }
   public static let showAside = "Show in Finder"
 
   /// Everything a screen can show, for the plain-words guard.
   public static var all: [String] {
-    let troubles: [Trouble] = [.notACopy, .newer, .damaged, .full, .denied, .gone, .noTools, .other, .exists(nil), .exists("agent"), .link(nil), .link(".config"), .oldSettings, .agentHere(nil), .agentHere("agent"), .jobRuns, .talosRuns]
+    let troubles: [Trouble] = [.notACopy, .newer, .damaged, .full, .denied, .gone, .noTools, .other, .exists(nil), .exists("agent"), .link(nil), .link(".config"), .oldSettings, .projectsThere(["a"]), .projectsThere(["a", "b"]), .agentHere(nil), .agentHere("agent"), .jobRuns, .talosRuns]
     return [
-      haveCopy, panelMessage, checking, checkingBody, bringing, bringingBody, foundTitle, foundBody(.init(madeAt: .init(timeIntervalSince1970: 0), server: "https://a.example.com")), notBack,
-      keysTitle, keysBody, outsideTitle, outsideBody, hooksTitle, hooksBody, phonesTitle, phonesBody, next, chooseAnother, bringBack, putAside, putAsideBody, askTitle, askStarting,
+      haveCopy, panelMessage, checking, checkingBody, bringing, bringingBody, foundTitle, foundBody(.init(madeAt: .init(timeIntervalSince1970: 0), server: "https://a.example.com", projects: 1, places: ["/a/b"])), notBack,
+      keysTitle, keysBody, outsideTitle, outsideBody(["a"]), rename, renameBody(["a"]), renameBody(["a", "b"]), renamedLine(["a"]) ?? "", renamedLine(["a", "b"]) ?? "", refusedBody(["a"]), refusedWay(["a"]), refusedWay(["a", "b"]), elsewhereLine(["Talos projects/a"]) ?? "", elsewhereLine(["a", "b"]) ?? "", hooksTitle, hooksBody, phonesTitle, phonesBody, next, chooseAnother, bringBack, putAside, putAsideBody, askTitle, askStarting,
       askSignIn("a.example.com"), askAnswer, askOpen, askNote, askFailedTitle, backTitle, devicesBody, devicesUnread, devicesIphone,
       remove, removing, keep, removeQuestion("Phone"), removeFailed, schedules(1) ?? "", schedules(2) ?? "", leftOut(["a"]) ?? "", asideLine(["a"]) ?? "", asideLine(["a", "b"]) ?? "", showAside,
     ] + troubles.map(title) + troubles.map(words)
@@ -250,6 +314,10 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
   public var left_out: [String]?
   /// What an earlier Talos had here and was put aside: the new names, from the home folder.
   public var put_aside: [String]?
+  /// The person's own folders that were renamed for a project folder: the new names, from the home folder.
+  public var renamed: [String]?
+  /// The project folders whose old place is not on this Mac: where they are, from the home folder.
+  public var elsewhere: [String]?
   /// The devices that were connected when this Mac took over: the list on the last screen (this Mac's own window comes later).
   public var devices: [AgentRestore.Device]?
 

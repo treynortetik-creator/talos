@@ -2,9 +2,11 @@ import CryptoKit
 import Darwin
 import Foundation
 import TalosDesktopCore
+import os
 
 /// A GET with a byte cap and a time limit; redirects followed only to https (or, for a local test feed, nowhere else). macOS sends it through
-/// the proxy set by hand in the Mac's settings; one that fails there is asked for once more without it.
+/// the proxy set by hand in the Mac's settings; one that fails there is asked for once more without it. A proxy that wants a password, says no
+/// or doesn't answer comes second, so that nobody waits for it, or is asked for its password by macOS, where a direct way works.
 public enum CappedFetch {
   final class Box: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let max: Int
@@ -14,6 +16,9 @@ public enum CappedFetch {
     var data = Data()
     var count = 0
     var failed = false
+    /// Where it ended (a release sends on to another host), and whether a certificate this Mac doesn't trust ended it.
+    var host: String?
+    var certificate = false
     let done = DispatchSemaphore(value: 0)
     init(max: Int, out: FileHandle?, progress: @escaping @Sendable (Int) -> Void) {
       self.max = max
@@ -49,13 +54,25 @@ public enum CappedFetch {
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
       if error != nil { failed = true }
+      host = (task.currentRequest ?? task.originalRequest)?.url?.host
+      certificate = [NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot].contains((error as NSError?)?.code)
       done.signal()
+    }
+    /// A proxy that wants a password this Mac hasn't kept: no question on screen in the middle of a look for updates.
+    func urlSession(
+      _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+      completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+      let typed = [NSURLAuthenticationMethodDefault, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
+      let asks = challenge.protectionSpace.isProxy() && typed.contains(challenge.protectionSpace.authenticationMethod)
+        && (challenge.proposedCredential == nil || challenge.previousFailureCount > 0)
+      completionHandler(asks ? .cancelAuthenticationChallenge : .performDefaultHandling, nil)
     }
   }
 
   static func get(
     _ url: URL, max: Int, timeout: Double, out: FileHandle?, direct: Bool, progress: @escaping @Sendable (Int) -> Void = { _ in }
-  ) -> Box? {
+  ) -> Box {
     let box = Box(max: max, out: out, progress: progress)
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = min(timeout, 60)
@@ -66,18 +83,32 @@ public enum CappedFetch {
     defer { session.invalidateAndCancel() }
     session.dataTask(with: url).resume()
     // the resource limit ends the task; this wait is only a floor under it
-    guard box.done.wait(timeout: .now() + timeout + 30) == .success, !box.failed else { return nil }
+    if box.done.wait(timeout: .now() + timeout + 30) != .success { box.failed = true }
+    stops.withLock { $0[url] = box.failed ? (box.host ?? url.host ?? "", box.certificate) : nil }
     return box
+  }
+
+  /// Where the last try for an address ended, while it failed.
+  private static let stops = OSAllocatedUnfairLock<[URL: (host: String, certificate: Bool)]>(initialState: [:])
+
+  /// What on the network stopped the last try for `url`, and what to ask the IT team; nil when it was something else.
+  public static func blocked(_ url: URL) -> String? {
+    guard let stop = stops.withLock({ $0[url] }), let there = URL(string: "https://\(stop.host)") else { return nil }
+    let said = MacProxy.forURL(there).flatMap { MacProxy.answer($0, to: stop.host) }.map(String.init) ?? ""
+    return MacProxy.blocked(stop.certificate ? "certificate problem" : "", proxyAnswer: said, address: there.absoluteString, then: "Then try again.")
   }
 
   /// The ways to try, in order: `direct` or not.
   private static func ways(_ url: URL) -> [Bool] {
-    url.scheme?.lowercased() == "https" && MacProxy.adding(to: [:])[MacProxy.mark] != nil ? [false, true] : [false]
+    guard url.scheme?.lowercased() == "https", let host = url.host, let proxy = MacProxy.forURL(url) else { return [false] }
+    return order(MacProxy.answer(proxy, to: host))
   }
+  static func order(_ said: Int?) -> [Bool] { said == nil || said == 403 || said == 407 ? [true, false] : [false, true] }
 
   public static func data(_ url: URL, _ max: Int, _ timeout: Double) -> Data? {
     for direct in ways(url) {
-      if let box = get(url, max: max, timeout: timeout, out: nil, direct: direct) { return box.data }
+      let box = get(url, max: max, timeout: timeout, out: nil, direct: direct)
+      if !box.failed { return box.data }
     }
     return nil
   }
@@ -89,7 +120,7 @@ public enum CappedFetch {
       guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]),
         let h = FileHandle(forWritingAtPath: path)
       else { return false }
-      let ok = get(url, max: max, timeout: timeout, out: h, direct: direct, progress: progress) != nil
+      let ok = get(url, max: max, timeout: timeout, out: h, direct: direct, progress: progress).failed == false
       try? h.close()
       if ok { return true }
       try? FileManager.default.removeItem(atPath: path)

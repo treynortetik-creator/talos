@@ -48,6 +48,7 @@ import { QuoteSelection } from './QuoteSelection.tsx'
 import { useRewind } from './RewindDialog.tsx'
 import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
 import { ReadAlongProvider, useThreadReading } from './readMark.ts'
+import { inBoxes, useRowBoxes } from './rowBoxes.tsx'
 import { TurnOutline } from './TurnOutline.tsx'
 import { oldestStoredKey, rewoundMessages } from './timelineRows.ts'
 import { carryOn } from './timelineScroll.tsx'
@@ -138,6 +139,7 @@ export function Timeline({
   const stick = useRef(true)
   const content = useRef<HTMLDivElement>(null)
   useFarRows(content, rows.length)
+  const boxes = useRowBoxes(threadId, rows)
   const footerBox = useRef<HTMLDivElement>(null)
   /**
    * The owner scrolled up away from the end and has not come back: growth inside the thread does not follow. Set from the
@@ -1012,7 +1014,7 @@ export function Timeline({
             {rows.length === 0 && messages.length === 0 && !hasMore && !bare && (
               <EmptyThread agent={agent} macOnline={macOnline} />
             )}
-            {rows.map((r) => {
+            {inBoxes(rows, boxes, (r) => {
               const message = r.message
               const grey = dimmed.has(r.key)
               const cardId = r.card?.id ?? message?.card_id

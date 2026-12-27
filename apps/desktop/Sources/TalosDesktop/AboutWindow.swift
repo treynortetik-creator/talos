@@ -53,6 +53,7 @@ struct AboutView: View {
       .frame(minHeight: 70, alignment: .top)
       .padding(.top, 10)
       .accessibilityElement(children: .combine)
+      if let ask = s.forIT { CopyForIT(ask: ask).buttonStyle(LinkStyle()) }
       buttons(s).padding(.top, 4)
     }
     .padding(.horizontal, 28).padding(.vertical, 24)

@@ -9,7 +9,10 @@ SQLite's own backup, which is whole even while a program writes to it. With them
 of its own folder and its threads' folders, no other project's. The file is readable by its owner only (where the drive can do
 that), is read back from the drive before it gets its final name, is deleted when it is not whole, and never replaces an older
 copy. Beside it goes a text file that says how to get the agent back. From Talos's and the scheduler's own folders only what a
-restore needs goes in, so keys and sign-ins stay on the Mac. Python 3.9, standard library only.
+restore needs goes in, so keys and sign-ins stay on the Mac. With --projects the folders that threads were given for
+themselves go along too, those that are whole on this Mac; the others are only named. `--look` copies nothing: it says which would go
+along and how large they are. A folder in a place macOS asks about (ASKS) is then not opened unless `--asked=documents,...` names that
+place: the app asks first, in its own name, once the person pressed. Python 3.9, standard library only.
 """
 import datetime
 import errno
@@ -65,6 +68,14 @@ JOB_SECRET_NAME = re.compile(r"\.key|token|secret", re.I)
 # The copy says about itself, first in the file, what scripts/unpack-folders.py needs; the last entry shows that all of it is there.
 # LABEL_VERSION goes up only when an older Talos could no longer put a copy back.
 LABEL, LABEL_END, LABEL_VERSION = ".talos-copy.json", ".talos-copy-end.json", 1
+# The folders macOS makes in every home folder: the new Mac has them already, so none is taken along whole as a project
+EVERY_HOME = ("desktop", "documents", "downloads", "movies", "music", "pictures")
+ASKS = ("desktop", "documents", "downloads")  # of these, macOS asks the person before a program may read what is inside
+UNASKED = []  # the ones of them that a look must not open yet
+# Outside the home folder: never a folder of macOS or of programs, nor another drive
+NO_PROJECTS = ("applications", "bin", "cores", "dev", "library", "network", "private", "sbin", "system", "usr", "volumes")
+LOOK_SECONDS = 20  # the card waits for the size; a folder that takes longer to count is large enough to say so
+IN_THE_CLOUD = 0x40000000  # SF_DATALESS: macOS has only the name here, and reading it would download it
 MANY_GONE = 10  # listed files that disappeared mid-copy: fewer is a program tidying up, this many is not a whole copy
 
 
@@ -336,9 +347,18 @@ def on_signal(*_):
     raise KeyboardInterrupt
 
 
+def asks(path):
+    """The place in the home folder that macOS asks about before `path` can be read, or None."""
+    home = fold(os.path.realpath(os.path.expanduser("~"))) + "/"
+    top = fold(path)[len(home) :].split("/")[0] if fold(path).startswith(home) else ""
+    return top if top in ASKS else None
+
+
 def full(path):
     """The real path, its folders written as the disk has them: "~/Agent" and "~/agent" are one folder on most Macs."""
     path = os.path.realpath(os.path.expanduser(path))
+    if UNASKED and asks(path) in UNASKED:
+        return path
     for folder, rest in ((path, ""), os.path.split(path)):
         try:
             fd = os.open(folder, getattr(os, "O_EVTONLY", 0x8000) | os.O_DIRECTORY) if hasattr(fcntl, "F_GETPATH") else None
@@ -414,17 +434,105 @@ def thread_folders(app_homes):
     return [p for p in out if isinstance(p, str) and p]
 
 
-def left_out(found, threads):
-    """What a new Mac would miss: threads' own folders, and links in the packed folders that lead out of them."""
+def usable(rel):
+    """Whether a folder of the person's may go to this place in the home folder: none that is hidden, and not the Library, where a
+    file can start by itself."""
+    parts = rel.split("/")
+    return bool(rel) and not any(p.startswith(".") for p in parts) and fold(parts[0]) not in ("library", "applications", "public")
+
+
+def project_place(rel):
+    """The same for a project folder, which comes back to exactly this place."""
+    return usable(rel) and fold(rel) not in EVERY_HOME
+
+
+def outside_place(path):
+    """The same for one outside the home folder: a folder of the person's, such as one in the shared folder of all users."""
+    parts = fold(path).split("/")[1:]
+    return (len(parts) > (2 if parts[0] == "users" else 1) and parts[0] not in NO_PROJECTS
+            and not any(p.startswith(".") or p in ("library", "applications") for p in parts))
+
+
+def measure(path, end):
+    """The size of a project folder, and whether all of it was counted before `end`. None when it can't go along: part of it is on
+    another drive, was never downloaded from the cloud, or can't be read; "refused" when macOS keeps Talos out of it. A folder is
+    judged before it is opened, since that alone can download it."""
+    size, todo, device = 0, [path], os.stat(full("~")).st_dev
+    cloud = lambda st: getattr(st, "st_flags", 0) & IN_THE_CLOUD
+    while todo:
+        at = todo.pop()
+        try:
+            st = os.lstat(at)
+            if st.st_dev != device or cloud(st):
+                return None
+            with os.scandir(at) as names:
+                for e in names:
+                    tick()
+                    if end and time.monotonic() > end:
+                        return size, False
+                    st = e.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(st.st_mode):
+                        todo.append(e.path)
+                    elif stat.S_ISREG(st.st_mode):
+                        if cloud(st) or re.match(r"\..+\.icloud$", e.name) or not os.access(e.path, os.R_OK):
+                            return None
+                        size += st.st_size
+        except FileNotFoundError:
+            if at == path:
+                return None
+        except OSError as e:
+            return "refused" if e.errno == errno.EPERM and asks(at) else None
+    return size, True
+
+
+def project_folders(outside, seconds=None):
+    """Which of the threads' own folders can go along, how large they are, whether all was counted, which are only named, which macOS
+    keeps Talos out of, and which of the first were not opened yet."""
+    end, home = seconds and time.monotonic() + seconds, full("~") + "/"
+    take, named, refused, unread, size, whole = [], [], [], [], 0, True
+    for p in sorted(outside, key=lambda x: (len(x), x)):
+        if under(p, take):
+            continue
+        good = project_place(p[len(home) :]) if p.startswith(home) else outside_place(p)
+        if good and asks(p) in UNASKED:
+            take.append(p)
+            unread.append(p)
+            continue
+        got = measure(p, end) if good else None
+        if got == "refused":
+            refused.append(p)
+        elif got:
+            take.append(p)
+            size, whole = size + got[0], whole and got[1]
+        else:
+            named.append(p)
+    return take, size, whole, named, refused, unread
+
+
+def look(asked):
+    """For the card, before a copy: which project folders there are. Nothing is written. `unread`: whole paths, for the app to open."""
+    UNASKED.extend(a for a in ASKS if a not in asked)
+    take, size, whole, named, refused, unread = project_folders(folders()[4]["label"]["outside"], LOOK_SECONDS)
+    names = lambda ps: [shown(os.path.basename(p)) for p in ps]
+    print(json.dumps({"projects": names(take), "bytes": size, "counted": whole, "named": names(named), "refused": names(refused),
+                      "unread": unread}), flush=True)
+
+
+def left_out(found, threads, projects=()):
+    """What a new Mac would miss: threads' own folders, and links in the packed folders that lead out of them. A project's links into a
+    hidden folder or the Library lead to its tools, which are installed again."""
     inside = lambda p: any((p + "/").startswith(f + "/") for f in found)
+    home = full("~") + "/"
     kit = full("~/.local/share/talos")  # the installer makes this again
-    out = {full(t) for t in threads if not inside(full(t))}
+    out = {full(t) for t in threads if not inside(full(t))} - {"/"}
     for f in found:
         for d, dirs, names in os.walk(f):
             for n in dirs + names:
                 p = os.path.join(d, n)
                 if os.path.islink(p) and os.path.exists(p):
                     to = os.path.realpath(p)
+                    if f in projects and to.startswith(home) and not usable(to[len(home) :]):
+                        continue
                     if to.startswith((full("~") + "/", "/Volumes/")) and not inside(to) and not (to + "/").startswith(kit + "/"):
                         out.add(to)
     return sorted(out)
@@ -456,9 +564,10 @@ def conversations(config_dirs, work):
     return out
 
 
-def folders(more=()):
+def folders(more=(), projects=()):
     """Every folder to pack, links resolved, none inside another, and the links that lead to them. Never the home folder itself or a
-    folder around it."""
+    folder around it. `projects`: the threads' own folders that go along (`project_folders`)."""
+    more = [*more, *projects]
     app = settings(APP_SETTINGS, "the agent's folder")
     agents = [a for a in (app.get("agent_dir"), read("~/.config/talos/agent-dir")) if isinstance(a, str) and a]
     there = [a for a in agents if os.path.isdir(full(a))]
@@ -518,6 +627,7 @@ def folders(more=()):
              "roots": {p: identity(p) for p in set(found) | {w for w in person if os.path.exists(w)}}}
     # what each folder is, by where it really lies: the new Mac puts it where Talos looks for it there
     role = dict.fromkeys(found, "folder")
+    role.update(dict.fromkeys(set(projects) & set(found), "project"))
     role.update(dict.fromkeys(talks & set(found), "talks"))
     for key, what in (("state_dir", "chronos-state"), ("jobs_dir", "chronos-jobs"), ("jobs_file", "chronos-jobs-file")):
         if isinstance(sched.get(key), str) and sched[key]:
@@ -530,8 +640,9 @@ def folders(more=()):
         "talos_copy": LABEL_VERSION, "made_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "home": full("~"),
         "folders": sorted(role.items()), "links": sorted((x, full(x)) for x in links),
         "worked_in": sorted({p for w in there + threads for p in (os.path.abspath(os.path.expanduser(w)), full(w))}),
-        # threads' own folders that are not in the copy: the new Mac says that they have to be copied by hand
-        "outside": sorted({full(t) for t in threads if os.path.isdir(full(t)) and not under(full(t), found)}),
+        # threads' own folders that are not in the copy: the new Mac says that they have to be copied by hand. Never the whole disk
+        "outside": sorted({full(t) for t in threads if full(t) != "/" and (os.path.isdir(full(t)) or full(t).startswith("/Volumes/"))
+                           and not under(full(t), found)}),
         "server": None if facts["relay_here"] else facts["server"], "history_days": facts["history_days"]}
     return found, links, threads, sorted(gone), facts
 
@@ -1046,14 +1157,17 @@ def way_back(drive, name, facts, missing, stayed):
             + "".join("    %s\n" % n for n in stayed))
 
 
-def pack(argv):
+def pack(argv, projects=False):
     if len(argv) < 2 or any(a.startswith("-") for a in argv[1:]):
-        sys.exit("usage: python3 scripts/pack-folders.py <folder on an encrypted drive> [another folder to pack ...]")
+        sys.exit("usage: python3 scripts/pack-folders.py <folder on an encrypted drive> [another folder to pack ...] [--projects]")
     drive = full(argv[1])
     if not os.path.isdir(drive):
         stop("%s is not there. Is the drive plugged in and unlocked?" % argv[1], "drive_gone")
     device = os.stat(drive).st_dev
     found, links, threads, gone, facts = folders(argv[2:])
+    take = project_folders(facts["label"]["outside"])[0] if projects else []
+    if take:
+        found, links, threads, gone, facts = folders(argv[2:], take)
     if any((drive + "/").startswith(f + "/") for f in found):
         stop("%s is inside a folder that gets packed. Use a separate drive." % argv[1], "inside")
     say("Packing:")
@@ -1090,7 +1204,7 @@ def pack(argv):
         name = free_name(drive, day)
         home = full("~") + "/"
         stayed = list(dict.fromkeys(shown(p[len(home):] if p.startswith(home) else p) for p in copy.stayed))
-        missing = left_out(found, threads) + [g for g in gone]
+        missing = left_out(found, threads, take) + [g for g in gone]
         with open(note, "x", encoding="utf-8") as f:
             f.write(way_back(drive, name, facts, missing, stayed))
             flush(f)
@@ -1121,13 +1235,13 @@ def pack(argv):
         say("Not found, so not packed. If it is on another drive, plug that in and run this again: " + f)
     if stayed:
         say("Left on this Mac (keys, sign-ins and what a restore does not need): %s" % ", ".join(stayed))
-    missing = left_out(found, threads)
+    missing = left_out(found, threads, take)
     if missing:
         say("NOT packed (to add one, put its path after the drive and run this again):")
         for f in missing:
             say("  " + f)
     say("\nDone: %s\nIt holds your messages and your agent's folder, .env files in it too. Keep it on an encrypted drive." % os.path.join(drive, name))
-    tell(done=name, left_out=[shown(os.path.basename(f)) for f in missing + gone], broken=len(copy.changed) + len(copy.notes) + len(copy.gone), stayed=stayed)
+    tell(done=name, projects=len(take), left_out=[shown(os.path.basename(f)) for f in missing + gone], broken=len(copy.changed) + len(copy.notes) + len(copy.gone), stayed=stayed)
 
 
 def main(argv):
@@ -1136,7 +1250,9 @@ def main(argv):
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, on_signal)
     try:
-        pack([a for a in argv if a != "--app"])
+        if "--look" in argv:
+            return look([p for a in argv if a.startswith("--asked=") for p in a[8:].split(",")])
+        pack([a for a in argv if a not in ("--app", "--projects")], "--projects" in argv)
     except Stop as e:
         tell(failed=e.why, name=e.name)
         sys.exit("Nothing was packed: %s" % e)

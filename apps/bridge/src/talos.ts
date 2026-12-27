@@ -410,6 +410,21 @@ export const COMMANDS: readonly CommandInfo[] = [
     summary: 'Turn trust mode off, or show it; turning it on is a separate, owner-only subcommand',
   },
   {
+    name: 'browser rest',
+    summary: 'Close the Talos browser for a while to free memory (the app does this before an update)',
+    who: 'internal',
+  },
+  {
+    name: 'browser wake',
+    summary: 'Open the Talos browser again after "browser rest" (the app does this when the update is put off)',
+    who: 'internal',
+  },
+  {
+    name: 'threads rest',
+    summary: 'Park the threads that are doing nothing, to free memory (the app does this before an update)',
+    who: 'internal',
+  },
+  {
     name: 'theme',
     args: 'reset|show',
     summary: 'Show the app theme, or reset it to the default',

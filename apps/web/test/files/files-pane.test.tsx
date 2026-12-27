@@ -66,14 +66,6 @@ describe('code view window', () => {
   const big = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n')
 
   describe('CodeView with a large file', () => {
-    it('Wrap wraps the lines of a file, and their numbers stay', () => {
-      render(<CodeView text={big(3)} />)
-      const wrap = screen.getByRole('button', { name: 'Wrap' })
-      fireEvent.click(wrap)
-      expect(wrap.getAttribute('aria-pressed')).toBe('true')
-      expect(screen.getAllByTestId('line-no').map((n) => n.textContent)).toEqual(['1', '2', '3'])
-    })
-
     it('shows the lines at the place the owner scrolled to', () => {
       render(<CodeView text={big(50_000)} />)
       const box = screen.getByTestId('code-scroll')

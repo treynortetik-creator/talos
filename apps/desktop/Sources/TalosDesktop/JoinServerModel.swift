@@ -53,6 +53,9 @@ final class JoinServerModel: ObservableObject {
   /// The code of the invite being joined, only until the answer is in (the pasteboard is cleaned of it after a join).
   private var secrets: [String] = []
 
+  /// Asked at every press of Join: true when the join has to wait (setup, while Talos's code still loads) and somebody else presses it later.
+  var holdJoin: () -> Bool = { false }
+
   private var deps: Deps
 
   init(deps: Deps) {
@@ -65,6 +68,7 @@ final class JoinServerModel: ObservableObject {
   func clipboardHasText() -> Bool { deps.clipboardHasText() }
 
   func send(_ e: JoinScreen.Event) {
+    if e == .join, screen.canJoin, holdJoin() { return }
     var next = screen
     let effects = next.apply(e)
     screen = next

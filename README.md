@@ -13,7 +13,7 @@
 <p align="center">You need a Mac with macOS 14 or newer and a paid Claude plan for your main agent; threads can also run on your ChatGPT plan or your Google account.</p>
 
 1. Press the button. If your browser asks, press Allow.
-2. Open **Talos.dmg** in your Downloads folder, drag Talos onto Applications, and open Talos from there. It walks you through the rest.
+2. Open **Talos.dmg** in your Downloads folder, and double-click Talos. It walks you through the rest.
 
 Talos then works on your Mac. Using it on your phone also needs a Talos server: if someone who runs one sent you an invite link,
 paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes about an hour and some technical steps.

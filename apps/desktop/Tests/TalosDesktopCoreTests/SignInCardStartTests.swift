@@ -8,20 +8,13 @@ import Testing
 /// and a refresh to the same path used to leave the owner at the card's own Sign in button (a second click).
 @Suite("Sign-in card: the owner's click starts the login when the refresh ends")
 struct SignInCardStartTests {
-  @Test func aRefreshThatFoundTheSameClaudeAsBeforeStillStartsTheLogin() {
-    #expect(ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: false, running: false) == .start(claude: "/opt/tools/claude"))
-  }
-
-  @Test func aSignedInStatusThatCouldNotBeReadStillStarts() {
-    #expect(ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: nil, running: false) == .start(claude: "/opt/tools/claude"))
-  }
-
-  @Test func aLoginAlreadyRunningIsNotStartedTwiceAndTheClickIsUsedUp() {
-    #expect(ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: false, running: true) == .drop)
-  }
-
-  @Test func alreadySignedInStartsNothingAndTheClickIsUsedUp() {
-    #expect(ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: true, running: false) == .drop)
+  @Test func aClickStartsTheLoginUnlessItRunsOrIsMadeAndWaitsWhileNoClaudeIsFound() {
+    let start = { (path: String?, signedIn: Bool?, running: Bool) in ClaudeSignInPlan.cardStart(claudePath: path, signedIn: signedIn, running: running) }
+    let claude = "/opt/tools/claude"
+    #expect(start(claude, false, false) == .start(claude: claude))
+    #expect(start(claude, nil, false) == .start(claude: claude), "a status that could not be read")
+    #expect(start(claude, false, true) == .drop && start(claude, true, false) == .drop)
+    #expect(start(nil, false, false) == .keepWaiting && start(nil, nil, false) == .keepWaiting)
   }
 
   /// #1818: the window never says "signed out" beside "Claude is signed in.", and says nothing while it can't tell.
@@ -30,11 +23,6 @@ struct SignInCardStartTests {
     #expect(ClaudeSignInPlan.cardSentence(authSignedIn: false, needed: false) == OnboardingText.signInAgainSentence)
     #expect(ClaudeSignInPlan.cardSentence(authSignedIn: true, needed: true) == OnboardingText.signInAgainSentence)
     #expect(ClaudeSignInPlan.cardSentence(authSignedIn: nil, needed: false) == nil)
-  }
-
-  @Test func noClaudeFoundYetKeepsTheClickWaitingForTheNextRefresh() {
-    #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: false, running: false) == .keepWaiting)
-    #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: nil, running: false) == .keepWaiting)
   }
 
   /// #2440: status says "signed in" for a revoked token. With the agent seen signed out, the click and the button still start a login.

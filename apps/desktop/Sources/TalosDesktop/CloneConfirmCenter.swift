@@ -36,6 +36,8 @@ final class CloneConfirmCenter: ObservableObject {
   /// The record as it is now, and the folders a clone may not be in (the same judgement the updater and the Agent folder card use).
   var record: () -> (clone: String, file: String)? = { AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: NSHomeDirectory())) }
   var unsafe: () -> [String] = { [] }
+  /// The first setup is not finished: its own page asks what has to be asked, and this card stays away. The watch asks afterwards, if it still must.
+  var setupRuns: () -> Bool = { false }
   /// After an accept: run the check again so the release that waited goes ahead.
   var onAccepted: () -> Void = { UpdateController.shared.recheckAfterAllow() }
   /// Puts a panel on screen for this token; tests replace it.
@@ -48,6 +50,7 @@ final class CloneConfirmCenter: ObservableObject {
   func request(_ clone: String, version: String? = nil) {
     let newRelease = version != nil && lastVersion != nil && version != lastVersion
     if let version { lastVersion = version }
+    if setupRuns() { return }
     if pending == clone, !newRelease { return }
     if pending != nil { takeDown() }
     pending = clone

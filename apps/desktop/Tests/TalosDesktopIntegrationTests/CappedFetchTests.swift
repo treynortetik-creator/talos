@@ -81,4 +81,13 @@ struct CappedFetchTests {
     let missing = try Self.download("HTTP/1.1 404 Not Found\r\nContent-Length: 9", Data("not found".utf8), max: 1000)
     #expect(!missing.ok && missing.file == nil && missing.reports.isEmpty)
   }
+
+  @Test func aProxyThatWantsAPasswordOrSaysNoComesAfterTheDirectWay() throws {
+    for (said, direct) in [(407, true), (403, true), (200, false)] {
+      let proxy = try Self.serveOnce(Data("HTTP/1.1 \(said) Answer\r\nProxy-Authenticate: Basic realm=\"x\"\r\n\r\n".utf8))
+      let answer = MacProxy.answer(("127.0.0.1", try #require(proxy.port)), to: "updates.example.com")
+      #expect(answer == said && CappedFetch.order(answer).first == direct)
+    }
+    #expect(CappedFetch.order(nil).first == true, "no answer")
+  }
 }

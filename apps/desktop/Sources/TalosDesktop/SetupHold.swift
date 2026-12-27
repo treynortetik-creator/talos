@@ -39,6 +39,8 @@ struct SetupWindowWatch: NSViewRepresentable {
   final class Watcher: NSView {
     var watch: SetupWindowWatch
     private var wasClosed = false
+    /// Once in a run of the app: after that the window stays where the person put it.
+    private static var placed = false
 
     init(_ watch: SetupWindowWatch) {
       self.watch = watch
@@ -51,9 +53,16 @@ struct SetupWindowWatch: NSViewRepresentable {
       let center = NotificationCenter.default
       center.removeObserver(self)
       guard let window else { return }
+      DispatchQueue.main.async { [weak self] in self?.place() }  // once SwiftUI has given the window its size
       center.addObserver(self, selector: #selector(willClose), name: NSWindow.willCloseNotification, object: window)
       center.addObserver(self, selector: #selector(seen), name: NSWindow.didChangeOcclusionStateNotification, object: window)
       center.addObserver(self, selector: #selector(seen), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+
+    /// Clear of macOS's notes (`SetupPlace`), and only for a setup that is really going on.
+    private func place() {
+      guard !Self.placed, watch.needed(), let window, let screen = window.screen ?? NSScreen.main else { return }
+      window.setFrameOrigin(SetupPlace.origin(window: window.frame.size, visible: screen.visibleFrame))
     }
 
     @objc private func willClose() {
@@ -65,6 +74,10 @@ struct SetupWindowWatch: NSViewRepresentable {
     }
 
     @objc private func seen() {
+      if !Self.placed, window?.isVisible == true {
+        place()  // again: SwiftUI puts back the place it remembers just before it shows the window
+        Self.placed = true
+      }
       guard wasClosed, window?.isVisible == true else { return }
       wasClosed = false
       OnboardingDismissal.clear(home: watch.home)

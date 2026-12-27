@@ -3,12 +3,11 @@ import {
   composePermissionCard,
   composeSignInCard,
   type ScheduleChangeT,
-  type ScheduleT,
   SetupSpec,
   type SetupSpecT,
   SIGNIN_CLOSED_TEXT,
 } from '@talos-app/protocol'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
@@ -20,9 +19,9 @@ import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { IntegrationWizard } from '../../src/features/integrations/index.tsx'
 import { clockTime } from '../../src/lib/format.ts'
-import { buttonVariants } from '../../src/ui/button.tsx'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, makeItem, renderWith, setup } from './helpers.tsx'
+import { phoneWidth, restoreWidth } from './phoneWidth.ts'
 
 function Badge() {
   return <output data-testid="badge">{useAwaitingOwner().length}</output>
@@ -64,17 +63,6 @@ describe('answer words', () => {
         expect(words({ ...over, resolution: res('primary') })).toBe(`✓ Allowed ${clockTime(at)}`)
         expect(words(over)).not.toContain('Allowed')
       }
-    })
-
-    it('a button that saves a file reads Saved, never Published', () => {
-      const over = {
-        kind: 'publish',
-        primary_label: 'Save file',
-        state: 'done',
-        resolution: res('primary'),
-        result: ok,
-      }
-      expect(words(over)).toMatch(/^✓ Saved/)
     })
 
     it.each([undefined, 'primary', 'kill'])(
@@ -346,31 +334,39 @@ describe('replaced offer card', () => {
   })
 })
 
-// #2376 (TL25): on a delete-a-job card the colours say what happens. Delete job is the red button, Keep the job is a plain
-// outlined one, and neither moves. Every other card keeps its look. The cards are the ones the bridge draws.
-describe('delete card colours', () => {
-  const classes = (name: string) => screen.getByRole('button', { name }).className.split(/\s+/)
-  const look = (variant: 'primary' | 'outline' | 'danger') => buttonVariants({ variant }).split(/\s+/)
-
-  async function showScheduleCard(change: (job: ScheduleT) => ScheduleChangeT) {
+// The fresh setup of 0.1.61: a reminder's card says only what, when and where. A job that acts by itself keeps its warning and its text.
+describe('a new schedule', () => {
+  async function show(over: Partial<Extract<ScheduleChangeT, { op: 'create' }>['draft']>) {
     const client = setup()
-    const snapshot = await client.schedules.listSchedules()
-    const job = snapshot.schedules.find((s) => s.id === 'daily-digest') as ScheduleT
-    await client.schedules.proposeScheduleChange(change(job), 'general')
-    const card = client.store.getState().cards.at(-1)
-    if (!card) throw new Error('no card was drawn')
-    renderWith(<CardView card={card} threadName="General" />, client)
+    const shared = {
+      description: '',
+      when: { type: 'weekdays' as const, time: '08:00' },
+      catchup_min: 60,
+      enabled: true,
+      allowed_tools: [],
+      model: null,
+      thread_id: null,
+    }
+    const text = { id: 'water', name: 'Water the flowers', prompt: 'Remind me to water the flowers.\nOnly write.' }
+    const how = { runner: 'session' as const, permissions: 'full' as const, notify: 'failure' as const }
+    await client.schedules.proposeScheduleChange(
+      { op: 'create', draft: { ...shared, ...text, ...how, ...over } },
+      'general',
+    )
+    renderWith(<CardView card={client.store.getState().cards.at(-1) as CardT} threadName="General" />, client)
+    return document.body.textContent ?? ''
   }
 
-  describe('the colours of a delete-a-job card', () => {
-    const remove = (job: ScheduleT): ScheduleChangeT => ({ op: 'delete', id: job.id, base_etag: job.etag })
-
-    it('Delete job is the red button, not the bronze main one', async () => {
-      await showScheduleCard(remove)
-      const del = classes('Delete job')
-      expect(del).toEqual(expect.arrayContaining([...look('danger'), 'border', 'border-danger']))
-      expect(del).not.toContain('bg-accent')
-    })
+  it('a reminder is plain, with the rest under Details; a background job shows all it does, and its warning', async () => {
+    expect(await show({})).not.toMatch(/Model|Catch-up|Only write|anything on this Mac|Kill/)
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByTestId('card-body').textContent).toContain('Only write.')
+    cleanup()
+    phoneWidth(true)
+    const alone = await show({ runner: 'headless' })
+    restoreWidth()
+    expect(alone).toMatch(/Only write[\s\S]*anything on this Mac[\s\S]*Don't make it[\s\S]*Create job/)
+    expect(alone).not.toMatch(/Model|Catch-up|Allow|Deny/)
   })
 })
 

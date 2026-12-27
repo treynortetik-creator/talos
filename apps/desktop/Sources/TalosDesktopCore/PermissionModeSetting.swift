@@ -64,6 +64,13 @@ public enum PermissionModeSetting {
   public static let askFirstBody = "Changing this restarts your agent and ends what it is doing. Restart it now?"
   /// Said when a choice that lets the agent ask less was not the person's own press.
   public static let ownPressNote = "Nothing changed. To let your agent ask less, choose it yourself with this Mac\u{2019}s mouse or keyboard."
+  /// The same with VoiceOver on. macOS does not say which program made an Accessibility press, so VoiceOver's own can't be told from any other's.
+  /// The phone's way needs no press here: what the owner writes there, and the answer to the card, are signed.
+  public static func voiceOverNote(_ mode: PermissionMode) -> String {
+    "Nothing changed, because Talos can\u{2019}t tell a press with VoiceOver from one that a program makes. On your phone, ask your agent to switch to \(mode.settingsName), and press Allow if a card asks."
+  }
+  /// Said when the start command or an import was not the person's own press: it can let the agent ask less too.
+  public static let ownPressCommandNote = "Nothing changed. To change how your agent starts, press the button yourself with this Mac\u{2019}s mouse or keyboard."
   public static let savedNotRunning = "Saved. It applies when your agent starts."
 
   /// When a change the agent asked for takes effect.
@@ -140,7 +147,7 @@ public enum PermissionModeSetting {
 
   /// What the Your agent tab says around the three cards, for the words guard.
   public static var settingsTexts: [String] {
-    [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote, ownPressNote]
+    [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote, ownPressNote, voiceOverNote(.auto), ownPressCommandNote]
   }
   public static let restartingNote = "Restarting your agent. If Claude asks a question, answer it in the Talos window."
   public static let unsavedNote = "There are changes in Setup that are not saved. Save or undo them first, then choose again."

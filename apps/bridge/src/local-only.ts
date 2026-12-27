@@ -7,6 +7,8 @@ import { startLocalChat } from './local-chat.ts'
 import type { Logger } from './log.ts'
 import type { ThreadRouter } from './router/router.ts'
 
+const LOOK_EVERY_MS = 3000
+
 export function startLocalOnly(
   status: { start(): void } | undefined,
   hub: Pick<HubServer, 'start'> | undefined,
@@ -16,6 +18,8 @@ export function startLocalOnly(
   /** The bridge's watch list, closed with the bridge: the supervisor's own bridge adds a relay watch to it (watchForRelay). */
   watchers: Array<{ close(): void }>,
   inbound: Inbound | undefined,
+  /** What the relay's poll does and this Mac needs too: setup's greeting, a note the agent has not had, a card that ran out, the pruning. */
+  look: () => Promise<void>,
 ): void {
   log.info('no relay configured: running local-only until Join adds one')
   if (inbound)
@@ -23,12 +27,28 @@ export function startLocalOnly(
       .then((chat) => {
         if (!chat) return
         if (ctx.closing) chat.close()
-        else watchers.push(chat)
+        else {
+          watchers.push(chat)
+          // the Mac app shows a schedule card itself and signs the answer (local-chat.ts), so schedules work without a relay
+          if (process.platform === 'darwin') ctx.schedules?.onLocalOwner()
+        }
       })
       .catch((e) => log.warn('local chat could not start', { error: (e as Error).message }))
   status?.start()
   hub?.start().catch((e) => log.warn('hub socket not started', { error: (e as Error).message }))
   router?.resume()
+  let looking = false
+  const timer = setInterval(() => {
+    if (looking || ctx.closing) return
+    looking = true
+    void look()
+      .catch((e) => log.warn('local look failed', { error: (e as Error).message }))
+      .finally(() => {
+        looking = false
+      })
+  }, LOOK_EVERY_MS)
+  timer.unref?.()
+  watchers.push({ close: () => clearInterval(timer) })
   // only the supervisor's own bridge: one a claude started must not end itself (it would take Main's tools down with it)
   if (ctx.independentOfMain)
     watchers.push(

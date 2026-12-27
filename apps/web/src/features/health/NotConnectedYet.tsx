@@ -7,6 +7,7 @@ import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
+import { useNetworkAsk } from '../settings/thismac/agentNow.ts'
 import { CHECK_SERVER, ConnectionDiagnosis } from './ConnectionDiagnosis.tsx'
 import { macMessage } from './rows.ts'
 import { useHealthStatus } from './useHealthStatus.ts'
@@ -51,25 +52,31 @@ export function NotConnectedYet() {
   const ownMac = getShell() !== null // the Mac app's own window: "this Mac", not "your Mac is offline"
   const refused =
     status?.bridge.auth_refused_at && !status.bridge.online ? macMessage('key_refused', { host, ownMac }) : null
-  const headline = blocked
-    ? liveBlockedCause(blocked)
-    : connection === 'connecting'
-      ? 'Connecting to your server…'
-      : !reached
-        ? "Can't reach your server."
-        : status?.bridge.online
-          ? 'Your computer has connected to the server.'
-          : (refused?.cause ?? `Talos on ${hostWords(host).computer} has not connected to your server yet.`)
-  const step = blocked
-    ? liveBlockedNext()
-    : connection === 'connecting'
-      ? 'Wait for the connection check to finish.'
-      : !reached
-        ? CHECK_SERVER
-        : status?.bridge.online
-          ? 'Wait for this device to catch up, or retry now.'
-          : (refused?.next ??
-            (health && state.phase === 'loading' ? 'Checking the server for a connection problem…' : startStep(host)))
+  const network = useNetworkAsk()
+  const byNetwork = reached ? undefined : network
+  const headline = byNetwork
+    ? byNetwork.reason
+    : blocked
+      ? liveBlockedCause(blocked)
+      : connection === 'connecting'
+        ? 'Connecting to your server…'
+        : !reached
+          ? "Can't reach your server."
+          : status?.bridge.online
+            ? 'Your computer has connected to the server.'
+            : (refused?.cause ?? `Talos on ${hostWords(host).computer} has not connected to your server yet.`)
+  const step = byNetwork
+    ? `Ask your IT team: "${byNetwork.ask}"`
+    : blocked
+      ? liveBlockedNext()
+      : connection === 'connecting'
+        ? 'Wait for the connection check to finish.'
+        : !reached
+          ? CHECK_SERVER
+          : status?.bridge.online
+            ? 'Wait for this device to catch up, or retry now.'
+            : (refused?.next ??
+              (health && state.phase === 'loading' ? 'Checking the server for a connection problem…' : startStep(host)))
   return (
     <section
       aria-label="Not connected yet"
@@ -84,6 +91,7 @@ export function NotConnectedYet() {
           connection={connection}
           status={status}
           step={step}
+          ask={byNetwork?.ask}
           onRetry={() => {
             if (health) refresh()
             client.reconnect()

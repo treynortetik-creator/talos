@@ -9,15 +9,15 @@ public enum HelpPage {
   public enum Plan: Equatable, Sendable {
     /// Show the Talos window and send it to the page.
     case showPage(path: String)
-    /// There is no relay address, so there is no page to show: say so and open the place that sets one.
-    case needsRelay(notice: String)
+    /// There is no Talos server, so there is no page to show: the agent in the chat is the help.
+    case askAgent
   }
 
   public static func plan(hasRelay: Bool) -> Plan {
-    hasRelay ? .showPage(path: path) : .needsRelay(notice: noRelay)
+    hasRelay ? .showPage(path: path) : .askAgent
   }
 
-  /// Without a relay address the Talos window has nothing to load, and Help is a page in it.
-  public static let noRelay =
-    "Help is a page in the Talos window, and the window needs the address of your Talos server first. Add it in \(MacSettingsText.setupPath)."
+  public static let askTitle = "Ask your agent"
+  public static let askBody = "Your agent knows how Talos works. Write your question in the chat."
+  public static let askButton = "Open the chat"
 }

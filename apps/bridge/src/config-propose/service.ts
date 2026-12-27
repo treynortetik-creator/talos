@@ -160,7 +160,8 @@ export class ConfigProposals {
     const { ctx } = this
     const fail = (text: string): ProposeResult => ({ ok: false, text })
     if (ctx.worker || ctx.mode !== 'live') return fail('config_propose is for the main session of a live bridge.')
-    if (!this.relaySupports())
+    const { relayUrl } = ctx.env
+    if (relayUrl && !this.relaySupports())
       return fail(
         "The relay doesn't support settings proposals yet. Ask the owner to update the relay first; nothing was proposed.",
       )
@@ -280,6 +281,11 @@ export class ConfigProposals {
       if (!opts.tool) this.proposalAt.push(now)
       return warned(await this.applyDirect(threadId, reason, resolved.changes, opts.scope, setup))
     }
+    // no relay: a settings card has nowhere to be shown, so only what may change without one does
+    if (!relayUrl)
+      return fail(
+        "Nothing was changed: this needs the owner's own yes on a card, and this computer has no Talos server to show one. Tell them in one line to change it themselves in Settings, This Mac, if it is there. There is nothing for them to update.",
+      )
     const lockedNote =
       addsPlugin && !locked
         ? 'Adding a plugin always goes to the owner as a card. '

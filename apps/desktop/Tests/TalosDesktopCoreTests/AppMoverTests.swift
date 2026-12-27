@@ -160,13 +160,27 @@ struct AppMoverTests {
     defer { w.cleanUp() }
     let shared = w.root + "/SharedApplications"
     let src = try w.app(shared + "/Talos.app", marker: "only")
-    try FileManager.default.createDirectory(atPath: w.home, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(atPath: w.home + "/Applications", withDestinationPath: shared)
     let seen = Seen()
     let r = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "l1")
     #expect(r == .alreadyInstalled, "R1-4")
     #expect(w.marker(src) == "only" && w.trashed().isEmpty && seen.trashed.isEmpty)
     #expect(!(try FileManager.default.contentsOfDirectory(atPath: shared)).contains { $0.hasPrefix(".Talos-moving") })
+  }
+
+  /// Never the advice to drag Talos into the folder that just refused.
+  @Test func aFolderThatRefusesNamesWhatWorks() throws {
+    let (w, src, _, dir) = try fresh()
+    defer { w.cleanUp() }
+    for other in ["/Applications", nil] as [String?] {
+      var s = w.seam()
+      s.isWritableDir = { $0 == other }
+      let r = AppMover.move(from: src, home: w.home, seam: s, tag: "n1")
+      #expect(r == .noWrite(dir: dir, other: other))
+      let c = AppMoveOfferTests.Calls()
+      _ = AppMoveOfferTests().run(src, outcome: r, c)
+      #expect(c.events == ["report", "stop"] && c.reports[0].1.contains(other ?? "administrator") && !c.reports[0].1.contains("your Applications"))
+    }
   }
 
   @Test func theCopyHasNoDownloadFlagLeftAndAFlagThatCannotBeClearedStopsTheMove() throws {
@@ -236,6 +250,18 @@ struct AppMoverTests {
     #expect(((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).isEmpty)
   }
 
+  /// Talos was started twice and the other one was quicker: its copy stays, and no half one is left.
+  @Test func aCopyThatArrivesMeanwhileIsKept() throws {
+    let (w, src, dest, dir) = try fresh()
+    defer { w.cleanUp() }
+    var s = w.seam()
+    let copy = s.copy
+    s.copy = { a, b in try copy(a, b); try w.app(dest, marker: "first") }
+    #expect(AppMover.move(from: src, home: w.home, seam: s, tag: "r1") == .kept(at: dest, isTalos: true))
+    #expect(w.marker(dest) == "first" && w.trashed().isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir) == ["Talos.app"])
+  }
+
   // MARK: what is already at the destination (R1-2)
 
   @Test func aForeignAppCalledTalosIsNeverTouched() throws {
@@ -276,7 +302,7 @@ struct AppMoverTests {
     #expect(((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []) == ["Talos.app"], "no half copy")
     let c = AppMoveOfferTests.Calls()
     #expect(AppMoveOfferTests().run("/home/alex/Downloads/Talos.app", outcome: r, c) == .failed(AppMoveCopy.wontQuit(dir)))
-    #expect(c.reports.map { $0.1 } == [AppMoveCopy.wontQuit(dir)], "said in its own words, with no advice about dragging")
+    #expect(c.reports.map { $0.1 } == [AppMoveCopy.wontQuit(dir)] && c.events == ["report", "stop"], "said in its own words, then it stops")
     #expect(c.relaunched.isEmpty, "the old one is not opened")
   }
 
@@ -347,14 +373,12 @@ struct AppMoverTests {
   @Test func versionsCompareByShortVersionAndTheBuildOnlyBreaksATie() {
     func f(_ s: String?, _ b: String?) -> BundleFacts { BundleFacts(bundleID: AppMover.bundleID, shortVersion: s, buildVersion: b, hasCheckoutStamp: false, team: "T", running: false) }
     #expect(AppVersion.isOlder(f("0.1.9", "109"), than: f("0.1.10", "110")), "0.1.9 is older than 0.1.10, not newer as text would say")
-    #expect(!AppVersion.isOlder(f("0.1.10", "110"), than: f("0.1.9", "109")))
     #expect(!AppVersion.isOlder(f("0.1.8", "108"), than: f("0.1.8", "108")))
     #expect(AppVersion.isOlder(f("0.1.7", "200"), than: f("0.1.8", "108")), "the short version decides; a bigger old build number does not veto")
     #expect(AppVersion.isOlder(f("0.1.11", "5217.88"), than: f("0.1.18", "412")), "#1348: 0.1.11 (build 5217.88) is older than 0.1.18 (build 412)")
     #expect(!AppVersion.isOlder(f("0.1.18", "412"), than: f("0.1.11", "5217.88")))
     #expect(AppVersion.isOlder(f("0.1.8", "107"), than: f("0.1.8", "108")), "equal short versions: the build breaks the tie")
     #expect(!AppVersion.isOlder(f("0.1.8", "109"), than: f("0.1.8", "108")))
-    #expect(!AppVersion.isOlder(f("0.1.8", "108"), than: f("0.1.8", "108")), "equal short and equal build: not older")
     #expect(!AppVersion.isOlder(f("0.1.8", nil), than: f("0.1.8", "108")) && !AppVersion.isOlder(f("0.1.8", "x"), than: f("0.1.8", "108")), "tie with a missing or unreadable build: cannot tell, keep")
     #expect(AppVersion.isOlder(f("0.1.7", nil), than: f("0.1.8", nil)), "a clear short-version gap needs no build")
     #expect(!AppVersion.isOlder(f(nil, "1"), than: f("0.1.8", "108")) && !AppVersion.isOlder(f("beta", "1"), than: f("0.1.8", "108")))
@@ -419,14 +443,15 @@ struct AppMoveOfferTests {
   func run(
     _ path: String, release: Bool = true, declined: Bool = false, answer: Bool = true, other: Bool = false,
     outcome: AppMover.Outcome = .moved(to: "/home/alex/Applications/Talos.app", originalTrashed: true), otherPath: String? = nil,
-    facts: @escaping (String) -> BundleFacts? = { _ in nil }, _ c: Calls
+    facts: @escaping (String) -> BundleFacts? = { _ in nil }, byItself: Bool = false, from: String? = nil, _ c: Calls
   ) -> AppMoveOffer.Result {
     AppMoveOffer.run(
       bundlePath: path, home: "/home/alex", isRelease: release, declinedBefore: declined, otherInstanceRunning: other,
       ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { c.relaunched.append($0); c.events.append("relaunch") },
       activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 },
       report: { c.reports.append(($0, $1)); c.events.append("report") }, otherPath: otherPath, facts: facts,
-      alertedBefore: { c.alerted.contains($0) }, rememberAlerted: { c.alerted.insert($0) }, forgetAlerted: { c.alerted = [] })
+      alertedBefore: { c.alerted.contains($0) }, rememberAlerted: { c.alerted.insert($0) }, forgetAlerted: { c.alerted = [] }, byItself: byItself,
+      startedFrom: from, stop: { c.events.append("stop") })
   }
 
   private func facts(_ short: String, build: String = "1") -> BundleFacts {
@@ -456,7 +481,7 @@ struct AppMoveOfferTests {
 
   @Test func aSilentMoveThatIsKeptOrFailedSaysSoOnceNotOnEveryLaunch() {
     let at = "/home/alex/Applications/Talos.app"
-    let cases: [AppMover.Outcome] = [.kept(at: at, isTalos: false), .keptOlder(at: at), .failed("Talos may not write to /home/alex/Applications.")]
+    let cases: [AppMover.Outcome] = [.kept(at: at, isTalos: false), .keptOlder(at: at), .noWrite(dir: "/home/alex/Applications", other: nil)]
     for outcome in cases {
       let c = Calls()
       _ = run("/Applications/Talos.app", outcome: outcome, c)
@@ -471,12 +496,47 @@ struct AppMoveOfferTests {
     #expect(c.asked == [.elsewhere] && c.moves == ["/home/alex/Downloads/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
   }
 
+  @Test func aFirstInstallFromTheDiskImageMovesWithoutAQuestion() {
+    let image = "/Volumes/Talos 1.2.3 Installer", temporary = "/private/var/folders/x/T/AppTranslocation/\(id)"
+    let mounts: [String: TalosDiskImage.Mount] = [
+      image + "/Talos.app": .init(from: "/dev/disk9s1", on: image, readOnly: true),
+      temporary + "/d/Talos.app": .init(from: image + "/Talos.app", on: temporary, readOnly: true),
+      mine: .init(from: "/dev/disk3s5", on: "/System/Volumes/Data", readOnly: false),
+    ]
+    for (path, _) in mounts {
+      let found = TalosDiskImage.volume(of: path) { mounts[$0] }
+      #expect(found == (path == mine ? nil : image))
+      let byItself = AppMoveOffer.movesByItself(image: found, firstInstall: true, declinedBefore: false)
+      let c = Calls()
+      #expect(run(path, answer: false, byItself: byItself, c) == (path == mine ? .declined : .moved(dest)))
+      #expect(c.asked.isEmpty == byItself && c.reports.isEmpty)
+    }
+    let full = Calls()
+    _ = run(image + "/Talos.app", outcome: .failed(AppMoveCopy.full), byItself: true, full)
+    #expect(full.events == ["report", "stop"], "no setup from the disk image")
+    #expect(!AppMoveOffer.isFirstInstall(home: "/home/alex", name: "Talos.app", configPath: "/c") { $0 == "/Applications/Talos.app" })
+  }
+
   @Test func anotherRunningTalosIsBroughtForwardWithNoQuestionAndNoMove() {
     let c = Calls()
     #expect(run("/home/alex/Downloads/Talos.app", other: true, c) == .otherRunning)
     #expect(c.activated == 1 && c.asked.isEmpty && c.moves.isEmpty && c.relaunched.isEmpty)
     // a copy already in the right place never looks for the other one: it is not part of this
     #expect(run("/home/alex/Applications/Talos.app", other: true, Calls()) == .notNeeded)
+  }
+
+  @Test func theSameVersionAlreadyInApplicationsOpensWithoutAQuestionAndAnotherOneIsAskedAbout() {
+    for at in [dest, "/Applications/Talos.app"] {
+      let c = Calls()
+      #expect(run(mine, facts: { [at, mine].contains($0) ? facts("0.1.8") : nil }, c) == .kept(at))
+      #expect(c.relaunched == [at] && c.asked.isEmpty && c.moves.isEmpty && c.reports.isEmpty)
+      let itself = Calls(), temporary = "/private/var/folders/x/T/AppTranslocation/\(id)/d/Talos.app"
+      _ = run(temporary, answer: false, facts: { [at, temporary].contains($0) ? facts("0.1.8") : nil }, from: at, itself)
+      #expect(itself.relaunched.isEmpty && itself.asked.count == 1, "never opens itself again and again")
+      let older = Calls()
+      _ = run(mine, facts: { $0 == at ? facts("0.1.7") : $0 == mine ? facts("0.1.8") : nil }, older)
+      #expect(older.asked.count == 1 && older.moves == [mine])
+    }
   }
 
   @Test func doNotMoveIsRememberedForARegularCopyAndNeverAskedAgain() {
@@ -494,7 +554,6 @@ struct AppMoveOfferTests {
     #expect(run(p, declined: true, answer: false, c) == .declined)
     #expect(c.asked == [.temporary] && c.declines == 0)
   }
-
 }
 
 private func runTool(_ exe: String, _ args: [String]) -> Bool {

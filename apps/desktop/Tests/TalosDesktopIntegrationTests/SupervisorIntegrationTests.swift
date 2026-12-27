@@ -81,7 +81,7 @@ struct SupervisorIntegrationTests {
     var t = Supervisor.Timings()  // real 2 s backoff, real 10 s clean-up cap
     t.tick = 0.2
     t.agentsPoll = 0.5
-    let r = try Rig(kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: t)
+    let r = try Rig(kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1"], timings: t)
     defer { r.teardown() }
     let lookalike = try r.spawn([Rig.fixtures + "/lookalike.sh"], commandLineHas: "server.ts")
     try coldStartConfirmed(r)
@@ -89,6 +89,7 @@ struct SupervisorIntegrationTests {
     #expect(r.wait(10) { !r.holders.isEmpty }, "the crashing child spawned its group member")
     let holder = try #require(r.holders.first)
     #expect(ProcessInspect.basic(holder)?.pgid == r.sup.status.childPid)
+    FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())  // only now: on a loaded Mac a timed crash came first
 
     // Real 2 s back-off and real 10 s clean-up cap, so the restart can take a while; the wait only caps a hang. What
     // the clean-up promises is checked below: the group is gone and the restart resumes the same session.

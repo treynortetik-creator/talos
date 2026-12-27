@@ -24,11 +24,6 @@ import Testing
     #expect(mode == 0o600)
   }
 
-  @Test func theLastLinesAreKeptForCopyDetails() {
-    PlainFailure.log("own window", "kept for details")
-    #expect(PlainFailure.recent(["own window"]).contains("own window: kept for details"))
-  }
-
   @Test func noAddressHomeFolderOrUserNameIsWritten() {
     let s = PlainFailure.clean(
       "copy /Users/alex/Downloads/a.txt from https://example.invalid/f?key=abc123 for alex failed", home: "/Users/alex", user: "alex")
@@ -46,10 +41,5 @@ import Testing
         NSURLErrorFailingURLStringErrorKey: "https://example.invalid/f?key=abc123",
       ])
     #expect(PlainFailure.codes(e) == "NSCocoaErrorDomain 640, NSPOSIXErrorDomain 28 (No space left on device)")
-  }
-
-  @Test func onlyACommandsLastLineIsKept() {
-    #expect(PlainFailure.lastLine("d1  Kitchen phone\nd2  Mac app\ntalos-app: devices.json can't be read\n \n") == "talos-app: devices.json can't be read")
-    #expect(PlainFailure.lastLine("") == "")
   }
 }

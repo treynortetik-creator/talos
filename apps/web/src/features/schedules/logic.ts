@@ -109,6 +109,10 @@ export function timeOnDay(iso: string, nowMs: number, tz: string): string {
 /** A last run the row shows as "Failed": every finished status but ok and skipped (timed_out, launch_stalled, …). */
 export const failedRun = (status: string) => status !== 'ok' && status !== 'running' && status !== 'skipped'
 
+/** A run Talos ended itself, because the agent moved away or Talos was removed (chronos_runlog.py INTERRUPT_SUMMARY): no failure. */
+const endedByTalos = (r: ScheduleT['last_run']) =>
+  r?.status === 'session_ended' && /^Interrupted: /.test(r.summary ?? '')
+
 /** "Tue Oct 6, 7:30 AM" in `tz`, with the zone only when the device's clock shows another time. */
 export function dateTimeLabel(iso: string, tz: string, deviceTz: string | null | undefined): string {
   const ms = Date.parse(iso)
@@ -154,6 +158,7 @@ export function rowStatus(
   })
   if (s.today === 'held') return { ...mk('⏸', 'On hold: changed outside the app', 'warn'), short: 'On hold' }
   if (s.paused) return mk('⏸', 'Paused', 'muted')
+  const ended = mk('–', 'Interrupted', 'muted', when(s.last_run?.started_at))
   const noAgent = { ...mk('⧗', `Waiting: ${o.agent} isn't running`, 'warn'), short: 'Waiting' }
   if (waitingOffline(s, o.nowMs, o.macOnline)) return noAgent
   switch (s.today) {
@@ -168,12 +173,14 @@ export function rowStatus(
     case 'missed':
       return mk('!', 'Missed', 'warn')
     case 'failed':
+      if (endedByTalos(s.last_run)) return ended
       return mk('✕', 'Failed', 'danger', when(s.last_run?.started_at))
     case 'ran':
       return mk('✓', 'Ran', 'ok', when(s.last_run?.started_at))
     default: {
       const r = s.last_run
       if (r && (r.status === 'ok' || r.status === 'running')) return mk('✓', 'Ran', 'ok', when(r.started_at))
+      if (endedByTalos(r)) return ended
       if (r && failedRun(r.status)) return mk('✕', 'Failed', 'danger', when(r.started_at))
       return mk('○', 'Pending', 'muted')
     }
@@ -192,6 +199,28 @@ export function jobStatus(
   const own = rowStatus(s, o)
   return onHold(s, health) && !own.running && own.tone !== 'danger' ? rowStatus({ ...s, today: 'held' }, o) : own
 }
+
+/** The jobs that come with every agent (kit/jobs/jobs.json). */
+const SHIPPED_JOBS: ReadonlySet<string> = new Set([
+  'talos-morning-brief',
+  'talos-weekly-wiki-lint',
+  'talos-weekly-snapshot',
+  'talos-memory-index',
+  'talos-state-sweep',
+  'talos-dream-cycle',
+  'talos-watch-am',
+  'talos-watch-mid',
+  'talos-watch-pm',
+  'talos-watch-eve',
+])
+/** A job that came with Talos, is off and never ran: nobody asked for it. One that was changed outside the app is not: it is shown. */
+export const neverUsed = (s: ScheduleT): boolean =>
+  SHIPPED_JOBS.has(s.id) &&
+  !s.enabled &&
+  !s.last_run &&
+  !s.changed_outside &&
+  s.today !== 'held' &&
+  s.today !== 'running'
 
 export type Groups = { today: ScheduleT[]; later: ScheduleT[]; off: ScheduleT[] }
 
@@ -345,6 +374,16 @@ export function groupByThread(
 /** The group of one-off jobs. Like MAIN_GROUP, a key no thread id can take (a ThreadId starts with a letter). */
 export const ONEOFF_GROUP = '__oneoff__'
 
+/** The group of Talos's own upkeep jobs, always the last one. */
+export const UPKEEP_GROUP = '__upkeep__'
+const UPKEEP_JOBS: ReadonlySet<string> = new Set([
+  'talos-memory-index',
+  'talos-weekly-snapshot',
+  'talos-weekly-wiki-lint',
+])
+/** Talos's own housekeeping: a command that came with it and that nobody plans or edits here. */
+export const isUpkeep = (s: Pick<ScheduleT, 'id' | 'kind'>): boolean => UPKEEP_JOBS.has(s.id) && s.kind === 'command'
+
 export type JobFilter = 'failed' | 'paused' | 'oneoff'
 
 /** A one-off job runs once, whatever thread it belongs to. */
@@ -386,13 +425,13 @@ export function countdownText(iso: string, nowMs: number): string {
 }
 
 export type OrgGroup = {
-  /** MAIN_GROUP, ONEOFF_GROUP, or the thread id. */
+  /** MAIN_GROUP, ONEOFF_GROUP, UPKEEP_GROUP, or the thread id. */
   key: string
   name: string
-  /** Who runs the thread's jobs; null for the one-off group (its jobs come from every thread). */
+  /** Who runs the thread's jobs; null for the one-off group and Talos's upkeep (their jobs come from every thread). */
   runner: Runner | null
   rows: ScheduleT[]
-  /** One-off group only: the thread group each job came from (who runs it, and its name), by job id. */
+  /** The groups with no runner: the thread group each job came from (who runs it, and its name), by job id. */
   from?: Record<string, { runner: Runner; name: string }>
   count: number
   /** The earliest run still to come in the group (ISO), or null when nothing in it is on. */
@@ -404,7 +443,7 @@ export type OrgGroup = {
 }
 
 /**
- * The thread groups as the page shows them: one-off jobs lifted out into a group of their own (last), then the filter chips
+ * The thread groups as the page shows them: one-off jobs lifted out into a group of their own, then Talos's own upkeep (last), then the filter chips
  * (a job stays if it fits ANY chosen chip) and the search (by name) applied, groups left with nothing dropped, and each header's
  * count, next run and flags worked out from the jobs that are left.
  */
@@ -424,19 +463,21 @@ export function organize(
       thread.toLowerCase().includes(q) ||
       s.prompt_preview.toLowerCase().includes(q))
   const from: Record<string, { runner: Runner; name: string }> = {}
-  const oneOffs = groups.flatMap((g) =>
-    g.rows.filter(isOneOff).map((s) => {
-      from[s.id] = { runner: g.runner, name: g.name }
-      return s
-    }),
-  )
+  const lifted = (which: (s: ScheduleT) => boolean) =>
+    groups.flatMap((g) =>
+      g.rows.filter(which).map((s) => {
+        from[s.id] = { runner: g.runner, name: g.name }
+        return s
+      }),
+    )
   const parts: Array<Pick<OrgGroup, 'key' | 'name' | 'runner' | 'from'> & { rows: ScheduleT[] }> = groups.map((g) => ({
     key: g.key,
     name: g.name,
     runner: g.runner,
-    rows: g.rows.filter((s) => !isOneOff(s)),
+    rows: g.rows.filter((s) => !isOneOff(s) && !isUpkeep(s)),
   }))
-  parts.push({ key: ONEOFF_GROUP, name: COPY.oneOffGroup, runner: null, rows: oneOffs, from })
+  parts.push({ key: ONEOFF_GROUP, name: COPY.oneOffGroup, runner: null, rows: lifted(isOneOff), from })
+  parts.push({ key: UPKEEP_GROUP, name: COPY.upkeepGroup, runner: null, rows: lifted(isUpkeep), from })
   const out: OrgGroup[] = []
   for (const p of parts) {
     const rows = p.rows.filter((s) => keep(s, p.from?.[s.id]?.name ?? p.name))
@@ -453,7 +494,9 @@ export function organize(
       count: rows.length,
       next: upcoming[0] ?? null,
       failed,
-      autoOpen: failed || rows.some((s) => needsOwner(s, o.health)),
+      // all jobs come back paused on a new Mac, Talos's own too: closed, nobody would find those to turn them on
+      autoOpen:
+        failed || rows.some((s) => needsOwner(s, o.health) || (p.key === UPKEEP_GROUP && s.enabled && s.paused)),
     })
   }
   return out
@@ -758,6 +801,7 @@ export function navDot(snap: ScheduleSnapshotT | null, nowMs: number): boolean {
       (s.today === 'waiting' && s.wait_reason === 'no_session') ||
       // every status the row shows as "Failed", not only `failed` (timed_out, launch_stalled, session_ended, …)
       (s.last_run != null &&
+        !endedByTalos(s.last_run) &&
         failedRun(s.last_run.status) &&
         s.last_run.started_at !== undefined &&
         nowMs - Date.parse(s.last_run.started_at) < FAILED_DOT_WINDOW_MS) ||

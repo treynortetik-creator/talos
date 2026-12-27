@@ -15,9 +15,9 @@ A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](SE
 - **A desktop companion** (on for a new install; turn it off in Settings, This Mac, General): a small figure that shows when the agent is working or needs you.
 
 **The easy way to install it:** [download Talos for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg),
-open the file, and drag Talos onto Applications. Then open Talos from Applications. The first time, it moves
-itself to the Applications folder in your home folder, where it can update itself. The rest of this page builds it
-from source.
+open the file, and double-click Talos. The first time, it moves itself to the Applications folder in your home folder,
+where it can update itself, and goes on there. Dragging it into Applications works too. The rest of this page builds
+it from source.
 
 ## What you need
 
@@ -69,9 +69,9 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
   carries no clone path. With no clone recorded, the app fetches one itself: the public repository at the tag for its own version
   (`mac-v<version>`, not main) into `~/Library/Application Support/app.talos.desktop/talos` (outside the folders macOS protects).
   It uses a clone only when it is outside the Talos home, the agent folder, every thread folder and the temp folders, has no link in its path, and is owned by the owner and writable by no one else, and only after the owner says yes to that exact path (kept in the Keychain; a different path asks again).
-- **What a release carries.** Its own source tarball's sha256 and commit are sealed in Info.plist (`TalosSourceSHA256`, `TalosSourceCommit`); first setup downloads that tarball and checks it before unpacking, so it needs no git and no Apple developer tools. bun and tmux are in `Contents/Helpers`, last on the PATH, so a Mac's own copies win (`bundle-tools.sh` pins each). Claude Code's installer script is an exact pinned copy inside the app.
+- **What a release carries.** Its own source tarball's sha256 and commit are sealed in Info.plist (`TalosSourceSHA256`, `TalosSourceCommit`); first setup downloads that tarball and checks it before unpacking, so it needs no git and no Apple developer tools. Until setup has its code, the checked tarball is kept beside the record; a setup that was cut short hashes it again and unpacks it anew, and never uses the folder that lies there (one with changed files is moved aside as `talos.old-…`). bun and tmux are in `Contents/Helpers`, last on the PATH, so a Mac's own copies win (`bundle-tools.sh` pins each). Claude Code's installer script is an exact pinned copy inside the app.
 - **Its own Python.** On a Mac without Apple's tools the app copies its Python to `<Talos home>/python` and puts it first on `PATH` (`TALOS_PYTHON` names the real one). It has no pip and cannot load compiled packages from a venv: use uv, which brings its own.
-- **"Allow Talos to update itself?"** is asked at launch about a recorded clone nobody has said yes to yet. It needs a real click. Not now hides it until the next release or launch.
+- **"Allow Talos to update itself?"** is asked at launch about a recorded clone nobody has said yes to yet. It needs a real click. Not now hides it until the next release or launch. While the first setup runs it stays away: setup's own page asks.
 - When the scheduler could not be added, setup still finishes and says so once ([`SETUP.md`](SETUP.md), "When the scheduler could not be added").
 - `release-app.sh` also makes the disk image a new user opens (`make-dmg.sh`: the same stapled app beside a link to Applications),
   signed, notarized and stapled like the app, with its own `.sha256`. It is for the first install only: updates and
@@ -213,13 +213,13 @@ click on the Dock icon brings setup forward. The one exception is connecting thi
 Did you already make the agent folder and connect your own server ([`SETUP.md`](../SETUP.md), steps 3 to 5)? Close that window and
 use "Advanced: use a folder I already have" below: without an invite, the setup window sets this Mac up without a server.
 
-1. **Welcome to Talos**: choose how much your agent asks before it acts.
-2. **Getting Talos ready**: if macOS shows its own window for Apple's free tools, click **Install**, then Agree.
-3. **Paste your invite link, if you have one**, from someone who runs a Talos server, and press **Join**; Talos then also works on your phone. **Continue without an invite** runs it on this Mac alone; join later in Settings, This Mac, Accounts.
-4. **Get Talos going**: you need a paid Claude plan. **Install Claude** if it is missing, **Sign in with Claude**, then **Start Talos**.
+1. **Welcome to Talos**: press **Get started**. Your agent does everyday work on its own and asks before anything risky; change that in Settings, This Mac, Permissions.
+2. Talos and Claude load behind the next two pages; one line at the bottom says how far they are.
+3. **Got an invite? Paste it. No? Continue.** An invite link comes from someone who runs a Talos server: press **Join**, and Talos then also works on your phone. **Continue** runs it on this Mac alone; join later in Settings, This Mac, Accounts.
+4. **Get Talos going**: you need a paid Claude plan. **Install Claude** if it is missing, **Sign in with Claude** (your browser opens by itself on a new Mac). Then Talos starts by itself; **Stop** ends that. If you could bring recent Claude chats along, or an agent moves to this Mac, press **Start Talos**.
 5. **Connect this Mac** (only with a server). If Talos asks you to check four words, compare the ones in the small Talos window with the ones in the chat window, then press **The words match**.
 6. **Use Talos on your phone?** (only with a server). Scan the code, and press **The words match** only if both show the same four words. **Connect a phone…** in Settings, This Mac, Accounts, does it later.
-7. **Keep this Mac awake?** A closed lid can still put it to sleep. Change it in Settings, This Mac, General.
+7. Whether this Mac stays awake, your agent asks in the chat after your first reminder. A closed lid can still put it to sleep. Change it in Settings, This Mac, General.
 
 The Talos window then asks "How do you want to start?": set up your own agent with a few short questions, start a project, or both. Close it and
 your agent greets you: "Let's do one small thing now. What would help?", with three buttons.
@@ -265,7 +265,8 @@ replaces the permission flag in your saved launch command (`--permission-mode au
 `--dangerously-skip-permissions`; never two) and restarts the agent for you, a cold start: Talos stops the old claude process
 and starts it again with the saved command and the same conversation; an agent on the Claude Code CLI then asks you to confirm the
 development-channel dialog once.
-A choice that lets the agent ask less than now counts only as your own press, with this Mac's mouse or keyboard; one that a program makes changes nothing.
+A choice that lets the agent ask less than now counts only as your own press, with this Mac's mouse or keyboard; one that a program makes changes nothing. The start command and the import under Setup take the
+same press. macOS can't tell a press with VoiceOver from a program's, so with VoiceOver on Talos says the way on a phone: ask your agent there, and press Allow if a card asks.
 While a turn is running it asks first. A command with no permission flag shows Auto (Claude Code's own default since 2.1.283);
 an imported command with `--dangerously-skip-permissions` shows Bypass all; any other combination (plan, accept edits, two
 flags that disagree) shows "Custom (set in Setup)" and is left alone until you choose a mode. Under Bypass all

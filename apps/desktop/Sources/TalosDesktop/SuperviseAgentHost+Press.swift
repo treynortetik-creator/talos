@@ -155,10 +155,12 @@ enum PressSite: String, Sendable {
   case agentNow = "agent-now"
   /// The three cards in Settings, Permissions, in the same two places: a choice that lets the agent ask less.
   case permissionMode = "permission-mode"
+  /// The start command and the import in Settings, Setup: the whole command, so the same choice and more.
+  case startCommand = "start-command"
   case setup
 
   /// A block that shares its window with other things, so the window's number says too little.
-  var isBlock: Bool { self == .agentNow || self == .permissionMode }
+  var isBlock: Bool { self == .agentNow || self == .permissionMode || self == .startCommand }
 }
 
 /// Where each press site is: the status menu's click belongs to no window of ours (the live click had window number 0); setup is a window, and
@@ -180,7 +182,7 @@ enum PressWindows {
   static func place(of site: PressSite, event: NSEvent? = nil) -> OwnerPress.Place {
     switch site {
     case .statusMenu: return .statusMenu
-    case .agentNow, .permissionMode:
+    case .agentNow, .permissionMode, .startCommand:
       return .window(event.flatMap { e in blocks[site]?.allObjects.first { owns($0, e) }?.window?.windowNumber } ?? 0)
     case .setup: return .window(numbers[site]?() ?? 0)
     }

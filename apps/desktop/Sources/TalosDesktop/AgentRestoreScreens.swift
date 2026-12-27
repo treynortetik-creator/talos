@@ -42,10 +42,17 @@ struct CopyScreen: View {
         switch flow.copy {
         case .checking(let pct): working(AgentRestore.checking, AgentRestore.checkingBody, pct)
         case .bringing(_, let pct): working(AgentRestore.bringing, AgentRestore.bringingBody, pct)
+        case .found(let f) where !f.kept.isEmpty:
+          IconHeading(icon: "folder.badge.minus", color: OB.muted, title: AgentRestore.notMovedTitle, text: AgentRestore.refusedBody(f.kept))
+          muted(AgentRestore.refusedWay(f.kept))
         case .found(let f): found(f)
         case .oldSettings:
           IconHeading(icon: "clock.arrow.circlepath", color: OB.muted, title: AgentRestore.title(.oldSettings), text: AgentRestore.words(.oldSettings))
           muted(AgentRestore.putAsideBody)
+        case .projectsThere(_, let names):
+          IconHeading(
+            icon: "folder", color: OB.muted, title: AgentRestore.title(.projectsThere(names)), text: AgentRestore.words(.projectsThere(names)))
+          muted(AgentRestore.renameBody(names))
         case .failed(let why):
           IconHeading(icon: "exclamationmark.triangle", color: OB.danger, title: AgentRestore.title(why), text: AgentRestore.words(why))
         }
@@ -62,6 +69,7 @@ struct CopyScreen: View {
         Button(AgentRestore.bringBack, action: actions.bringBack).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
       // no default key: it takes a press on the button itself
       case .oldSettings: Button(AgentRestore.putAside, action: actions.putAside).buttonStyle(PillStyle())
+      case .projectsThere: Button(AgentRestore.rename, action: actions.putAside).buttonStyle(PillStyle())
       case .failed: Button(AgentRestore.chooseAnother, action: actions.chooseCopy).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
       default: EmptyView()
       }
@@ -82,8 +90,8 @@ struct CopyScreen: View {
         row("iphone.slash", AgentRestore.phonesTitle, AgentRestore.phonesBody)
         OB.line.frame(height: 1)
       }
-      if f.outside {
-        row("folder.badge.questionmark", AgentRestore.outsideTitle, AgentRestore.outsideBody)
+      if !f.outside.isEmpty {
+        row("folder.badge.questionmark", AgentRestore.outsideTitle, AgentRestore.outsideBody(f.outside))
         OB.line.frame(height: 1)
       }
       row("key.slash", AgentRestore.keysTitle, AgentRestore.keysBody)
@@ -203,7 +211,7 @@ struct BroughtBackScreen: View {
                 .frame(height: min(CGFloat(devices.count) * 53, room(for: devices.count)))
               }
               if extras.removeFailed { Text(AgentRestore.removeFailed).font(OB.body(14)).foregroundStyle(OB.danger) }
-              muted(AgentRestore.devicesIphone, size: 14)
+              if lines < 3 { muted(AgentRestore.devicesIphone, size: 14) }  // the room goes to what is said nowhere else
             }
           } else {
             muted(AgentRestore.devicesUnread)
@@ -211,13 +219,9 @@ struct BroughtBackScreen: View {
         }
         if let line = AgentRestore.schedules(extras.restored?.schedules ?? 0) { note("pause.circle", line) }
         if let line = AgentRestore.leftOut(extras.restored?.left_out ?? []) { note("folder.badge.questionmark", line) }
-        if let aside = extras.restored?.put_aside, let line = AgentRestore.asideLine(aside) {
-          HStack(spacing: 12) {
-            note("archivebox", line)
-            Spacer(minLength: 8)
-            Button(AgentRestore.showAside) { actions.showAside(aside) }.buttonStyle(LinkStyle())
-          }
-        }
+        if let aside = extras.restored?.put_aside, let line = AgentRestore.asideLine(aside) { note("archivebox", line, shows: aside) }
+        if let renamed = extras.restored?.renamed, let line = AgentRestore.renamedLine(renamed) { note("folder", line, shows: renamed) }
+        if let moved = extras.restored?.elsewhere, let line = AgentRestore.elsewhereLine(moved) { note("folder", line, shows: moved) }
       }
       .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 64)
     } footer: {
@@ -225,10 +229,21 @@ struct BroughtBackScreen: View {
     }
   }
 
+  private var lines: Int {
+    [extras.restored?.left_out, extras.restored?.put_aside, extras.restored?.renamed, extras.restored?.elsewhere].filter { $0?.isEmpty == false }.count
+  }
+
   /// The list scrolls: each more line below it makes it shorter, and half a row shows that there are more.
   private func room(for devices: Int) -> CGFloat {
-    let lines = [extras.restored?.left_out, extras.restored?.put_aside].filter { $0?.isEmpty == false }.count
-    return [159, devices > 2 ? 85 : 106, 80][lines]
+    [159, devices > 2 ? 85 : 106, 80, 53][min(lines, 3)]
+  }
+
+  private func note(_ icon: String, _ line: String, shows paths: [String]) -> some View {
+    HStack(spacing: 12) {
+      note(icon, line)
+      Spacer(minLength: 8)
+      Button(AgentRestore.showAside) { actions.showAside(paths) }.buttonStyle(LinkStyle())
+    }
   }
 
   private func note(_ icon: String, _ line: String) -> some View {

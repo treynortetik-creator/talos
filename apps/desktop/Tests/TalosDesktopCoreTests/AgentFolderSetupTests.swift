@@ -53,12 +53,6 @@ struct AgentFolderSetupTests {
     }
   }
 
-  @Test func createRunsTheClonesInstallerWithoutTheAppStepOrAQuestion() {
-    #expect(
-      AgentFolderSetup.installArguments(repo: "/r", dir: "/h/a") == ["/r/install.sh", "--agent-dir", "/h/a", "--no-app", "--yes"])
-    #expect(AgentFolderSetup.upgradeArguments(repo: "/r", dir: "/h/a") == ["/r/kit/scripts/upgrade.sh", "--into", "/h/a", "--dry-run"])
-  }
-
   // MARK: Choose
 
   @Test func chooseTakesATalosAgentFolder() {
@@ -102,17 +96,25 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.choose(other, home: s.root, currentAgentDir: current) == .ok(Self.real(other)), "an unrelated folder is a switch, allowed")
   }
 
+  /// What a stopped first install left is put aside; a folder that had something in it before never is.
+  @Test func onlyAFolderThatSetupItselfBeganIsPutAside() {
+    let s = Scratch()
+    let (mark, new) = (s.root + "/mark", s.root + "/new")
+    let own = s.folder("own", files: ["a.txt": "x"])
+    #expect(!AgentFolderSetup.cutShort(dir: own, mark: mark) && !AgentFolderSetup.cutShort(dir: own, mark: mark))
+    #expect(!AgentFolderSetup.cutShort(dir: new, mark: mark), "nothing is there yet")
+    s.folder("new", files: ["CLAUDE.md": "x"])
+    #expect(AgentFolderSetup.cutShort(dir: new, mark: mark) && !AgentFolderSetup.cutShort(dir: own, mark: mark))
+    s.folder("new", files: [".talos-version": "x"])
+    #expect(!AgentFolderSetup.cutShort(dir: new, mark: mark), "the installer goes on with that one itself")
+  }
+
   // MARK: the clone the app was built from
 
   /// A clone with everything Create, Adopt and Choose run.
   static func clone(_ s: Scratch, _ name: String = "clone", skip: String? = nil) -> String {
     let all = ["install.sh": "#!/bin/bash\n", "apps/bridge/src/cli.ts": "", "plugins/talos-app-mod/plugin.json": "{}"]
     return s.folder(name, files: all.filter { !$0.key.hasPrefix(skip ?? "\u{0}") })
-  }
-
-  @Test func aWholeCloneIsAccepted() {
-    let s = Scratch()
-    #expect(AgentFolderSetup.cloneProblem(Self.clone(s)) == nil)
   }
 
   @Test func aPartialMissingOrLinkedCloneIsRefusedInPlainWords() throws {

@@ -8,7 +8,8 @@
 //   - only the thread's own folder, as its resolved real path, and only when that folder is one the owner set for a thread
 //     (`chosen`), never a parent of it, the home folder, `/`, or a folder that holds the Talos data or the agent folder;
 //   - for a thread never the agent folder itself. Main's own start may write that one (`main`, main-kit.ts): only the configured agent
-//     folder, and only when it holds `.talos-version`, as first-start.ts asks before it answers the same question on a screen;
+//     folder, and only when it holds `.talos-version`. On a Mac this is new since 0.1.62: until then a person pressed yes in the terminal,
+//     and an agent without a terminal was never asked. first-start.ts answers that question on a screen, but only on Linux;
 //   - never through a link: a configured folder that is a link leading up into its own parent is refused, and a path that is not
 //     already its own real path is refused;
 //   - only the one key: the file is read, that key is set, every other key is written back as it was read, in a temp file beside
@@ -18,7 +19,8 @@
 //   - under Claude Code's own lock. Claude Code 2.1.328 saves the file in saveConfigWithLock with proper-lockfile on
 //     `<config file>.lock` (read from the binary: `lockfilePath: `${file}.lock``, a lock folder made by mkdir, ELOCKED when held,
 //     stale after 10 s and kept fresh by its holder). This takes that same lock around read, modify and rename. A held lock is
-//     waited for a moment (LOCK_DELAYS_MS) and never taken over: no lock, no write, and the prompt card is the way out.
+//     waited for a moment (LOCK_DELAYS_MS; Main's start waits longer beside its other steps, trustBeside) and never taken over: no lock, no
+//     write, and the prompt card is the way out.
 // A refusal or a failure is returned, never thrown and never silent: the caller says it, and the prompt card is still the way out.
 import { randomBytes } from 'node:crypto'
 import {
@@ -39,7 +41,8 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { claudeConfigFile } from '../claude-dir.ts'
 
-export type FolderTrustResult = { ok: true; wrote: boolean } | { ok: false; why: string }
+/** `held`: only Claude Code's lock was in the way. */
+export type FolderTrustResult = { ok: true; wrote: boolean } | { ok: false; why: string; held?: true }
 
 export type FolderTrustInput = {
   /** Claude Code's global config file: `<CLAUDE_CONFIG_DIR or home>/.claude.json`. */
@@ -143,7 +146,11 @@ function readConfig(file: string): Parsed | { problem: string } {
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /** Takes Claude Code's own config lock (`<file>.lock`, a folder made by mkdir); never a held one. null: not taken, with why. */
-function takeConfigLock(configFile: string, sleep: (ms: number) => void): { release: () => void } | { why: string } {
+function takeConfigLock(
+  configFile: string,
+  sleep: (ms: number) => void,
+  delays: readonly number[],
+): { release: () => void } | { why: string; held?: true } {
   const lock = `${configFile}.lock`
   for (let k = 0; ; k++) {
     try {
@@ -158,9 +165,12 @@ function takeConfigLock(configFile: string, sleep: (ms: number) => void): { rele
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST')
         return { why: `Claude Code's config lock could not be taken (${(e as NodeJS.ErrnoException).code ?? 'error'})` }
-      const wait = LOCK_DELAYS_MS[k]
+      const wait = delays[k]
       if (wait === undefined)
-        return { why: 'Claude Code is saving its config right now (its lock is held), so trust was not recorded' }
+        return {
+          why: 'Claude Code is saving its config right now (its lock is held), so trust was not recorded',
+          held: true,
+        }
       sleep(wait * (1 + Math.random()))
     }
   }
@@ -174,6 +184,7 @@ export function preAcceptFolderTrust(
   i: FolderTrustInput,
   beforeRename?: () => void,
   sleep: (ms: number) => void = sleepSync,
+  delays: readonly number[] = LOCK_DELAYS_MS,
 ): FolderTrustResult {
   const why = trustRefusal(i)
   if (why) return { ok: false, why }
@@ -181,12 +192,22 @@ export function preAcceptFolderTrust(
   const file = real(i.configFile)
   if (file === null) return { ok: false, why: 'Claude Code has no config file here yet, so nothing was written' }
   // Claude Code names its lock after the path it was given, not the one it resolves to
-  const held = takeConfigLock(i.configFile, sleep)
-  if ('why' in held) return { ok: false, why: held.why }
+  const held = takeConfigLock(i.configFile, sleep, delays)
+  if ('why' in held) return { ok: false, ...held }
   try {
     return writeTrust(i, file, beforeRename)
   } finally {
     held.release()
+  }
+}
+
+/** The same without blocking: a held lock is looked at again for up to `ms`, while the caller goes on with something else. */
+export async function trustBeside(i: FolderTrustInput, ms: number): Promise<FolderTrustResult> {
+  const until = performance.now() + ms
+  for (;;) {
+    const r = preAcceptFolderTrust(i, undefined, undefined, [])
+    if (r.ok || !r.held || performance.now() >= until) return r
+    await new Promise((next) => setTimeout(next, 50))
   }
 }
 

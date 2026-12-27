@@ -1,5 +1,7 @@
-// `/help`: Talos Help. One page, rendered from `content.ts`, for the phone, the browser and the Mac app's Talos window.
+// `/help`: Talos Help. One page, rendered from `help-content.ts`, for the phone, the browser and the Mac app's Talos window.
 // It lives outside the sign-in gate on purpose: someone locked out needs to read it. Only the Ask button needs a session.
+
+import { type Block, blockText, HELP_SECTIONS, type Section } from '@talos-app/protocol/help-content'
 import { useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
@@ -15,7 +17,6 @@ import { useSession } from '../auth/session.ts'
 import { BugReporter } from '../bugreport/BugReporter.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { BUG_TEXT } from '../bugreport/text.ts'
-import { type Block, blockText, HELP_SECTIONS, type Section } from './content.ts'
 import { withDeviceShortcuts } from './deviceShortcuts.ts'
 import { AboutBuild, AskAgent } from './HelpAbout.tsx'
 import { BlockView, narrowBlock } from './HelpBlocks.tsx'

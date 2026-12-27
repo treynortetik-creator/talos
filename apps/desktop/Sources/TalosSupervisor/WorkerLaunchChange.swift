@@ -51,7 +51,6 @@ extension WorkerManager {
       default:
         break
       }
-      dirty = true
     }
   }
 

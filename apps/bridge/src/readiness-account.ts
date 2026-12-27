@@ -1,6 +1,6 @@
 // Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md).
 import { existsSync } from 'node:fs'
-import type { AccountInfo, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { AccountInfo, Options, SDKControlGetUsageResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { BILLING_ENV } from './claude-env.ts'
 import { accountProblemSentence } from './sdk-thread/checks.ts'
 import { CLAUDE_KEEP_DAYS } from './supervisor/worker-quiet-settings.ts'
@@ -102,12 +102,30 @@ export function accountReport(account?: AccountInfo, o: { fileToken?: boolean } 
   }
 }
 
+type Usage = Pick<SDKControlGetUsageResponse, 'rate_limits'>
+
+/**
+ * Whether the sign-in still works. Claude's own status only says that a sign-in is saved, also when it ran out. So the plan's limits are asked
+ * for, which costs nothing of the plan. `model_scoped` is there only when the server itself answered; limits Claude kept from before lack it.
+ * False is no proof of the opposite: offline looks the same.
+ */
+const answered = (usage: Usage | undefined): boolean => Array.isArray(usage?.rate_limits?.model_scoped)
+const USAGE_MS = 10_000
+
 export type ProbeQuery = (input: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
   initializationResult(): Promise<{ account?: AccountInfo }>
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(o: { skipBehaviors: boolean }): Promise<Usage>
   close(): void
 }
 
-export async function probeAccount(path: string, env: NodeJS.ProcessEnv, query?: ProbeQuery, cwd?: string) {
+/** `check`: also ask whether the sign-in still works (`checked` in the answer). */
+export async function probeAccount(
+  path: string,
+  env: NodeJS.ProcessEnv,
+  query?: ProbeQuery,
+  cwd?: string,
+  check = false,
+): Promise<ReturnType<typeof accountReport> & { checked?: boolean }> {
   const abort = new AbortController()
   let prompt: ReturnType<typeof import('./apps/sdk-source.ts').neverYielding> | undefined
   const managedMcp =
@@ -145,13 +163,23 @@ export async function probeAccount(path: string, env: NodeJS.ProcessEnv, query?:
         stderr: () => {},
       },
     })
-    const init = await Promise.race([
-      session.initializationResult(),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 25_000)
-      }),
-    ])
-    return accountReport(init?.account, { fileToken: Boolean(env.CLAUDE_CODE_OAUTH_TOKEN) })
+    const within = <T>(work: Promise<T>, ms: number) =>
+      Promise.race([
+        work,
+        new Promise<undefined>((resolve) => {
+          clearTimeout(timer)
+          timer = setTimeout(() => resolve(undefined), ms)
+        }),
+      ])
+    const init = await within(session.initializationResult(), 25_000)
+    const report = accountReport(init?.account, { fileToken: Boolean(env.CLAUDE_CODE_OAUTH_TOKEN) })
+    if (!check) return report
+    const usage = report.signedIn
+      ? session
+          .usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.({ skipBehaviors: true })
+          .catch(() => undefined)
+      : undefined
+    return { ...report, checked: answered(usage && (await within(usage, USAGE_MS))) }
   } catch {
     return accountReport()
   } finally {

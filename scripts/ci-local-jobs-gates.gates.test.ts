@@ -18,6 +18,7 @@ const GATES = [
   '--skip test/schedules/',
   'test:contract',
   'notices:check',
+  'check:bridge-alone',
 ]
 
 describe.concurrent('the check job', () => {

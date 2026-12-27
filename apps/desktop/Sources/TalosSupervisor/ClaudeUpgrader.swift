@@ -75,6 +75,20 @@ public struct ClaudeUpgrader: Sendable {
     return check(minimum: minimum, say: say)
   }
 
+  /// First setup, while Talos's code still loads: installs Claude Code when there is none, with the same installer and under the same lock.
+  /// Nothing is judged or updated here; `ensure` does that as soon as the code says which version it needs, and tries again what failed here.
+  /// true: it was missing and is there now.
+  public func installMissing() -> Bool {
+    guard namedProgram == nil, let install, findClaude() == nil, let release = acquireLock(say: { _ in }) else { return false }
+    defer { release() }
+    guard findClaude() == nil else { return false }
+    if let why = install() {
+      log("claude install while Talos loads: \(why)")
+      return false
+    }
+    return findClaude().flatMap { versionOf($0) } != nil
+  }
+
   /// Takes the lock (waiting for another holder, with one line to the window); the closure that gives it back. A lock file that cannot
   /// be made leaves the check running unlocked (said in the log). nil: the wait ran out. The holder's end, a crash included, frees it.
   private func acquireLock(say: @Sendable (String) -> Void) -> (() -> Void)? {

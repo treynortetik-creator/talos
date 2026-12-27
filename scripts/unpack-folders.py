@@ -4,15 +4,19 @@
     python3 scripts/unpack-folders.py check <copy.tar>
     python3 scripts/unpack-folders.py bring <copy.tar> [folder of the Talos code]
     python3 scripts/unpack-folders.py bring-aside <copy.tar> [folder of the Talos code]
+    python3 scripts/unpack-folders.py bring-aside-projects <copy.tar> [folder of the Talos code]
 
 It prints one JSON line per step. `check` reads the whole file and writes nothing. `bring` puts everything into a new folder in the
 home folder first, and moves it into place only when all of it is there; what is there already is never replaced, and when one move
 fails all are taken back. Schedules, settings, messages, conversations and keys of an earlier Talos stop it ("old_settings"); `bring-aside`,
-which the app runs only when the person pressed for it, puts them under a name with the date and brings them back when it fails. Where an
-agent is set up, neither does anything ("agent_here"). A copy is a file somebody could have made up, so nothing in it says where it goes:
-each entry must lie in a folder this script knows, links that lead out are left behind, and every schedule comes back paused. The old
-Mac's settings file of the app is only read for a few plain settings: with it in place the app would think it is set up. Python 3.9,
-standard library only.
+which the app runs only when the person pressed for it, puts them under a name with the date and brings them back when it fails. A project
+folder comes back to its own place; when a folder is there already, that stops it too ("projects_there", asked after the settings), and
+only `bring-aside-projects` renames the one that is there. One from outside the old home folder does the same where its place exists here;
+else it goes to "Talos projects" in the home folder, and the threads' settings follow. `--without=documents,...` names the places macOS keeps
+Talos out of: the projects that go there stay in the copy. Where an agent is set up, none of them does anything ("agent_here"). A copy is a file somebody
+could have made up, so nothing in it says where it goes: each entry must lie in a folder this script knows (or be a project, by the rules of `Places`), links that lead out are left
+behind, and every schedule comes back paused. The old Mac's settings file of the app is only read for a few plain settings: with it in
+place the app would think it is set up. Python 3.9, standard library only.
 """
 import datetime
 import errno
@@ -52,6 +56,7 @@ OWN = {
     "chronos": (".chronos", tuple(k for k in pack.CHRONOS_KEEP if k != "PAUSED")),  # each schedule has a pause of its own instead
 }
 MOVED = {"chronos-state": ".chronos/state", "chronos-jobs": ".config/chronos/jobs", "chronos-jobs-file": ".config/chronos/jobs.json"}
+PROJECTS = "Talos projects"  # where a project goes whose place outside the home folder is not here
 AGENT = "talos-agent"  # where an agent goes whose old place can't be used here
 # With a link in the place of one of these, what is read and changed here would not be what Talos or the scheduler finds
 NO_LINK = ("config.json", "jobs.json", "paused-jobs")
@@ -96,19 +101,13 @@ def inside(path, folder):
     return path == folder or path.startswith(folder + "/")
 
 
-def usable(rel):
-    """Whether a folder of the person's may go to this place in the home folder: none that is hidden, and not the Library, where a
-    file can start by itself."""
-    parts = rel.split("/")
-    return bool(rel) and not any(p.startswith(".") for p in parts) and pack.fold(parts[0]) not in ("library", "applications", "public")
-
-
 class Places:
     """Where each folder of the old Mac goes here."""
 
-    def __init__(self, label):
+    def __init__(self, label, without=()):
         self.old = label["home"]
         self.to, self.role, self.left = {}, {}, {}  # left: the packed folders that have no place here, and what to call them
+        self.elsewhere = []  # the projects whose old place is not here
         for real, role in sorted(label["folders"], key=lambda f: not inside(f[0], self.old)):  # the home folder's own keep their names
             outside = not inside(real, self.old)
             rel = os.path.basename(real) if outside else real[len(self.old) + 1 :]
@@ -118,11 +117,20 @@ class Places:
                 rel = MOVED[role]
             elif role == "talks" or role == "settings":
                 continue
-            elif not usable(rel) and role != "agent":
+            elif role == "project" and outside and pack.outside_place(real):
+                if self.stands_here(real):
+                    self.to[real], self.role[real] = real, role
+                    continue
+                into = os.path.join(HOME, PROJECTS)
+                usual = os.path.realpath(into) == into and (os.path.isdir(into) or not os.path.lexists(into))
+                rel = self.free(os.path.join(PROJECTS, rel) if usual else rel)
+                self.elsewhere.append(rel)
+            elif not pack.usable(rel) and role != "agent" or role == "project" and (
+                    outside or not pack.project_place(rel) or pack.asks(os.path.join(HOME, rel)) in without):
                 self.left[real] = pack.shown(os.path.basename(real))
                 continue
-            elif outside or not usable(rel):
-                rel = self.free(rel if usable(rel) else AGENT)
+            elif outside or not pack.usable(rel):
+                rel = self.free(rel if pack.usable(rel) else AGENT)
             self.to[real], self.role[real] = os.path.join(HOME, rel), role
         for real, role in label["folders"]:
             if role == "talks":
@@ -149,6 +157,14 @@ class Places:
         names = "|".join(re.escape(a) for a in sorted(moves, key=len, reverse=True))
         # a whole path only: not the start of a longer name, not the end of another path
         self.named = re.compile(r"(?<![\w.~-])(?:%s)(?=/|[^\w.-]|\.(?!\w)|\Z)" % names) if names else None
+
+    @staticmethod
+    def stands_here(real):
+        """Whether a folder from outside the old home folder can go to the same place here. Never into this home folder, which has rules of
+        its own, nor where programs lie, through a link or onto another disk."""
+        up, mine = os.path.dirname(real), pack.fold(HOME)
+        return (not inside(pack.fold(real), mine) and not inside(mine, pack.fold(real)) and pack.fold(real).split("/")[1] != "opt"
+                and os.path.isdir(up) and os.path.realpath(up) == up and os.access(up, os.W_OK) and os.stat(up).st_dev == os.stat(HOME).st_dev)
 
     def free(self, name):
         """A place in the home folder for a folder that was outside the old one: two can have the same name."""
@@ -213,7 +229,7 @@ def read_label(tar):
     pairs = lambda x: isinstance(x, list) and all(isinstance(p, list) and len(p) == 2 and path(p[0]) and isinstance(p[1], str) for p in x)
     try:
         good = (path(label["home"]) and info.name == os.path.join(label["home"], pack.LABEL).lstrip("/") and pairs(label["folders"])
-                and pairs(label["links"]) and all(path(b) for _, b in label["links"]) and all(path(p) for p in label["worked_in"])
+                and pairs(label["links"]) and all(path(b) for _, b in label["links"]) and all(p == "/" or path(p) for p in label["worked_in"])
                 and [r for _, r in label["folders"]].count("agent") == 1 and len(dict(label["folders"])) == len(label["folders"])
                 and (label["server"] is None or re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", label["server"]))
                 and (label["history_days"] is None or re.fullmatch(r"\d{1,6}", label["history_days"])))
@@ -288,7 +304,9 @@ class Coming:
         self.date, self.server, self.days, self.schedules = "", None, None, 0
 
     def at(self, dest):
-        return os.path.join(self.tree, os.path.relpath(dest, HOME))
+        if inside(dest, HOME):
+            return os.path.join(self.tree, os.path.relpath(dest, HOME))
+        return os.path.join(os.path.dirname(self.tree), "outside", dest.lstrip("/"))
 
     def take(self, info, reader):
         path = old_path(info)
@@ -344,7 +362,7 @@ class Coming:
 
     def behind_a_link(self, p):
         """Whether the way to `p` in the new folder goes through a link. The disk is asked, since it may take "A" and "a" for one name."""
-        while p != self.tree:
+        while p != os.path.dirname(self.tree):
             p = os.path.dirname(p)
             if os.path.islink(p):
                 return True
@@ -600,7 +618,7 @@ class Coming:
                     note.update(summary=CUT, finished_at=self.date, at=now)
         self.write_json(p, dict(meta, runs=runs, inflight=going))
 
-    def finish(self, code, aside):
+    def finish(self, code, aside, renamed):
         """The last files: which scheduler the installer finds, how long messages are kept, and the note for the app."""
         p = self.real(".config/talos/chronos-dir")
         if p and code:
@@ -622,7 +640,8 @@ class Coming:
             session = talk["id"] if self.real(TALKS, here, talk["id"] + ".jsonl") else None
         note = {"v": 1, "agent": self.places.to[self.places.agent], "server": self.server, "session": session, "schedules": self.schedules,
                 "left_out": list(dict.fromkeys(self.places.left.values())),
-                "put_aside": [os.path.relpath(to, HOME) for to in aside],
+                "elsewhere": self.places.elsewhere,
+                "put_aside": [os.path.relpath(to, HOME) for to in aside], "renamed": [os.path.relpath(to, HOME) for to in renamed],
                 "settings": {k: conf[k] for k, kind in SWITCHES.items() if type(conf.get(k)) is kind}}
         self.write_json(os.path.join(self.tree, RECORD), note)
         return note
@@ -730,8 +749,9 @@ def earlier(dests):
     return [p for p in old if in_the_way(p)] + old_talks(dests)
 
 
-def look(dests, aside):
-    """What keeps the agent from coming back, said before anything is touched. The old settings are last: with them put aside it works."""
+def look(dests, aside, projects=()):
+    """What keeps the agent from coming back, said before anything is touched. The old settings and the project folders are last: with
+    them put aside it works."""
     for rel in (".config", TALOS, APP) + EARLIER:
         if os.path.islink(os.path.join(HOME, rel)):
             raise pack.Stop("%s is a link" % rel, "link", rel)
@@ -740,10 +760,13 @@ def look(dests, aside):
         pack.stop("an agent is set up in %s" % here, "agent_here", here)
     old = earlier(dests)
     for d in dests:
-        if not any(inside(d, o) for o in old + aside) and in_the_way(d):
-            pack.stop("%s is there already" % d, "exists" if usable(os.path.relpath(d, HOME)) else "exists_inside", d)
+        if d not in projects and not any(inside(d, o) for o in old + aside) and in_the_way(d):
+            pack.stop("%s is there already" % d, "exists" if pack.usable(os.path.relpath(d, HOME)) else "exists_inside", d)
     if any(o not in aside for o in old):
         pack.stop("settings of an earlier Talos are there", "old_settings")
+    there = [pack.shown(os.path.basename(p)) for p in projects if p not in aside]
+    if there:
+        raise pack.Stop("project folders are there already", "projects_there", there)
 
 
 def job_runs():
@@ -893,7 +916,8 @@ def clean():
             shutil.rmtree(work, ignore_errors=True)
 
 
-def move(work, coming, aside, folders):
+def move(work, coming, aside, folders, old):
+    """`old`: some of what is put aside is an earlier Talos's, which may still run."""
     units, gone = coming.units(), [at for at, _ in aside]
     look(units, gone)
     made = []
@@ -903,9 +927,9 @@ def move(work, coming, aside, folders):
             made.append(up)
             up = os.path.dirname(up)
     made.sort(key=len)
-    stopped = [label for label in TIMERS if timer(label)[1]] if aside else []
+    stopped = [label for label in TIMERS if timer(label)[1]] if old else []
     end = pack.time.monotonic() + JOB_WAIT
-    if aside:
+    if old:
         wait_while(job_runs, end, "job_runs")
     pack.tick()
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -917,7 +941,7 @@ def move(work, coming, aside, folders):
         os.sync()
         for label in stopped:
             stop_timer(label)
-        if aside:
+        if old:
             wait_while(job_runs, end, "job_runs")  # one that began before its scheduler was stopped
             wait_while(answers, pack.time.monotonic() + 5, "talos_runs")
         for d in folders:
@@ -938,7 +962,7 @@ def move(work, coming, aside, folders):
     forget(work)
 
 
-def run(what, path, code):
+def run(what, path, code, without=()):
     clean()
     f = open(path, "rb")
     with f:
@@ -947,12 +971,23 @@ def run(what, path, code):
         try:
             for info, reader, label in entries(f, size):
                 if info is None:
-                    says = {"made_at": label["made_at"], "server": label["server"], "outside": bool(label.get("outside"))}
-                    if what == "check":
+                    says = {"made_at": label["made_at"], "server": label["server"],
+                            "projects": list(dict(label["folders"]).values()).count("project"),
+                            "asks": [[pack.shown(os.path.basename(p)), rel.split("/")[0]] for p, role in label["folders"] if role == "project"
+                                     and inside(p, label["home"]) for rel in [p[len(label["home"]) + 1 :]]
+                                     if pack.project_place(rel) and pack.asks(os.path.join(HOME, rel))],
+                            "outside": [pack.shown(os.path.basename(p)) for p in label.get("outside") or [] if p != "/"]}
+                    coming_to = Places(label, without)
+                    if what == "check":  # said before the press: what goes outside the home folder, with its whole path
+                        says["places"] = [pack.shown(to) for to in coming_to.to.values() if not inside(to, HOME)]
                         continue
-                    coming_to = Places(label)
                     dests = [to for real, to in coming_to.to.items() if coming_to.role[real] not in OWN and coming_to.role[real] not in MOVED]
-                    look(dests, earlier(dests) if what == "bring-aside" else [])
+                    old = earlier(dests) if what != "bring" else []
+                    # the folders of the person's that stand where a project goes; one behind a link or a file is in the way as any other
+                    there = [to for real, to in coming_to.to.items() if coming_to.role[real] == "project" and in_the_way(to)
+                             and os.path.lexists(to) and os.path.realpath(os.path.dirname(to)) == os.path.dirname(to)]
+                    rename = there if what == "bring-aside-projects" else []
+                    look(dests, old + rename, there)
                     if size > shutil.disk_usage(HOME).free * 0.95:
                         pack.stop("not enough room", "full")
                     work = tempfile.mkdtemp(prefix="%s%d-" % (WORK, os.getpid()), dir=HOME)
@@ -968,7 +1003,7 @@ def run(what, path, code):
             coming.new_names()
             coming.end_runs()
             aside, folders = [], []
-            if what == "bring-aside":
+            if old:
                 aside = [(o, beside(o)) for o in (os.path.join(HOME, rel) for rel in EARLIER) if in_the_way(o)]
                 left, talks, note = left_here(), old_talks(coming.units()), [p for p in [os.path.join(HOME, RECORD)] if in_the_way(p)]
                 timers = [p for p, _ in map(timer, TIMERS) if p] if aside or left or talks or note else []  # the installer writes new ones
@@ -980,13 +1015,14 @@ def run(what, path, code):
                     # the conversations too: beside the others Claude would list them as one more project
                     folders = up + [folder] + [os.path.join(folder, n) for n in ("app", "app/run") + (("conversations",) if talks else ())
                                               + (("LaunchAgents",) if timers else ())]
-            told = coming.finish(code, [to for _, to in aside] + ([folder] if folders else []))
+            renamed = [(p, beside(p)) for p in rename]
+            told = coming.finish(code, [to for _, to in aside] + ([folder] if folders else []), [to for _, to in renamed])
             if folders:
                 aside += [(p, os.path.join(folder, os.path.basename(p))) for p in note]
                 aside += [(p, os.path.join(folder, os.path.relpath(p, os.path.join(HOME, TALOS)))) for p in left]
                 aside += [(p, os.path.join(folder, "conversations", os.path.basename(p))) for p in talks]
                 aside = [(p, os.path.join(folder, "LaunchAgents", os.path.basename(p))) for p in timers] + aside  # macOS doesn't look there
-            move(work, coming, aside, folders)
+            move(work, coming, renamed + aside, folders, bool(aside))
             say(done=True, schedules=told["schedules"], left_out=told["left_out"] + [pack.shown(os.path.basename(p)) for p in coming.out])
         finally:
             if work and not os.path.lexists(os.path.join(work, "moves.json")):  # still there: what is left to undo is for the next run
@@ -994,15 +1030,17 @@ def run(what, path, code):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("check", "bring", "bring-aside"):
-        sys.exit("usage: python3 scripts/unpack-folders.py check|bring|bring-aside <copy.tar> [folder of the Talos code]")
+    without = [p for a in argv if a.startswith("--without=") for p in a[10:].split(",")]
+    argv = [a for a in argv if not a.startswith("--without=")]
+    if len(argv) < 3 or argv[1] not in ("check", "bring", "bring-aside", "bring-aside-projects"):
+        sys.exit("usage: python3 scripts/unpack-folders.py check|bring|bring-aside|bring-aside-projects <copy.tar> [folder of the Talos code]")
     pack.APP = True  # `tick` then also ends the work when the app went away
     os.umask(0o077)
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, pack.on_signal)
     why, name = None, None
     try:
-        run(argv[1], argv[2], argv[3] if len(argv) > 3 else None)
+        run(argv[1], argv[2], argv[3] if len(argv) > 3 else None, without)
     except pack.Stop as e:
         why, name = e.why, e.name
     except (tarfile.TarError, EOFError, ValueError, KeyError, TypeError, AttributeError, RecursionError, FileExistsError, NotADirectoryError):

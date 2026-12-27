@@ -55,14 +55,6 @@ struct OnboardingReadinessFlowTests {
     }
   }
 
-  @Test func aFinishedInstallLeadsToTheNextRowState() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts(found: false)))
-    f.apply(.installPressed)
-    f.apply(.readinessFacts(facts(signedIn: false)))
-    #expect(f.claude == .signIn)
-  }
-
   // MARK: sign-in
 
   @Test func aSignInThatEndedGoesBackToTheFactsNotStraightToStart() {
@@ -86,35 +78,34 @@ struct OnboardingReadinessFlowTests {
 
   // MARK: start, back, phone
 
-  @Test func startThenTheAgentComesUp() {
+  @Test func backFromThePhoneStepReturnsToReadinessAndChecksClaudeAgain() {
     var f = at(shown)
     f.apply(.readinessFacts(facts()))
     f.apply(.startPressed)
     #expect(f.apply(.startPressed).isEmpty, "never a second start")
     f.apply(.agentUp(hasServer: false, thisMacPinned: true))
-    #expect(f.step == .phone)
-  }
-
-  @Test func aFailedStartStaysOnTheScreenAndStartAgainRetries() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts()))
-    f.apply(.startPressed)
-    f.apply(.agentFailed("Talos stopped."))
-    #expect(f.step == .readiness && f.start == .failed("Talos stopped."))
-    #expect(f.apply(.startAgainPressed) == [.startAgent])
-    #expect(f.start == .starting)
-  }
-
-  @Test func backFromThePhoneStepReturnsToReadinessAndChecksClaudeAgain() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts()))
-    f.apply(.startPressed)
-    f.apply(.agentUp(hasServer: false, thisMacPinned: true))
-    #expect(f.apply(.back) == [.checkReadiness])
+    #expect(f.step == .phone && f.apply(.back) == [.checkReadiness])
     #expect(f.step == .readiness && f.start == .idle)
     #expect(f.claude == .checking && !f.startEnabled, "Start waits for a fresh look")
     f.apply(.readinessFacts(facts()))
     #expect(f.startEnabled)
+  }
+
+  @Test func talosStartsByItselfOnceAndOnlyWithAConfirmedSignIn() {
+    var confirmed = facts()
+    confirmed.account?.checked = true
+    var (f, unsure, moved) = (at(shown), at(shown), OnboardingFlow(restored: true))
+    unsure.apply(.readinessFacts(facts()))
+    for e in shown + [.readinessFacts(confirmed)] { moved.apply(e) }
+    #expect(!unsure.startsByItself && !moved.startsByItself, "nobody confirmed it; or the press cuts the old Mac off")
+    f.apply(.readinessFacts(confirmed))
+    #expect(f.apply(.startByItself) == [.startAgentSoon] && f.start == .starting)
+    #expect(f.apply(.stopStart) == [.stopAgent] && f.apply(.stopStart).isEmpty)
+    var refused = f
+    #expect(refused.apply(.startStopped(false)) == [.startAgent], "it still comes up")
+    f.apply(.startStopped(true))
+    f.apply(.readinessFacts(confirmed))
+    #expect(f.start == .idle && f.apply(.startByItself).isEmpty && f.startEnabled, "after a Stop only a press starts it")
   }
 
   // MARK: a login in progress keeps its row
@@ -126,24 +117,26 @@ struct OnboardingReadinessFlowTests {
     return f
   }
 
-  @Test func aNoDataReadMidLoginKeepsTheSignInRow() {
-    var f = signingIn()
-    #expect(f.apply(.readinessFacts(nil)).isEmpty)
-    #expect(f.claude == .signIn && f.signIn == .waiting)
-  }
-
   @Test func onlySignedInTrueEndsALogin() {
-    var f = signingIn()
+    var (f, other) = (signingIn(), signingIn())
+    other.apply(.readinessFacts(facts(signedIn: true, problem: "Use your own login.")))
+    #expect(other.signIn == .idle && other.claude == .attention, "a problem ends it too, and shows")
+    #expect(f.apply(.readinessFacts(nil)).isEmpty && f.claude == .signIn && f.signIn == .waiting, "no data")
     f.apply(.readinessFacts(facts(signedIn: nil)))
     #expect(f.signIn == .waiting, "unknown is not signed in, even though the row would read Ready")
     #expect(f.apply(.readinessFacts(facts(signedIn: true))) == [.cancelSignIn, .checkReadiness])
     #expect(f.signIn == .idle)
   }
 
-  @Test func signedInWithAProblemEndsTheLoginAndShowsTheProblem() {
-    var f = signingIn()
-    f.apply(.readinessFacts(facts(signedIn: true, problem: "Use your own login.")))
-    #expect(f.signIn == .idle && f.claude == .attention)
+  /// The old Mac is cut off right after Start: a saved sign-in that may have run out holds it, and does not end the new login either.
+  @Test func beforeTakingOverASavedSignInHasToBeProven() {
+    var f = OnboardingFlow(restored: true)
+    for e in [OnboardingFlow.Event.getStarted, .downloadDone, .readinessFacts(facts())] { f.apply(e) }
+    #expect(f.apply(.startPressed).isEmpty && f.apply(.signInPressed) == [.startSignIn])
+    #expect(f.apply(.readinessFacts(facts())).isEmpty && f.signIn == .waiting)
+    f.apply(.signInEnded(success: true, message: nil))
+    f.apply(.readinessFacts(facts()))
+    #expect(f.apply(.startPressed) == [.askServer])
   }
 
   // MARK: the check itself cannot run

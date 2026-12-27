@@ -671,7 +671,10 @@ export class Bridge {
     this.stopLoopWatch = watchBridgeLoop(this.ctx, this.after.loopWatch)
     if (!this.ctx.env.relayUrl) {
       this.ctx.watches?.go() // no hello to wait for
-      return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
+      this.ctx.permission.sweepStale() // cards of the process before this one: nobody waits for their answer any more
+      this.inbound?.sweepInterrupted()
+      const { statusWriter, hub, router, log, ctx, watchers, inbound } = this
+      return startLocalOnly(statusWriter, hub, router, log, ctx, watchers, inbound, () => this.localLook())
     }
     assertSecureRelayUrl(this.ctx.env.relayUrl)
     client.onNyxCallback ??= nyxHook(this.ctx, client) // Memory > Nyx: nyx-read/1 is listed once memory.nyx_url is saved
@@ -870,9 +873,24 @@ export class Bridge {
     pruneAll(this.ctx, this.paths, this.router?.store, this.lastPrune, this.log)
   }
 
+  private pruneWhenDue() {
+    if (this.clock.now() - this.lastPrune > PRUNE_EVERY_MS || this.clock.now() < this.lastPrune) this.prune()
+  }
+
+  /** How long chats and files are kept. Its own try: a store error here must never skip the rest of the poll. */
+  private tickMedia() {
+    try {
+      if (this.mediaRetention) noteChatKeep(this.ctx)
+      this.mediaRetention?.tick()
+    } catch (e) {
+      this.log.warn('media retention tick failed', { error: (e as Error).message })
+    }
+  }
+
   /** A trust mode flip is said out loud in the thread, whether it happened while the bridge ran or while it was down. */
   private noteTrust() {
-    const notes = { trust: noteTrustFlip, lock: noteLockFlip, fence: noteFenceFlip, peer: notePeers, relay: noteRelay }
+    const flips = { trust: noteTrustFlip, lock: noteLockFlip, fence: noteFenceFlip }
+    const notes = this.ctx.env.relayUrl ? { ...flips, peer: notePeers, relay: noteRelay } : flips
     for (const [what, note] of Object.entries(notes))
       void note(this.ctx).catch((e) => this.log.warn(`${what} note failed`, { error: (e as Error).message }))
   }
@@ -884,22 +902,33 @@ export class Bridge {
     }, 200)
   }
 
+  /** The part of `poll` that a computer without a relay needs. */
+  private async localLook() {
+    if (this.stopped) return
+    this.pruneWhenDue()
+    this.ctx.config.reloadIfChanged()
+    this.noteTrust()
+    this.tickMedia()
+    this.ctx.permission.reconcile()
+    await replayMainInbound(this.ctx, this.emitFn)
+    await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
+    await retryMainWake(this.ctx, this.log)
+    this.statusWriter?.poke()
+    await this.enrollment.poll()
+    this.expiry.sync()
+    this.ctx.session.pollStop()
+  }
+
   /** Everything shared through files: config edits, key rotation, enrollment answers, cards from headless jobs. */
   async poll() {
     if (this.stopped) return
-    if (this.clock.now() - this.lastPrune > PRUNE_EVERY_MS || this.clock.now() < this.lastPrune) this.prune()
+    this.pruneWhenDue()
     try {
       this.ctx.config.reloadIfChanged()
       // not gated on the reload: an earlier reader (or an in-bridge write) may already have taken the change
       if (this.client?.connected) this.syncConfig()
       this.noteTrust()
-      // its own try: a store error here must never skip the rest of the poll
-      try {
-        if (this.mediaRetention) noteChatKeep(this.ctx)
-        this.mediaRetention?.tick()
-      } catch (e) {
-        this.log.warn('media retention tick failed', { error: (e as Error).message })
-      }
+      this.tickMedia()
       this.ctx.permission.reconcile()
       // a fleet message a thread's own session queued (another process) is sent now, not at the outbox's next timer
       void this.ctx.peers?.drain()

@@ -135,6 +135,8 @@ export function askRunNow(this: ScheduleService, jobId: string): Promise<ToolOut
     const r = await runnable.call(this, jobId)
     if ('why' in r)
       return fail(r.held ? `${r.why} Tell the owner this in one plain sentence. Asking again won't help.` : r.why)
+    if (!ctx.env.relayUrl)
+      return fail("Not asked: without a Talos server a job can't be run early here. It runs at its own time.")
     if (!this.relayTakesConfigCards()) return fail('Not asked: the relay has to be updated first.')
     const asked = yes('The owner has a card. The job runs only if they tap Run.')
     const open = ctx.store.kvGet(CARD_KEY(jobId))

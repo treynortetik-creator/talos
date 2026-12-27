@@ -1,9 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { hostSteps, MAC_APP_CONNECT, macPhoneLink, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
+import {
+  AGENT_IS_HERE,
+  CONNECT_THIS_MAC,
+  hostSteps,
+  MAC_APP_CONNECT,
+  macPhoneLink,
+  PAIR_WAYS,
+  USE_A_LINK,
+  useHost,
+} from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { useStripRoom } from '../../lib/macInfo.ts'
+import { canAskNewPairCode } from '../../lib/native/newPairCode.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { countUnsent, discardUnsent } from '../../lib/unsent.ts'
@@ -13,6 +23,7 @@ import { Link } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { HELP_PATH } from '../help/path.ts'
+import { AskNewCode } from './EnrollCards.tsx'
 import { signInWithPasskey } from './passkeys.ts'
 import { pendingWipe, retryPendingWipe } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
@@ -61,6 +72,7 @@ export function LoginPage() {
   // The iPhone shell cannot do passkeys in its web view: it signs in with a setup code from the Mac (WP-N0).
   const shell = inShell()
   const macApp = getShell() !== null
+  const askApp = macApp && canAskNewPairCode()
   const stripRoom = useStripRoom()
   const from = (loc.state as { from?: string } | null)?.from ?? '/'
   const target = from.startsWith('/') && !from.startsWith('//') ? from : '/'
@@ -93,7 +105,19 @@ export function LoginPage() {
         <h1 className="m-0 text-2xl">
           <Wordmark name={agent} className={agent === 'Talos' ? 'text-[color:var(--wordmark-ink)]' : 'font-semibold'} />
         </h1>
-        {shell ? (
+        {askApp ? (
+          <>
+            <p className="m-0 text-balance text-text-2">{AGENT_IS_HERE}</p>
+            <AskNewCode label={CONNECT_THIS_MAC} />
+            <Link
+              to="/enroll"
+              state={{ byLink: true }}
+              className="inline-flex min-h-11 items-center px-2 text-sm text-text-2 underline"
+            >
+              {USE_A_LINK}
+            </Link>
+          </>
+        ) : shell ? (
           <>
             {macApp ? (
               <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>

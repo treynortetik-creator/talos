@@ -1,5 +1,147 @@
 # Changelog
 
+## The Mac app says version 0.1.66
+
+- The entries below, down to version 0.1.65, are new in this version. Versions 0.1.63 to 0.1.65 were not published on their own: their entries are new for you too.
+
+## Setting up a new Mac goes faster
+
+- Setup takes about 5 to 10 minutes.
+- You no longer drag Talos into Applications. Open the disk image and double-click Talos: it goes into your Applications folder by itself, opens there, and the disk image closes. Dragging still works. If this very version is in Applications already, that one opens. If an older Talos is there, it asks as before.
+- If Talos can't move out of the disk image, for example because the Mac is full, it says why and closes. It no longer goes on with the setup from there.
+- If Talos may not write to a folder, it names what does work: your Mac's other Applications folder, or an administrator.
+- Talos and Claude now load at the same time, while you paste your invite and sign in to Claude. The sign-in opens as soon as Claude is there. One line says what is still loading, and your invite is used as soon as Talos is ready.
+- If the internet drops, your Mac goes to sleep or you quit in the middle, setup goes on at the page where you were. Before, it stopped with "Setup stopped", and "Try again" stopped again.
+- When the internet is gone, the page says so in one line, waits for it, and goes on by itself.
+- The question whether Talos may update itself no longer lies over the setup page.
+- After an invite that didn't work, you can continue without one at once.
+- When Claude has confirmed your sign-in, Talos starts by itself. "Stop" beside "Starting…" ends that. If this Mac has recent Claude chats you could bring along, or takes over an agent from an old Mac, you still press Start.
+- Your agent asks what to call it and what to take off your plate, and then offers one reminder that fits. The other three questions come after that. You can skip each of them or say "later", and it asks again on another day.
+- When you talk about something else during the first questions, your agent goes with you and doesn't come back to them that day.
+- Setup no longer ends with the question whether your Mac stays awake. Your agent asks it in the chat, after your first reminder is saved.
+- The welcome page no longer asks how much your agent asks before it acts. It starts with Auto, which setup suggested before, and your agent tells you where to change it when it first asks you for something.
+- The page for an invite is shorter: "Got an invite? Paste it. No? Continue." What an invite is stands behind a link.
+- The setup window opens lower and further left, so macOS's three notes at the top right don't cover its headings and buttons.
+- After you pressed Stop, setup doesn't start your agent by itself, also not when you open Talos again.
+- During the first questions your agent adds nothing else in between, but for the one about keeping your Mac awake. It asks one question at a time, and waits for your answer about the reminder first.
+- The buttons for your first reminder say "Save reminder" and "No thanks".
+
+## Reminders without an invite
+
+- If you set Talos up without an invite, your agent can now remind you and run schedules. A small Talos window on your Mac asks you first. Press "Save reminder" there ("Create job" for later ones), and the chat says when the first one comes. A yes in the chat isn't enough.
+- When you add an invite later, these schedules stay on and nothing asks you again.
+- Your agent now asks how you want to start there too. Before, that question never came without an invite.
+- You can give your agent a name there. Before, it said that a server had to be updated first.
+- When the chat isn't in front, your Mac tells you about a new message.
+- If you chose how long chats and files are kept, that works there too. Before, nothing was deleted without an invite.
+
+## Your agent's questions without an invite
+
+- When your agent needs your permission for something, the small Talos window on your Mac asks you. Press "Allow" or "Don't allow". Before, nobody saw the question, and your agent stood still for an hour.
+- That window shows everything that would run. If it doesn't all fit, it says "Scroll down: there is more." until you have seen the end.
+- It first says in words what your agent wants to do, then exactly what would run.
+- It shows what the page shows with an invite: what the call does and what to know about it, one line each.
+- If something needs an approval that can't be shown without an invite, your agent tells you so in the chat at once, and says what works instead.
+
+## The chat window without an invite
+
+- While your agent works, the chat says "Talos is working…", with a Stop beside it. Before, you couldn't tell whether anything was happening.
+- The chat stays at the newest message, also when the line about your agent's work comes and goes. Before, the next question could stay hidden below the edge. When you scroll up to read, it leaves you there.
+- The buttons under a question no longer jump down when your agent has finished.
+- Once your agent has a name, the chat uses it: at the top, over its messages and while it works.
+- You can click a link in an answer, and it opens in your browser. A table looks like a table.
+- A word between single stars is shown in italics, without the stars.
+- To share a file, tell your agent its name and folder. When it makes a file for you, it says where the file is, and a click on it shows it in Finder. Before, both failed.
+- When a schedule didn't work, the chat says to ask your agent. Before, it named a Schedules page that isn't there without an invite. Help opens the chat, too, and no longer asks for a server's address.
+
+## On a company's network
+
+- "Check for Updates" no longer waits about a minute when the network's proxy wants a password and a direct connection works. macOS shouldn't ask you for that password then; this has not been tried on a real company network yet.
+- When the network stops the check for updates, Talos says how, and "Copy for your IT team" copies what to ask.
+- When the network keeps your Mac from your Talos server, the Talos window on that Mac says so too, with the same button. Settings says it after half a minute, not after three.
+
+## Repaired
+
+- On a Mac without Apple's developer tools, a project thread starts. Before, it said "didn't start".
+- An ordinary new file or change gets the ordinary question. When a question asks for more care, it says why in one line.
+- In the Mac's own Settings window, Return presses the button you are on, such as a permission card. Before, only Space did.
+- When a command has several lines, the question before it no longer describes only the first one. It says "Talos can't tell what this does." and shows all of it.
+- When your agent changes a setting for you, it says so in plain words, such as "This Mac now stays awake while it's plugged in."
+
+## The Mac app says version 0.1.65
+
+- The entries below, down to version 0.1.64, are new in this version.
+
+## Your first schedule on a new Mac
+
+- On a Mac that Talos has just set up, you can make a schedule straight away. Before, Talos said that another timer runs your jobs, though it was its own. A Mac set up earlier is put right by this update, unless you use a timer or jobs of your own.
+- The Schedules page no longer lists jobs that came with Talos and that you never used. Search still finds them. Before, they stood there as "On hold".
+- Talos's own upkeep jobs stand under one closed line at the end of the Schedules page. The number of jobs above it counts yours.
+- The card for a new schedule says what, when and where it posts. The rest is under Details. The button to refuse says "Don't make it".
+- The card for a job that works by itself in the background shows all it will do, with a warning in plain words.
+- On a phone, the buttons on a schedule card say what they do, like "Create job" and "Don't make it".
+- When "Getting Talos ready" is done, the setup window comes to the front. The next page says that macOS may show three notes.
+
+## Repaired
+
+- A message or a list that begins with "5." shows a 5. Before, it showed a 1. The same goes for a reply that is still being written, for your agent's notes, and for text you copy.
+- When nothing is going on, the Talos app writes much less to your Mac's disk and works less in the background.
+- After a move, the line for Talos's own upkeep jobs opens by itself, because they come back paused like your own. Turn them on there.
+
+## The Mac app says version 0.1.64
+
+- The entries below, down to version 0.1.63, are new in this version.
+
+## When your agent moves to a new Mac
+
+- A schedule that is running on the old Mac at that moment is ended there. It gets a few seconds to finish. Before, it ran on to its end. On the old Mac it says "Interrupted" and why, not "Failed", and no red dot comes for it. The new Mac doesn't run it again. The window says that the schedules are off only when none is running anymore.
+- "Remove Talos from this Mac" ends a running schedule in the same way.
+- The browser that your agent used closes on the old Mac.
+- After "Bring my agent back to this Mac", the Talos window has one button, "Connect this Mac". Before, you had to look for it in the menu bar. The four words to compare come at once, in four boxes, as in the small window. A link or code still works: press "Use a link or code instead".
+- When a thread was cut off by the move, it asks you once whether to go on. Before, a second card could come from the other Mac.
+
+## Very long threads scroll smoothly
+
+- When you have read back through thousands of messages, scrolling no longer stutters, and older messages come in faster.
+
+## Repaired
+
+- A thread that runs in a terminal no longer asks you when your agent only notes that a message needs no answer.
+- When you bring back a copy of your agent, setup names each project folder that goes outside your home folder, before you press.
+- A copy with a thread that works at the top of the disk comes back. Before, the new Mac said that the copy was damaged.
+- When an update is put off because the Mac is short of memory, your agent's browser opens again at once. Before, a schedule could find no browser for up to 30 minutes.
+
+## The Mac app says version 0.1.63
+
+- The entries below, down to version 0.1.62, are new in this version.
+
+## Your project folders move to a new Mac too
+
+- The card "A copy of my agent" in Settings, This Mac, Accounts has a new tick: "Take my project folders along", with how many there are and how large they are. These are the folders outside your agent's folder that your threads work in. The tick is on by itself, but for more than 2 GB. A folder on another drive, or one that iCloud has not downloaded, is only named: copy it yourself.
+- Folders in Documents, on the Desktop and in Downloads come along too. macOS may ask whether Talos may read them, and only after you press. If you say no, that folder stays out, and the card says where to change it. The same happens on the new Mac.
+- A project folder outside your home folder comes back to its old place if that place is on the new Mac. If not, it goes to "Talos projects" in your home folder. Your threads work there, and the last screen says so.
+- On the new Mac each folder comes back to its old place. If a folder with that name is there already, Talos asks you first. Then it renames that one, with "old" and today's date, and the last screen says its new name. Nothing is deleted.
+- When the card gets longer after you press something, it moves into view, so its buttons are no longer cut off.
+
+## Setup checks your Claude sign-in for real
+
+- Setup says "Ready" for Claude only after Claude's own server has answered with your sign-in. That uses nothing of your plan. If Talos can't tell, it says "Signed in, not checked", and you can sign in again right there.
+- When your agent moves to a new Mac, this happens before the old Mac is disconnected. Until your sign-in is confirmed, Start Talos waits; "Go on anyway" is there if you want to skip that.
+
+## Letting your agent ask less
+
+- With VoiceOver on, Talos now says, and reads out, how to change this from your phone. macOS can't tell a press with VoiceOver from one that a program makes.
+- In Settings, This Mac, Setup, saving the start command or importing one now takes your own press too, with this Mac's mouse or keyboard, once your agent is set up. So does taking over a running agent.
+
+## Repaired
+
+- When a thread did not start because of a setting, Talos tries it again by itself after an update. Before, it kept showing the old reason until you pressed Restart.
+
+## Updates on a Mac that is short of memory
+
+- Before an update installs, Talos looks at the free memory of your Mac. If less than a fifth is free, it first makes room: threads that are doing nothing go to sleep, the Talos browser closes for a while, and test runs left behind by ended threads stop. A thread that works, or waits for your answer, is left alone, and then the browser stays open too.
+- If that is not enough, the update waits, and Talos tells you once. It tells you again when the update goes on. After a day it goes in anyway, at night while your agents rest; after two days, at any hour. When you press the button to install or to finish an update, it does not wait.
+
 ## The Mac app says version 0.1.62
 
 - The entries below, down to version 0.1.61, are new in this version.

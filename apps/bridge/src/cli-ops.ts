@@ -121,6 +121,12 @@ export type CliOpDeps = {
   ): Promise<AttachmentRefT>
   /** Sends a durable frame the way the bridge sends its own (socket and outbox, or HTTP). */
   sendDurable(frame: Frame): Promise<{ state: 'acked' | 'queued'; seq?: number }>
+  /** Closes the bridge's own browser for a while (browser/view.ts); absent = this bridge runs none. */
+  restBrowser?(): Promise<boolean>
+  /** Starts a browser `restBrowser` closed. */
+  wakeBrowser?(): void
+  /** Asks the threads at rest to park, and names the ones that wait for the owner's answer (memory-rest.ts). */
+  restThreads?(): string[]
   /** The Slack bot tokens (slack-bots.ts): set by the live main bridge; absent = `slack_bot_token` is refused. */
   slackBots?: Pick<import('./slack-bots.ts').SlackBots, 'setToken' | 'removeToken'>
 }
@@ -202,6 +208,17 @@ export const CLI_OPS: Record<string, Op> = {
   peer_link_mint: op(z.strictObject({ name: PeerName }), (d, a) => d.http.mintPeerLink(a.name), { peers: true }),
   peer_link_get: op(z.strictObject({ name: PeerName }), (d, a) => d.http.getPeerLink(a.name), { peers: true }),
   peer_rotate: op(z.strictObject({ name: PeerName }), (d, a) => d.http.rotatePeer(a.name), { peers: true }),
+  // `talos-app browser rest` (#2115): the app, before an update on a Mac short of memory. Not a relay call: the bridge closes its
+  // own browser politely and keeps it closed for a while. `rested: false`: no browser to close, the owner is looking at it, or a card waits
+  // for his answer (the page it is about may be open there).
+  browser_rest: op(none, async (d) => ({ rested: (await d.restBrowser?.()) ?? false })),
+  // `talos-app browser wake`: the update was put off, so a schedule finds the browser again.
+  browser_wake: op(none, async (d) => {
+    d.wakeBrowser?.()
+    return {}
+  }),
+  // `talos-app threads rest` (#2115): the same moment. `waiting`: the threads with something open for the owner, which nothing may park.
+  threads_rest: op(none, async (d) => ({ waiting: d.restThreads?.() ?? [] })),
   // `talos-app slack bot-token <connection> [--remove]` (#1812): the one op that is not a relay call. The token is read from the
   // terminal by the command and arrives here in `token`; the bridge checks it with Slack and the relay and keeps it in its secret
   // store. The answer is one fixed sentence; whatever the service throws is replaced here, so no error text can carry the token.

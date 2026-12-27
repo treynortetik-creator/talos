@@ -1,8 +1,8 @@
 // What a Home row says: its title and the line under it. Shared by Home and the bell, so both read a row the same way.
 import { type CardT, explainShown, isAgentCardKind } from '@talos-app/protocol'
+import { explainedMore, knows, plainSentence, plainTitle, plainWarnings } from '@talos-app/protocol/plain-call'
 import { isAltered } from '../cards/logic.ts'
 import { cardShownTitle } from '../cards/phonePermission.ts'
-import { explainedMore, knows, plainSentence, plainTitle, plainWarnings } from '../cards/plainCall.ts'
 import { revealHidden } from '../cards/util.ts'
 import type { HomeRow } from './groups.ts'
 

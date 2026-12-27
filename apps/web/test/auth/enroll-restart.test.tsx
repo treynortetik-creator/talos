@@ -52,6 +52,7 @@ import { CONFIRM_WAIT_MS, EnrollPage } from '../../src/features/auth/EnrollPage.
 import { useSession } from '../../src/features/auth/session.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { pairCodeArrived } from '../../src/lib/native/newPairCode.ts'
 
 type PinnedHandler = (f: { device_id: string; ok: boolean }) => void
 
@@ -202,6 +203,21 @@ describe('S6: one deadline, no longer than the Mac gives', () => {
     expect(text).not.toMatch(/keeps listening|finishes by itself/i)
     expect(text).toContain('nothing was connected')
   })
+})
+
+it('the window of a Mac that is not connected (its agent came back) has the button for it, no way through the menu bar', async () => {
+  shell.mac = true
+  shell.features = [SHELL_FEATURE_NEW_PAIR_CODE]
+  sessionStorage.clear()
+  history.replaceState(null, '', '/enroll')
+  renderPage()
+  await press('Connect this Mac')
+  expect(shell.sent).toEqual([{ type: 'new_pair_code' }])
+  const code = newEnrollCode()
+  expect(pairCodeArrived(code)).toBe(true)
+  await newCodeArrives(code)
+  expect(enrollment.codes).toEqual([code]) // the answer to the press goes on to the words by itself
+  expect(pairCodeArrived(newEnrollCode())).toBe(false) // a code nobody here asked for waits for Continue
 })
 
 describe('S7: the dead-end screens have a button', () => {

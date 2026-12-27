@@ -12,6 +12,7 @@ import type { DialogCards } from './dialog-card.ts'
 import { receiptFrame, replyFrame } from './frames-out.ts'
 import type { WatchQueue } from './fs-watch.ts'
 import type { HistoryStore } from './history-store.ts'
+import { withoutPages } from './local-lines.ts'
 import type { Logger } from './log.ts'
 import { holdOwnerNotice, newResendMemory, resendToMain } from './main-resend.ts'
 import type { MediaStore } from './media.ts'
@@ -561,7 +562,7 @@ export async function postSystemNotice(
     thread_id: thread.id,
     author: 'system',
     kind: 'text',
-    text,
+    text: ctx.env && !ctx.env.relayUrl ? withoutPages(text) : text,
     format: 'plain',
     attachments: [],
     via: 'app',

@@ -582,6 +582,8 @@ export class ActionRuleAsks {
       await this.allowAlways(c, kind, shape.shown)
       return { decision: 'allow', reason: 'always' }
     }
+    // no relay shows this card. The kit says after it: "The owner can answer the prompt instead." The Mac app's small window shows that prompt.
+    if (!ctx.env.relayUrl) return none("a card can't be shown here")
     // From here to the ledger write nothing awaits: two asks for one call make one card.
     const open = this.cards.get(key)
     if (!(open && ctx.ledger.get(open)?.state === 'pending')) {

@@ -145,7 +145,7 @@ export function connectorAction(tool: string): string | null {
   return action !== '' && action.length <= 60 ? action : null
 }
 
-/** The title by kind of call alone. The app says more where Talos knows the action (apps/web/src/features/cards/plainCall.ts `plainTitle`). */
+/** The title by kind of call alone. The app says more where Talos knows the action (plain-call.ts `plainTitle`). */
 export function kindTitle(card: CardT): string {
   const tool = toolOf(card)
   if (tool === null) return 'Allow this request?'

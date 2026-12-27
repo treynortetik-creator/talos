@@ -37,6 +37,13 @@ md.core.ruler.after('inline', 'task_lists', (state) => {
   return true
 })
 
+// A list that starts at a long number ("2026. ...") needs more room than the indent has: its numbers would be cut off at the edge.
+md.core.ruler.push('wide_numbers', (state) => {
+  for (const t of state.tokens)
+    if (t.type === 'ordered_list_open' && Number(t.attrGet('start')) > 99) t.attrJoin('class', 'md-wide-numbers')
+  return true
+})
+
 // ---- emoji shortcodes ----------------------------------------------------------------------------------------------
 // `:rocket:` becomes the emoji, in running text only. Names come from gemoji's list (MIT, see THIRD_PARTY_NOTICES.md), kept as a
 // Map so a name such as "constructor" is never a hit. The result stays a text token, so the renderer escapes it like any other
@@ -402,10 +409,10 @@ const SANITIZE: Config = {
     'span',
     ...MATHML_TAGS,
   ],
-  ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class', 'style', 'data-tex', ...MATHML_ATTRS],
+  ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class', 'style', 'data-tex', 'start', ...MATHML_ATTRS],
   // MathML attributes hold lengths, keywords and booleans, never URLs: without this DOMPurify tests each value against the
-  // link pattern below and drops `display="block"` and the like.
-  ADD_URI_SAFE_ATTR: [...MATHML_ATTRS, 'style', 'data-tex'],
+  // link pattern below and drops `display="block"` and the like. The same goes for `start`, the first number of a list.
+  ADD_URI_SAFE_ATTR: [...MATHML_ATTRS, 'style', 'data-tex', 'start'],
   // `data-tex` above is the one data-* attribute we write; none are wanted from anywhere else.
   ALLOW_DATA_ATTR: false,
   ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,

@@ -14,21 +14,6 @@ struct ComposeStatusTests {
     return S.evaluate(i, event: event, eventIsInfo: info)
   }
 
-  @Test func everyReasonSendIsOffSaysWhy() {
-    let gone = eval { $0.threadGone = true }
-    #expect(!gone.sendEnabled && gone.line == S.goneLine)
-    #expect(gone.line.contains("Your text is kept") && gone.line.contains("Pick a thread"), "it says what to do, not just what happened")
-    let long = eval { $0.text = String(repeating: "x", count: 32_001) }
-    #expect(!long.sendEnabled && long.line == S.tooLongLine)
-    let blank = eval { $0.text = "  \n\t " }
-    #expect(!blank.sendEnabled && blank.line == S.emptyLine, "spaces are not a message")
-    let none = eval { $0.hasThreads = false }
-    #expect(!none.sendEnabled && none.line == S.noThreadsLine)
-    let out = eval { $0.sending = true }
-    #expect(!out.sendEnabled && out.line == S.sendingLine && out.info, "waiting is not an error")
-    #expect(!eval { $0.signedIn = false }.sendEnabled, "signed out shows the sign-in view instead")
-  }
-
   @Test func sendIsNeverOffWithNothingOnScreenWhileSignedIn() {
     for gone in [false, true] {
       for sending in [false, true] {

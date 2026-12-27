@@ -60,7 +60,13 @@ export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
     claudePath: d.claudePath,
     loginEnv: () => {
       const file = join(dir, LOGIN_ENV_FILE)
-      return loginEnvIn(file, { read, modeOf, wrongMode: (mode) => d.audit('sdk_host_login_env_mode', { mode }) })
+      const env = loginEnvIn(file, {
+        read,
+        modeOf,
+        wrongMode: (mode) => d.audit('sdk_host_login_env_mode', { mode }),
+      })
+      // the app writes TALOS_PYTHON but not its home, and only a python inside this home runs a thread's hook (worker-hook.ts appPython)
+      return env && { ...env, TALOS_APP_HOME: d.home }
     },
     // no single profile: it is per folder (host-gate.ts), so the contract's one path stays unset
     homePaths: { home: d.home, threadsDir: join(d.home, 'threads'), workersFile: join(d.home, 'sdk-workers.json') },

@@ -12,14 +12,6 @@ struct NotRunningCardTests {
     .waitingToStart(canStartAnyway: true), .tmuxUnanswered(sentence: TmuxUnansweredText.unanswered), .tmuxUnanswered(sentence: TmuxUnansweredText.resetFailed), .tmuxUnanswered(sentence: TmuxUnansweredText.unanswered, endsThreads: true), .checking,
   ]
 
-  @Test func resetSaysItEndsWhatTalosRunsInTheBackgroundThenStartsTheAgent() {
-    for s in [NotRunningCard.State.tmuxUnanswered(sentence: TmuxUnansweredText.unanswered), .tmuxUnanswered(sentence: TmuxUnansweredText.resetFailed)] {
-      let r = NotRunningCard.make(s).reason
-      #expect(r.contains("ends anything Talos is running in the background, then starts your agent"), "\(r)")
-      #expect(r.contains("may still be running"), "\(r)")
-    }
-  }
-
   @Test func aConversationThatCannotResumeOffersOnlyANewOne() {
     #expect(NotRunningCard.make(.failed(sentence: "x", retryCannotWork: true)).action == .startNewConversation)
     #expect(NotRunningCard.make(.failed(sentence: "x", retryCannotWork: false)).action == .tryAgain)

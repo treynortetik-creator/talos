@@ -1,5 +1,6 @@
 import CFNetwork
 import Foundation
+import Network
 
 /// The proxy set in the Mac's network settings, for the downloads other programs make for Talos: git, curl, pnpm and bun read it from
 /// their environment only (#2506). Asked at each download and never put in the environment the agent starts with: a laptop leaves the
@@ -35,10 +36,10 @@ public enum MacProxy {
 
   /// What stopped a download when the company's network did (from what curl or git said, and the proxy's own answer when curl gave it),
   /// and what to ask its IT team; nil for anything else.
-  static func blocked(_ said: String, proxyAnswer: String = "", address: String) -> String? {
+  static func blocked(_ said: String, proxyAnswer: String = "", address: String, then: String = "Then press Retry. Nothing was kept.") -> String? {
     let host = URLComponents(string: address)?.host ?? address
     let s = said.lowercased()
-    func ask(_ why: String, _ please: String) -> String { "\(why) Ask your IT team: \"\(please)\" Then press Retry. Nothing was kept." }
+    func ask(_ why: String, _ please: String) -> String { "\(why) Ask your IT team: \"\(please)\" \(then)" }
     // git's two ways to name the proxy's answer, by the version of its curl
     func proxySaid(_ code: String) -> Bool {
       proxyAnswer == code || s.contains("connect tunnel failed, response \(code)") || s.contains("http code \(code) from proxy")
@@ -56,6 +57,40 @@ public enum MacProxy {
     }
     return nil
   }
+
+  /// The proxy macOS itself would take for `url`, its exceptions counted; nil for none, and for one that an automatic file names.
+  static func forURL(_ url: URL) -> (host: String, port: Int)? {
+    guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+      let first = (CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]])?.first,
+      let type = first[kCFProxyTypeKey as String] as? String, type == kCFProxyTypeHTTPS as String || type == kCFProxyTypeHTTP as String,
+      let host = first[kCFProxyHostNameKey as String] as? String, let port = first[kCFProxyPortNumberKey as String] as? Int
+    else { return nil }
+    return (host, port)
+  }
+
+  /// What the proxy says to a connection to `host`, asked by hand: macOS would put its own question for the proxy's password on screen.
+  /// nil: no answer in `timeout` seconds.
+  static func answer(_ proxy: (host: String, port: Int), to host: String, timeout: Double = 3) -> Int? {
+    guard let port = UInt16(exactly: proxy.port).flatMap(NWEndpoint.Port.init(rawValue:)) else { return nil }
+    let how = NWParameters.tcp
+    how.preferNoProxies = true
+    let c = NWConnection(host: .init(proxy.host), port: port, using: how)
+    let done = DispatchSemaphore(value: 0)
+    let said = Said()
+    c.receive(minimumIncompleteLength: 12, maximumLength: 1024) { data, _, _, _ in
+      said.text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+      done.signal()
+    }
+    c.start(queue: .global())
+    let to = host.contains(":") ? "[\(host)]" : host
+    c.send(content: Data("CONNECT \(to):443 HTTP/1.1\r\nHost: \(to):443\r\nUser-Agent: Talos\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+    defer { c.cancel() }
+    guard done.wait(timeout: .now() + timeout) == .success else { return nil }
+    let words = said.text.split(separator: " ", maxSplits: 2)
+    return words.count > 1 && words[0].hasPrefix("HTTP/") ? Int(words[1].prefix(3)) : nil
+  }
+  /// Written once, before `answer` is woken.
+  private final class Said: @unchecked Sendable { var text = "" }
 
   public static func current() -> [String: Any]? {
     CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]

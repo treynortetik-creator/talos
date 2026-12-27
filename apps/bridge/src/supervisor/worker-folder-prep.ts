@@ -39,7 +39,7 @@ export function prepareWorkerFolder(
 
 /**
  * The owner chose this folder for the thread: Claude Code's trust question for it is answered now (folder-trust.ts), before the
- * session starts. Never the agent folder (Main's trust is first-start's). A refusal or a failure never stops the start: it is
+ * session starts. Never the agent folder (Main's own start sees to that one, main-kit.ts). A refusal or a failure never stops the start: it is
  * audited, and the question on the pane then reaches the phone as a card (worker-dialogs.ts).
  */
 function acceptFolderTrust(

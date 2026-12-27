@@ -270,7 +270,7 @@ export class ScheduleService {
 
   /** S3.2: live mode, an authenticated relay socket, and not superseded. Checked at every tick and every write. */
   gate(): boolean {
-    return this.ctx.mode === 'live' && !this.stopped && this.deps.connected()
+    return this.ctx.mode === 'live' && !this.stopped && (this.localOwner || this.deps.connected())
   }
 
   now() {
@@ -297,6 +297,13 @@ export class ScheduleService {
   }
 
   // ---- lifecycle ------------------------------------------------------------------------------------------------
+
+  /** No relay, and the Mac app on this Mac asks the owner itself (local-chat.ts). */
+  private localOwner = false
+  onLocalOwner() {
+    this.localOwner = true
+    this.onReady([SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2])
+  }
 
   /** Called by the bridge on every `ready` (S1.5 deploy order: the relay says what it supports). */
   onReady(features: string[]) {

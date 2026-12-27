@@ -42,6 +42,9 @@ struct CatchupRun {
   var lastWhy: [String] = []
   /// When (awake) `catchup_waiting` was last logged: once a minute at most.
   var waitLoggedAt: Double?
+  /// #2115 (AutoUpdaterMemory.swift): the next step of freeing memory, and that the run goes in although memory is short.
+  var memoryStep = 0
+  var memoryGo = false
 }
 
 extension AutoUpdater.Hooks {
@@ -181,6 +184,8 @@ extension AutoUpdater {
     b.wait = QuietWait(since: now)
     b.owner = hooks.ownerActivity()
     b.cap = Self.catchupRetryWindow
+    b.memoryStep = 0
+    b.memoryGo = false
     audit("catchup_retry")
     catchup = b
     return true
@@ -387,6 +392,7 @@ extension AutoUpdater {
         if !(pressed && !hooks.mainIsUp()), !hooks.mainCanRestart() { why.append(UpdateWaitReason.mainWouldNotRestart.logToken) }
         run.sickSince = why.first == UpdateWaitReason.appNotHealthy.logToken ? run.sickSince ?? now : nil
       }
+      if why.isEmpty, !catchupMemoryAllows(&run) { why.append(UpdateWaitReason.memoryLow.logToken) }
       let quiet = why.isEmpty
       run.lastWhy = why
       if !quiet, run.waitLoggedAt.map({ now - $0 >= Self.catchupWaitingEvery }) ?? true {
@@ -397,7 +403,10 @@ extension AutoUpdater {
       case .go:
         run.agentWasDown = agentDownAtPress(run.byOwner)
         run.setupUnfinished = (!run.resumed || run.setupUnfinished) && skipsMainGates
-        guard run.resumed else { return catchupMove(run, now: now) }
+        guard run.resumed else {
+          if !run.byOwner { sayMemoryGoesOn(options.appVersion ?? "", anyway: run.memoryGo) }
+          return catchupMove(run, now: now)
+        }
         run.proving = true  // already moved: only the restarts and their proof are left
         run.deadline = now + options.healthWait
         catchup = run
@@ -415,6 +424,7 @@ extension AutoUpdater {
         if run.byOwner, !quiet { setStatus(.finishWaiting(version: options.appVersion ?? "", why: why)) }  // never "Getting ready" while it only waits
       case .gaveUp:
         audit("gave_up_waiting", ["for": "catchup", "why": Self.catchupReasonText(run.lastWhy)])
+        browserBack()
         if run.cap != nil {  // a back-off retry: never counted, the offer stays and the next retry comes later
           catchup = nil
           return setStatus(.finishUpdate(version: options.appVersion ?? ""))
@@ -506,6 +516,7 @@ extension AutoUpdater {
   /// The code is in place: the restarts, and their proof.
   func catchupProve(_ run: CatchupRun, now: Double) {
     audit("catchup_prepared", ["commit": String(run.commit.prefix(12))])
+    forgetMemoryHold()
     var r = run
     r.proving = true
     r.setupUnfinished = run.setupUnfinished && skipsMainGates  // a Main that came up during the move is held to the normal proof

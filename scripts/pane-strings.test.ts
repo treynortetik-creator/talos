@@ -183,7 +183,7 @@ const ALLOWED: Allowed[] = [
     row: 'advanced',
   },
   {
-    file: 'apps/web/src/features/help/content.ts',
+    file: 'packages/protocol/src/help-content.ts',
     line: 'and answer the dialog in the pane yourself.',
     why: 'Help for the Advanced menu item Show my agent’s screen',
     row: 'advanced',

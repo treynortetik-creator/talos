@@ -19,6 +19,7 @@ import { COPY, fill } from './constants.ts'
 import {
   BACKGROUND_RUNNER,
   countdownText,
+  isUpkeep,
   type JobFilter,
   type JobStatus,
   jobRunnerText,
@@ -29,6 +30,7 @@ import {
   type RowStatus,
   RUNNER_WORDS,
   type Runner,
+  UPKEEP_GROUP,
 } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { CAPS, refusal, TONE, useSchedTime } from './shared.tsx'
@@ -68,13 +70,15 @@ function Row({
         word: !s.enabled
           ? COPY.statusOff
           : s.kind === 'command'
-            ? COPY.statusCommand
+            ? isUpkeep(s)
+              ? ''
+              : COPY.statusCommand
             : s.when.type === 'events'
               ? COPY.statusEvents
               : COPY.statusPaused,
         ...(!s.enabled
           ? {}
-          : s.kind === 'command'
+          : s.kind === 'command' && !isUpkeep(s)
             ? { short: COPY.statusCommandShort }
             : s.when.type === 'events'
               ? { short: COPY.statusEventsShort }
@@ -306,7 +310,8 @@ export function GroupSection({
   onNotice: (t: Said) => void
 }) {
   const agent = useAgentName()
-  const tk = g.key === ONEOFF_GROUP ? 'oneoff' : g.key
+  const upkeep = g.key === UPKEEP_GROUP
+  const tk = g.key === ONEOFF_GROUP ? 'oneoff' : upkeep ? 'upkeep' : g.key
   return (
     <section
       data-group={tk}
@@ -330,8 +335,12 @@ export function GroupSection({
             aria-hidden="true"
             className={cn('shrink-0 text-text-2 transition-transform', open ? '-rotate-90' : 'rotate-180')}
           />
-          <span id={`sg-${tk}`} className={cn(CAPS, 'text-text-2')} data-testid="group-name">
-            {g.name}
+          <span
+            id={`sg-${tk}`}
+            className={upkeep ? 'text-sm text-text-2' : cn(CAPS, 'text-text-2')}
+            data-testid="group-name"
+          >
+            {upkeep ? `${g.name} (${g.count})` : g.name}
           </span>
           {g.failed ? (
             <span data-testid="group-failed" className="inline-flex items-center text-danger">
@@ -342,9 +351,11 @@ export function GroupSection({
               <span className="sr-only">{COPY.groupFailed}</span>
             </span>
           ) : null}
-          <span className="text-sm text-text-2" data-testid="group-count">
-            {g.count === 1 ? COPY.jobOne : fill(COPY.jobMany, { n: String(g.count) })}
-          </span>
+          {upkeep ? null : (
+            <span className="text-sm text-text-2" data-testid="group-count">
+              {g.count === 1 ? COPY.jobOne : fill(COPY.jobMany, { n: String(g.count) })}
+            </span>
+          )}
           {g.next ? (
             <span className="text-sm text-text-2" data-testid="group-next">
               {fill(COPY.nextRun, { when: when(g.next) })}

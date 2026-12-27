@@ -1425,7 +1425,11 @@
       "sample": {
         "type": "mac_agent_now",
         "stopped": true,
-        "height": 96
+        "height": 96,
+        "network": {
+          "reason": "Your network does not let Talos through.",
+          "ask": "Please let this Mac reach talos.example.com on port 443, WebSocket included."
+        }
       },
       "json_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1442,6 +1446,26 @@
             "type": "integer",
             "minimum": 60,
             "maximum": 200
+          },
+          "network": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ask": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "reason",
+              "ask"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

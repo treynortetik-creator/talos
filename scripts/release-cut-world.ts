@@ -81,7 +81,9 @@ echo "osascript" >> "$W_STATE/calls.log"
 [ -f "$W_STATE/finder-refuses" ] && { echo "execution error: Not authorized to send Apple events to Finder. (-1743)" >&2; exit 1; }; exit 0
 `
 const DITTO = `#!/bin/bash
-mkdir -p "\${@: -1}/Talos.app"
+app="\${@: -1}/Talos.app/Contents/MacOS"; mkdir -p "$app"
+# the unpacked app: "app-does-not-start" is one that cannot start
+printf '#!/bin/bash\\n[ ! -f "$W_STATE/app-does-not-start" ] || { echo "Library not loaded"; exit 134; }\\n' > "$app/Talos"; chmod 755 "$app/Talos"
 `
 // what the release checkout carries (committed), run by release-cut.sh with its own paths
 const KIT_CHECK = `import os, sys

@@ -180,6 +180,8 @@ public final class AutoUpdater: @unchecked Sendable {
       @Sendable (_ url: URL, _ path: String, _ max: Int, _ timeout: Double, _ progress: @escaping @Sendable (Int) -> Void) -> Bool = CappedFetch.file
     /// Asked only after a fetch failed: the Mac has no internet connection at all (so the answer is "offline", not "the server").
     public var offline: @Sendable () -> Bool = { false }
+    /// Asked then too: the company's network that stopped it, in one sentence with what to ask its IT team; nil for anything else.
+    public var blocked: @Sendable (_ url: URL) -> String? = CappedFetch.blocked
     /// 0 up to 1, for the check's jitter.
     public var random: @Sendable () -> Double = { Double.random(in: 0..<1) }
     public var awake: @Sendable () -> Double = { AutoUpdater.awakeSeconds() }  // not counting sleep (AutoUpdaterClock.swift)
@@ -189,6 +191,12 @@ public final class AutoUpdater: @unchecked Sendable {
     public var processAwakeStart: @Sendable (Int32) -> Double? = { AutoUpdater.awakeStart($0) }  // on `awake`'s clock
     /// Stops the swap's process group (its own session) once it is over its time.
     public var stopGroup: @Sendable (Int32) -> Void = { _ = killpg($0, SIGTERM) }
+    /// #2115 (AutoUpdaterMemory.swift): free memory in percent (nil: unreadable, never a hold), the three ways Talos frees its own, and the way back.
+    public var freeMemory: @Sendable () -> Int? = { nil }
+    public var parkIdleThreads: @Sendable () -> Void = {}
+    public var restBrowser: @Sendable () -> Void = {}
+    public var wakeBrowser: @Sendable () -> Void = {}
+    public var stopStrayBuilds: @Sendable (_ checkout: String) -> Void = { _ in }
     public init(
       settings: @escaping @Sendable () -> (on: Bool, feed: String?), checkout: @escaping @Sendable () -> String?,
       look: @escaping @Sendable () -> [String], post: @escaping @Sendable (String) -> Void,
@@ -228,7 +236,12 @@ public final class AutoUpdater: @unchecked Sendable {
   public let options: Options
   let hooks: Hooks
   let queue = DispatchQueue(label: "talos.auto-update")
-  var phase: Phase
+  var phase: Phase {
+    didSet {
+      if attemptEnded { memoryGo = false }
+      if case .waiting = phase, attemptEnded { browserBack() }
+    }
+  }
   var timer: DispatchSourceTimer?
   private var saidOff = false
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
@@ -246,6 +259,11 @@ public final class AutoUpdater: @unchecked Sendable {
   public var status: UpdateStatus { statusLock.withLock { _status } }
   /// The owner pressed Update now: the quiet rule and the 2-minute notice are skipped for this update, the health gate is not.
   var forced = false { didSet { if !forced { graceOver = false; graceStart = nil; forcedBounced = false } } }
+  /// #2115 (AutoUpdaterMemory.swift): the attempt that waits for memory; the attempt that goes in although memory is short; the first hold.
+  var memoryWait: MemoryWait?
+  var memoryGo = false
+  var memoryFirstHeld: Double?
+  var browserRests = false
   /// #1827 (AutoUpdaterGrace.swift): since when (awake) an update has waited out its grace window, and whether the window is over (forced through).
   var graceStart: Double?
   var graceOver = false
@@ -425,6 +443,8 @@ public final class AutoUpdater: @unchecked Sendable {
       case .idle: break
       }
       forced = false
+      memoryWait = nil
+      browserBack()
       phase = .idle(next: hooks.awake())  // switched on again: a check at once
       return
     }
@@ -440,6 +460,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .idle(let next):
       if now >= next { check(feed: s.feed, automatic: true) }
     case .waiting(let ready, var wait, let notBefore):
+      if memoryWait != nil { return memoryLook(ready, now: now) }
       if forced { return forcedLook(ready, now: now) }
       guard now >= notBefore else { return }
       gateWhy = nil  // the backoff is over: the gate is asked again
@@ -450,7 +471,7 @@ public final class AutoUpdater: @unchecked Sendable {
       switch wait.look(quiet: why.isEmpty, now: now, cap: .infinity) {  // never gives up: the grace window ends the wait
       case .go:
         if graceStart != nil { return graceQuiet(ready) }  // the agents ended their turns inside the window: the warning was given
-        guard gateOK(ready) else { return }
+        guard gateOK(ready), memoryAllows(ready) else { return }
         // the notice, and the owner's activity as it is now: any change before the install postpones
         let owner = hooks.ownerActivity()
         hooks.post(AutoUpdate.noticeLine(ready.manifest.version))
@@ -674,6 +695,7 @@ public final class AutoUpdater: @unchecked Sendable {
     let at = hooks.awake()
     let ready = Ready(manifest: m, zip: zip, checkout: co, dest: dest, checkedAt: now, readyAt: at, archive: plan)
     draftWatch = DraftWatch()  // a new release starts its own count
+    memoryWait = nil
     phase = .waiting(ready, QuietWait(since: at), notBefore: at)
     lastRelayLook = -.infinity
     publishWaiting(ready, why: hooks.look(), looked: 0)
@@ -708,7 +730,8 @@ public final class AutoUpdater: @unchecked Sendable {
   /// After the notice: the checkout moves to the release's commit and its packages install (the app waits), then the last look.
   func prepare(_ r: Ready, owner: String?) {
     let m = r.manifest
-    guard gateOK(r) else { return }  // before anything moves (the owner's Update now, and every other way in)
+    guard gateOK(r), memoryAllows(r) else { return }  // before anything moves (the owner's Update now, and every other way in)
+    if !ownerPressed { sayMemoryGoesOn(m.version, anyway: memoryGo) }
     phase = .idle(next: nextCheck(r.checkedAt))
     setStatus(.preparing(version: m.version))
     if r.archive != nil { return prepareArchive(r, owner: owner) }
@@ -775,6 +798,7 @@ public final class AutoUpdater: @unchecked Sendable {
       phase = .idle(next: nextCheck(r.checkedAt))
       return refuseApply(m, .install)
     }
+    forgetMemoryHold()  // only now: a good reading alone starts nothing over
     p.helper_pid = pid
     p.bridge_on_target = !hooks.bridgeNotOn(m.gitSha); p.helper_on_target = hooks.helperRunsCommit(m.gitSha)  // #1871: seen now, before the swap
     p.helper_started = hooks.processStart(pid); p.main_runtime = hooks.mainOnSdk() ? "sdk" : "cli"  // what Main ran as at the swap

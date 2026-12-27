@@ -236,7 +236,12 @@ test('a turn that a crash cut while it ran a command: one card, no second offer,
   seedOwnerMessage(x)
   x.bridge.router?.store.claim(MSG, 'worker:trip', Date.now() - 1_000)
   const at = new Date().toISOString()
-  writeWorkers(x, { state: 'parked', stopped_why: 'interrupted', cut_turn: { at, goes_on: false, why: 'command' } })
+  const turn = '2026-12-26T18:00:00.000Z'
+  writeWorkers(x, {
+    state: 'parked',
+    stopped_why: 'interrupted',
+    cut_turn: { at, turn, goes_on: false, why: 'command' },
+  })
   tick(x)
   tick(x)
   await eventually(() => expect(cardsOf(x)).toHaveLength(1))
@@ -244,6 +249,11 @@ test('a turn that a crash cut while it ran a command: one card, no second offer,
   expect([card.primary_label, card.kill_label]).toEqual([W.GO_ON.button, W.DISMISS_BUTTON])
   expect(card.summary).toBe(W.GO_ON.summary(OWNER_TEXT))
   expect(systemIn(x)).toEqual([])
+  // the other Mac of a move has the same turn and noticed it at another time: the same card, not a second one
+  const { x: other } = await start()
+  writeWorkers(other, { state: 'parked', cut_turn: { at: at.replace(/^..../, '2031'), turn, goes_on: false } })
+  tick(other)
+  await eventually(() => expect(cardsOf(other).map((c) => c.id)).toEqual([card.id]))
   await x.app.resolveCard(card, 'primary', card.payload_hash)
   await eventually(() => expect(update(x, card.id)?.result?.text).toBe(W.GO_ON.done))
   const waiting = x.bridge.router?.store.unclaimed('trip') ?? []

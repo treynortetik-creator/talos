@@ -68,12 +68,14 @@ import {
   killRefuses,
   kindLabel,
   renderedHash,
+  shownKillLabel,
 } from './logic.ts'
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
-import { isPlainYes, PhoneCardButtons, usePhoneCard } from './phoneCard.tsx'
+import { isPlainYes, namesItsButtons, PhoneCardButtons, usePhoneCard } from './phoneCard.tsx'
 import { cardShownTitle } from './phonePermission.ts'
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { sendWithFiles, useQuestionFiles } from './QuestionFiles.tsx'
+import { plainSchedule, ScheduleFace, ScheduleRest, shownWarning } from './ScheduleFace.tsx'
 import { SecretCard } from './SecretCard.tsx'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
 import { useUnsentLine, YOUR_ANSWER } from './unsentAnswer.ts'
@@ -238,6 +240,7 @@ function CardView({
   const titleId = useId()
   const phone = usePhoneCard()
   const plainYes = phone && isPlainYes(card.kind)
+  const allowShown = plainYes && !namesItsButtons(card.kind) ? 'Allow' : revealHidden(card.primary_label)
 
   const altered = useMemo(() => isAltered(card), [card])
   const hash = useMemo(() => renderedHash(card), [card])
@@ -440,7 +443,7 @@ function CardView({
   const approveFromPush = async (nonce: string) => {
     const store = client.store
     // the button really pressed last, for the line that says a press did not get through, wherever it was pressed
-    pressedLabel.current = quoted(plainYes ? 'Allow' : revealHidden(card.primary_label))
+    pressedLabel.current = quoted(allowShown)
     // the buttons wait while the run does (it may wait for the page to be able to sign), so a tap cannot race it
     setBusy(true)
     setPushWaiting(true)
@@ -471,14 +474,15 @@ function CardView({
       o.kind === 'fallback' ||
       (o.kind === 'failed' && (o.error instanceof NotSentError || !(o.error instanceof TalosClientError)))
     if (o.kind === 'failed' && !unsent) return setError(errorCopy(o.error, agent, host))
-    if (unsent) setError(pushApproveFallbackLine(plainYes ? 'Allow' : revealHidden(card.primary_label)))
+    if (unsent) setError(pushApproveFallbackLine(allowShown))
     setFocusAsk((n) => n + 1)
   }
   const pushApproveRef = useRef(approveFromPush)
   pushApproveRef.current = approveFromPush
-  const killLabel = revealHidden(card.kill_label)
-  // the words on the button the person pressed: on a phone a permission card and a plain yes/no card say "Deny", whatever the card calls it
-  const killShown = phone && (card.kind === 'permission' || plainYes) ? 'Deny' : killLabel
+  const killLabel = revealHidden(shownKillLabel(card.kill_label))
+  // the words on the button the person pressed: on a phone a permission card and a plain yes/no card say "Deny", whatever the card calls it (not a schedule)
+  const killShown =
+    phone && (card.kind === 'permission' || plainYes) && !namesItsButtons(card.kind) ? 'Deny' : killLabel
   const kill = () =>
     run(
       answeredSaid(killLabel),
@@ -770,6 +774,7 @@ function CardView({
   // the whole text a cut schedule body points to reads after the body it continues, so a phone owner reaches the guard and
   // prompt diff first (#1763)
   const { head: headFields, detail: detailFields } = splitDetailFields(card)
+  const face = plainSchedule(card)
   const msLeft = cardExpiryMs(card) - now
   const showCountdown = msLeft <= COUNTDOWN_WINDOW_MS
   const primaryText = edits ? `${card.primary_label} edited` : card.primary_label
@@ -847,11 +852,11 @@ function CardView({
         </OverflowMenu>
       </div>
       {card.summary ? <p className="mt-1 text-sm text-text-2">{revealHidden(card.summary)}</p> : null}
-      <DestinationRows card={card} />
+      {face ? <ScheduleFace card={card} face={face} /> : <DestinationRows card={card} />}
 
       <CardFieldList card={card} fields={headFields} editing={editing} draft={draft} setDraft={setDraft} />
 
-      {card.body !== undefined || (editing && bodyEditable) ? (
+      {!face && (card.body !== undefined || (editing && bodyEditable)) ? (
         <div className="mt-2 border-t border-line pt-2">
           {editing && bodyEditable ? (
             <Textarea
@@ -887,10 +892,10 @@ function CardView({
       ) : null}
 
       {card.kind === 'config' && themeOfCard(card.payload) ? <ThemePreview theme={themeOfCard(card.payload)} /> : null}
-      {card.warning ? (
+      {card.warning && (!face || face.alone) ? (
         <p className="mt-2 flex items-start gap-1.5 text-sm text-warn">
           <IconAlert width={16} height={16} className="mt-0.5 shrink-0" />
-          {revealHidden(card.warning)}
+          {revealHidden(shownWarning(card.warning))}
         </p>
       ) : null}
 
@@ -904,6 +909,7 @@ function CardView({
           >
             Details
           </button>
+          {detailsOpen && face ? <ScheduleRest card={card} /> : null}
           {detailsOpen ? (
             <pre
               data-testid="card-details"
@@ -972,7 +978,7 @@ function CardView({
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <AnswerButton variant={isDeleteCard(card) ? 'outline' : 'danger'} disabled={busy} onClick={kill}>
-            {revealHidden(card.kill_label)}
+            {killLabel}
           </AnswerButton>
           {hasEditable ? (
             <Button variant="outline" disabled={busy} aria-pressed={editing} onClick={toggleEdit}>

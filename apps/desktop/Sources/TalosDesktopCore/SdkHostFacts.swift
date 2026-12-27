@@ -52,7 +52,7 @@ public enum SdkHostFacts {
   }
 
   /// The login environment as one JSON object (keys sorted), 0600: it can hold the owner's tokens.
-  public static func writeLoginEnv(_ env: [String: String], talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.write($0, to: $1, mode: $2) }) throws {
+  public static func writeLoginEnv(_ env: [String: String], talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.keep($0, at: $1, mode: $2) }) throws {
     let path = loginEnvPath(talosHome: talosHome)
     try refuseLinks(talosHome, path)
     try write(Data(OsSandbox.canonical(env).utf8), path, 0o600)
@@ -82,7 +82,7 @@ public enum SdkHostFacts {
 
   /// `{"folder":<real path>,"sandbox":<the block Claude Code makes its Seatbelt from, or {"enabled":false} when the switch is off>,"env":<Pieces.env: the cache
   /// dirs and the git excludes entries, `{}` when off>}`, no file for a refusal.
-  public static func writeProfile(_ s: Sandbox, folder: String, talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.write($0, to: $1, mode: $2) }) throws {
+  public static func writeProfile(_ s: Sandbox, folder: String, talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.keep($0, at: $1, mode: $2) }) throws {
     let path = profilePath(talosHome: talosHome, folder: folder)
     let block: Any
     var env: [String: String] = [:]
@@ -172,7 +172,7 @@ public enum SdkHostFacts {
     for n in names where (n == whySealKey || isHash(n)) && !keys.contains(n) { remove(dir + "/" + n) }
   }
 
-  /// All of it in one call, at every seal check (the timestamp is fresh each time). `folders`: each with its state, Main's among them. `hookProblem`:
+  /// All of it in one call, at every seal check (the seal's timestamp is fresh each time; a fact that is on disk as it should be is not written again). `folders`: each with its state, Main's among them. `hookProblem`:
   /// why the app's own seal (the permission hook's signature) does not hold, nil when it does. A refusal of Main's folder, a hook problem or a failed
   /// write removes the flag; another folder's refusal only leaves that folder with no file (`notes`). The outcome says why the flag is not there
   /// (`why/_seal` holds the same line), and each refused folder has its own `why/<h>`.
@@ -237,7 +237,7 @@ public enum SdkHostFacts {
       case .ready(let p):
         // the excludes file a CLI start writes before it starts (prepare is a dry run here): git in the session reads it through the env's
         // GIT_CONFIG_VALUE_n. A folder whose file cannot be written is refused, as that start is.
-        do { try (excludes ?? { try OsSandbox.writeExcludes($0, write: { try AtomicFile.write($0, to: $1, mode: 0o644) }) })(p) } catch {
+        do { try (excludes ?? { try OsSandbox.writeExcludes($0, write: { try AtomicFile.keep($0, at: $1, mode: 0o644) }) })(p) } catch {
           return (f, .refused("the git excludes file cannot be written: \(error)"))
         }
         return (f, .on(p))

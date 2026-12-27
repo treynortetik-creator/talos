@@ -184,6 +184,7 @@ is there only when the approved job had event triggers, so a review can say that
     still writes records, and `snapshot` still reports `changed_outside`, but nothing is held.
   - With `true`, the enforcement below applies.
   - Only the owner's **Let Talos run my jobs** in the app (S3.7), `talos-app schedules adopt` (or `chronos api config set approval_required true` at the Mac) turns it on.
+    One exception: a scheduler that Talos's own install has just made has it on from the start (S3.7).
     Turning it off again is a Mac-side config edit, after which Talos stops managing the registry (S3.7).
 - **Enforcement (when `approval_required` is true).** The tick, `claim`, `start` and `due --for session` all compute
   the current `content_hash` and compare it with the record. If they differ, or if the record is missing, the job is
@@ -266,6 +267,7 @@ The interface is `SchedulerAdapter` in `packages/protocol/src/schedules-adapter.
 - **Gate.** Discovery, the watcher, the session runner, sidecar writes and the failure mirror run only
   while `ctx.mode === 'live'`, the relay socket is authenticated, and the bridge hasn't been superseded (SPEC 4.1,
   4409). This is checked at every loop tick, not just at start.
+  - On a Mac with no relay set, the chat of that Mac stands in for the socket: the Mac app asks for the yes (`local-chat.ts` `/card`).
   - A headless bridge spawned by a `claude -p` job is outside the gate. It only answers `schedules_list` and resolves
     its default thread (S3.6).
 - **Watching.** `fs.watch` covers `watchPaths()`: Chronos's `jobs.json`, `jobs/`, the state dir, `runs.jsonl`,
@@ -379,6 +381,14 @@ Chronos's SessionStart hook can arm CronCreate timers for `in_session` jobs. Tal
     error, whose fix sheet offers **Let Talos run my jobs** and the command `talos-app schedules adopt`, named by its path.
   - Talos never runs jobs on an install that doesn't enforce approval, because there the hold that protects
     `trust=owner` (S6.3) wouldn't exist.
+- **A scheduler Talos made itself** needs no question: there is no other timer. The root `install.sh` hands it over right after it
+  registered the shipped jobs (`chronos_make_ours` in `kit/scripts/install-chronos-scope.sh`): those jobs get their approved record
+  and the switch is set. Only when that run made the config, and only when the list holds exactly the jobs it wrote. A scheduler that
+  was there before and one named by hand keep the question below.
+- **A scheduler an older Talos (0.1.64 or before) set up** is handed over the same way by the next update, once
+  (`chronos_left_by_setup`, called by `apps/chronos/refresh-live.sh`). Only for the checkout the Mac app uses, only while neither key
+  is in the config and no job has an approved record (nobody has answered), only when nothing else starts the scheduler, and only when
+  every job is one Talos wrote and does what it did then (`talos-jobs.py as-shipped`). Otherwise the question below stays.
 - **`talos-app schedules adopt`** is a bridge CLI command (SPEC 4.8). It runs at the Mac, in the foreground, with
   y/N prompts like device pinning (SPEC 4.10); `--yes` answers every one with yes. It is the way to baseline many jobs that
   have no approved record at once (N1, N2); the app reviews them one by one.
@@ -473,6 +483,10 @@ Schedules gets a dot in `--danger` when health is `stuck`/`error`, a job failed 
 
 - **The row switch is Pause**, not `enabled`. Pausing is reversible, writes nothing to the registry and needs no card.
   A disabled job shows "Off" and a [Turn on] text button, which goes through a card.
+- **Jobs that came with Talos** (the ten in `kit/jobs`) are left out of the plain list while they are off, never ran and are unchanged
+  (`neverUsed` in `logic.ts`). A filter or the search still finds them.
+- **Talos's own upkeep** (memory index, weekly snapshot, weekly wiki check) stands last, under one closed line with its number
+  (`isUpkeep` in `logic.ts`). It opens by itself only when one of them is on hold. The other groups count without it.
 - **A held row** says "On hold" and has no switch, on any day: `today` is `held` only on a day the job is due, so on other
   days the app reads `changed_outside` (`onHold` in `logic.ts`). Its group opens by itself.
 - **Time zones.** Times are in the scheduler's zone (`health.tz`, the Mac's clock). When the device in the owner's hand shows a

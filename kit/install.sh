@@ -480,6 +480,9 @@ CHRONOS_DIR=""; CHRONOS_RUNTIME=""; CHRONOS_RAN=0; CHRONOS_FOREIGN=0; SCHED_FAIL
 # the clone an older kit made (it ran Chronos from there): left alone, as it may hold changes of the owner's
 OLD_VENDOR="${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
+# a scheduler this run makes (or finishes) for the whole Talos, which has a bridge to run its jobs: chronos_make_ours below
+CHRONOS_NEW=0
+if [ "${TALOS_ROOT_INSTALL:-0}" = 1 ] && [ "$EXPLICIT" != 1 ] && { [ ! -f "$CFG" ] || [ "$FINISHING" = 1 ]; }; then CHRONOS_NEW=1; fi
 if [ "$DO_CHRONOS" = 1 ]; then
   step "Chronos (the scheduler)"
   if [ -n "$CHRONOS_PATH" ]; then
@@ -755,6 +758,12 @@ elif [ "$DO_JOBS" = 1 ]; then
         sched_fail jobs "$_erc" "$_eout"; break
       fi
     done
+    # Talos runs the jobs of the scheduler it has just made itself: there is no other timer to ask the owner about (docs/SCHEDULES.md S3.7)
+    if [ "$CHRONOS_NEW" = 1 ] && [ "$CHRONOS_RAN" = 1 ] && [ "$SCHED_FAILED" != 1 ]; then
+      . "$KIT/scripts/install-chronos-scope.sh"
+      if chronos_make_ours "$CHRONOS_DIR" "$PY" "$CFG" "$_reg"; then say "   Talos runs this scheduler's jobs from the start."
+      else say "   (Talos does not run this scheduler's jobs yet: open Schedules in the app to let it)"; fi
+    fi
   fi
 fi
 if [ "$DO_CHRONOS" = 1 ] && [ "$SESSION_HOOK" = 1 ] && [ "$SCHED_SKIP" != 1 ] && [ "$TIMER_ONLY" != 1 ]; then

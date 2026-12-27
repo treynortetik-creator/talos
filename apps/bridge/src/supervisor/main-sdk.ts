@@ -42,7 +42,7 @@ import { cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
 import { MainFirstRequest } from './main-first-request.ts'
 import { dropHelpersNote, readLostHelpers, restartWords } from './main-helpers-note.ts'
-import { type KitWay, kitLoaded, prepareMainKit } from './main-kit.ts'
+import { type KitWay, kitLoaded, prepareMainKit, trustMainFolder } from './main-kit.ts'
 import { MainLastReply } from './main-last-reply.ts'
 import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
@@ -183,6 +183,15 @@ export class MainSdkHost {
   private lastLimit: UsageLimitHit | undefined
   private readonly ownWaits = new MainOwnWaits()
   private clean = false
+  /** Set while only Claude Code's lock kept the agent folder's trust from being written: tick looks again, and never takes the lock from anybody. */
+  private trustLater: (() => ReturnType<typeof trustMainFolder>) | undefined
+  private async trustAgain() {
+    const r = await this.trustLater?.()
+    if (!r || (!r.ok && r.held)) return
+    this.trustLater = undefined
+    if (!r.ok) this.d.audit('main_folder_trust_refused', { why: r.why })
+    else if (r.wrote) this.d.audit('main_folder_trust_accepted')
+  }
   private kitByPath = false // a start had the trust and still not Talos's skills: from then on they are named by their path
   private cancelInit?: () => void
   private pendingStops = 0
@@ -397,11 +406,17 @@ export class MainSdkHost {
         if ('reason' in made) return this.hold(made.reason)
         options = made.options
       }
+      const home = env.HOME ?? this.home
+      const claudeDir = mainClaudeDir(env, home)
+      const sources = options.settingSources ?? []
+      const folder = { agentDir: cfg.agentDir, talosHome: bridgeHome, home, claudeDir, env }
+      const trusting = trustMainFolder(sources, folder)
       stage = 'bridge'
       await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
       const had = !cfg.session.id || this.seen // a new id replaces an earlier conversation, if any turn is left to settle
-      await this.first.settle(bridgeHome, cfg.agentDir, id, mainClaudeDir(env, env.HOME ?? this.home), had)
+      await this.first.settle(bridgeHome, cfg.agentDir, id, claudeDir, had)
+      const trust = await trusting
       if (this.halted) {
         await this.bridge.close()
         return
@@ -430,15 +445,13 @@ export class MainSdkHost {
         return
       }
       if (this.pendingStops) return
-      const kit: KitWay = prepareMainKit(options, {
-        agentDir: cfg.agentDir,
-        talosHome: bridgeHome,
-        home: env.HOME ?? this.home,
-        claudeDir: mainClaudeDir(env, env.HOME ?? this.home),
+      const kit: KitWay = prepareMainKit(options, trust, {
+        home,
         env,
         byPath: this.kitByPath,
         audit: this.d.audit,
       })
+      this.trustLater = trust && !trust.ok && trust.held ? () => trustMainFolder(sources, folder, 0) : undefined
       // Bind status and cleanup to this child. Closing a query alone can leave its bridge running.
       this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode)
       let started: SdkQuery | undefined
@@ -888,6 +901,7 @@ export class MainSdkHost {
       return
     }
     if (this.state.phase !== 'running') return
+    await this.trustAgain()
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
     if (this.busy) this.marker.refresh()
     // while the bridge is asked for a first message a newer wake stays untaken: it is one more message, for the next look

@@ -16,15 +16,6 @@ struct OnboardingStepsTests {
     #expect(PrereqPlan.argv(for: .openPage(label: "x", url: "https://bun.sh"), uid: 501) == .refused("not a command"))
   }
 
-  // MARK: sign-in wording
-
-  @Test func statusExitCodesMeanYesNoOrUnknown() {
-    #expect(ClaudeSignInPlan.check(status: 0, timedOut: false) == .signedIn)
-    #expect(ClaudeSignInPlan.check(status: 1, timedOut: false) == .notSignedIn)
-    #expect(ClaudeSignInPlan.check(status: 0, timedOut: true) == .unknown)
-    #expect(ClaudeSignInPlan.check(status: nil, timedOut: false) == .unknown)
-  }
-
   // MARK: owner rules
 
   private func folder() throws -> String {
@@ -101,7 +92,8 @@ struct OnboardingStepsTests {
     #expect(ClaudeSignInPlan.check(status: 0, timedOut: false, json: Data("{\"loggedIn\":false}".utf8)) == .notSignedIn)
     #expect(ClaudeSignInPlan.check(status: 1, timedOut: false, json: Data("{\"loggedIn\":false}".utf8)) == .notSignedIn)
     #expect(ClaudeSignInPlan.check(status: 0, timedOut: false, json: Data("not json".utf8)) == .signedIn, "no JSON: the exit code decides")
-    #expect(ClaudeSignInPlan.check(status: 0, timedOut: true, json: Data()) == .unknown)
+    #expect(ClaudeSignInPlan.check(status: 1, timedOut: false) == .notSignedIn)
+    #expect(ClaudeSignInPlan.check(status: 0, timedOut: true) == .unknown && ClaudeSignInPlan.check(status: nil, timedOut: false) == .unknown)
   }
 
   @Test func tmuxThatIsAlreadyThereIsNeverInstalledOver() {

@@ -1,8 +1,7 @@
-// `talos_help`: the agent looks up how the app works in the Help page's own words. The text has one home, the web app's
-// content.ts, imported as it is (the bridge runs from a checkout of the whole repo), so there is no copy to keep in
-// step. Read only: it takes a few words and returns the parts of Help that match them.
+// `talos_help`: the agent looks up how the app works in the Help page's own words. The text has one home,
+// packages/protocol's help-content.ts, which the page reads too, so there is no copy to keep in step. Read only: it takes a few words and returns the parts of Help that match them.
 
-import { HELP_SECTIONS, type Section, stripMarkers, whereText } from '../../../web/src/features/help/content.ts'
+import { HELP_SECTIONS, type Section, stripMarkers, whereText } from '@talos-app/protocol/help-content'
 import { ALWAYS_LOAD, ok, str } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 

@@ -52,8 +52,9 @@ final class AgentRestoreRunner {
     return (python, AgentRestore.program(pack: p.script, unpack: u.script))
   }
 
-  /// `check`, `bring` or `bring-aside`. Every line of the script goes to `on`, the last is `.good`, `.done` or `.failed`; nothing after `stop`.
-  func copy(_ what: String, _ file: URL, on: @escaping (AgentRestore.Line) -> Void) {
+  /// `check`, `bring`, `bring-aside` or `bring-aside-projects`. Every line of the script goes to `on`, the last is `.good`, `.done` or `.failed`; nothing after `stop`.
+  /// `without`: the places macOS keeps Talos out of; the projects that go there stay in the copy.
+  func copy(_ what: String, _ file: URL, without: [String] = [], on: @escaping (AgentRestore.Line) -> Void) {
     stop()
     let mine = run
     Task {
@@ -62,7 +63,7 @@ final class AgentRestoreRunner {
       guard let ready else { return on(.failed(.noTools)) }
       let code = Pipe()
       let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
-      let args = ["-I", "-B", "-", what, file.path, AutoSetup.cloneFolder(home: NSHomeDirectory())]
+      let args = ["-I", "-B", "-", what, file.path, AutoSetup.cloneFolder(home: NSHomeDirectory()), "--without=" + without.joined(separator: ",").lowercased()]
       guard let lines = start([ready.python] + args, env: env, input: code) else { return on(.failed(.noTools)) }
       // off the main thread: a pipe holds less than the script. A python that ended early must not end Talos with it (SIGPIPE)
       let input = code.fileHandleForWriting

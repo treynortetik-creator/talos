@@ -19,8 +19,11 @@ type Snap = { session_id: string; source: string; can_stop: boolean; rows: Row[]
 const text = (value: unknown) => ({
   value: { content: [{ type: 'text', text: JSON.stringify(value) }], isError: false },
 })
-const until = async (done: () => boolean, ms = 5000) => {
-  for (let waited = 0; !done() && waited < ms; waited += 5) await new Promise((r) => setTimeout(r, 5))
+const until = async (done: () => boolean, ms = 5000, clock?: { advance: (ms: number) => unknown }) => {
+  // `clock` moves on at once and then every 20th round: the mod skips a tick while the last one still runs, so one step can be lost.
+  // Not each round: on a busy machine that would reach the mod's own 15 s and 30 s waits.
+  for (let waited = 0; !done() && waited < ms; waited += 5)
+    await Promise.all([waited % 100 === 0 && clock?.advance(2000), new Promise((r) => setTimeout(r, 5))])
 }
 
 function wire(
@@ -113,8 +116,7 @@ const connect = async ($: { session: { start(a: Json): Promise<unknown> } }, h: 
 /** One more sync, and wait for it. */
 const tick = async (h: Wired) => {
   const before = h.syncs().length
-  await h.clock.advance(2000)
-  await until(() => h.syncs().length > before)
+  await until(() => h.syncs().length > before, 5000, h.clock)
 }
 const agent = (id: string, over: Json = {}) => ({
   id,
@@ -329,7 +331,7 @@ test('agent_stop calls TaskStop with the id; a refusal is agent_not_found', asyn
   h.queue.push([{ control_id: ID(1), action: 'agent_stop', agent_id: 'a1' }])
   await tick(h)
   await tick(h)
-  await until(() => h.results().some((r) => r.control_id === ID(1)))
+  await until(() => h.results().some((r) => r.control_id === ID(1)), 5000, h.clock)
   expect(h.taskStops).toEqual(['a1'])
   expect(h.results().find((r) => r.control_id === ID(1))).toMatchObject({ ok: true, text: 'Stopped task' })
   h.stopAnswer = () => ({ result: { message: 'No task' }, text: 'No task a2', isError: true })
@@ -339,7 +341,7 @@ test('agent_stop calls TaskStop with the id; a refusal is agent_not_found', asyn
   ])
   await tick(h)
   await tick(h)
-  await until(() => h.results().some((r) => r.control_id === ID(2)))
+  await until(() => h.results().some((r) => r.control_id === ID(2)), 5000, h.clock)
   expect(h.results().find((r) => r.control_id === ID(2))).toMatchObject({ ok: false, code: 'agent_not_found' })
   expect(h.results().find((r) => r.control_id === ID(3))).toMatchObject({ ok: false, code: 'args_invalid' })
   expect(h.taskStops).toEqual(['a1', 'a2'])

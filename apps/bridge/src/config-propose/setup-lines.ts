@@ -69,6 +69,11 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
       return c.new === NO_NAME ? 'Your agent has no name for you anymore.' : `Your agent calls you ${c.new} now.`
     const [, id, field] = THREAD_CHANGE.exec(c.path) ?? []
     const value = field === 'model' && c.new === 'inherit' ? MAIN_MODEL : describeValue(c.path, c.new, config)
+    if (c.path === 'keep_awake_on_ac' && typeof c.new === 'boolean')
+      return c.new
+        ? `This Mac now stays awake while it's plugged in.`
+        : "This Mac may go to sleep again, also while it's plugged in."
+    if (!id && typeof c.new === 'boolean') return `${labelOfPath(c.path)}: ${c.new ? 'on' : 'off'} now.`
     if (!id) return ended(`${labelOfPath(c.path)}: now ${value}`)
     if (!field) return `New thread: ${value}.`
     if (field === 'name') {
@@ -80,6 +85,8 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
     if (field === 'archived') return c.new === true ? `${name} is archived now.` : `${name} is back from the archive.`
     if (field === 'session') return `${name} has no session of its own anymore; your main agent answers there.`
     if (field === 'parent' && c.new === null) return `${name} is no longer under another thread.`
+    if (typeof c.new === 'boolean')
+      return `${name}, ${labelOfPath(c.path).slice(`Thread ${id} `.length)}: ${c.new ? 'on' : 'off'} now.`
     return ended(`${name}, ${labelOfPath(c.path).slice(`Thread ${id} `.length)}: now ${value}`)
   })
   return said.filter(Boolean).join(' ')

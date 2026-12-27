@@ -180,7 +180,7 @@ fi
   printf 'Talos %s for Mac\n\n' "$VERSION"
   printf 'Released %s.\n\n' "$(date -u +%Y-%m-%d)"
   [ -z "$TEXT" ] || printf '%s\n\n' "$TEXT"
-  printf 'New to Talos? Download %s, open it and drag Talos onto Applications, then open it from there.\n\n' "$STABLE_DMG"
+  printf 'New to Talos? Download %s, open it and double-click Talos.\n\n' "$STABLE_DMG"
   printf 'A signed and notarized build of the Talos Mac app. Installed copies with automatic updates on pick it up by themselves; each one checks this release against a key built into the app before it installs it.\n'
 } > "$NOTES_DIR/release-notes.md"
 CHECK_ALL_FILES=1 bash "$ROOT/scripts/check-no-personal.sh" "$NOTES_DIR" >/dev/null 2>&1 || fail "the release notes did not pass the personal-data check"

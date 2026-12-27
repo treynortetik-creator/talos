@@ -7,11 +7,13 @@ import type { BridgeEnv } from '../config.ts'
 import { type LaunchctlRunner, readOr } from '../relay-local-core.ts'
 import { LABEL, PLIST_NAME } from '../relay-local-launchd.ts'
 import { TICK_LABEL } from '../schedules/restart-tick.ts'
-import { type CopyEnv, runRefresh, schedulerIsTalos } from '../schedules/scheduler-copy.ts'
+import { type CopyEnv, runRefresh, schedulerIsTalos, timerOut } from '../schedules/scheduler-copy.ts'
 import { REPO_DIR } from '../version.ts'
 
 /** Longer than an uninstall takes: two short launchctl calls and a few files. */
 const UNINSTALL_MS = 40_000
+/** Longer than the scheduler takes to end what runs: a run that is just over has 25 s to write down how it went. */
+const END_RUNS_MS = 40_000
 /** Longer than a server on this Mac takes to end (10 s). */
 const GONE_MS = 15_000
 
@@ -40,6 +42,8 @@ function hasJobsOn(userHome: string, config: string | undefined): boolean {
 export type OffAllDeps = {
   /** Runs apps/chronos/uninstall.sh; a test stands in for it. */
   uninstallScheduler?: (script: string) => Promise<unknown>
+  /** Runs apps/chronos/end-runs.sh, which ends the schedules that are running; gives what it said. */
+  endRuns?: (script: string, env: Record<string, string>, why: 'moved' | 'removed') => Promise<string | null>
   /** Runs `talos-app relay-local off`. */
   relayOff?: () => Promise<number>
   raw?: CopyEnv['raw']
@@ -55,7 +59,8 @@ export async function offOthers(
     target: string
     ctl: LaunchctlRunner
     deps: OffAllDeps
-    keepServer?: boolean
+    /** The agent is on another Mac. */
+    moved?: boolean
   },
 ): Promise<boolean> {
   let ok = true
@@ -68,9 +73,15 @@ export async function offOthers(
   }
   const raw = deps.raw ?? process.env
   const plist = join(raw.CHRONOS_LAUNCHAGENTS_DIR || o.unitDir, `${TICK_LABEL}.plist`)
+  const scheduler: CopyEnv = {
+    userHome: o.userHome,
+    raw: { ...raw, CHRONOS_LAUNCHAGENTS_DIR: raw.CHRONOS_LAUNCHAGENTS_DIR || o.unitDir },
+    ...(env.chronosConfig ? { config: env.chronosConfig } : {}),
+  }
+  let ours = false
   if (existsSync(plist)) {
-    if (!schedulerIsTalos({ userHome: o.userHome, raw }))
-      io.out('Left the scheduler alone: Talos did not set it up on this Mac.')
+    ours = schedulerIsTalos({ userHome: o.userHome, raw })
+    if (!ours) io.out('Left the scheduler alone: Talos did not set it up on this Mac.')
     else {
       const run =
         deps.uninstallScheduler ??
@@ -86,7 +97,23 @@ export async function offOthers(
       }
     }
   }
-  if (o.keepServer) return ok // the agent moved: the Mac it is on now may work with the server on this one
+  // The timer is out by now, so nothing starts any more; what runs would go on to its end. Asked again at a second try, when the timer has long gone
+  if (ours || timerOut(scheduler)) {
+    const run =
+      deps.endRuns ??
+      ((script: string, e: Record<string, string>, why: string) => runRefresh(script, e, END_RUNS_MS, [why]))
+    const given = {
+      ...(process.env as Record<string, string>),
+      HOME: o.userHome, // never another home's scheduler
+      ...(env.chronosConfig ? { CHRONOS_CONFIG: env.chronosConfig } : {}),
+    }
+    const said = await run(join(REPO_DIR, 'apps/chronos/end-runs.sh'), given, o.moved ? 'moved' : 'removed')
+    if (said?.trim().split('\n').at(-1) !== 'NOTHING RUNS') {
+      ok = false
+      io.err('talos-app supervise launchd: a schedule that was running could not be ended.')
+    }
+  }
+  if (o.moved) return ok // the Mac the agent is on now may work with the server on this one
   const relay = join(o.unitDir, PLIST_NAME)
   // another Talos folder's relay is not this one's to stop
   if (readOr(relay).includes(`<string>${join(env.home, 'relay-local/data')}</string>`)) {

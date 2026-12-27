@@ -299,6 +299,7 @@ describe('steps 3 and 4', () => {
       ['publish-no-dmg', '', /missing the disk image/],
       ['download.dmg', 'other bytes', /downloaded disk image is not the disk image that was built/],
       ['spctl-fails', '', /Gatekeeper does not accept the app/],
+      ['app-does-not-start', '', /downloaded app does not start .*Library not loaded/],
       ['relay-image-fails', '', /the relay image check failed/],
       ['feed-moves', '', /FEED MOVED from 1\.2\.2 to '1\.2\.3'/],
     ]

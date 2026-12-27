@@ -221,6 +221,9 @@ describe('logic', () => {
       expect(
         st(job({ id: 'a-b', today: 'failed', last_run: { ds: '2026-10-05', status: 'failed', has_report: false } })),
       ).toMatchObject({ word: 'Failed', tone: 'danger' })
+      const cut = { status: 'session_ended', summary: 'Interrupted: moved.' } as never
+      const ended = st(job({ id: 'a-b', today: 'failed', last_run: cut }))
+      expect([ended.word, ended.tone]).toEqual(['Interrupted', 'muted'])
       expect(st(job({ id: 'a-b', today: 'running' }))).toMatchObject({ tone: 'accent', running: true })
       expect(st(job({ id: 'a-b', today: 'missed' }))).toMatchObject({ word: 'Missed', tone: 'warn' })
       expect(st(heldJob).word).toMatch(/hold/i)

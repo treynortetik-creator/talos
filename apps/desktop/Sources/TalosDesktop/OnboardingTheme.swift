@@ -158,6 +158,16 @@ struct OBFrame<Content: View, Footer: View>: View {
         .accessibilityLabel(OnboardingCopy.stepLabel(n))
       }
       content.frame(maxWidth: .infinity, maxHeight: .infinity)
+      if let line = flow?.loadingLine {
+        HStack(spacing: 8) {
+          if line != OnboardingCopy.loadingStopped, line != OnboardingCopy.inviteLater { OBSpinner(size: 16) }
+          muted(line, size: 13).accessibilityIdentifier("setup-loading")
+        }
+        .padding(.horizontal, 32).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
+      } else if let flow, flow.saysNotesOnTop {
+        // at the bottom, where those notes never are
+        muted(OnboardingCopy.notesOnTop, size: 13).padding(.horizontal, 32).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
+      }
       HStack(spacing: 12) { footer }
         .padding(.horizontal, 32).padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .trailing)

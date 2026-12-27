@@ -149,7 +149,9 @@ extension WebController {
   /// The page's notices follow "My agent now": told after `ready`, and once a second if it changed.
   func tellAgentNow() {
     guard pageHasMacSettings, let model = SupervisorController.current else { return }
-    let now = NativeToWeb.macAgentNow(stopped: model.stoppedByPerson, height: agentNowHeight)
+    let now = NativeToWeb.macAgentNow(
+      stopped: model.stoppedByPerson, height: agentNowHeight,
+      network: pageFeatures.contains(MacSettingsGate.networkFeature) ? StatusCoordinator.shared.network : nil)
     guard now != agentNowTold, deliver(now) else { return }
     agentNowTold = now
   }

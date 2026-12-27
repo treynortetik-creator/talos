@@ -88,6 +88,10 @@ export type BrowserDeps = {
   deviceOk?(deviceId: string): boolean
   /** Ends what keeps the browser running, when the bridge stops. */
   dispose?(): Promise<void>
+  /** Closes the browser until `wake` or its own time runs out; false: it cannot be closed. */
+  rest?(): Promise<boolean>
+  /** Starts a browser `rest` closed; true when it was closed by it. */
+  wake?(): boolean
 }
 
 type Tab = { url: string; title: string }
@@ -218,6 +222,8 @@ export class BrowserService {
     deviceId: string,
   ): Promise<void> {
     const viewId = frame.view_id
+    // closed to free memory (`rest`): the owner wants it now, so it is started again before anything is judged
+    if (!this.stopped && this.d.wake?.()) await this.chromeUp()
     if (this.stopped) return void this.sendClosed(viewId, 'ended')
     const left = this.gone.get(viewId)
     if (left !== undefined && this.d.clock.now() - left <= BROWSER_OPEN_MAX_AGE_MS)
@@ -453,6 +459,18 @@ export class BrowserService {
       const timer = this.d.clock.setTimeout(() => done(false), BROWSER_LAUNCH_WAIT_MS)
       this.upWaiters.push(done)
     })
+  }
+
+  /** Closes the browser for a while to free memory. False, and nothing closed, while a view of it is open. */
+  async rest(): Promise<boolean> {
+    if (this.views.size > 0 || !this.d.rest) return false
+    this.release()
+    return this.d.rest()
+  }
+
+  /** Work goes on (the owner wrote): a browser closed for a while is started again. */
+  wake(): void {
+    if (!this.stopped) this.d.wake?.()
   }
 
   /** The bridge is stopping: every view ends, each page is told while it still can be, and no new one opens. */

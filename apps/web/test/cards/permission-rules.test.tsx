@@ -16,11 +16,11 @@ import {
   sessionRulesHash,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
+import { faceWords, talosToolWords } from '@talos-app/protocol/talos-tool-words'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ALWAYS_ALLOW_LABEL, errorCopy, OPEN_IN_APP_COPY } from '../../src/features/cards/CardView.tsx'
-import { faceWords, talosToolWords } from '../../src/features/cards/talosToolWords.ts'
 import { TalosClientError } from '../../src/lib/client.ts'
 import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
@@ -583,12 +583,6 @@ describe('talos tool permission', () => {
       expect(screen.getByRole('heading').textContent).toBe('Use the connector \u201ctalos-app\u201d?')
       await userEvent.click(screen.getByTestId('permission-open'))
       expect(screen.getByTestId('permission-call').textContent).toContain('changes')
-    })
-
-    it('a tool that is not Talos\u2019s own gets its own title', () => {
-      const c = make('Bash', { command: 'ls' })
-      renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      expect(screen.getByRole('heading').textContent).toBe('Look into a folder?')
     })
 
     // R1-1: a value is its JSON text, so different values never read the same

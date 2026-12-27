@@ -68,6 +68,35 @@
   },
   "overrides": [
     {
+      "includes": ["apps/bridge/src/**", "packages/**", "plugins/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/web/**",
+                      "**/desktop/**",
+                      "**/mobile/**",
+                      "**/nyx/**",
+                      "**/chronos/**",
+                      "**/relay/src/**",
+                      "**/bridge/src/**",
+                      "**/e2e/**"
+                    ],
+                    "message": "A Mac installs only the bridge's packages, so this would stop setup there. Move what both need into packages/protocol."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["CHANGELOG.md", "docs/FOLLOWUPS.md"],
       "formatter": {
         "enabled": false

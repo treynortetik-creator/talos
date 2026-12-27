@@ -1,5 +1,6 @@
 // The live part of the About section: which build is running here, and an Ask button. Everything else on the page is static text.
 import { PROTOCOL_VERSION } from '@talos-app/protocol'
+import { ASK_DRAFT } from '@talos-app/protocol/help-content'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
@@ -11,7 +12,6 @@ import { useSession } from '../auth/session.ts'
 import { prefillComposer } from '../composer/composerStore.ts'
 import { iosAppVersion, macAppVersion } from '../health/diagnostics.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
-import { ASK_DRAFT } from './content.ts'
 import { MacUpdate } from './MacUpdate.tsx'
 
 export type Running = 'Mac app' | 'iPhone app' | 'Browser'

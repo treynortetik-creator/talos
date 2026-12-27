@@ -95,7 +95,11 @@ public enum UpdateStatus: Equatable, Sendable {
   /// Why a check could not be answered. The words are plain: no server names, no file formats.
   public enum CheckProblem: Equatable, Sendable {
     case offline, server, unverified, timedOut, other
+    /// The company's network: why, and what to ask its IT team (`MacProxy.blocked`).
+    case network(String)
   }
+  /// The request for the company's IT team, when the check was stopped by its network.
+  public var forIT: String? { if case .couldntCheck(.network(let why)) = self { return JoinCopy.forIT(why) } else { return nil } }
 
   /// An update is downloaded and verified and not yet installed: the menu item turns into "Update to ...".
   public var pendingVersion: String? {
@@ -191,9 +195,12 @@ public enum UpdateStatus: Equatable, Sendable {
         detail:
           "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. \(UpdateStatus.whatRestarts) Install does not wait.")
     case .postponed(let v, let why):
+      let memory = why == UpdateMemory.waitingWhy || why == UpdateMemory.laterWhy  // #2115: not the doubling wait of the other holds
       return Words(
         headline: "Update to Talos \(UpdateStatus.one(v)) is waiting",
-        detail: "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press \(AboutCopy.installButton) to try right away.")
+        detail: memory
+          ? "\(why) Press \(AboutCopy.installButton) to install right away."
+          : "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press \(AboutCopy.installButton) to try right away.")
     case .relayBehind(let v, let relay, let app, let why):
       let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
       return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine + also, more: AutoUpdate.relayBehindDetails(version: v, relay: relay, app: app))
@@ -256,6 +263,7 @@ public enum UpdateStatus: Equatable, Sendable {
       case .unverified:
         return Words(headline: headline, detail: "The update file couldn\u{2019}t be verified, so Talos did not use it. Try again later.")
       case .timedOut: return Words(headline: headline, detail: "It took too long to get an answer. Check your internet connection, then try again.")
+      case .network(let why): return Words(headline: headline, detail: why)
       case .other: return Words(headline: headline, detail: "Something went wrong while checking. Try again in a little while.")
       }
     }

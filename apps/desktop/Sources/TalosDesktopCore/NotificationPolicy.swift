@@ -116,6 +116,11 @@ public enum NotificationPolicy {
     NativeNotice(title: m.title, body: ([m.when(), MovedAway.off].filter { !$0.isEmpty }).joined(separator: " "), navigate: nil, tag: "moved_away", quiet: quiet)
   }
 
+  /// A new message in the chat of a Mac without a Talos server, where no page tells of it.
+  public static func localMessage(agent: String, quiet: Bool) -> NativeNotice {
+    NativeNotice(title: cleanAgentName(agent), body: "You have a new message.", navigate: nil, tag: "local:message", quiet: quiet)
+  }
+
   /// Same tag within `window` seconds is dropped; a different tag is independent.
   public struct RateLimiter: Sendable {
     private var last: [String: Date] = [:]

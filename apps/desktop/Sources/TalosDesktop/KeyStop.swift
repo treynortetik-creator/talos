@@ -44,8 +44,18 @@ private struct KeyStopped: ViewModifier {
   let radius: CGFloat
   let press: () -> Void
   @Environment(\.settingsLook) private var look
+  @Environment(\.isEnabled) private var isOn
   func body(content: Content) -> some View {
-    if look != nil { content.background(KeyStop(radius: radius, press: press)) } else { content }
+    if look != nil {
+      content.background(KeyStop(radius: radius, press: press))
+    } else {
+      // the Mac's own window: SwiftUI presses the control that has the keyboard with Space, and does nothing with Return. A held key is one press
+      content.onKeyPress(keys: [.return], phases: .down) { key in
+        guard isOn, key.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
+        press()
+        return .handled
+      }
+    }
   }
 }
 

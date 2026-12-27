@@ -379,16 +379,29 @@ export function writeReady(home: string, ready: WorkerReadyT): void {
 export const WARM_FRESH_MS = 30_000
 
 /** "The owner is typing into this thread" (router/warm.ts), in a file of its own: it can never replace a wake or a control. */
-export function writeWarm(home: string, threadId: string, nowMs: number): void {
+export const writeWarm = (home: string, threadId: string, nowMs: number): void =>
+  writeAsk('warm', home, threadId, nowMs)
+
+/** "Park if you are at rest" (memory-rest.ts), likewise. */
+export const writeRest = (home: string, threadId: string, nowMs: number): void =>
+  writeAsk('rest', home, threadId, nowMs)
+
+function writeAsk(name: 'warm' | 'rest', home: string, threadId: string, nowMs: number): void {
   const dir = workerDir(home, threadId)
   ensureDir(join(home, 'workers'))
   ensureDir(dir)
-  writeFileAtomic(join(dir, 'warm'), `${nowMs}\n`, 0o600)
+  writeFileAtomic(join(dir, name), `${nowMs}\n`, 0o600)
 }
 
 /** Takes the thread's warm request, once: true when there is one and it is still fresh. */
-export function takeWarm(home: string, threadId: string, nowMs: number): boolean {
-  const file = join(workerDir(home, threadId), 'warm')
+export const takeWarm = (home: string, threadId: string, nowMs: number): boolean =>
+  takeAsk('warm', home, threadId, nowMs)
+
+export const takeRest = (home: string, threadId: string, nowMs: number): boolean =>
+  takeAsk('rest', home, threadId, nowMs)
+
+function takeAsk(name: 'warm' | 'rest', home: string, threadId: string, nowMs: number): boolean {
+  const file = join(workerDir(home, threadId), name)
   try {
     const at = Number(smallText(file, 32, true))
     rmSync(file, { force: true })

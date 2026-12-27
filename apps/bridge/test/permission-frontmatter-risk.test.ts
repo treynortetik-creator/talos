@@ -274,7 +274,7 @@ test('a card says that a write or an edit lands in a start-up or agent file, als
     symlinkSync('package.json', join(at, 'c.txt'))
     symlinkSync('x.sh', join(at, 'run.txt'))
   }
-  expect(describeCommand("cat '~/x.txt'", d)).toBeNull()
+  expect(["cat '~/x.txt'", 'touch a.txt⏎bash b.sh'].map((c) => describeCommand(c, d))).toEqual([null, null])
   mkdirSync(join(d, 'site', 'locked'), { mode: 0 })
   symlinkSync(join(d, '.ssh'), join(d, 'via'))
   for (const [where, tool, input, want] of table)

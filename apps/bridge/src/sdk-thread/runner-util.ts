@@ -1,5 +1,6 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
+import { BRIDGE_VERSION } from '../version.ts'
 import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { holdsBackground, runningWork, workOf } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
@@ -122,6 +123,7 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(rec.owed && rec.startCancelled ? { startCancelled: true } : {}),
     ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),
     ...(rec.state === 'failed' && rec.retryable ? { retryable: true } : {}),
+    ...(rec.state === 'failed' ? { failedIn: BRIDGE_VERSION } : {}),
     ...(rec.folderUnknown ? { folderUnknown: true } : {}),
   }
 }

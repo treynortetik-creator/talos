@@ -1,11 +1,12 @@
 // Connects a detected shell to the running app: tells it the page is ready, mirrors the Needs-you count and the thread
 // list, and handles what the shell sends (compose, navigate, enroll_code). Every handler validates again where it matters.
 
-import { WEB_FEATURE_CAPTURE_DROP, WEB_FEATURE_MAC_SETTINGS } from '@talos-app/protocol'
+import { WEB_FEATURE_CAPTURE_DROP, WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
 import { folderDropped } from '../../lib/native/folderDrop.ts'
 import { folderPicked } from '../../lib/native/folderPick.ts'
+import { pairCodeArrived } from '../../lib/native/newPairCode.ts'
 import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
 import { openPath } from '../../lib/openPath.ts'
@@ -64,7 +65,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
       takeMacResult(m.req, m.reason)
     },
     mac_agent_now(m) {
-      takeMacAgentNow(m.stopped, m.height)
+      takeMacAgentNow(m.stopped, m.height, m.network)
     },
     compose(m) {
       // Only a signed-in, pinned page sends; a shell cannot make a message appear before the Mac trusts this device.
@@ -130,12 +131,17 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
     },
     enroll_code(m) {
       // The code goes into the fragment like a pasted setup link; EnrollPage reads it from there.
-      goto(`/enroll#${m.code}`)
+      // The answer to a press on another page (sign-in) opens it without a load, which would forget the press.
+      const asked = pairCodeArrived(m.code) && location.pathname !== '/enroll'
+      ;(asked ? nav : goto)(`/enroll#${m.code}`)
     },
   })
 
   // listed only where Settings draws the This Mac group: an app that hears nothing shows its own page for those rows
-  const features = [...NATIVE_FEATURES, ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS] : [])]
+  const features = [
+    ...NATIVE_FEATURES,
+    ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK] : []),
+  ]
   let lastSigned: boolean | null = null
   const ready = () => {
     const now = signedIn()

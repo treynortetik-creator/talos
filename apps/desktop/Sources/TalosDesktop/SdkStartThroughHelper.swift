@@ -4,7 +4,8 @@ import TalosSupervisor
 
 /// #1432: with Main on the SDK the app runs no pane, so its own start returns before it launches anything and the background helper never
 /// hears it. These are the app's two ways of telling the helper "start Main": the setup's Start again (and its wait's start request), and
-/// the menu's Restart while Main is stopped. Both come from an owner's press, never from a timer.
+/// the menu's Restart while Main is stopped. Both come from an owner's press, never from a timer; only
+/// first setup asks once by itself, right after the person's sign-in (`OnboardingFlow.startsByItself`), and that never lifts an owner's Stop.
 extension SupervisorController {
   /// The helper's published phase (`supervisor-status.json`) says stopped now: read at each call, like `sdkMainRunningNow`.
   var sdkHelperStoppedNow: Bool {

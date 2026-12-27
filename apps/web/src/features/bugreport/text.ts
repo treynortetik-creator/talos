@@ -78,7 +78,3 @@ export const BUG_TEXT = {
       'Keys and sign-in codes are removed. Opening this form brings recent errors and log lines from your Mac to this phone, through your Talos server, which doesn’t store them. The report is sent only when you tap Send.',
   },
 } as const
-
-/** What the Help page says about the picture, so nobody is surprised by what it cannot show. */
-export const BUG_CAPTURE_LIMITS =
-  'The picture is made from the page itself, so a picture from another website, a video or an embedded frame shows as a gray box, and a font may look slightly different.'

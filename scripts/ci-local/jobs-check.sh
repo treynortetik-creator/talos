@@ -314,7 +314,7 @@ not_run() { # not_run <log> <why> <suite...>: a line each in the log and in the 
   done
   return 0
 }
-CHECK_PRE="typecheck typecheck:mod lint notices:check" # the quick gates before the suites (pnpm <name>), and the audit after them
+CHECK_PRE="typecheck typecheck:mod lint notices:check check:bridge-alone" # the quick gates before the suites (pnpm <name>), and the audit after them
 JOB_RED="" JOB_HELD=""
 job_step() { # job_step <log> <name> <cmd...>: a step of a job that stops at its first red one (set JOB_RED="" first): the commands after a
   # red one are not run, and say so (NOT RUN). Always true: the job's verdict is [ -z "$JOB_RED" ].

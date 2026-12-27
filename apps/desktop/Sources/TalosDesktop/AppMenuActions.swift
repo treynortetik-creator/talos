@@ -73,9 +73,10 @@ enum HelpRouter {
       web.show()
       // queued until the page is ready, so a Help opened while the window is still loading lands once it has
       web.sendWhenReady(.navigate(path: path), reveal: false)
-    case .needsRelay(let notice):
-      model.notice = notice
-      SettingsRouter.open(.setup, via: open)
+    case .askAgent:
+      NSApp.activate(ignoringOtherApps: true)
+      let ask = RemoveTalos.alert(HelpPage.askTitle, HelpPage.askBody, [HelpPage.askButton, "Cancel"])
+      if ask.runModal() == .alertFirstButtonReturn { web.showLocalChat() }
     }
   }
 }

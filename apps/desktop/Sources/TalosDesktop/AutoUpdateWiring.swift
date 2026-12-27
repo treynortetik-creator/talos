@@ -63,6 +63,9 @@ extension SupervisorController {
     CloneConfirmCenter.shared.unsafe = { [home, c] in
       [home, c.expandedAgentDir(home: NSHomeDirectory()), Self.supportDir, NSTemporaryDirectory(), "/tmp"]
     }
+    CloneConfirmCenter.shared.setupRuns = { [weak self] in
+      OnboardingMarker.isNeeded(configured: self?.configured ?? true, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
+    }
     CloneConfirmCenter.shared.onAccepted = { UpdateController.shared.recheckAfterAllow() }
     let look = cloneLook()
     let log = Logger(subsystem: "app.talos.desktop", category: "allow-updates")
@@ -156,6 +159,15 @@ extension SupervisorController {
       env: { box.manager?.loginEnvironment() ?? env })
     hooks.postKept = { text in sup.postAutoUpdateLine(text, keep: true) }
     hooks.catchupLook = looks.catchup
+    // #2115: before an install on a Mac short of memory, Talos frees what it holds itself
+    hooks.freeMemory = { UpdateMemory.freePercent() }
+    hooks.parkIdleThreads = {
+      // no answer from the bridge: nobody knows which thread waits for the owner, so none is parked
+      if let waiting = sup.restIdleThreads() { box.manager?.parkIdleForMemory(except: waiting) }
+    }
+    hooks.restBrowser = { sup.restManagedBrowser() }
+    hooks.wakeBrowser = { sup.wakeManagedBrowser() }
+    hooks.stopStrayBuilds = { checkout in box.manager?.stopStrayBuilds(checkout: checkout) }
     hooks.threadName = { id in box.manager?.displayName(ofThread: id) ?? id }
     hooks.postToThread = { id, text in sup.postToThread(id, text: text) != .failed }
     let look = cloneLook()

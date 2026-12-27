@@ -132,13 +132,15 @@ public struct SetupFailure: Equatable, Sendable {
     case versionCheck
     /// The app's own python is not ready and the Mac has no other; Try again runs the copy again.
     case python
+    /// A copy of Talos that this app did not make is on this Mac: the person says whether it is used.
+    case copyFound
     /// Anything else that needs the owner.
     case needsChoice
     /// The installer answered something the app does not expect (a bad option, no terminal to ask on): a bug of the app's own. Report a bug.
     case other
   }
 
-  public enum Primary: Equatable, Sendable { case tryAgain, updateIt }
+  public enum Primary: Equatable, Sendable { case tryAgain, updateIt, getFresh }
 
   public var kind: Kind
   public var dir: String?
@@ -151,6 +153,8 @@ public struct SetupFailure: Equatable, Sendable {
 
   public static let tryAgainLabel = "Try again"
   public static let updateItLabel = "Update it"
+  public static let getFreshLabel = "Get a new copy"
+  public static let useCopyLabel = "Use this copy"
   public static let chooseAnotherFolderLabel = "Choose another folder"
   public static let reportBugLabel = "Report a bug"
   public static let checksAgainNote = "Talos checks again every few seconds. You can also try now."
@@ -161,6 +165,7 @@ public struct SetupFailure: Equatable, Sendable {
   public var primary: Primary? {
     switch kind {
     case .folderNeedsUpdate: return .updateIt
+    case .copyFound: return .getFresh
     case .folderRefused, .other: return nil
     default: return .tryAgain
     }
@@ -171,6 +176,7 @@ public struct SetupFailure: Equatable, Sendable {
     switch primary {
     case .tryAgain: return Self.tryAgainLabel
     case .updateIt: return Self.updateItLabel
+    case .getFresh: return Self.getFreshLabel
     case nil: return nil
     }
   }
@@ -218,6 +224,13 @@ public struct SetupFailure: Equatable, Sendable {
     SetupFailure(
       kind: .versionCheck, log: log, heading: "Talos couldn\u{2019}t check Claude",
       sentence: "Nothing is lost. Press Try again. If it stops again, use Report a bug.")
+  }
+
+  public static func copyFound(dir: String) -> SetupFailure {
+    SetupFailure(
+      kind: .copyFound, dir: dir, log: "a recorded copy of Talos was not accepted: \(dir)", heading: "Which copy of Talos?",
+      sentence: "There is a copy of Talos on this Mac already. Did you put it there yourself? Then you can use it. If not, get a new one. "
+        + "The copy that is there stays as it is.", lines: [dir])
   }
 
   public static func needsChoice(log: String, sentence: String? = nil) -> SetupFailure {

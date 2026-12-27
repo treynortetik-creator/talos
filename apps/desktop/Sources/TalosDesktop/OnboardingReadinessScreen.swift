@@ -33,7 +33,7 @@ struct ReadinessScreen: View {
             // gone once Talos starts: a sheet must not sit over the next screen
             if flow.claude == .ready, flow.start == .idle { PastChatsRow(actions: actions) }
           }
-          if !flow.choseLocalSetup, !flow.restored, flow.start == .idle { muted(OnboardingCopy.phoneNext, size: 14) }
+          if !flow.choseLocalSetup, !flow.restored, flow.start == .idle, !(flow.together && flow.signIn == .waiting) { muted(OnboardingCopy.phoneNext, size: 14) }
           if let note = extras.oldRelayNote {
             Text(note).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("old-server-note")
@@ -41,8 +41,9 @@ struct ReadinessScreen: View {
           if flow.start == .starting {
             HStack(spacing: 10) {
               OBSpinner(size: 20)
-              Text(OnboardingCopy.startConnecting).font(OB.body(15, .medium))
+              Text(flow.stopping ? OnboardingCopy.stoppingStart : OnboardingCopy.startConnecting).font(OB.body(15, .medium))
             }
+            if extras.stopFailed { Text(MacAgentNowText.stopFailed).font(OB.body(14)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true) }
           }
         }
       }
@@ -51,8 +52,11 @@ struct ReadinessScreen: View {
       .padding(.top, 24)
       .frame(maxHeight: .infinity, alignment: .top)
     } footer: {
-      // Back is not offered while Talos starts: the start would be left running behind it
-      if flow.start != .starting {
+      // Back is not offered while Talos starts: the start would be left running behind it. Stop ends it.
+      if flow.start == .starting {
+        Button(OnboardingCopy.stopStart, action: actions.stopStart).buttonStyle(PillStyle(kind: .outline, padding: 20)).disabled(flow.stopping)
+          .accessibilityIdentifier("stop-start")
+      } else {
         Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       }
       Spacer()
@@ -65,7 +69,9 @@ struct ReadinessScreen: View {
         Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
           .disabled(extras.replacing)
       } else {
-        if !flow.startEnabled, flow.start == .idle { Text(OnboardingCopy.readinessStartHint).font(OB.body(13)).foregroundStyle(OB.muted) }
+        if !flow.startEnabled, flow.start == .idle, flow.loadingLine == nil { Text(OnboardingCopy.readinessStartHint).font(OB.body(13)).foregroundStyle(OB.muted) }
+        // no default key: it takes a press on the button itself
+        if flow.signInDoubt { Button(OnboardingCopy.startAnyway, action: actions.startAnyway).buttonStyle(PillStyle(kind: .outline, padding: 20)) }
         Button(OnboardingCopy.startButton, action: actions.startTalos)
           .buttonStyle(PillStyle()).keyboardShortcut(.defaultAction).disabled(!flow.startEnabled)
       }
@@ -129,6 +135,9 @@ struct ReadinessScreen: View {
       if flow.signIn != .waiting {
         Button(OnboardingCopy.signInButton, action: actions.signIn).buttonStyle(PillStyle(height: 36, padding: 16, size: 13))
       }
+    case .ready where flow.offersSignInAgain:
+      Button(OnboardingCopy.signInAgainButton, action: actions.signIn)
+        .buttonStyle(PillStyle(kind: flow.signInDoubt ? .primary : .outline, height: 36, padding: 16, size: 13))
     default: EmptyView()
     }
     }
@@ -169,6 +178,8 @@ struct ReadinessScreen: View {
               .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
           }
         }
+        // the page opened by itself: the way out for somebody without a plan stands here too
+        if flow.together { noPlan }
       case .failed(let m):
         Text(m).font(OB.body(13)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
         noPlan

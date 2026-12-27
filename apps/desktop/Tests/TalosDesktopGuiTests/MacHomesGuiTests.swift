@@ -141,7 +141,9 @@ struct EditMenuGuiTests {
     // of its own (so, running for real, it goes down the responder chain), and send its action to the web view's responder.
     let paste = try #require(allMenuItems(NSApp.mainMenu!).first { $0.keyEquivalent == "v" && $0.keyEquivalentModifierMask == .command })
     #expect(paste.target == nil && paste.action == #selector(NSText.paste(_:)))
-    #expect(NSApp.sendAction(paste.action!, to: w.firstResponder, from: paste), "the page's view takes paste:")
+    await pump(0.6)
+    // where the window did become the key window, AppKit has routed it already: by hand as well, the word would stand there twice
+    if await value() == "" { #expect(NSApp.sendAction(paste.action!, to: w.firstResponder, from: paste), "the page's view takes paste:") }
     await pump(0.6)
     let got = await value()
     #expect(got == word, "Cmd-V pasted into the page: '\(got)'")

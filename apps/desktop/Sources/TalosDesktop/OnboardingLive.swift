@@ -30,9 +30,8 @@ enum OnboardingLive {
     }
   }
 
-  /// Welcome's choice is kept from the press of Get started and shown again after a quit. Once the folder is ready `desktop.json` has it,
-  /// and is read first: Settings may have changed it since. There a choice goes the way Settings' own does, and only when the owner moved
-  /// the menu: pressing Get started on what Welcome opened with never replaces a custom setting from Advanced.
+  /// How much the agent asks is kept from the press of Get started and stands after a quit. Once the folder is ready `desktop.json` has it,
+  /// and is read first: Settings may have changed it since. Pressing Get started never replaces a custom setting from Advanced.
   static func wirePermissionMode(
     _ deps: inout OnboardingCoordinator.Deps, userHome: String, model: SupervisorController, use: @escaping (PermissionMode) -> Void
   ) {
@@ -67,6 +66,9 @@ enum OnboardingLive {
     deps.provision = { progress, tools, ignoreSpace in
       await provision(agent: agent, progress: progress, tools: tools, ignoreSpace: ignoreSpace, schedulerNote: { model.notice = $0 })
     }
+    // Apple's own install, on a build that needs it, keeps the page to itself
+    deps.loadsTogether = { !needsAppleTools }
+    deps.getClaude = { await agent.getClaude() }
     deps.isOnline = { await Reachability.githubAnswers() }
     deps.log = { DesktopLog.setup($0) }
     deps.updateFolder = { dir in
@@ -78,6 +80,8 @@ enum OnboardingLive {
       agent.path = chosen
       return true
     }
+    deps.useFoundCopy = { agent.acceptShown() ? nil : failure(agent.step) }
+    deps.getFreshCopy = { agent.getFreshCopy() }
     // there is no Talos window yet to report from: a sheet says what to send and where it is
     deps.reportBug = { SetupReportSheet.present(talosWindow: web.hasRelay, openTalos: { web.show() }) }
     deps.checkSignIn = { await signInCheck(model: model) }
@@ -109,6 +113,7 @@ enum OnboardingLive {
       dropRelay: { web.configure(relayUrl: "", configEnv: model.supervisor.currentConfig().env) })
     let mark = StartMark()
     deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer, mark: mark) }
+    deps.stopTalos = { await stopTalos(model: model) }
     deps.startNeedsSignIn = { mark.signedOut(FileManager.default.contents(atPath: model.workersHome + "/" + SdkMainStop.statusFile)) }
     deps.replaceHelper = { await model.retrySuperviseAgent() }
     deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step, talosHome: model.workersHome) }
@@ -163,6 +168,25 @@ enum OnboardingLive {
         },
         helperLine: { SuperviseAgent.plainProblemLine(SuperviseAgentHost.shared.lastProblem) })
     }
+  }
+
+  /// Stop, pressed while Talos starts: the same Stop as "My agent now"'s. A helper that is only just coming up does not take it at once, so it
+  /// is asked again for as long as a start on its way to it is. false: it was never taken.
+  static func stopTalos(model: SupervisorController, tries: Int = 30, gap: TimeInterval = 1) async -> Bool {
+    let place = model.agentPlace
+    if place.stopsWindow { model.stop() }
+    guard place.stopsHelper else { return true }
+    let host = SuperviseAgentHost.shared
+    let config = model.configNow
+    let home = SupervisorController.talosHome(cfg: config, env: model.launchEnv)
+    for _ in 0..<tries {
+      if !host.stopping {
+        let ok = await withCheckedContinuation { done in host.stopSdkMain(config: config, home: home) { done.resume(returning: $0) } }
+        if ok { return true }
+      }
+      try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+    }
+    return false
   }
 
   /// What a start of the setup notes when it begins, so its failure can be read as its own: when it began and the launch the helper's status
@@ -283,6 +307,11 @@ enum OnboardingLive {
     return try? h.readToEnd()
   }
 
+  /// How this build gets Talos's code needs Apple's developer tools.
+  static var needsAppleTools: Bool {
+    SourceRoute.decide(expectedSourceSHA256: Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String, safeGit: nil).needsDeveloperTools
+  }
+
   /// Talos's code and tools, then the agent's folder (its one installer run adds the scheduler too). Each step is the existing one; this reports how far it is.
   static func provision(
     agent: AgentFolderFlow, progress: @escaping @Sendable (Int) -> Void, tools: @escaping @Sendable (OnboardingCoordinator.ToolsSignal) -> Void,
@@ -291,10 +320,7 @@ enum OnboardingLive {
     // Apple's installer refuses when the Mac is short of room (it asked for 19.18 GB on macOS 26, less on 15): ask the owner to make room BEFORE
     // triggering it, never after it has put its own error on screen
     // (only the git route installs them: the release's tarball route, which a shipped app has, never triggers Apple's installer)
-    let routeNeedsTools = SourceRoute.decide(
-      expectedSourceSHA256: Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String, safeGit: nil
-    ).needsDeveloperTools
-    if !ignoreSpace, routeNeedsTools, !CloneProvisioner.commandLineToolsInstalled(),
+    if !ignoreSpace, needsAppleTools, !CloneProvisioner.commandLineToolsInstalled(),
       let have = ToolsSpace.shortfall(available: ToolsSpace.availableBytes(home: NSHomeDirectory()))
     {
       return .needSpace(have: have)
@@ -336,7 +362,7 @@ enum OnboardingLive {
       return .stopped(SetupFailure.fromProvisionStep(failed, log: message))
     case .stopped(let failure): return .stopped(failure)
     case .failed(let message): return .stopped(.needsChoice(log: message))
-    case .confirmClone: return .stopped(.needsChoice(log: "a recorded copy of Talos was not accepted"))
+    case .confirmClone(let clone, _): return .stopped(.copyFound(dir: OnboardingCoordinator.shownPath(clone, userHome: NSHomeDirectory())))
     default: return .stopped(.needsChoice(log: "setup ended in an unexpected state"))
     }
   }

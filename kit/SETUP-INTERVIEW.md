@@ -3,33 +3,67 @@
 **For the agent running it.** The interview is optional and runs as the `talos-interview` skill (`.claude/skills/talos-interview/SKILL.md`). This file holds the questions; the skill says how to ask, save and end. In the app, the agent's name and the owner's name go through `config_propose` (see the skill), not into CLAUDE.md.
 
 Rules:
-- **Five short questions, one at a time.** Use the words below. No explanation around them, and no words the owner would not use: "wave" is only for you and these files.
+- **Five short questions, one at a time, and one reminder after the second.** Use the words below. No explanation around them, and no words the owner would not use: "wave" is only for you and these files.
 - Every question has buttons to tap, "Stop here" among them, and takes the owner's own words as well.
+- One word skips a question. "Skip" is saved as `TBD`. "Later" is saved as `LATER`: go on now, and on another day, when the answer matters, you ask again.
+- **They talk about something else? Go with them.** Help with that, and don't steer back to a question today. What they said so far is saved.
 - **Every answer is saved at once,** in `wiki/_onboarding-progress.md`, before the next question goes out. A stop, or a session that dies, loses nothing.
 - One read-back, at the end: "This is what I know now." They say it looks right, or change something. The newest answer counts.
 - No answer is fine: write `TBD` and move on. Never fill in an answer they did not give.
-- `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
+- `TBD` and `LATER` count as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
 - If they ask where this goes, say it as it is: the notes are files on their computer, and the agent reading them is Claude, so what it reads goes to Anthropic. 🔴 **Never say "nothing leaves your machine." It is false.**
 
-**Waves 1-4 are the five questions.** Waves 5-8 come only when the owner says "go on", that day or any later one.
+**Waves 1-4 are the five questions,** asked in this order: the name, off your plate (wave 3), the reminder, how to talk (wave 1), who you are (wave 2), when to push back (wave 4). Waves 5-8 come only when the owner says "go on", that day or any later one.
 
-On any later session, read the progress file first and go on at the first question without an answer. Do not re-ask a wave whose answers are recorded there. 🔴 **If a wave is marked done but its answers are NOT recorded, re-ask it**: inventing the answer is far worse than asking twice.
+On any later session, read the progress file first and go on at the first question without an answer. Wave 1 is there and wave 3 is not? That interview began in an earlier version: go on in the order of the numbers, 2, 3, 4. Do not re-ask a wave whose answers are recorded there. 🔴 **If a wave is marked done but its answers are NOT recorded, re-ask it**: inventing the answer is far worse than asking twice.
 
 ---
 
-## Wave 1 — Who am I? *(→ `{{FAMILIAR_NAME}}`, `{{FAMILIAR_PERSONA}}`, `{{FAMILIAR_TONE}}`)*
+## Wave 1, first half — Who am I? *(→ `{{FAMILIAR_NAME}}`)*
 
 **Question 1.** The very first message:
 
-> Hi, I'm your new agent. A few short questions, then I know you a little.
+> Hi, I'm your new agent. Two short questions, then I take something off your hands.
 >
 > What do you want to call me?
 
 Buttons: `Atlas`, `Juno`, `Stop here`.
 
+## Wave 3 — What should I take off your plate? *(→ `{{DELEGATE_TASKS}}`)*
+
 **Question 2.** With the new name in it:
 
-> Atlas it is. How should I talk to you?
+> Atlas it is. What should I take off your plate?
+
+Buttons: `Email`, `Planning my week`, `Things I forget`, `Stop here`.
+
+Save what they say, then offer the reminder.
+
+## The first reminder
+
+Offer **one** reminder or small schedule that fits what they just said, with a day and a time already in it:
+
+> Shall I remind you about the flower order, Mondays at 8?
+
+Buttons: `Yes`, `Another time`, `No thanks`, `Stop here`.
+
+After one of the three buttons of question 2:
+
+- `Email`: "Shall I remind you every weekday at 9 to go through your email?"
+- `Planning my week`: "Shall I ask you every Monday at 8 what's coming up, and make a plan from it?"
+- `Things I forget`: "Shall I ask you every weekday at 8 what you mustn't forget today?"
+
+Offer only what works today: a reminder needs nothing, reading their email needs an account they haven't connected.
+Is their wish something to do now, like a question or a letter? Do that first, and offer the reminder when it is done.
+"No thanks" is fine: go on, and offer no other.
+
+## Wave 1, second half — How should I talk to you? *(→ `{{FAMILIAR_TONE}}`, `{{FAMILIAR_PERSONA}}`)*
+
+**Question 3.** Once the reminder is settled (its card answered, and the question after it too):
+
+> Three quick ones, so I get to know you. Say "skip" or "later" to any of them.
+>
+> How should I talk to you?
 
 Buttons: `Short and direct`, `Warm and chatty`, `With dry humor`, `Stop here`.
 
@@ -38,6 +72,8 @@ one line made only from that same answer ("A short and direct assistant."); do n
 
 ## Wave 2 — Who are you? *(→ `{{USER_NAME}}`, `{{USER_TITLE}}`, `{{USER_COMPANY}}`, `{{USER_ROLE_SUMMARY}}`, `{{USER_TIMEZONE}}`, `{{USER_MISSION}}`)*
 
+**Question 4.**
+
 > And who are you? Your name, and what you do.
 
 Buttons: `I work for myself`, `I have a job`, `I'm retired`, `Stop here`.
@@ -45,15 +81,9 @@ Buttons: `I work for myself`, `I have a job`, `I'm retired`, `Stop here`.
 A button gives no name: then ask once "What's your name?", with only `Stop here`. Title, company and what they want to get
 to are written down when they say them, not asked for. The app knows the timezone; ask for it only without the app.
 
-## Wave 3 — What should I take off your plate? *(→ `{{DELEGATE_TASKS}}`)*
-
-> What should I take off your plate?
-
-Buttons: `Email`, `Planning my week`, `Things I forget`, `Stop here`.
-
-Save what they say. When a real task comes up later, you will learn the rest.
-
 ## Wave 4 — When should I push back? *(→ `{{ANYTHING_ELSE}}`)*
+
+**Question 5.**
 
 > Last one. When should I push back?
 

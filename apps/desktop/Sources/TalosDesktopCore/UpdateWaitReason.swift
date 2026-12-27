@@ -45,6 +45,8 @@ public enum UpdateWaitReason: Equatable, Sendable {
   case draftPartial
   case draftCannotKeep
   case draftUnchanged
+  /// #2115: too little free memory to install (AutoUpdaterMemory.swift).
+  case memoryLow
 
   /// A token no case above writes; kept as it came.
   case unrecognized(String)
@@ -92,6 +94,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
     case .draftPartial: return "partial"
     case .draftCannotKeep: return "cannot_keep"
     case .draftUnchanged: return "draft unchanged for 2 hours; keeping a copy"
+    case .memoryLow: return "memory is low"
     case .unrecognized(let text): return text
     }
   }
@@ -102,6 +105,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
       .mainNeedsOwner, .mainUnreadable, .mainBusy, .mainDraft, .mainKeys, .threadRestartUnderWay, .processListUnreadable,
       .threadProcessListUnreadable, .ownerWrote, .setupInUse, .appNotHealthy, .mainWouldNotRestart, .interruptedListNotSaved, .draftCopyNotKept,
       .switchedOff, .notQuiet, .quietLooks, .draftPartialOrUnreadable, .draftPartial, .draftCannotKeep, .draftUnchanged,
+      .memoryLow,
     ]
 
   public init(logToken text: String) {
@@ -204,6 +208,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
     case .ownerWrote: return Self.typing
     case .setupInUse: return Words(clause: "you are setting up Talos", headline: "Waiting: you are setting up Talos")
     case .draftUnchanged: return Self.draftElsewhere
+    case .memoryLow: return Words(clause: "this Mac is low on memory", headline: "Waiting: this Mac is low on memory")
     case .mainUnreadable, .mainBusy, .processListUnreadable, .appNotHealthy, .interruptedListNotSaved, .draftCopyNotKept, .switchedOff,
       .notQuiet, .quietLooks, .draftPartialOrUnreadable, .draftPartial, .draftCannotKeep:
       return Self.busy

@@ -22,6 +22,7 @@ import { noteSharedPage } from './trust.ts'
 export function bumpLastOwnerTs(ctx: BridgeContext, ts: string): void {
   const prev = ctx.store.kvGet('last_owner_ts')
   if (prev === undefined || !(Date.parse(prev) > Date.parse(ts))) ctx.store.kvSet('last_owner_ts', ts)
+  ctx.browser?.wake() // the thread may need it: closed only to free memory (browser/view.ts)
 }
 
 /**

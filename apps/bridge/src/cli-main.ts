@@ -11,7 +11,7 @@ import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
 import { CHANNEL_OFF_TEXT, launchEnv } from './claude-env.ts'
-import { BridgeRefusedError, BridgeRelay, proofFromEnv, type RelayCalls } from './cli-link.ts'
+import { BridgeRefusedError, BridgeRelay, callBridge, proofFromEnv, type RelayCalls } from './cli-link.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
 import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { checkCodex, runCodex } from './codex.ts'
@@ -1613,6 +1613,25 @@ export async function runCli(
         return await (await import('./last-good.ts')).restoreLastGood(rest, io, envOverride) // normally dispatched by cli.ts
       case 'rollback':
         return await (await import('./rollback.ts')).runRollback(rest, io, envOverride, deps.rollback) // normally dispatched by cli.ts, which loads without this file
+      case 'browser': {
+        if ((rest[0] !== 'rest' && rest[0] !== 'wake') || rest.length > 1)
+          throw new CliError('usage: talos-app browser rest|wake')
+        if (rest[0] === 'wake') {
+          await callBridge(paths(env.home).hubSock, 'browser_wake', {})
+          break
+        }
+        const answer = await callBridge(paths(env.home).hubSock, 'browser_rest', {})
+        // the app reads these words for its log (SupervisorRecovery.swift)
+        io.out((answer as { rested: boolean }).rested ? 'closed the Talos browser for a while' : 'nothing was closed')
+        break
+      }
+      case 'threads': {
+        if (rest[0] !== 'rest' || rest.length > 1) throw new CliError('usage: talos-app threads rest')
+        const answer = await callBridge(paths(env.home).hubSock, 'threads_rest', {})
+        // the app reads the names after "waiting:" and leaves those threads alone (SupervisorRecovery.swift)
+        io.out(`waiting: ${(answer as { waiting: string[] }).waiting.join(' ')}`.trim())
+        break
+      }
       case 'post':
         await cmdPost(env, rest, io)
         break

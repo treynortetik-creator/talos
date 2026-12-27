@@ -5,16 +5,22 @@ import Foundation
 public struct RelayTrouble: Equatable, Sendable {
   public var reason: String
   public var fix: String
+  /// The company's network says no (the bridge's `network_blocks`): nothing that a few minutes change.
+  public var networkBlocks = false
 
-  public init(reason: String, fix: String) {
+  public init(reason: String, fix: String, networkBlocks: Bool = false) {
     self.reason = reason
     self.fix = fix
+    self.networkBlocks = networkBlocks
   }
+
+  /// What the page says about it, when there is a request for the company's IT team.
+  public func networkAsk(host: String?) -> NetworkAsk? { JoinCopy.forIT(fix, host: host).map { NetworkAsk(reason: reason, ask: $0) } }
 
   /// nil from an older bridge, and for anything that is not two short single lines: the menu then says only that it can't reach the server.
   static func decode(_ raw: Any?) -> RelayTrouble? {
     guard let o = raw as? [String: Any], let reason = line(o["reason"]), let fix = line(o["fix"]) else { return nil }
-    return RelayTrouble(reason: reason, fix: fix)
+    return RelayTrouble(reason: reason, fix: fix, networkBlocks: o["cause"] as? String == "network_blocks")
   }
 
   private static func line(_ raw: Any?) -> String? {
@@ -22,6 +28,16 @@ public struct RelayTrouble: Equatable, Sendable {
       !s.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) })
     else { return nil }
     return s
+  }
+}
+
+/// Why the company's network keeps this Mac off the server, and the request for its IT team (`network` in `mac_agent_now`).
+public struct NetworkAsk: Equatable, Sendable {
+  public var reason: String
+  public var ask: String
+  public init(reason: String, ask: String) {
+    self.reason = reason
+    self.ask = ask
   }
 }
 

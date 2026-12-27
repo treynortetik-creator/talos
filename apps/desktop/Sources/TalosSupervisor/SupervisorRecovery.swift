@@ -401,6 +401,36 @@ extension Supervisor {
     q.sync { config.notifyThread ?? CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json")).defaultThread }
   }
 
+  /// #2115: `talos-app threads rest`: the bridge asks the threads without a terminal to park if they are at rest. Returns the threads that
+  /// wait for the owner's answer, which must not be parked; nil when the bridge did not say. Blocking; never from the main thread.
+  public func restIdleThreads() -> Set<String>? {
+    guard let out = restCommand("threads"), let line = out.split(separator: "\n").last(where: { $0.hasPrefix("waiting:") }) else { return nil }
+    return Set(line.dropFirst("waiting:".count).split(separator: " ").map(String.init))
+  }
+
+  /// #2115: `talos-app browser rest`: the live bridge closes its own browser politely and keeps it closed for a while. A bridge that
+  /// does not answer leaves the browser as it is: the app never signals a browser itself. Blocking; never from the main thread.
+  public func restManagedBrowser() { _ = restCommand("browser") }
+
+  /// `talos-app browser wake`: the update was put off, so the bridge opens the browser again. Blocking; never from the main thread.
+  public func wakeManagedBrowser() { _ = restCommand("browser", "wake") }
+
+  /// `talos-app <what> rest`: what it printed (it says there what it did), or nil when it failed.
+  private func restCommand(_ what: String, _ verb: String = "rest") -> String? {
+    let (found, env) = q.sync { () -> ((command: [String]?, why: String), [String: String]) in
+      var env = launchEnv()
+      env["TALOS_APP_HOME"] = talosAppHome
+      return (resolveTalosApp(env: env, fromAgentFolder: false), env)
+    }
+    guard let cmd = found.command else {
+      q.sync { audit("\(what)_\(verb)_skipped", ["why": found.why]) }
+      return nil
+    }
+    let r = ProcessRunner.run(cmd + [what, verb], env: env, timeout: 30)
+    q.sync { audit("\(what)_\(verb)", ["ok": r.ok ? "1" : "0", "said": String(r.out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))]) }
+    return r.ok ? r.out : nil
+  }
+
   /// `talos-app post <thread> <text>` for a thread session's notice (a worker waiting on a prompt). Blocking, so callers run it
   /// off the main thread and off the worker queue. Returns whether it was sent; a missing `talos-app` is a no, and the audit
   /// log says which.

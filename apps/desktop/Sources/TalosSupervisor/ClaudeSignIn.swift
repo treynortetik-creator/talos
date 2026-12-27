@@ -88,7 +88,13 @@ public enum ClaudeSignIn {
       let c = await checkCancellable(claude: claude, env: env, timeout: statusTimeout)
       if Task.isCancelled { return .cancelled }
       if c != .unknown { answered = true }
-      if c == .signedIn && (!needed || (ended && login.exitCode == 0)) { return .signedIn }
+      if c == .signedIn && (!needed || (ended && login.exitCode == 0)) {
+        // status says yes a moment before the login has saved everything. Ended in the middle of that it leaves Claude Code's config lock
+        // behind, which nobody may take over for 10 s, and the agent's first start wants it within 4: so it may end by itself
+        let patience = Date().addingTimeInterval(3)
+        while login.isRunning, Date() < patience, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+        return .signedIn
+      }
       // The login ended (the owner closed the page, a wrong code, or it failed) and status still says no: say so now. A status that
       // did not answer is not a no: keep asking until the time is up.
       if ended && (c == .notSignedIn || (needed && login.exitCode != 0)) { return .loginEndedNotSignedIn }

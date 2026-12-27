@@ -282,6 +282,8 @@ export const NativeCaptureAck = msg('capture_ack', {
 export const SHELL_FEATURE_MAC_SETTINGS = 'mac-settings'
 /** The feature the page lists in its `ready` when it draws the group. */
 export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
+/** Listed beside it by a page that takes `network` in `mac_agent_now`; an older page would refuse the whole message. */
+export const WEB_FEATURE_NETWORK_ASK = 'network-ask/1'
 /** The text sizes of the web's own control (apps/web/src/lib/theme.ts `TextSize`). */
 export const MAC_SETTINGS_TEXT_SIZES = ['default', 'large', 'larger', 'largest'] as const
 
@@ -689,10 +691,12 @@ export const MAC_AGENT_NOW_ROOM = { min: 60, max: 200 } as const
  * What the page may know about "My agent now": whether the person's own Stop keeps the agent of this Mac off, so that no notice of the page
  * calls it disconnected or offers a restart that would be refused; and how high its part wants to be, absent until it was drawn once. Sent after `ready` and whenever it changes. It starts nothing: Start
  * stands in the part the Mac app draws.
+ * `network`: the agent of this Mac is off the server because of the company's network: why, and the request for its IT team.
  */
 export const NativeMacAgentNow = msg('mac_agent_now', {
   stopped: z.boolean(),
   height: z.number().int().min(MAC_AGENT_NOW_ROOM.min).max(MAC_AGENT_NOW_ROOM.max).optional(),
+  network: z.strictObject({ reason: z.string().min(1).max(200), ask: z.string().min(1).max(500) }).optional(),
 })
 
 export const NATIVE_TO_WEB = {

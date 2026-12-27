@@ -215,6 +215,12 @@ export async function prepareCard(
       : v.preview
   const final = fromChronosChange(v.normalized, split.threadId, split.memory)
   const now = this.iso()
+  const reminder =
+    final.op === 'create' &&
+    o.proposedBy === 'agent' &&
+    !o.sessionName &&
+    runsInSession(final.draft) &&
+    this.lastGood?.schedules.some((j) => j.runner === 'session') === false
   let card: CardT
   try {
     card = composeScheduleCard(final, preview, approved, {
@@ -235,6 +241,7 @@ export async function prepareCard(
       ...(o.reason ? { reason: o.reason } : {}),
       ...(o.supersedes ? { supersedes: o.supersedes } : {}),
       ...(o.sessionName ? { sessionName: o.sessionName } : {}),
+      ...(reminder ? { reminder } : {}),
       chronosMemory: this.chronosMemoryState(),
     })
   } catch (e) {
@@ -374,6 +381,9 @@ export async function endCard(
     void postSystemNotice(ctx, cardProblemLine(row.binding.title, text, row.resolution), {
       thread: cardThread(ctx, row),
     }).catch(() => {})
+  // Without a relay no card shows how it ended: the chat on this Mac says it, and a yes nobody gave is seen there too
+  if (ok && !ctx.env.relayUrl)
+    void postSystemNotice(ctx, `${row.binding.title}. ${text}`, { thread: cardThread(ctx, row) }).catch(() => {})
   await ctx.transport
     .sendDurable(
       cardUpdateFrame(this.now(), {

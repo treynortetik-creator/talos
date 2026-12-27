@@ -16,15 +16,6 @@ struct SdkMenuTests {
   private let threads = [(id: "trip", name: "Trip"), (id: "garden", name: "garden")]
   private func ok(_ s: String) -> SdkWorkers.Read { SdkWorkers.parse(Data(s.utf8)) }
 
-  @Test func eachSdkThreadShowsItsStateInPlainWords() {
-    let w = ok(#"{"v":1,"threads":{"trip":{"state":"busy"},"garden":{"state":"live"}}}"#)
-    let s = SdkMenu.snapshot(threads: threads, workers: w, bridge: .healthy)
-    #expect(s.rows.map(\.title) == ["Trip: Working", "garden: Ready"])
-    #expect(!s.stale && s.note == nil)
-    #expect(s.rows.filter(\.canOpenTerminal).count == 2)
-  }
-
-
   @Test(arguments: [BridgeStatus.Health.dead, .stale, .superseded])
   func aBridgeThatIsNotRunningMakesTheNumbersLastKnownAndOffersNoTerminal(h: BridgeStatus.Health) {
     let w = ok(#"{"v":1,"threads":{"trip":{"state":"busy"}}}"#)

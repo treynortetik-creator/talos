@@ -22,6 +22,7 @@ export const COPY = {
   filters: 'Show only',
   search: 'Search jobs',
   filterEmpty: 'No job matches.',
+  upkeepGroup: "Talos's own upkeep",
   groupFailed: 'a job failed',
   editJob: 'Edit {name}',
   edit: 'Edit',

@@ -36,6 +36,10 @@ const MAX_EXPIRY_S = 604_800
 /** Cards a call is replacing right now: a second call cannot replace the same card while the first is in flight. */
 const superseding = new Set<string>()
 
+/** Without a relay no app shows a card: said at once, so the agent doesn't wait a day for an answer nobody can give. */
+const NO_CARDS_HERE =
+  "Nothing was asked and nothing is approved: cards can't be shown here. Don't do it another way. Tell the owner in the chat, in one or two plain sentences, what you wanted to do, and what works instead: you get it ready and they do the last step themselves (you write the message, they send it), or a safer way that needs no approval. If they want to approve such things here later, they need an invite link: Settings, This Mac, Accounts. A yes in the chat doesn't approve it."
+
 /** Tells the app that a card the ledger has just retired is closed. */
 function withdraw(ctx: BridgeContext, id: string) {
   ctx.expiry?.cancel(id)
@@ -209,6 +213,7 @@ export const card: ToolRecord = {
         }
         cliFieldsOut = cliFields(parsedCli.argvs, notes)
       }
+      if (!ctx.env.relayUrl && !alwaysAllowedNow(ctx, args.kind)) throw new ToolError(NO_CARDS_HERE)
       const attachments = await uploadAll(ctx, (attachmentPaths as string[] | undefined) ?? [])
       // the thread may have been archived while the files uploaded (issue 1988): no pending card in a thread the owner cannot see
       postThreadArg(ctx, args)
@@ -269,6 +274,7 @@ export const card: ToolRecord = {
       const always = alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config)
       // except where a restart left it unknown whether this went out already (a card's outcome, or a job's step): the owner is asked
       const unsure = always ? (again.ask ? ASKED_AGAIN : stepCutOff(ctx, threadId)) : undefined
+      if (!ctx.env.relayUrl && (!always || unsure)) throw new ToolError(NO_CARDS_HERE)
       if (unsure) c.summary = unsure
       c.payload_hash = payloadHash(bindingFrom(c))
       // From here to `ledger.create` (or to the close of the old card, for a pass without a card) there is no await: the supersede

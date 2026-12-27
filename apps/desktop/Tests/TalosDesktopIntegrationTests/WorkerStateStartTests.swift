@@ -48,7 +48,7 @@ struct WorkerStateStartTests {
     #expect(inject.hasPrefix("f='\(hookDir)/thread-state.py'; ") && inject.contains(" inject '\(r.agentDir)' "))
     #expect(commands(json, "PreCompact").first?.contains(" save '\(r.agentDir)' ") == true)
     let allow = (json["permissions"] as? [String: Any])?["allow"] as? [String] ?? []
-    #expect(allow == ["Edit(/\(r.agentDir)/threads/trip.state.md)"], "\(allow)")
+    #expect(allow == ["Edit(/\(r.agentDir)/threads/trip.state.md)", "mcp__talos-app__no_answer"], "\(allow)")
     // the flag is in the environment the worker process really got (the fake claude writes it down)
     #expect(r.lines(r.envLog + ".trip").contains("TALOS_APP_THREAD_STATE=1"), "\(r.lines(r.envLog + ".trip"))")
     #expect(!auditLines(r).contains { $0.contains("worker_state_seed_failed") })
@@ -79,7 +79,7 @@ struct WorkerStateStartTests {
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     let json = try settings(r)
     #expect(commands(json, "SessionStart").isEmpty && commands(json, "PreCompact").isEmpty)
-    #expect(((json["permissions"] as? [String: Any])?["allow"]) == nil)
+    #expect((json["permissions"] as? [String: Any])?["allow"] as? [String] == ["mcp__talos-app__no_answer"])
     let env = r.lines(r.envLog + ".trip")
     #expect(!env.isEmpty, "control: the worker's environment was recorded")
     #expect(!env.contains { $0.hasPrefix("TALOS_APP_THREAD_STATE") })
