@@ -5,8 +5,9 @@ import { useTalos, useTalosShallow } from '../../lib/client.ts'
 import { useShownThread } from '../../lib/threadWindow.ts'
 import { placedAt } from '../cards/logic.ts'
 import { useRelayNow } from '../cards/util.ts'
+import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { collapseNoticeBursts } from './noticeBursts.ts'
-import { isAhead, orderTimelineRows, type Row } from './timelineRows.ts'
+import { answeredNotices, isAhead, orderTimelineRows, type Row } from './timelineRows.ts'
 import { useWaitingKey } from './waitingCards.ts'
 import { useWaitingEditStore } from './waitingEditStore.ts'
 
@@ -31,13 +32,17 @@ export function useTimelineRows(threadId: string): TimelineRows {
     [messages, cards, now],
   )
   const inStrip = useWaitingEditStore((s) => ownValue(s.inStrip, threadId)) // they wait above the message box instead
+  const waitingSince = useWorkersStatus()?.threads.find((t) => t.thread_id === threadId)?.waiting?.oldest_at
+  const over = useMemo(() => answeredNotices(messages, waitingSince), [messages, waitingSince])
   // biome-ignore lint/correctness/useExhaustiveDependencies: `lapsed` and `ahead` stand for `now`, which would re-sort every tick
   const rows = useMemo(
     () =>
       collapseNoticeBursts(
-        orderTimelineRows(messages, cards, now).filter((r) => !inStrip?.includes(r.message?.id ?? '')),
+        orderTimelineRows(messages, cards, now).filter(
+          (r) => !inStrip?.includes(r.message?.id ?? '') && !over.has(r.message?.id ?? ''),
+        ),
       ),
-    [messages, cards, lapsed, ahead, inStrip],
+    [messages, cards, lapsed, ahead, inStrip, over],
   )
   return { rows, messages, cards, waiting: useWaitingKey(rows, cards, now) }
 }

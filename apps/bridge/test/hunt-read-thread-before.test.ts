@@ -2,6 +2,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
+import { readThread } from '../src/tools/threads.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
@@ -48,13 +49,18 @@ test('read_thread paging back with `before` reaches every older message', async 
     text = await read(more)
   }
   const all = seen.join('\n')
-  for (const want of [
-    'what is on my plate',
-    'three things',
-    'send the invoice',
-    'book the dentist',
-    'renew the domain',
-    'thanks',
-  ])
+  for (const want of 'on my plate|three things|the invoice|the dentist|the domain|thanks'.split('|'))
     expect({ want, found: all.includes(want), pages: seen }).toEqual({ want, found: true, pages: seen })
+})
+
+test('a project reads what came since it became one; the rest only with `older`, which asks the owner', async () => {
+  const messages = ['01', '03'].map((d) => ({ id: d, author: 'agent', text: `day ${d}`, created_at: `2030-01-${d}` }))
+  const thread = { id: 'site', session_opts: { project: true, project_since: '2030-01-02' } }
+  const config = { config: { threads: [thread], default_thread: 'general' }, thread: () => thread }
+  const store = { page: () => ({ messages }), kvGet() {} }
+  const rest = { store, seen: { take: () => [] }, worker: { thread: 'site' }, refresh() {} }
+  const read = async (more: object) =>
+    (await readThread.handler({ config, ...rest } as never, { thread_id: 'site', ...more })).content[0]?.text
+  const seen = [await read({}), await read({ older: true })].map((x) => x?.match(/day 0\d/g)?.join())
+  expect(seen).toEqual(['day 03', 'day 01,day 03'])
 })

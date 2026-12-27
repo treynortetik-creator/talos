@@ -159,13 +159,54 @@ extension WebController {
   }
 
   /// The page reads what this app offers from its user agent, which is fixed when the view is made. The agent can come to this Mac later (setup
-  /// is finished) or leave it: then the page gets a new view, on the same address. Not while somebody has the window in front, where it would
-  /// take what they are doing away: at the page's next start then, or once another window is in front. True: this page is being replaced.
+  /// is finished) or leave it: then the page gets a new view, on the same address, at the page's next start or at a look (once a second).
+  /// Never while the page connects this Mac: what it waits for would be gone. After that a look may do it with the window in front too, once
+  /// nobody is in the middle of anything there; any other look only while another window is in front. A look also leaves a page alone that
+  /// holds something half done. True: replaced now.
   @discardableResult
   func followAgentPlace(atStart: Bool = false) -> Bool {
-    let here = MacSettingsBridge.agentRunsHere()
-    guard here != offersMacSettings, pageReady, signedIn, atStart || !windowIsKey else { return false }
-    offerMacSettings(here)
-    return true
+    guard placeChanged else {
+      connectingThisMac = false  // the page was replaced, or it is signed out: the connecting is over
+      return false
+    }
+    if webView?.url?.path == "/enroll" {
+      connectingThisMac = true
+      return false
+    }
+    if atStart {
+      offerMacSettings(!offersMacSettings)
+      return true
+    }
+    guard nobodyIsAtIt, !holdsSomethingOpen, let wv = webView else { return false }
+    wv.evaluateJavaScript(Self.halfDone) { [weak self] answer, _ in
+      // asked again: the page may have moved on while it answered
+      guard let self, answer as? Bool == false, self.isCurrentView(wv), self.placeChanged, wv.url?.path != "/enroll",
+        self.nobodyIsAtIt, !self.holdsSomethingOpen
+      else { return }
+      self.offerMacSettings(!self.offersMacSettings)
+    }
+    return false
   }
+
+  /// Another window is in front. Or the page has just connected this Mac, no terminal is open in it, and no key, click or scroll came for 3 s.
+  private var nobodyIsAtIt: Bool {
+    guard windowIsKey else { return true }
+    guard connectingThisMac, terminalRect == nil, shellPaneSlot == nil, let any = CGEventType(rawValue: ~0) else { return false }
+    return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 3
+  }
+
+  private var placeChanged: Bool { MacSettingsBridge.agentRunsHere() != offersMacSettings && pageReady && signedIn }
+
+  /// A sheet of the page, a question or file panel of this app, or a message on its way into the page.
+  private var holdsSomethingOpen: Bool {
+    (modalRect != nil && !modalIsComposer) || waitsForPage || NSApp.modalWindow != nil
+      || NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible }
+  }
+
+  /// Words or files not sent yet, a card with a choice made or its answer on the way, a setting being saved.
+  private static let halfDone = """
+    !!document.querySelector('.composer-chips, [aria-busy="true"], [data-card-primary]:disabled, article input:checked:enabled')
+      || [...document.querySelectorAll('textarea, input, [contenteditable="true"]')].some((e) => !e.readOnly && !e.disabled &&
+        !['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(e.type) && (e.value ?? e.textContent).trim() !== '')
+    """
 }

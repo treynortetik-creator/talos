@@ -5,8 +5,20 @@
 import table from '../tables/thread-folder-settings.json' with { type: 'json' }
 
 export const THREAD_FOLDER_SETTINGS_VERSION: number = table.version
-/** The env keys a project's settings may set, in every folder: Claude Code's own limits and switches. */
+/**
+ * The env keys a project's settings may set, in every folder: Claude Code's own limits and switches, and one switch of the kit's.
+ * TALOS_RECALL_RERANK, written by a session: at most its memory search sorts its hits another way or takes longer (it names no program, file or address).
+ */
 export const THREAD_FOLDER_ALLOWED_ENV: ReadonlySet<string> = new Set(table.allowedEnv)
+/** The only values a key of that list may have, where it is held to some. */
+export const THREAD_FOLDER_ENV_VALUES: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.entries(table.allowedEnvValues),
+)
+/** May a project's settings set this env key to this value? */
+export function threadFolderEnvAllowed(key: string, value: unknown): boolean {
+  if (!THREAD_FOLDER_ALLOWED_ENV.has(key) || !['string', 'number', 'boolean'].includes(typeof value)) return false
+  return THREAD_FOLDER_ENV_VALUES.get(key)?.includes(String(value)) ?? true
+}
 /** The top-level keys a folder other than the agent's may have. */
 export const THREAD_FOLDER_ALLOWED_KEYS: ReadonlySet<string> = new Set(table.allowedKeys)
 /** `permissions` keys outside the agent folder: rules that only take away. */

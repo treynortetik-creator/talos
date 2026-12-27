@@ -209,19 +209,20 @@ describe('S7: the dead-end screens have a button', () => {
     ['expired', 'This link expired'],
     ['denied', 'Your computer said no to this device'],
   ] as const) {
+    const deadEnd = async () => {
+      const { handlers } = renderPage()
+      if (name === 'expired') enrollment.next = ['expired']
+      await press(/^Continue/)
+      if (name === 'expired') return
+      await act(async () => {
+        for (const h of handlers) h({ device_id: 'dev_1', ok: false })
+      })
+    }
+
     it(`${name} in the Mac app: Start again asks the Mac for a new code`, async () => {
       shell.mac = true
       shell.features = [SHELL_FEATURE_NEW_PAIR_CODE]
-      const { handlers } = renderPage()
-      if (name === 'expired') {
-        enrollment.next = ['expired']
-        await press(/^Continue/)
-      } else {
-        await press(/^Continue/)
-        await act(async () => {
-          for (const h of handlers) h({ device_id: 'dev_1', ok: false })
-        })
-      }
+      await deadEnd()
       expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
       await press('Start again')
       expect(shell.sent).toEqual([{ type: 'new_pair_code' }])
@@ -230,31 +231,13 @@ describe('S7: the dead-end screens have a button', () => {
 
     it(`${name} in an older Mac app (no new-pair-code feature): no button that cannot work, the menu is named`, async () => {
       shell.mac = true
-      const { handlers } = renderPage()
-      if (name === 'expired') {
-        enrollment.next = ['expired']
-        await press(/^Continue/)
-      } else {
-        await press(/^Continue/)
-        await act(async () => {
-          for (const h of handlers) h({ device_id: 'dev_1', ok: false })
-        })
-      }
+      await deadEnd()
       expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
       expect(document.body.textContent).toContain('Connect this Mac…')
     })
 
     it(`${name} on a phone: a button to paste a new link`, async () => {
-      const { handlers } = renderPage()
-      if (name === 'expired') {
-        enrollment.next = ['expired']
-        await press(/^Continue/)
-      } else {
-        await press(/^Continue/)
-        await act(async () => {
-          for (const h of handlers) h({ device_id: 'dev_1', ok: false })
-        })
-      }
+      await deadEnd()
       await press('Paste a new link')
       expect(screen.getByRole('button', { name: 'Paste setup link' })).toBeTruthy()
     })

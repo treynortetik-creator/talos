@@ -44,7 +44,7 @@ grep -q 'a correct install passes verify-install.sh' "$T/self.out" && grep -q 'P
 grep -qi 'finish onboarding' "$R/memory/HANDOFF.md" && bad "HANDOFF still says 'finish onboarding'" || ok "HANDOFF does not push the interview"
 grep -qi 'interview is available' "$R/memory/HANDOFF.md" && ok "HANDOFF says the interview is available" || bad "HANDOFF does not mention the interview being available"
 grep -q 'talos:placeholder' "$R/CLAUDE.md" && bad "the rendered CLAUDE.md still carries the placeholder marker" || ok "the render has no placeholder marker"
-grep -q 'not_offered' "$R/wiki/_onboarding-progress.md" 2>/dev/null && ok "_onboarding-progress.md exists with state not_offered" || bad "_onboarding-progress.md missing or not not_offered"
+[ -s "$R/wiki/_onboarding-progress.md" ] && ! grep -q 'Interview state' "$R/wiki/_onboarding-progress.md" && ok "_onboarding-progress.md exists and names no state of its own" || bad "_onboarding-progress.md is missing or names a state"
 G="$T/vi"; copy_kit "$G"; mkdir -p "$G/.claude"; cp "$G/templates/dot-claude/settings.json" "$G/.claude/settings.json"
 python3 "$G/scripts/render-default.py" --into "$G" >/dev/null 2>&1
 ( cd "$G" && git init -q && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm day-zero ) >/dev/null 2>&1

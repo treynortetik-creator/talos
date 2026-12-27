@@ -25,7 +25,7 @@ import { folderName } from './folders.ts'
 import {
   type ControlOutcome,
   canRestartFailed,
-  missingFolder,
+  startFailureDetail,
   useThreadSessionsController,
   useThreadSessionView,
   workerLine,
@@ -104,9 +104,9 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
                 : `${placeWords("Your Mac isn't running thread agents right now, so", host)} ${agent} answers.`
               : workerLine(w, host, agent)}
           </p>
-          {!view.unsupported && missingFolder(w) && (
+          {!view.unsupported && startFailureDetail(w) && (
             <ShowDetails>
-              <code>{missingFolder(w)}</code>
+              <code>{startFailureDetail(w)}</code>
             </ShowDetails>
           )}
           {!view.unsupported && (

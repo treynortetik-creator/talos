@@ -19,7 +19,9 @@ out=""; while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift 2 ;; *) shift
 [ -n "\$out" ] && printf 'FAKEMODEL' > "\$out"
 exit 0
 FAKE
-chmod +x "$FB/curl"
+# the stand-in files pass the checksum (the sums are read from the script), unless they say DAMAGED
+printf '#!/bin/bash\nf="${*: -1}"; ! grep -q DAMAGED "$f" || { echo "0  $f"; exit 0; }\nn="$(basename "${f%%.part}")"; echo "$(grep -oE "$n [0-9a-f]{64}" "%s" | cut -d" " -f2)  $f"\n' "$KIT/scripts/memory/fetch-reranker.sh" > "$FB/shasum"
+chmod +x "$FB/curl" "$FB/shasum"
 export PATH="$FB:$PATH"
 export HOME="$SB/home"; mkdir -p "$HOME"
 talos_test_sandbox "$SB"
@@ -64,6 +66,19 @@ out="$(TALOS_MEM_BYTES=$((8*GIB)) bash "$S" --dry-run --if-enough-memory 2>&1)";
 
 bash "$S" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && ok "an unknown flag: usage, exit 2" || no "unknown flag exited $rc"
+
+# a damaged model from before is fetched again (the good files are kept), a damaged download never counts, and two runs never write one file
+M="$XDG_DATA_HOME/talos/models/bge-reranker-v2-m3-int8"
+fresh; bash "$S" >/dev/null 2>&1; printf DAMAGED > "$M/onnx/model_int8.onnx"; rm -f "$M/.checked"; : > "$CALLS"
+bash "$S" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 0 ] && [ "$(grep -c . "$CALLS")" = 1 ] && [ "$(cat "$M/onnx/model_int8.onnx")" = FAKEMODEL ] && [ -f "$M/.checked" ]; } \
+  && ok "a damaged model that is there already is fetched again, alone" || no "damaged model kept (rc=$rc)" "$(cat "$CALLS")"
+fresh; mkdir -p "$M"; cp "$FB/curl" "$SB/good-curl"; sed 's/FAKEMODEL/DAMAGED/' "$SB/good-curl" > "$FB/curl"
+bash "$S" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 1 ] && [ ! -e "$M/tokenizer.json" ] && [ ! -e "$M/tokenizer.json.part" ] && [ ! -e "$M/.checked" ]; } && ok "a download that does not match its checksum is thrown away: exit 1" || no "damaged download accepted (rc=$rc)"
+cp "$SB/good-curl" "$FB/curl"; : > "$CALLS"
+(exec 9>>"$M/.lock"; python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; bash "$S" 9>&- >/dev/null 2>&1); rc=$?
+{ [ "$rc" = 4 ] && [ ! -s "$CALLS" ]; } && ok "while another run holds the lock: exit 4, nothing fetched" || no "two downloads at once (rc=$rc)"
 
 # the marker of the agent this script belongs to: gone after a successful run by hand, kept after a failed one
 AG="$SB/agent"; mkdir -p "$AG/scripts/memory" "$AG/.index"; : > "$AG/.talos-version"

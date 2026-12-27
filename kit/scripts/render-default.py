@@ -3,8 +3,8 @@
 
     python3 scripts/render-default.py --into <agent folder>
 
-Writes CLAUDE.md (from templates/CLAUDE.md.tmpl), the five memory files, a stub wiki/me.md and wiki/_onboarding-progress.md
-(state not_offered). A neutral persona is filled in; a CLAUDE.md line the interview would have to answer
+Writes CLAUDE.md (from templates/CLAUDE.md.tmpl), the five memory files, a stub wiki/me.md and wiki/_onboarding-progress.md.
+A neutral persona is filled in; a CLAUDE.md line the interview would have to answer
 (the owner, how they like answers) is left out. It refuses, writing nothing and exiting non-zero, unless
 CLAUDE.md is missing or is byte-identical to a shipped placeholder (kit/CLAUDE.md, today's or an earlier one): a tuned CLAUDE.md is never touched.
 Other existing files are never overwritten. Running the interview later replaces these with real answers."""
@@ -39,7 +39,6 @@ The owner of this agent. Not yet captured: role, goals, timezone. Fill this in a
 """
 INDEX_SHIPPED = "*(the agent creates these during setup — this list is empty on purpose)*"
 INDEX_ME = "- [[me]] — the owner of this agent (stub until captured)"
-PROGRESS_STATE = "**Interview state:** not_offered. The agent already works; the interview is optional and can be started any time.\n\n"
 
 
 def render(text: str) -> str:
@@ -80,9 +79,7 @@ def main() -> int:
         me.write_text(ME_STUB.format(d=VALUES["DATE"]))
     prog = dst / "wiki" / "_onboarding-progress.md"
     if not prog.exists():
-        text = (kit / "templates/_onboarding-progress.md.tmpl").read_text()
-        head, sep, rest = text.partition("\n\n")
-        prog.write_text(head + sep + PROGRESS_STATE + rest)
+        prog.write_text((kit / "templates/_onboarding-progress.md.tmpl").read_text())
     # Link the stub from the shipped, still-empty index. An index the owner has already written is left alone.
     idx = dst / "wiki" / "_index.md"
     if idx.exists():

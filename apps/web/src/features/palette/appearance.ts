@@ -1,6 +1,6 @@
 // What the palette offers for looks: the pages (Theme, Text size, Code font, Code size) and their choices. Pure.
 // Each choice sets the same thing its Settings control sets; the palette applies it (see Palette.tsx).
-import { STOCK_THEME_IDS, type StockThemeId } from '@talos-app/protocol'
+import { STOCK_THEME_IDS, type StockThemeId, stockThemeLabel } from '@talos-app/protocol'
 import { CODE_FONTS, CODE_SIZES, type CodeFont, type TextSize, type ThemeChoice } from '../../lib/theme.ts'
 import type { PalettePage } from './store.ts'
 
@@ -41,13 +41,6 @@ const THEMES: ReadonlyArray<[ThemeChoice, string]> = [
   ['light', 'Light'],
   ['dark', 'Dark'],
 ]
-const STOCK_LABEL: Record<StockThemeId, string> = {
-  talos: 'Talos',
-  paper: 'Paper',
-  hearth: 'Hearth',
-  iris: 'Iris',
-  harbor: 'Harbor',
-}
 const SIZES: ReadonlyArray<[TextSize, string]> = [
   ['default', 'Default'],
   ['large', 'Large'],
@@ -68,7 +61,7 @@ export function appearanceChoices(now: AppearanceNow): AppearanceChoice[] {
     })),
     ...stock.map((value) => ({
       id: `look-stock-${value}`,
-      label: `Colour theme: ${STOCK_LABEL[value]}`,
+      label: `Colour theme: ${stockThemeLabel(value)}`,
       page: 'theme' as const,
       set: { what: 'stockTheme', value } as AppearanceSet,
       current: now.stockTheme === value,

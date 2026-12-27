@@ -20,6 +20,8 @@ export const STRINGS = {
   resumeMissing: 'No session found with ID',
   resumeMissingConversation: 'No conversation found with session ID',
   trust: ['Yes, I trust this folder', 'Yes, I trust these settings'],
+  /** The folder question's heading, a row of its own: Claude Code 2.1.318 to 2.1.322, and since 2.1.353 at the latest. */
+  trustHeadings: ['Accessing workspace:', 'Trust this folder?'],
   mcpConsent: ['New MCP server found in this project', 'new MCP servers found in this project'],
   bypass: 'WARNING: Claude Code running in Bypass Permissions mode',
   login: ['Please run /login', 'Run /login', 'Not logged in', 'OAuth token has expired'],
@@ -218,8 +220,12 @@ export function liveDialog(rows: string[], region = 24): Screen {
   const footer = cleaned.some(
     (r) => r.toLowerCase().startsWith('enter to confirm') || r.toLowerCase().includes('esc to cancel'),
   )
-  if (!footer && !cleaned.some(isIndexedCursor)) return { kind: 'none' }
+  // several new MCP servers at once (real 2.1.358, checkboxes) have a footer of their own. No reader offers that question for a tap; it
+  // only counts as one that waits, so the thread says so
+  const servers = cleaned.at(-1)?.toLowerCase() === 'space to select · esc to reject all'
+  if (!footer && !servers && !cleaned.some(isIndexedCursor)) return { kind: 'none' }
   const s = classify(block)
+  if (servers && s.kind !== 'mcp_consent') return { kind: 'none' }
   if (!['trust', 'mcp_consent', 'bypass_disclaimer', 'login_expired'].includes(s.kind)) return { kind: 'none' }
   const phrase = cleaned.some(
     (r) =>

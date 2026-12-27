@@ -202,7 +202,7 @@ export function Composer({
           threadId={threadId}
           onEdit={(id, words) => void waitingEdit.start(id, words)}
           onCancel={waitingEdit.cancel}
-          onWithdrawn={(words) => void waitingEdit.takeBack(words)}
+          onWithdrawn={(words, notes) => void waitingEdit.takeBack(words, notes)}
         />
         {att.iosWeb && !editingWaiting && (
           <AsideDrafts

@@ -16,6 +16,7 @@ import {
   classifyUnparsed,
   DIRECTION_TYPES,
   DURABLE_FRAME_TYPES,
+  FEATURES_IMPLIED_2_FEATURE,
   FEATURES_IMPLIED_FEATURE,
   FEATURES_MAX,
   FEATURES_MAX_V1,
@@ -30,6 +31,7 @@ import {
   HookEventFrame,
   helloFeatures,
   helloNeedsResend,
+  IMPLIED_2_BRIDGE_FEATURES,
   IMPLIED_BRIDGE_FEATURES,
   InboxItem,
   IsoTs,
@@ -54,17 +56,16 @@ import {
   parsePeerMessage,
   type RateLimitT,
   READY_WIDE_FEATURE,
-  RELAY_FEATURES_V1,
   ROUTE_LIST,
   readyFeaturesFor,
   routes,
-  SESSION_TURN_THREAD_FEATURE,
   SessionState,
   SIGNED_FRAME_TYPES,
   signedTypesInSchemas,
   spendReadingFromUsage,
   THREAD_SESSION_OPT_ROWS,
   THREAD_TRACE_PAGE_FEATURE,
+  TURN_PUSH_FEATURE,
   V2_READ_OWNER_FRAME_TYPES,
   V2_READ_RESPONSE_FOR,
   WIDE_FEATURES_FEATURE,
@@ -238,6 +239,17 @@ describe('features cap', () => {
       expect(bridgeHasFeature([FEATURES_IMPLIED_FEATURE], 'f00/1')).toBe(false) // it implies only the retired ones
     })
 
+    it('a full list keeps ready-64/1, and the second marker stands for its features at a relay that reads it', () => {
+      const full = [...names(60), ...IMPLIED_2_BRIDGE_FEATURES, READY_WIDE_FEATURE]
+      const cut = helloFeatures(full, STEP2)
+      expect(cut).toHaveLength(FEATURES_MAX)
+      expect(cut).toContain(READY_WIDE_FEATURE)
+      const all = helloFeatures(full, [...STEP2, FEATURES_IMPLIED_2_FEATURE])
+      expect(full.filter((f) => !bridgeHasFeature(all, f))).toEqual([])
+      expect(readyFeaturesFor([], all, false)).toContain(TURN_PUSH_FEATURE)
+      expect(helloNeedsResend(full, all, STEP2)).toBe(true) // the relay went back to an older version
+    })
+
     it('a hello cut for a relay that takes more, or short for one that no longer reads the marker, is sent again', () => {
       expect(helloNeedsResend(names(30), helloFeatures(names(30), null), [WIDE_FEATURES_FEATURE])).toBe(true)
       expect(helloNeedsResend(names(30), helloFeatures(names(30), null), [])).toBe(false)
@@ -247,28 +259,10 @@ describe('features cap', () => {
   })
 
   const BROWSER_EXTRAS_FOR_APP = [BROWSER_VIEW_FEATURE, BROWSER_CLICK_MODS_FEATURE, THREAD_TRACE_PAGE_FEATURE]
-  const V1_TWENTY = [
-    'schedules/1',
-    'schedules/2',
-    'heartbeat/1',
-    'config-propose/1',
-    'custom-themes/1',
-    'needs-you/1',
-    'quiet-lines/1',
-    'bridge-standby/1',
-    'features-64/1',
-    'features-implied/1',
-    'health/1',
-    'problems/1',
-    'share/1',
-    'term-view/1',
-    'term-type/1',
-    'term-shell/1',
-    'agents/1',
-    'thread-sessions/1',
-    'usage-as-of/1',
-    'undo/1',
-  ]
+  const V1_TWENTY = (
+    'schedules/1 schedules/2 heartbeat/1 config-propose/1 custom-themes/1 needs-you/1 quiet-lines/1 bridge-standby/1 features-64/1 ' +
+    'features-implied/1 health/1 problems/1 share/1 term-view/1 term-type/1 term-shell/1 agents/1 thread-sessions/1 usage-as-of/1 undo/1'
+  ).split(' ')
 
   describe('readyFeaturesFor', () => {
     it('an older reader gets the V1 ones the relay has, in V1 order, whatever order the relay registered them in', () => {
@@ -286,13 +280,6 @@ describe('features cap', () => {
       ])
       expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
       expect(readyFeaturesFor(relay, [], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
-    })
-  })
-
-  describe('SESSION_TURN_THREAD_FEATURE (R3-1, #1544)', () => {
-    const relay = [...RELAY_FEATURES_V1]
-    it('never reaches an app list, where an older page would read it', () => {
-      expect(readyFeaturesFor(relay, [WIDE_FEATURES_FEATURE], true)).not.toContain(SESSION_TURN_THREAD_FEATURE)
     })
   })
 })

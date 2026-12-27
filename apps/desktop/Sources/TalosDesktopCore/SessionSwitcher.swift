@@ -359,7 +359,9 @@ public enum WorkerNotice {
   public static func noCardLine(_ screen: DialogMatcher.Screen) -> String {
     let asks: String
     switch screen {
-    case .mcpConsent: asks = "to approve a connected app"
+    // several new servers at once never have a card, so this one says where to answer
+    case .mcpConsent:
+      return "This thread is waiting for you to approve a connected app. Talos could not put it on a card, so nothing was pressed. Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread."
     case .bypassDisclaimer: asks = "to say whether Claude may work without asking you first"
     case .devChannels: asks = "to confirm a warning at start-up"
     default: asks = "to answer a question"

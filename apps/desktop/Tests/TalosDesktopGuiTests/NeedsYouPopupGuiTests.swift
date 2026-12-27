@@ -258,14 +258,6 @@ struct NeedsYouPopupGuiTests {
     let panel = NeedsYouPopupController.makePanel(for: p, onClick: { _ in }, onClose: {})
     let v = try #require(panel.contentView)
     #expect(buttons(in: v).filter { $0.tag >= 0 }.isEmpty)
-    func texts(_ v: NSView) -> [String] {
-      var out: [String] = []
-      for s in v.subviews {
-        if let t = s as? NSTextField { out.append(t.stringValue) }
-        out += texts(s)
-      }
-      return out
-    }
     #expect(texts(v).contains("Already answered on Ada's iPhone"))
   }
 

@@ -39,13 +39,20 @@ struct DialogReaderTests {
   func everyRealTrustCaptureOf2_1_319IsReadWithItsCursor(name: String, cursor: Int) throws {
     let rows = try S.rows(name)
     let d = try #require(DialogReader.read(rows: rows, escapedRows: try S.escaped(name)), "\(name)")
-    #expect(d.kind == .trust)
-    #expect(d.options == S.trustOptions)
-    #expect(d.cursor == cursor)
-    #expect(d.subject == S.pathRow(rows))
-    #expect(d.subject?.hasPrefix("/private/tmp/tcap-ny-proj.") == true)
-    // the same without the colours
-    #expect(DialogReader.read(rows: rows) == d)
+    #expect(d == DialogReader.Dialog(kind: .trust, subject: S.pathRow(rows), options: S.trustOptions, cursor: cursor))
+    #expect(d.subject?.hasPrefix("/private/tmp/tcap-ny-proj.") == true && DialogReader.read(rows: rows) == d, "the same without the colours")
+  }
+
+  @Test(arguments: [0, 1])
+  func theFolderQuestionHeadedTrustThisFolderIsReadAndNoOtherHeadingIs(cursor: Int) throws {
+    let rows = try S.rows("trust-\(cursor)", in: "real-2.1.358-start")
+    let d = DialogReader.read(rows: rows, escapedRows: try S.escaped("trust-\(cursor)", in: "real-2.1.358-start"))
+    #expect(d == DialogReader.Dialog(kind: .trust, subject: "/private/tmp/p1b-tf/r-358-trust-120/work", options: S.trustOptions, cursor: cursor))
+    #expect(KeyGuard.dialogLive(rows, .trust), "the key gate lets the answer through")
+    for heading in [" Trust this folder", " Trust this folder? Yes", " Accessing workspace:\n Trust this folder?"] {
+      let other = S.replacing(rows, where: { $0 == " Trust this folder?" }, with: heading.components(separatedBy: "\n"))
+      #expect(DialogReader.read(rows: other) == nil, "\(heading)")
+    }
   }
 
   @Test(arguments: [("trust-dialog", "/private/tmp/tsw/cap/proj"), ("trust-dialog-tcap", "/private/tmp/tcap/proj")])
@@ -65,9 +72,15 @@ struct DialogReaderTests {
     #expect(d == DialogReader.Dialog(kind: .mcpConsent, subject: "harmless", options: S.mcpOptions, cursor: cursor))
   }
 
-  @Test func theRealMcpCaptureOf2_1_318IsRead() throws {
-    let d = try #require(DialogReader.read(rows: try RealScreens.rows("mcp-consent")))
-    #expect(d == DialogReader.Dialog(kind: .mcpConsent, subject: "harmless", options: S.mcpOptions, cursor: 2))
+  @Test func theMcpQuestionThatEndsInEscToRejectIsReadAndBothAnswersHaveTheirKeysAndNoOtherQuestionMayEndSo() throws {
+    let rows = try S.rows("mcp-2", in: "real-2.1.358-mcp")
+    let d = try #require(DialogReader.read(rows: rows, escapedRows: try S.escaped("mcp-2", in: "real-2.1.358-mcp")))
+    #expect(d == DialogReader.Dialog(kind: .mcpConsent, subject: "talos-app", options: S.mcpOptions, cursor: 2))
+    #expect(DialogAnswer.plan(offered: d, fresh: d, choice: 0) == .keys([.up, .up, .enter]) && DialogAnswer.plan(offered: d, fresh: d, choice: 2) == .keys([.enter]))
+    #expect(KeyGuard.dialogLive(rows, .mcpConsent), "the key gate lets the answer through")
+    #expect(DialogReader.read(rows: rows.map { $0.replacingOccurrences(of: "esc to reject", with: "esc to reject all") }) == nil)
+    let trust = try S.rows("01-trust-first").map { $0.replacingOccurrences(of: "Esc to cancel", with: "esc to reject") }
+    #expect(DialogReader.read(rows: trust) == nil)
   }
 
   // MARK: login (kind only)
@@ -120,11 +133,8 @@ struct DialogReaderTests {
     let wrapped = S.replacing(try S.rows("20-mcp-first"), where: { $0.contains("New MCP server found") }, with: [
       "  New MCP server found in this project: a-very-long-na", "  me-that-wrapped",
     ])
-    #expect(DialogReader.read(rows: wrapped)?.subject == nil, "no names: no subject, as before")
     #expect(DialogReader.read(rows: wrapped, mcpNames: ["a-very-long-name-that-wrapped"])?.subject == "a-very-long-name-that-wrapped")
-    #expect(DialogReader.read(rows: wrapped, mcpNames: ["other"])?.subject == nil)
-    #expect(DialogReader.read(rows: wrapped, mcpNames: ["a-very-long-na"])?.subject == nil, "a half of a name")
-    #expect(DialogReader.read(rows: wrapped, mcpNames: ["a-very-long-name-that-wrapped-and-more"])?.subject == nil)
+    for names in [[], ["other"], ["a-very-long-na"], ["a-very-long-name-that-wrapped-and-more"]] { #expect(DialogReader.read(rows: wrapped, mcpNames: names)?.subject == nil, "\(names)") }
     #expect(DialogReader.read(rows: try S.rows("20-mcp-first"), mcpNames: ["not-it"])?.subject == "harmless", "a name on one row comes from the screen")
   }
 
@@ -147,52 +157,32 @@ struct DialogReaderTests {
     #expect(DialogReader.read(rows: []) == nil)
   }
 
-  /// SYNTHETIC: the trust path wrapped over two rows can't be rejoined exactly, so the dialog is still read but has no subject.
+  /// SYNTHETIC: the trust path wrapped over two rows is a subject only when it is exactly the folder the Mac started the session in.
   @Test func aWrappedPathIsNoSubjectAndNeverAPartialOne() throws {
     let rows = try S.rows("01-trust-first")
     let path = try #require(S.pathRow(rows))
     let wrapped = S.replacing(rows, where: { $0.hasPrefix(" /private/tmp/tcap") }, with: [" " + path.prefix(12), " " + path.dropFirst(12)])
-    let d = try #require(DialogReader.read(rows: wrapped))
-    #expect(d.subject == nil)
-    #expect(d.options == S.trustOptions && d.cursor == 0)
+    #expect(DialogReader.read(rows: wrapped) == DialogReader.Dialog(kind: .trust, subject: nil, options: S.trustOptions, cursor: 0))
+    #expect(DialogReader.read(rows: wrapped, folders: ["/other", path])?.subject == path)
+    for other in [String(path.prefix(12)), path + "x", "/x" + path] { #expect(DialogReader.read(rows: wrapped, folders: [other])?.subject == nil) }
   }
 
-  /// SYNTHETIC: a long server name wraps onto the next row: no subject, never the first half.
-  @Test func aWrappedMcpServerNameIsNoSubject() throws {
-    let rows = try S.rows("20-mcp-first")
-    let wrapped = S.replacing(rows, where: { $0.contains("New MCP server found") }, with: ["  New MCP server found in this project: a-very-long-na", "  me-that-wrapped"])
-    let d = try #require(DialogReader.read(rows: wrapped))
-    #expect(d.subject == nil)
-    #expect(d.options == S.mcpOptions && d.cursor == 2)
+  @Test func theQuestionAboutSeveralServersWaitsForThePersonAndIsNeverOfferedForATap() throws {
+    let rows = try S.rows("servers", in: "real-2.1.358-start")
+    #expect(DialogMatcher.liveScreen(rows) == .mcpConsent && DialogReader.read(rows: rows) == nil && KeyGuard.selectUp(rows))
+    #expect(WorkerNotice.line(screen: .mcpConsent).contains(MacWords.agentScreenPath), "the thread says where to answer")
+    #expect(DialogMatcher.liveDialog(rows.filter { !$0.contains("new MCP servers") }) == .none, "the footer alone is no question")
   }
 
-  /// SYNTHETIC: the plural dialog (several servers, checkboxes) has never been captured.
-  @Test func theSeveralServersDialogIsNotRead() throws {
-    let rows = try S.rows("20-mcp-first")
-    let plural = S.replacing(rows, where: { $0.contains("New MCP server found") }, with: ["  3 new MCP servers found in this project"])
-    #expect(DialogMatcher.liveDialog(plural) == .mcpConsent, "control: it still counts as the MCP dialog")
-    #expect(DialogReader.read(rows: plural) == nil)
-  }
-
-  /// SYNTHETIC: a row touching the options that is not one of them (a wrapped label, an inserted line) is a select we can't read.
-  @Test func aRowThatIsNotAnAlignedOptionBesideTheOptionsRefuses() throws {
-    let rows = try S.rows("20-mcp-first")
-    let odd = S.replacing(rows, where: { $0 == "    Use this MCP server" }, with: ["    Use this MCP server", "  continued here"])
-    #expect(DialogReader.read(rows: odd) == nil)
-    let above = S.replacing(rows, where: { $0 == "    Use this MCP server" }, with: ["  a note", "    Use this MCP server"])
-    #expect(DialogReader.read(rows: above) == nil)
-  }
-
-  @Test func twoOptionsWithTheSameLabelRefuse() throws {
-    let rows = try S.rows("01-trust-first")
-    let dup = S.replacing(rows, where: { $0 == "   Yes, I trust this folder" }, with: ["   No, exit"])
-    #expect(DialogReader.read(rows: dup) == nil)
-  }
-
-  @Test func aScreenWithAnythingAfterTheFooterRefuses() throws {
-    var rows = try S.rows("01-trust-first")
-    rows.append(" and then more text")
-    #expect(DialogReader.read(rows: rows) == nil)
+  /// SYNTHETIC: a row touching the options that is not one of them (a wrapped label, an inserted line), two options that read the same, and
+  /// anything after the footer: a select we can't read.
+  @Test func aRowThatDoesNotBelongRefuses() throws {
+    let mcp = try S.rows("20-mcp-first"), trust = try S.rows("01-trust-first")
+    for near in [["    Use this MCP server", "  continued here"], ["  a note", "    Use this MCP server"]] {
+      #expect(DialogReader.read(rows: S.replacing(mcp, where: { $0 == "    Use this MCP server" }, with: near)) == nil)
+    }
+    #expect(DialogReader.read(rows: S.replacing(trust, where: { $0 == "   Yes, I trust this folder" }, with: ["   No, exit"])) == nil)
+    #expect(DialogReader.read(rows: trust + [" and then more text"]) == nil)
   }
 
   // MARK: the colours

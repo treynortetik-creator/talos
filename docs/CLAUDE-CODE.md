@@ -226,7 +226,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
       the agent folder loads the kit's files there, as main does. Never wider than main: when main's own `--setting-sources`
       leaves out `user`, a thread-folder start is refused, and an agent-folder one gets main's sources.
       The instruction files it no longer loads (CLAUDE.md, .claude/rules, AGENTS.md and their local forms, from the home folder down to the thread folder) are handed over as text after the thread's preamble (WorkerInstructions.swift, `src/worker/instruction-files.ts`): regular files only, never through a link, 64 KB a file and 256 KB in all, `@path` imports not followed, what was left out named in the start's warning line. The folder chain's own `permissions.deny` and `ask` rules are carried into the session's `--settings`. Every thread session starts with `--system-prompt-snapshot=off`: with the default, an edited AGENTS.md would never arrive at a `--resume`.
-    - The ALLOW-lists stay as defence in depth: in `env`, only Claude Code's own tunables (`WorkerHookFolder.allowedEnv`),
+    - The ALLOW-lists stay as defence in depth: in `env`, only Claude Code's own tunables and `TALOS_RECALL_RERANK` (`WorkerHook.allowedEnv`),
       each a plain value; outside the agent folder, only `$schema`, `env`, `permissions`, `model`, `includeCoAuthoredBy`,
       `alwaysThinkingEnabled`, `outputStyle`, `claudeMdExcludes` and `skillOverrides`, with `permissions` holding only `deny`, `ask` and `defaultMode`. Outside the agent folder a file with more
       is a WARNING: the start goes ahead (the file is ignored) and the thread gets one line naming the file and the key when it

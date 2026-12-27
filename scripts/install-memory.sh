@@ -24,12 +24,13 @@ memsearch_flags_ok() {
   return 0
 }
 
-# Step 4, before the kit runs: adds --with-memory-search to the kit's flags for a new agent.
+# Step 4, before the kit runs: adds --with-memory-search to the kit's flags for a new agent; it is set up after the first answer
+# (--memory-search-later). Asked for by name, it is set up at once.
 memsearch_default() {
   local asked=0
   [[ " ${KIT_ARGS[*]-} " == *" --with-memory-search "* ]] && asked=1
   [ "$ALREADY" != 1 ] && [ "$UNFINISHED" != 1 ] && [ "$NO_MEMSEARCH" != 1 ] && [ "$asked" = 0 ] \
-    && [ "${TALOS_INSTALL_MEMSEARCH_DEFAULT:-on}" != off ] && KARGS+=(--with-memory-search)
+    && [ "${TALOS_INSTALL_MEMSEARCH_DEFAULT:-on}" != off ] && KARGS+=(--with-memory-search --memory-search-later)
   # a new agent that gets search also gets the reranker model, unless the computer is small (the kit checks) or it was refused
   if [ "$ALREADY" != 1 ] && [ "$UNFINISHED" != 1 ] && [ "${TALOS_INSTALL_MEMSEARCH_DEFAULT:-on}" != off ] && [ "$NO_RERANKER" != 1 ] \
      && [[ " ${KIT_ARGS[*]-} " != *" --with-reranker "* ]] \

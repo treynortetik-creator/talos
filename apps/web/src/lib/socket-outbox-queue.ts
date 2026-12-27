@@ -1,7 +1,7 @@
 // The signed outbox, loaded and kept: reading the saved queue at start, giving waiting messages their rows back,
 // dropping an acked entry, the per-message lock, and the written mark.
 
-import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageRefT, type MessageT, newId } from '@talos-app/protocol'
 import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, TalosClientError } from './client.ts'
 import { type PlacedMessage, placeCached, placeSeqOf } from './historyPlace.ts'
@@ -165,6 +165,7 @@ export function createOutboxQueue(c: SocketCtx) {
           kind: 'text',
           text: typeof f.text === 'string' ? f.text : '',
           attachments: Array.isArray(f.attachments) ? (f.attachments as AttachmentRefT[]) : [],
+          ...(Array.isArray(f.refs) ? { refs: f.refs as MessageRefT[] } : {}),
           ...(typeof f.reply_to === 'string' ? { reply_to: f.reply_to } : {}),
         } as MessageT)
       } catch {}

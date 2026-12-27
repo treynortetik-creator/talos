@@ -42,7 +42,7 @@ import {
 } from './logic.ts'
 import { MemoryToggle } from './MemoryToggle.tsx'
 import { ProposalCard, proposeError, useCardFor } from './Proposal.tsx'
-import { CAPS, FIELD, Field, useSchedTime } from './shared.tsx'
+import { CAPS, FIELD, Field, restartOnce, useSchedTime } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 
 const KINDS: Array<{ id: WhenKind; label: string }> = [
@@ -322,11 +322,7 @@ export function ScheduleForm(p: Props) {
                     {clocks}
                   </p>
                 ) : null}
-                {oldTimers ? (
-                  <p className="m-0 text-sm text-text-2">
-                    Restart your agent once so its old timers stop: Settings, Agent, Restart agent.
-                  </p>
-                ) : null}
+                {oldTimers ? <p className="m-0 text-sm text-text-2">{restartOnce()}</p> : null}
               </>
             ) : slow && !reviewCard ? (
               <p role="status" data-testid="slow-save" className="m-0 text-md">

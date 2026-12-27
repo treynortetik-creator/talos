@@ -2,7 +2,7 @@
 // expiry included; only the queued messages survive that). What this store holds in memory (words of a failed send, a
 // prefill, dropped files, attachments, a quote) is emptied on every session end, whatever the reason. Other features (the
 // inbox item sheet's "Ask <agent>") prefill a thread's composer through `prefillComposer`.
-import type { AttachmentRefT } from '@talos-app/protocol'
+import type { AttachmentRefT, MessageRefT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { create } from 'zustand'
 import type { TalosClient } from '../../lib/client.ts'
@@ -26,6 +26,8 @@ export type Chip = {
   name: string
   state: 'uploading' | 'ready' | 'error'
   ref?: AttachmentRefT
+  /** A note from Memory instead of a file: always ready, with nothing to upload (see noteChip). */
+  memory?: MessageRefT
   note?: string
   /** A photo being made smaller before its upload starts (`state` is already 'uploading', so Send waits). */
   preparing?: boolean
@@ -51,8 +53,8 @@ export type Chip = {
 }
 /** A call to the iPhone app's own picker that has not answered yet (see useNativePick.ts). */
 export type PhonePick = { key: string; what: 'photo' | 'file' }
-/** A lost file can not be retried and never goes out: it must not keep the owner from attaching it again. */
-export const takesSlot = (c: Chip): boolean => !c.lost
+/** A lost file can not be retried and never goes out: it must not keep the owner from attaching it again. A note is no file. */
+export const takesSlot = (c: Chip): boolean => !c.lost && !c.memory
 /** A folder dropped on the thread, on its way through FolderCard.tsx. */
 export type FolderDrop = {
   /** The Mac app's id for this drop. */
@@ -544,6 +546,19 @@ async function smallerPhoto(file: File): Promise<File> {
 }
 
 export const newChipKey = (name: string): string => `${name}-${Date.now()}-${Math.random()}`
+
+/** A note from Memory as a chip. Its key is the note itself, so one attached twice is one chip. */
+export const noteChip = (memory: MessageRefT, name: string): Chip => ({
+  key: `note:${memory.root_id}/${memory.path}`,
+  name,
+  state: 'ready',
+  memory,
+})
+/** Puts notes into a thread's box, each in place of an earlier copy of itself. */
+export const attachNotes = (threadId: string, notes: Chip[]): void =>
+  useComposerStore
+    .getState()
+    .setChips(threadId, (cur) => [...cur.filter((c) => !notes.some((n) => n.key === c.key)), ...notes])
 
 /** The chip a file starts with: uploading (a `photo` is made smaller first), or refused at once for its size. */
 const startChip = (key: string, file: File, fromText?: string, photo = false): Chip => ({

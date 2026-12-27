@@ -33,6 +33,15 @@ export function noteName(title: string, path: string, group: MemoryNoteGroup, no
   return d.toLocaleDateString([], { month: 'long', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
 }
 
+/** Named by its day, wherever it lies. */
+export const isDay = (path: string): boolean => DAY.test(path)
+
+/** A note's name from its place alone, for a sent message until its title is known (noteTitle.ts): "projects/lake-trip.md" is "Lake trip", a day's note is its day. */
+export function nameOfPath(path: string): string {
+  const base = (path.split('/').pop() as string).replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ')
+  return noteName(base.charAt(0).toUpperCase() + base.slice(1), path, 'days')
+}
+
 /** The newest first; days by the day they are about. */
 const newest = (a: Note, b: Note) =>
   a.group === 'days' && b.group === 'days'

@@ -53,7 +53,6 @@ export const FIRST_START = {
   loginMethod: 'Select login method:',
   oauth: ['Paste code here if prompted', "Browser didn't open? Use the url below to sign in"],
   apiKey: ['Detected a custom API key in your environment', 'Do you want to use this API key?'],
-  trustWorkspace: 'Accessing workspace:',
   trustYes: 'Yes, I trust this folder',
   mcpOne: 'New MCP server found in this project: ',
   mcpUse: 'Use this MCP server',
@@ -102,7 +101,7 @@ export function firstStartScreen(rows: string[]): FirstStartScreen {
   if ((dialog.kind === 'trust' || dialog.kind === 'mcp_consent') && readDialog(rows)?.kind !== dialog.kind)
     return { kind: 'unknown' }
   if (dialog.kind === 'trust') {
-    const at = cleaned.flatMap((r, i) => (r === FIRST_START.trustWorkspace ? [i] : []))
+    const at = cleaned.flatMap((r, i) => (STRINGS.trustHeadings.some((t) => t === r) ? [i] : []))
     const folder = at.length === 1 ? (cleaned[(at[0] as number) + 1] ?? null) : null
     return { kind: 'trust', rows: cleaned, folder }
   }

@@ -98,6 +98,19 @@ def atomic_write(path, text):
 
 def save(state, wave, **extra):
     atomic_write(STATE_FILE, json.dumps(dict({"state": state, "wave": wave, "at": now()}, **extra), indent=1) + "\n")
+    drop_old_state_line()
+
+
+def drop_old_state_line():
+    """The head of a progress file from an older release says "Interview state: not_offered" for good. Only onboarding.json has the state."""
+    raw = read_bytes(PROGRESS, 1 << 20)
+    try:
+        text = raw.decode("utf-8") if raw is not None else ""
+        kept = re.sub(r"\A(# [^\n]*\n\n)\*\*Interview state:\*\*[^\n]*\n\n?", r"\1", text)
+        if kept != text:
+            atomic_write(PROGRESS, kept)
+    except (OSError, ValueError):
+        pass        # the state is saved; an old line in the notes is no reason to fail
 
 
 def need_state():

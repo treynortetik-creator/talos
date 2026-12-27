@@ -398,7 +398,7 @@ export function createFakeFolders(deps: { macOnline: () => boolean }, seed: Fake
         failNext = null
         throw new TalosClientError('bad_frame', message)
       }
-      if (path === null) return { ...base, parent: null, entries: [], more: 0 }
+      if (path === null) return { ...base, bringsFiles: true, parent: null, entries: [], more: 0 }
       const names = tree[path.replace(/\/+$/, '') || '/']
       if (!names) throw new TalosClientError('bad_frame', "That folder can't be opened.")
       const shown = names

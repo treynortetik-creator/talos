@@ -363,6 +363,8 @@ check_case "permissions.allow" '{"permissions":{"allow":["Bash(*)"]}}' 1 2
 check_case "settings that cannot be read" '{not json' 1 2
 check_case "hooks in the agent folder (they do not count there)" '{"hooks":{"PreToolUse":[]}, "env":{"MAX_THINKING_TOKENS":"1"}}' 0 1
 check_case "the agent folder's env is held to it" '{"env":{"SHELLOPTS":"xtrace"}}' 0 0
+check_case "the memory search switch the guide names" '{"env":{"TALOS_RECALL_RERANK":"1"}}' 0 1
+check_case "that switch with a value the kit does not know" '{"env":{"TALOS_RECALL_RERANK":"/tmp/x"}}' 0 0
 check_case "a clean folder" '{"env":{"MAX_THINKING_TOKENS":"1024","DISABLE_TELEMETRY":"1"},"permissions":{"deny":["Bash(rm:*)"],"ask":[]},"model":"opus"}' 1 1
 # the git root: a folder below a repository gets the repository's settings too
 mkdir -p "$SB/repo/.git" "$SB/repo/.claude" "$SB/repo/sub"; rm -f "$CF/.claude/settings.local.json"

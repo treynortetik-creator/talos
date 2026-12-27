@@ -8,19 +8,27 @@ import TalosTestSupport
 @testable import TalosDesktop
 @testable import TalosSupervisor
 
+final class Calls: @unchecked Sendable {
+  private let lock = NSLock()
+  private var all: [[String]] = []
+  func add(_ a: [String]) { lock.withLock { all.append(a) } }
+  var list: [[String]] { lock.withLock { all } }
+}
+
+@MainActor func waitFor(_ what: () -> Bool) async -> Bool {
+  for _ in 0..<80 {
+    if what() { return true }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+  }
+  return what()
+}
+
 /// #1467: "Quit Talos and stop your agent" on the SDK runtime stops SDK Main through the background helper (the owner's `stop` word,
 /// the same one `talos-app supervise stop` writes), and the quit is held until Main is gone. The helper host's `resolve` and `run` are
 /// recorders: never the real talos-app, never the owner's live com.talos.supervise.
 @Suite("Quit and stop on the SDK", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 @MainActor
 struct SdkQuitStopGuiTests {
-  final class Calls: @unchecked Sendable {
-    private let lock = NSLock()
-    private var all: [[String]] = []
-    func add(_ a: [String]) { lock.withLock { all.append(a) } }
-    var list: [[String]] { lock.withLock { all } }
-  }
-
   static let stopCall = ["/home/alex/bin/talos-app", "supervise", "stop", "--quit"]
 
   func model(sdk: Bool, live: String?, calls: Calls, status: Int32 = 0) throws -> SupervisorController {
@@ -50,14 +58,6 @@ struct SdkQuitStopGuiTests {
 
   func liveJSON() -> String {
     #"{"pid":\#(getpid()),"at":\#(Int64(Date().timeIntervalSince1970 * 1000)),"epoch":"e","busy":false}"#
-  }
-
-  func waitFor(_ what: () -> Bool) async -> Bool {
-    for _ in 0..<80 {
-      if what() { return true }
-      try? await Task.sleep(nanoseconds: 50_000_000)
-    }
-    return what()
   }
 
   @Test func theQuitsStopGoesToTheHelperAndTheQuitWaitsUntilMainIsGone() async throws {

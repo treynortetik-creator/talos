@@ -94,29 +94,13 @@ struct PointerTyperInputBoxTests {
 struct LiveDialogTests {
   let rule = String(repeating: "\u{2500}", count: 40)
 
-  @Test func theRealTrustDialogFlagsAndHasNoNumberedOptions() throws {
-    let rows = try RealScreens.rows("trust-dialog")
-    #expect(!rows.contains { $0.contains("1.") && $0.contains("Yes") }, "control: the real dialog is not numbered")
-    #expect(rows.contains { $0.contains("\u{276F} No, exit") })
-    #expect(DialogMatcher.liveDialog(rows) == .trust)
-    // the screen-wide check by words alone, still used at the pointer, misses it: this is why the structure check exists
-    #expect(DialogMatcher.workerScreen(rows) == .none)
-  }
-
-  /// Real MCP consent: three UNNUMBERED options, and the cursor starts on the LAST one ("Continue without"), not the first.
-  @Test func theRealMcpConsentFlagsAndIdleScreensDoNot() throws {
-    let rows = try RealScreens.rows("mcp-consent")
-    #expect(rows.contains { $0.contains("\u{276F} Continue without using this MCP server") }, "control: the cursor is on the last row")
-    #expect(!rows.contains { $0.contains("1.") }, "control: not numbered")
-    #expect(DialogMatcher.liveDialog(rows) == .mcpConsent)
-    #expect(DialogMatcher.liveDialog(try RealScreens.rows("empty-input")) == .none)
-  }
-
-  @Test func theRealBypassDisclaimerFlagsAndIdleScreensDoNot() throws {
-    let rows = try RealScreens.rows("bypass-disclaimer")
-    #expect(rows.contains { $0.contains("\u{276F} No, exit") })
-    #expect(DialogMatcher.liveDialog(rows) == .bypassDisclaimer)
-    #expect(DialogMatcher.liveDialog(try RealScreens.rows("draft-input")) == .none)
+  /// None has numbered options, and the cursor starts on the first row or, for MCP consent, on the LAST ("Continue without"). The screen-wide
+  /// check by words alone, still used at the pointer, misses them: this is why the structure check exists.
+  @Test(arguments: [("trust-dialog", "No, exit", DialogMatcher.Screen.trust), ("bypass-disclaimer", "No, exit", .bypassDisclaimer), ("mcp-consent", "Continue without using this MCP server", .mcpConsent)])
+  func aRealDialogFlagsThoughItHasNoNumberedOptions(name: String, cursor: String, screen: DialogMatcher.Screen) throws {
+    let rows = try RealScreens.rows(name)
+    #expect(rows.contains { $0.contains("\u{276F} \(cursor)") } && !rows.contains { $0.contains("1. ") }, "control: the cursor's row, not numbered")
+    #expect(DialogMatcher.liveDialog(rows) == screen && DialogMatcher.workerScreen(rows) == .none)
   }
 
   /// Real "not logged in": no Select at all. The idle input box stays and the footer reads `Not logged in · Run /login`.
@@ -126,9 +110,9 @@ struct LiveDialogTests {
     #expect(DialogMatcher.workerScreen(rows) == .loginExpired)
     // the supervisor tells the owner from liveDialog; it used to read this real screen as nothing
     #expect(DialogMatcher.liveDialog(rows) == .loginExpired)
-    #expect(DialogMatcher.workerScreen(try RealScreens.rows("empty-input")) == .none)
-    #expect(DialogMatcher.workerScreen(try RealScreens.rows("draft-input")) == .none)
-    #expect(DialogMatcher.liveDialog(try RealScreens.rows("empty-input")) == .none)
+    for idle in [try RealScreens.rows("empty-input"), try RealScreens.rows("draft-input")] {
+      #expect(DialogMatcher.workerScreen(idle) == .none && DialogMatcher.liveDialog(idle) == .none)
+    }
   }
 
   /// The login status is the footer row only. The same words quoted in output above the input box, or in a footer row that does not

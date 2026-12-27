@@ -69,7 +69,7 @@ export function expandTilde(value: string, home: string | undefined): string | n
 
 export { tildePath }
 
-export type FolderInfo = { home?: string; agentDir?: string }
+export type FolderInfo = { home?: string; agentDir?: string; bringsFiles?: boolean }
 
 /** Where home and the agent folder are, asked of the Mac once while the Folder field is on screen. Empty until it answers (or when the Mac cannot say). */
 export function useFolderInfo(): FolderInfo {
@@ -82,7 +82,12 @@ export function useFolderInfo(): FolderInfo {
     let live = true
     folders.list(null, false).then(
       (r) => {
-        if (live) setInfo({ ...(r.home ? { home: r.home } : {}), ...(r.agentDir ? { agentDir: r.agentDir } : {}) })
+        if (live)
+          setInfo({
+            ...(r.home ? { home: r.home } : {}),
+            ...(r.agentDir ? { agentDir: r.agentDir } : {}),
+            ...(r.bringsFiles ? { bringsFiles: true } : {}),
+          })
       },
       () => {},
     )

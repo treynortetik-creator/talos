@@ -77,9 +77,18 @@ struct MacAgentNow: View {
       .accessibilityAddTraits(.isHeader)
       .accessibilityIdentifier("agent-now-state")
     HStack(spacing: 8) {
+      switch offered {
+      case .start:
+        Button(MacAgentNowText.start) { model.startFromAgentNow() }
+          .buttonStyle(SettingsPillStyle(kind: startWaits == nil ? .primary : .outline)).disabled(startWaits != nil)
+          .accessibilityIdentifier("agent-now-start")
+      case .stop:
+        // one button for both, so the keyboard stays on it: a second press of the same finger or key stops nothing
+        Button(asksToStop ? "Cancel" : MacAgentNowText.stop) { asksToStop.toggle() }
+          .buttonStyle(SettingsPillStyle()).accessibilityIdentifier(asksToStop ? "agent-now-stop-no" : "agent-now-stop")
+      case nil: EmptyView()
+      }
       if asksToStop, offered == .stop {
-        // the harmless one where Stop was: a second press of the same finger stops nothing
-        Button("Cancel") { asksToStop = false }.buttonStyle(SettingsPillStyle())
         Button(MacAgentNowText.stopMyAgent) {
           asksToStop = false
           model.stopFromAgentNow()
@@ -87,16 +96,6 @@ struct MacAgentNow: View {
         .buttonStyle(SettingsPillStyle(kind: .danger))
         .accessibilityIdentifier("agent-now-stop-yes")
       } else {
-        switch offered {
-        case .start:
-          Button(MacAgentNowText.start) { model.startFromAgentNow() }
-            .buttonStyle(SettingsPillStyle(kind: startWaits == nil ? .primary : .outline)).disabled(startWaits != nil)
-            .accessibilityIdentifier("agent-now-start")
-        case .stop:
-          Button(MacAgentNowText.stop) { asksToStop = true }
-            .buttonStyle(SettingsPillStyle()).accessibilityIdentifier("agent-now-stop")
-        case nil: EmptyView()
-        }
         Button(MacAgentNowText.restart) { model.restartFromPress(site: .agentNow, asked: true) }
           .buttonStyle(SettingsPillStyle())
           .disabled(!mayRestart)

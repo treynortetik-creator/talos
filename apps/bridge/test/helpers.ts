@@ -63,8 +63,8 @@ export function writeKit(agentDir: string): string {
 }
 
 /** A throw-away bridge home, removed once the test file that made it has finished (temp-dirs.ts). */
-export function tempHome(prefix = 'talos-bridge-test-'): string {
-  return testTempDir(prefix)
+export function tempHome(prefix = 'talos-bridge-test-', under?: string): string {
+  return testTempDir(prefix, under)
 }
 
 export type Harness = {

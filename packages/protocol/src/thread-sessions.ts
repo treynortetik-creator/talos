@@ -83,6 +83,8 @@ export const ThreadSessionOptsStrict = z.object({
   project: z.boolean().optional(),
   memory_lookup: z.boolean().optional(),
   agent_folder: z.boolean().optional(),
+  /** Since when its thread is its own: set by the Mac alone (projects.ts `stampProjects`). */
+  project_since: z.string().max(40).optional(),
   compact_window: CompactWindowStrict,
   mcp_allow: McpAllowList.optional(),
   /** Mac-only (`THREAD_SESSION_OPT_ROWS`): the thread's session may run `errors list` and `errors show`. */
@@ -105,6 +107,7 @@ export const ThreadSessionOpts = z.object({
   project: z.boolean().optional().catch(true),
   memory_lookup: z.boolean().optional().catch(false),
   agent_folder: z.boolean().optional().catch(false),
+  project_since: z.string().max(40).optional().catch(undefined),
   compact_window: CompactWindowRead,
   mcp_allow: McpAllowRead,
   /** A value this build cannot read is absent (off), never on. */
@@ -895,10 +898,13 @@ export const WorkerStatusItem = z.object({
   parked_at: IsoTs.optional().catch(undefined),
   error: WorkerStatusFailure.optional(),
   // Optional status details preserve compatibility with older bridges and pages.
-  /** When the failure was recorded. Its detail stays on the Mac (it can name paths). */
+  /** When the failure was recorded. */
   error_at: IsoTs.optional().catch(undefined),
   /** With `start_failed`: it did not start because its folder (`cwd`) was not there. An older page strips it, an older bridge sends none. */
   folder_missing: z.literal(true).optional().catch(undefined),
+  /** With any other `start_failed`: why, and what to do, in words for the person (never a path); `start_detail` is the reason as it was recorded, without keys, for behind Details. */
+  start_why: z.string().min(1).max(400).optional().catch(undefined),
+  start_detail: z.string().min(1).max(300).optional().catch(undefined),
   /** What the session waits on the owner for: `kind` one of WORKER_NEEDS_YOU_KINDS, else "a prompt"; `step` what to do at the Mac when "answer it" is wrong. */
   needs_you: StatusNeedsYou.optional().catch(undefined),
   stopped_why: WorkerStoppedWhy.optional().catch(undefined),

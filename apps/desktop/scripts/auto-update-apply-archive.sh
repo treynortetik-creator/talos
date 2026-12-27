@@ -101,13 +101,14 @@ tree_unsafe() {
 # The packages of an archive checkout, locked down: the lockfile must match (frozen), no install script runs but the allowlist's, no
 # .pnpmfile.cjs loads and no other pnpm is fetched. pnpm: --ignore-scripts for the install (the root `prepare` would run git), then
 # `pnpm -r rebuild` of exactly the allowlist (the packages are dependencies of workspace members, not of the root, and -r runs only
-# those packages' own scripts, never the root's or a member's). bun: --frozen-lockfile --ignore-scripts, which runs no script of any package.
+# those packages' own scripts, never the root's or a member's). bun: --frozen-lockfile --ignore-scripts, which runs no script of any package,
+# and only the bridge's packages (BUN_ONLY in auto-update-apply.sh). The way back needs none: DIR.previous keeps its own node_modules.
 archive_deps() {
   ( cd "$NEXT" || exit 1
     umask 022
     if [ "${TALOS_JS_RUNTIME:-}" = bun ] || [ -z "$PNPM_BIN" ]; then
       [ -n "$BUN_BIN" ] || exit 1   # neither given (or bun wanted and not given): no fallback to a PATH
-      "$MKDIR" -p "$SNAPDIR/bun-home" && HOME="$SNAPDIR/bun-home" TALOS_NO_HOOKS=1 "$BUN_BIN" install --frozen-lockfile --ignore-scripts </dev/null
+      "$MKDIR" -p "$SNAPDIR/bun-home" && HOME="$SNAPDIR/bun-home" TALOS_NO_HOOKS=1 "$BUN_BIN" install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null
     else
       # pnpm is a node script: node is looked for after the system folders, then beside pnpm itself
       PATH="$TOOL_PATH:${PNPM_BIN%/*}"; export PATH

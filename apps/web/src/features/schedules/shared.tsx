@@ -5,11 +5,14 @@ import { type ReactNode, useId } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { type Failure, failure, type Said } from '../../lib/failure.ts'
 import { macWords, placeWords } from '../../lib/hostWords.ts'
+import { macPlace } from '../../lib/macPlace.ts'
 import { isPlainReason } from '../../lib/plainReason.ts'
 import { cn } from '../../ui/cn.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useNow } from '../cards/util.ts'
+import { groupTitle, SECTION_TITLES, SETTINGS_GROUPS } from '../settings/groups.ts'
+import { macSettingsHere } from '../settings/thismac/available.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { whenOnBoth } from './clocks.ts'
 import { type JobStatus, jobStatus, type RowStatus, type Tone, timeOnDay, whenLabel, zoneSuffix } from './logic.ts'
@@ -25,6 +28,15 @@ export const TONE: Record<Tone, string> = {
 
 export const FIELD =
   'w-full min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text placeholder:text-text-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50'
+
+/** The old timers of an agent go with a restart; its button is in another place in the Mac app's window (AgentRecover.tsx). */
+export function restartOnce(): string {
+  const mine = SETTINGS_GROUPS.find((g) => g.id === 'agent-threads') as (typeof SETTINGS_GROUPS)[number]
+  const place = macSettingsHere()
+    ? `${macPlace('agent')} → Restart`
+    : `Settings → ${groupTitle(mine, false)} → ${SECTION_TITLES.agent} → Restart agent`
+  return `Restart your agent once so its old timers stop: ${place}.`
+}
 
 export const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-caps)]'
 

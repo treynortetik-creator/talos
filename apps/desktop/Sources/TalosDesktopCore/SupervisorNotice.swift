@@ -229,18 +229,18 @@ public enum SupervisorNotice {
   }
 
   /// What the menu's needs-you line says about a dialog on Main's pane, by its label (`DialogMatcher.Screen.label`). A dialog that is never
-  /// to be answered (`answerless`) gets the one key that is safe there, never "answer".
+  /// to be answered (`answerless`) gets the one key that is safe there, never "answer". `popup`: a Talos popup stands for it; without one the
+  /// line names the agent's screen, the only place left to answer.
   public static func mainDialog(_ label: String, popup: Bool = false) -> String {
     if label == "sign in" || label == DialogMatcher.Screen.loginExpired.label {
       return "Claude is signed out. Choose Sign in to Claude in the menu bar item"
     }
-    if label == "api key" { return "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup" }
-    if label == DialogMatcher.Screen.mcpConsent.label { return "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup" }
-    if label == DialogMatcher.Screen.trust.label {
-      return "Claude is asking whether to trust this folder. " + (popup ? "Answer in the Talos popup" : "Answer on the agent's screen")
-    }
-    if label == DialogMatcher.Screen.bypassDisclaimer.label { return "Claude is asking whether to run with permission checks off. Answer in the Talos popup" }
-    guard DialogMatcher.Screen.answerless(label: label) else { return "\(label) on screen" }
+    let answer = popup ? "Answer in the Talos popup" : "Answer in \(MacWords.agentScreenPath)"
+    if label == "api key" { return "Claude found an API key in your environment and is asking whether to use it. \(answer)" }
+    if label == DialogMatcher.Screen.mcpConsent.label { return "Claude is asking whether to trust this project's connected tools. \(answer)" }
+    if label == DialogMatcher.Screen.trust.label { return "Claude is asking whether to trust this folder. \(answer)" }
+    if label == DialogMatcher.Screen.bypassDisclaimer.label { return "Claude is asking whether to run with permission checks off. \(answer)" }
+    guard DialogMatcher.Screen.answerless(label: label) else { return "Claude is asking a question. \(answer)" }
     if label == UsageLimitScreen.kind { return UsageLimitScreen.menuLine }
     return "the \(label) dialog is on Main's pane; press Esc there to close it (Esc only: Enter opens System Settings)"
   }

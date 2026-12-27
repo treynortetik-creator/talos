@@ -205,7 +205,8 @@ export function expectAgentComplete(sb: SB, out: string, setups = true) {
   expect(v.status, `verify-install\n${v.stdout}${v.stderr}`).toBe(0)
   // memory search and the voice setup were reached (stubbed: they download models)
   if (!setups) return
-  expect(setupsRan(sb)).toContain('memory/setup.sh')
+  // the search is left for after the first answer (it was set up at once where the run had no jobs)
+  expect(setupsRan(sb).includes('memory/setup.sh') || existsSync(join(sb.agent, '.index', '.search-later'))).toBe(true)
   expect(setupsRan(sb)).toContain('voice/setup.sh')
 }
 

@@ -16,6 +16,7 @@ import { writeFileAtomic } from '../fsutil.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { syncWaitLines } from '../worker/busy-line.ts'
 import type { WorkerStore } from '../worker/store.ts'
+import { HOLD_MS } from './hold.ts'
 import { WORKER_KINDS } from './thread-offers.ts'
 
 /**
@@ -33,6 +34,12 @@ export function ownerWaiting(store: WorkerStore): Record<string, number> {
     out.set(row.thread_id, Math.min(out.get(row.thread_id) ?? row.woke_at, row.woke_at))
   }
   return Object.fromEntries(out)
+}
+
+/** The threads where such a message has waited a minute: only there is a stuck screen worth a word (OwnerWaiting.stuck in DeafThread.swift). */
+export function ownerMessageStuck(store: WorkerStore, now: number): Set<string> {
+  const waits = Object.entries(ownerWaiting(store))
+  return new Set(waits.filter(([, t]) => now - t >= HOLD_MS || now < t - HOLD_MS).map(([id]) => id))
 }
 
 function readFile(path: string): OwnerWaitingFileT | undefined {

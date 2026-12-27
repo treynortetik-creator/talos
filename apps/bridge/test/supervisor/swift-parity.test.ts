@@ -13,6 +13,7 @@ import {
   THREAD_FOLDER_ALLOWED_ENV,
   THREAD_FOLDER_ALLOWED_KEYS,
   THREAD_FOLDER_ALLOWED_PERMISSION_KEYS,
+  THREAD_FOLDER_ENV_VALUES,
   THREAD_FOLDER_REFUSED_FRONTMATTER_KEYS,
   WORKER_MCP_APP,
   workerMcpConfigPath,
@@ -99,7 +100,7 @@ describe('the thread session’s permission hook is WorkerHook.swift’s', () =>
     const tableEnv = [...THREAD_FOLDER_ALLOWED_ENV].sort()
     const tableKeys = [...THREAD_FOLDER_ALLOWED_KEYS].sort()
     const tablePerms = [...THREAD_FOLDER_ALLOWED_PERMISSION_KEYS].sort()
-    expect(tableEnv.length).toBe(18)
+    expect(tableEnv.length).toBe(19)
     expect(tableEnv).toContain('MAX_THINKING_TOKENS')
     expect(tableEnv).not.toContain('CLAUDE_CODE_SHELL_PREFIX')
     expect(tableKeys).toEqual([
@@ -118,6 +119,11 @@ describe('the thread session’s permission hook is WorkerHook.swift’s', () =>
     expect(list(folder, /allowedKeys: Set<String> = \[([^\]]*)\]/)).toEqual(tableKeys)
     expect(list(folder, /allowedPermissionKeys: Set<String> = \[([^\]]*)\]/)).toEqual(tablePerms)
     expect(list(relay, /ALLOWED_ENV = frozenset\(\(([^)]*)\)\)/)).toEqual(tableEnv)
+    // our own switch only with the words the kit reads, the same on all three
+    const values = [...(THREAD_FOLDER_ENV_VALUES.get('TALOS_RECALL_RERANK') ?? [])].sort()
+    expect([...THREAD_FOLDER_ENV_VALUES.keys()]).toEqual(['TALOS_RECALL_RERANK'])
+    expect(list(folder, /allowedEnvValues[^=]*= \[\s*"TALOS_RECALL_RERANK": \[([^\]]*)\]/)).toEqual(values)
+    expect(list(relay, /ALLOWED_ENV_VALUES = \{\s*"TALOS_RECALL_RERANK": \(([^)]*)\)/)).toEqual(values)
     expect(list(relay, /ALLOWED_KEYS = frozenset\(\(([^)]*)\)\)/)).toEqual(tableKeys)
     expect(list(relay, /ALLOWED_PERMISSION_KEYS = frozenset\(\(([^)]*)\)\)/)).toEqual(tablePerms)
     // the subagent, skill and command frontmatter keys that refuse a start (WorkerFolderTree.swift), the hook's the same

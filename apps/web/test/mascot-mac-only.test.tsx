@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Owner rule (2026-12-13): the mascot shows only inside the Mac app's window. Never in a plain browser, never at phone width.
 import { cleanup, render } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Mascot } from '../src/ui/Mascot.tsx'
 
 const shell = vi.hoisted(() => ({ kind: 'none' as 'none' | 'desktop' }))
@@ -22,32 +22,19 @@ const width = (phone: boolean) =>
       }) as unknown as MediaQueryList,
   )
 
-beforeEach(() => {
-  shell.kind = 'none'
-})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
-describe('Mascot is Mac-app only', () => {
-  it('draws nothing in a plain browser at desktop width', () => {
-    width(false)
-    const { container } = render(<Mascot state="pleased" size={56} />)
-    expect(container.innerHTML).toBe('')
-  })
-
-  it('draws in the Mac app at desktop width', () => {
-    shell.kind = 'desktop'
-    width(false)
-    const { container } = render(<Mascot state="pleased" size={56} />)
-    expect(container.querySelector('.mascot')?.getAttribute('data-state')).toBe('pleased')
-  })
-
-  it('draws nothing at phone width, even in the Mac app', () => {
-    shell.kind = 'desktop'
-    width(true)
-    const { container } = render(<Mascot state="pleased" size={56} />)
-    expect(container.innerHTML).toBe('')
-  })
+it.each([
+  ['nothing in a plain browser at desktop width', 'none', false, undefined],
+  ['the mascot in the Mac app at desktop width', 'desktop', false, 'pleased'],
+  ['nothing at phone width, even in the Mac app', 'desktop', true, undefined],
+] as const)('draws %s', (_name, kind, phone, state) => {
+  shell.kind = kind
+  width(phone)
+  const { container } = render(<Mascot state="pleased" size={56} />)
+  expect(container.querySelector('.mascot')?.getAttribute('data-state')).toBe(state)
+  expect(container.innerHTML === '').toBe(state === undefined)
 })

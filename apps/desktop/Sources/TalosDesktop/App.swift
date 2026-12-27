@@ -239,7 +239,7 @@ extension SupervisorController {
     default: kind = .other
     }
     let logExists = notice.hasPrefix(SupervisorNotice.noLogYet) && FileManager.default.fileExists(atPath: bridgeLogPath)
-    let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.safetyDialog != nil)
+    let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.askHasPopup)
     return SupervisorNotice.isStale(
       shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists,
       // "You stopped your agent" is over wherever the agent runs, also while the app still has its own Stop on file

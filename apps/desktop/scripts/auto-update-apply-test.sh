@@ -165,7 +165,7 @@ cases "$HERE/scripts/auto-update-apply-tag-cases.sh"   # the release tag is fetc
 STUB2="$T/stub2"; mkdir -p "$STUB2"; cp "$STUB/osascript" "$STUB/open" "$STUB2/"
 printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(git rev-parse --short HEAD 2>/dev/null))" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUB2/bun"; chmod +x "$STUB2"/*
 fresh; PATH="$STUB2:/usr/bin:/bin" prepare; rc=$?
-if [ "$rc" = 0 ] && head_is "$B" && grep -q "^bun install --frozen-lockfile --ignore-scripts (hooks=1, in ${B:0:7})" "$STUBLOG" && ! grep -q '^pnpm' "$STUBLOG"; then
+if [ "$rc" = 0 ] && head_is "$B" && grep -q "^bun install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge (hooks=1, in ${B:0:7})" "$STUBLOG" && ! grep -q '^pnpm' "$STUBLOG"; then
   ok "prepare on a Mac with no pnpm: the packages come from bun (no scripts, no git hooks) and pnpm is never run"
 else bad "bun-only prepare: exit $rc, log: $(cat "$STUBLOG")"; fi
 fresh; BUN_RC=1 PATH="$STUB2:/usr/bin:/bin" prepare; rc=$?
@@ -642,7 +642,7 @@ afresh; BUN_RC=1 APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$GOOD
 afresh; aprep "$T/bs.tgz" "$(sha256f "$T/bs.tgz")"; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"archive"}' ] && old_intact && ok "prepare-archive: a name with a real backslash is refused, one with an accent is not" || bad "backslash name: exit $rc, result $(res)"
 afresh; APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$GOOD" "$GOODSHA"; rc=$?
-if [ "$rc" = 0 ] && [ -n "$TREE" ] && [ "$(cat "$STUBLOG")" = "bun install --frozen-lockfile --ignore-scripts (hooks=1, in aco.next, home bun-home, 0 files)" ] && nogit; then
+if [ "$rc" = 0 ] && [ -n "$TREE" ] && [ "$(cat "$STUBLOG")" = "bun install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge (hooks=1, in aco.next, home bun-home, 0 files)" ] && nogit; then
   ok "prepare-archive with no pnpm: bun install --frozen-lockfile --ignore-scripts (no script of any package runs), in DIR.next, with an empty home of its own (no ~/.bunfig.toml, no cache)"
 else bad "bun prepare: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 afresh; PNPM_TERM_AT=1 aprep "$GOOD" "$GOODSHA"; rc=$?
@@ -701,7 +701,7 @@ afresh; PATH="$STUBA:$PATH" abash "$APPLY_REAL" --prepare-archive --checkout "$A
 # these exact forms: the git modes' documented PATH git default and pnpm/bun deps fallback (docs/FOLLOWUPS.md: git modes and PATH); and the awk that compares a process's name with "git".
 bare_interp() {
   grep -n '' "$1" | grep -vE '^[0-9]+:[[:space:]]*#' \
-    | grep -vF -e 'TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts </dev/null' -e 'else pnpm install --frozen-lockfile </dev/null; fi )' -e '"$AWK" '"'"'{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (a[n] == "git") print p }'"'"')" || return 1' \
+    | grep -vF -e 'TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null' -e 'else pnpm install --frozen-lockfile </dev/null; fi )' -e '"$AWK" '"'"'{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (a[n] == "git") print p }'"'"')" || return 1' \
     | sed -E -e "s/\"[^\"]*\"//g" -e "s/'[^']*'//g" \
         -e 's#(^|[^[:alnum:]_.$-])/[^[:space:];)|&`]+#\1#g' \
         -e 's/--[[:alnum:]-]+//g' \

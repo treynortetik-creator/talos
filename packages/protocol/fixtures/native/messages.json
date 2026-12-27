@@ -2035,16 +2035,34 @@
         "id": "talos"
       },
       {
+        "id": "villa"
+      },
+      {
         "id": "paper"
+      },
+      {
+        "id": "ink"
       },
       {
         "id": "hearth"
       },
       {
+        "id": "olive"
+      },
+      {
         "id": "iris"
       },
       {
+        "id": "rose"
+      },
+      {
         "id": "harbor"
+      },
+      {
+        "id": "clear"
+      },
+      {
+        "id": "night"
       }
     ],
     "rows": [
@@ -3006,6 +3024,42 @@
           },
           "theme": {
             "mode": "light",
+            "name": "villa"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "villa"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
             "name": "paper"
           },
           "text_size": "default"
@@ -3025,6 +3079,42 @@
           "theme": {
             "mode": "dark",
             "name": "paper"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "ink"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "ink"
           },
           "text_size": "default"
         }
@@ -3078,6 +3168,42 @@
           },
           "theme": {
             "mode": "light",
+            "name": "olive"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "olive"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
             "name": "iris"
           },
           "text_size": "default"
@@ -3114,6 +3240,42 @@
           },
           "theme": {
             "mode": "light",
+            "name": "rose"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "rose"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
             "name": "harbor"
           },
           "text_size": "default"
@@ -3133,6 +3295,78 @@
           "theme": {
             "mode": "dark",
             "name": "harbor"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "clear"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "clear"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "light",
+            "name": "night"
+          },
+          "text_size": "default"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "permissions",
+          "rect": {
+            "x": 320,
+            "y": 140,
+            "width": 640,
+            "height": 600
+          },
+          "theme": {
+            "mode": "dark",
+            "name": "night"
           },
           "text_size": "default"
         }

@@ -59,6 +59,7 @@ import { MediaRetention } from './media-retention.ts'
 import { shareNotesOnce } from './memory/cli.ts'
 import { installMemory } from './memory/install.ts'
 import { memoryRootsFor } from './memory/roots.ts'
+import { installSearchLater } from './memory/search-later.ts'
 import { fileKeyStore, ModLink } from './mod/link.ts'
 import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
@@ -142,6 +143,7 @@ export class Bridge {
   private watchers: Array<{ close(): void }> = []
   private readonly pollMs: number
   private stopMemory: () => void = () => {}
+  private stopSearchLater: () => void = () => {}
   private tripwire?: Tripwire
   private debounce: unknown = null
   /** Test seam: how many file-watch events each watched folder has delivered. Throws on a bridge with the home watch off (it can never see one). */
@@ -387,6 +389,14 @@ export class Bridge {
         this.log.info('memory folders set up')
     }
     if (live) this.stopMemory = installMemory(this.ctx)
+    // a new agent's meaning search, set up after its first answer
+    const agentDir = opts.agentDir ?? agentDirFromEnv(process.env)
+    if (live && !worker && agentDir)
+      this.stopSearchLater = installSearchLater({
+        agentDir,
+        answered: () => this.ctx.store.hasAnswered(),
+        now: () => this.clock.now(),
+      })
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.agentDir) // Settings > Memory folders
     if (live && !worker) this.ctx.mcpAdded = mcpAddedFor(this.ctx, opts.mcpAdded) // "Add a tool" (src/mcp-added/)
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
@@ -983,6 +993,7 @@ export class Bridge {
     this.ctx.term?.stopAll('restart') // a stop closes every view; the pages are told while the socket is still up
     void this.ctx.apps?.stop().catch(() => {})
     this.stopMemory()
+    this.stopSearchLater()
     for (const w of this.watchers) w.close()
     this.watchers = []
     this.expiry.cancelAll()

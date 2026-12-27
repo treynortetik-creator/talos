@@ -30,7 +30,7 @@ extension Supervisor {
     label == safetyLabel(.bypass) || label == safetyLabel(.mcpConsent)
   }
 
-  /// Offers the question on Main's pane (read exactly, with the server name on it), or ends the offer when it is not on the screen now. The
+  /// Offers the question on Main's pane (read exactly, with the folder or the server name on it), or ends the offer when it is not on the screen now. The
   /// same sighting keeps its offer (and its popup); a different one (another server) is a new sighting with a new id.
   func mainSafetyQuestions(_ rows: [String], launch l: inout Launch) {
     let screen = rows.joined(separator: "\n")
@@ -44,8 +44,8 @@ extension Supervisor {
       if unsent == screen, options.awake() < l.safetyUnsentUntil { return }
       l.safetyUnsentScreen = nil
     }
-    guard let d = DialogReader.read(rows: rows, mcpNames: WorkerMcp.projectNames(cwd: l.agentDir)),
-      d.kind == .bypass || d.kind == .trust || (d.kind == .mcpConsent && d.subject != nil)
+    guard let d = DialogReader.read(rows: rows, mcpNames: WorkerMcp.projectNames(cwd: l.agentDir), folders: Self.folderSpellings(l)),
+      d.kind == .bypass || ((d.kind == .trust || d.kind == .mcpConsent) && d.subject != nil)
     else { return endSafetyOffer(&l) }
     let seen = options.wallClock() / 1000
     if let o = l.safetyOffer, o.kind == d.kind, ExactText.equal(o.subject, d.subject), ExactText.equal(o.options, d.options),
@@ -64,6 +64,9 @@ extension Supervisor {
     raiseNeedsYou(.dialog(Self.safetyLabel(d.kind)), key: "stall:\(Self.safetyLabel(d.kind))", launch: &l)
     postSafetyWaitingToPhone(launch: &l)
   }
+
+  /// The agent's folder as the screen may write it: its real path, or as it was set.
+  private static func folderSpellings(_ l: Launch) -> [String] { [PathUtil.canonical(l.agentDir), l.agentDir] }
 
   func endSafetyOffer(_ l: inout Launch) {
     guard l.safetyOffer != nil else { return }
@@ -93,17 +96,18 @@ extension Supervisor {
     guard l.safetyPressedFor != offer.id else { return .nothing(.alreadyAnswered(by: nil)) }
     guard !clientsMayBeTyping() else { return .nothing(.typing) }
     let names = WorkerMcp.projectNames(cwd: l.agentDir)
+    let folders = Self.folderSpellings(l)
     for _ in 0...offer.options.count {
       guard let rows = host.visibleRows(), !DialogMatcher.takesNoKeys(rows) else { return .nothing(.couldNotCheck) }
-      // the same dialog as the popup showed: the kind, the rows, and the server when there was one
-      guard let fresh = DialogReader.read(rows: rows, mcpNames: names), DialogAnswer.differs(offered: offer.dialog, fresh: fresh) == nil,
+      // the same dialog as the popup showed: the kind, the rows, and the folder or the server when there was one
+      guard let fresh = DialogReader.read(rows: rows, mcpNames: names, folders: folders), DialogAnswer.differs(offered: offer.dialog, fresh: fresh) == nil,
         case .keys(let keys) = DialogAnswer.plan(offered: offer.dialog, fresh: fresh, choice: choiceIndex), let key = keys.first
       else { return .nothing(.screenChanged) }
       if key == .enter {
         // the typing check again, then the last look, straight before the Enter: it goes only onto the clicked row, as just seen
         guard !clientsMayBeTyping() else { return .nothing(.typing) }
         guard let lastRows = host.visibleRows(), !DialogMatcher.takesNoKeys(lastRows),
-          let last = DialogReader.read(rows: lastRows, mcpNames: names), DialogAnswer.differs(offered: offer.dialog, fresh: last) == nil,
+          let last = DialogReader.read(rows: lastRows, mcpNames: names, folders: folders), DialogAnswer.differs(offered: offer.dialog, fresh: last) == nil,
           let c = last.cursor, last.options.indices.contains(c), ExactText.equal(last.options[c], label)
         else { return .nothing(.screenChanged) }
         let sent = sendKey(intent) { $0.sendDialogKey(.enter) }

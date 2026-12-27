@@ -48,7 +48,6 @@ struct PromptDetectorRealTests {
     #expect(a.signature == b.signature)
     #expect(a.region != b.region)
   }
-
 }
 
 /// The distinctions the rule rests on, each pinned on its own. Screens built here are SYNTHETIC, copying the shapes of the real ones.
@@ -89,7 +88,6 @@ struct PromptDetectorShapeTests {
     // the cursor's text and a ✔ marker (the theme Select): siblings line up with the label, not the marker
     #expect(PromptDetector.detect(["Pick", "", "     Auto", " \u{276F} \u{2714} Dark", "     Light"]) != nil)
   }
-
 }
 
 /// The wait: a prompt counts once its region has held still, and is one notice however long it stays.
@@ -143,7 +141,6 @@ struct PromptWatchTests {
     #expect(w.observe(x, at: 110) == .none)
     #expect(w.observe(x, at: 111) == .appeared(x))
   }
-
 }
 
 @Suite("Prompt notice wording")
@@ -170,5 +167,4 @@ struct PromptNoticeTests {
       #expect(!SupervisorNotice.mainPromptLine(agentName: "Testagent", prompt: real).contains(q), "\(name)")
     }
   }
-
 }

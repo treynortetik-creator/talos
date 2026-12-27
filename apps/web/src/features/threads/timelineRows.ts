@@ -1,5 +1,5 @@
 // The order of a thread's rows: messages and cards as the chat draws them. Pure, so a test can drive it. Timeline.tsx draws them.
-import type { CardT, MessageT } from '@talos-app/protocol'
+import { type CardT, type MessageT, QUEUED_AFTER_NAME, QUEUED_START } from '@talos-app/protocol'
 import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
 import { joinSpoken } from './spokenFollowUp.ts'
@@ -120,6 +120,24 @@ export function rewoundMessages(messages: readonly MessageT[]): Set<string> {
           m.seq !== undefined &&
           ranges.some((range) => m.seq! > range.after && m.seq! < range.before),
       )
+      .map((m) => m.id),
+  )
+}
+
+const isQueuedNotice = (m: MessageT): boolean =>
+  m.author === 'system' && !!m.text?.startsWith(QUEUED_START) && m.text.includes(QUEUED_AFTER_NAME)
+
+/**
+ * The lines "Your message hasn't reached … yet" that are over: the agent wrote after them, and no message from before them still waits
+ * (`waitingSince`: when the oldest one that waits began to). An answer to something else leaves the line where it is.
+ */
+export function answeredNotices(messages: readonly MessageT[], waitingSince: string | undefined): Set<string> {
+  const after = (a: MessageT, b: MessageT) =>
+    a.seq !== undefined && b.seq !== undefined ? a.seq > b.seq : Date.parse(a.created_at) > Date.parse(b.created_at)
+  const waits = (m: MessageT) => waitingSince !== undefined && Date.parse(waitingSince) <= Date.parse(m.created_at)
+  return new Set(
+    messages
+      .filter((m) => isQueuedNotice(m) && !waits(m) && messages.some((a) => a.author === 'agent' && after(a, m)))
       .map((m) => m.id),
   )
 }

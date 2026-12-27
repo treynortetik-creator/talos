@@ -6,6 +6,7 @@
 // before it is parked and offered (router/hold.ts).
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   type CardT,
@@ -107,7 +108,7 @@ function workers(state = cur.state, over: Record<string, unknown> = cur.over) {
 }
 
 /** A hub with a dedicated thread `trip` and a sub-thread `packing` under it (led by trip). `quiet`: no poll of its own (a test that plays a restart ticks by hand). */
-async function hub(o: { quiet?: boolean } = {}) {
+async function hub(o: { quiet?: boolean; agent?: string } = {}) {
   clock = fakeClock(new Date().toISOString())
   h = await startHarness({
     clock,
@@ -116,7 +117,11 @@ async function hub(o: { quiet?: boolean } = {}) {
       ...c,
       threads: [
         ...c.threads,
-        thread('trip', { session: 'dedicated', session_opts: { cwd: '/home/alex/trip' } }),
+        thread('trip', {
+          session: 'dedicated',
+          session_opts: { cwd: '/home/alex/trip' },
+          ...(o.agent ? { agent: o.agent } : {}),
+        }),
         thread('packing', { parent_id: 'trip' }),
       ],
       dedicated: { enabled: true },
@@ -276,6 +281,28 @@ describe('a message the thread did not take is parked and offered, never given t
     expect(store().offer(B1)).toBeUndefined()
     expect(mainGot(A1)).toHaveLength(0)
     expect(mainGot(B1)).toHaveLength(0)
+  })
+
+  test('2d a setting stops the start: the reason is said once for two messages of a ChatGPT thread, and both go out after a restart', async () => {
+    await hub({ agent: 'chatgpt' })
+    const detail = `the agent folder: ${homedir()}/a/.claude/settings.json sets OTHER_SWITCH in env, which a thread session may not set: x`
+    workers('failed', { error: { code: 'start_failed', detail, at: new Date(clock.now()).toISOString() } })
+    await router().route(owner(A1))
+    await idle()
+    await router().route(owner(B1, 'And this'))
+    await idle()
+    const why =
+      "A setting in your agent's folder isn't allowed in threads: OTHER_SWITCH. Ask your agent to remove it from its settings, then press Restart."
+    const said = systemRows().filter((t) => t.startsWith("Your message hasn't reached"))
+    expect(said).toEqual([
+      `Your message hasn't reached Trip yet. It stays queued (it didn't start). ${why} What you sent goes out then.`,
+    ])
+    const item = router().status(router().workers.read(), { state: 'ok' }, clock.now()).threads[0]
+    expect(item?.start_why).toBe(why)
+    expect(item?.start_detail).toContain('~/a/.claude/settings.json sets OTHER_SWITCH')
+    workers('live', { error: null, started_at: new Date(clock.now()).toISOString() })
+    ;(h as Harness).bridge.optionCTick()
+    expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1, B1])
   })
 
   test('3 the thread was switched off: the card says so, and offers Have Main take it and Drop it (waiting can never work)', async () => {

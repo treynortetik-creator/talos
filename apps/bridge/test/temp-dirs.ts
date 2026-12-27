@@ -33,7 +33,7 @@ function remove(dir: string) {
 }
 
 /** `mkdtemp` under $TMPDIR, removed once the test file that made it has finished. */
-export function testTempDir(prefix: string): string {
+export function testTempDir(prefix: string, under = tmpdir()): string {
   const file = callerFile()
   if (file)
     for (const [dir, owner] of made)
@@ -41,7 +41,7 @@ export function testTempDir(prefix: string): string {
         remove(dir)
         made.delete(dir)
       }
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const dir = mkdtempSync(join(under, prefix))
   made.set(dir, file)
   return dir
 }

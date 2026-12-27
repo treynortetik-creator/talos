@@ -45,7 +45,7 @@ extension SettingsView {
       let blockers: [TakeoverCheck.Blocker] = { if case .blocked(let b) = model.status.phase { return b } else { return [] } }()
       SettingsCard {
         VStack(alignment: .leading, spacing: 8) {
-          Text(model.statusLine).settingsFont(15).foregroundStyle(SP.ink).fixedSize(horizontal: false, vertical: true)
+          Text(setupFace ?? model.statusLine).settingsFont(15).foregroundStyle(SP.ink).fixedSize(horizontal: false, vertical: true)
           ForEach(Array((StatusMenuModel.noticeLines(card: nil, liveNotice: BlockedText.notice(model.liveNotice, whileBlocked: !blockers.isEmpty))
             + (model.threadNotice.isEmpty ? [] : [model.threadNotice]) + BlockedText.lines(blockers)).enumerated()), id: \.offset) { _, line in
             SettingsCaption(line, color: SP.orange)
@@ -54,6 +54,11 @@ extension SettingsView {
           if !helper.quitStopping { setupButtons(blocked: !blockers.isEmpty) }
           applyCaption
           ForEach(Array(helperLines.enumerated()), id: \.offset) { _, line in SettingsCaption(line, size: 12) }
+          DisclosureGroup(OnboardingCopy.details) {
+            SettingsCaption(detailLines.joined(separator: "\n"), size: 12)
+              .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .settingsFont(12).accessibilityIdentifier("setup-now-details")
           if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
             Button(OnboardingCopy.replaceHelperOnly) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
           }
@@ -98,14 +103,25 @@ extension SettingsView {
     }
   }
 
+  /// The sentence for an agent that runs; nil for every other state, whose own line says what is wrong or under way.
+  private var setupFace: String? {
+    if case .running = model.status.phase { return MainRuntimeChoice.plainLine(.cli) }
+    return model.sdkMainRunningNow && model.status.phase == .idle ? MainRuntimeChoice.plainLine(.sdk) : nil
+  }
+
   private var helperLines: [String] {
     var lines = SuperviseAgent.cardLines(helper.state, problem: helper.lastProblem, runtime: nil)
-    if let runtime = model.status.mainRuntime {
-      lines.append(MainRuntimeChoice.menuLine(runtime, advanced: true))
+    if model.status.mainRuntime != nil {
       if let next = model.status.mainRuntimeChange { lines.append(MainRuntimeChoice.changeLine(to: next)) }
       if model.status.mainWaitsOnSdkHost { lines.append(MainRuntimeChoice.waitsOnSdkHostLine) }
     }
-    return lines + [SuperviseAgent.advancedLine(helper.state)]
+    return lines
+  }
+
+  /// The same in an engineer's words.
+  private var detailLines: [String] {
+    (setupFace == nil ? [] : [model.statusLine]) + (model.status.mainRuntime.map { [MainRuntimeChoice.menuLine($0, advanced: true)] } ?? [])
+      + [SuperviseAgent.advancedLine(helper.state)]
   }
 
   /// Changes apply the next time your agent starts. A saved change the running agent does not have yet says so with one button

@@ -8,18 +8,6 @@ import TalosDesktopCore
 
 // C-LIVE review round on real panels and real events. Runs only with TALOS_GUI_TESTS=1 from a logged-in session.
 
-private func feedFrame(
-  busy: Bool = false, needs: Int = 0, unread: Int = 0, failed: Int = 0, rows: [[String: Any]] = [], reply: (String, Int)? = nil
-) -> CompanionFeed {
-  let o: [String: Any] = [
-    "type": "companion_state", "link": "online", "mac_online": true, "busy": busy, "needs": needs, "working": 0, "queued": 0,
-    "on_call": 0, "unread": unread, "failed": failed, "rows": rows,
-    "last_reply": reply.map { ["thread_id": $0.0, "seq": $0.1] as [String: Any] } ?? NSNull(),
-  ]
-  guard case .companionState(let f)? = WebToNative.decode(o) else { fatalError("the test frame must decode") }
-  return f
-}
-
 @MainActor
 @Suite("Companion LIVE review panels", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CompanionLiveReviewGuiTests {

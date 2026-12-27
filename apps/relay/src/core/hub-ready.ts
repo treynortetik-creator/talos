@@ -5,6 +5,7 @@ import {
   BRIDGE_STANDBY_FEATURE,
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
+  FEATURES_IMPLIED_2_FEATURE,
   FEATURES_IMPLIED_FEATURE,
   HEARTBEAT_FEATURE,
   MAX_FRAME_BYTES,
@@ -66,6 +67,7 @@ export function uncappedReadyFeatures(): string[] {
       BRIDGE_STANDBY_FEATURE, // turns a standby hello away while another bridge is connected
       WIDE_FEATURES_FEATURE, // takes a bridge hello with up to FEATURES_MAX features
       FEATURES_IMPLIED_FEATURE, // reads a bridge's features-implied/1 as its retired features
+      FEATURES_IMPLIED_2_FEATURE, // and features-implied/2 as the later ones: room in a bridge's full list
       WAITING_FEATURE, // keeps the receipt `waiting` of a message whose device is not paired yet
       ...relayFeatureList(),
     ]),

@@ -247,8 +247,8 @@ export function wakeAudit(wake: WakeFileT, why: WakeRefusalWhyT): WakeAuditT {
 
 /**
  * The owner's one line in the default thread once an update's restarts are done (restart-on-update; the Mac posts the same
- * words): the threads restarted, those that restart when their turn ends, those whose restart failed, and those given up
- * because they did not start again, by their display names (shared cases: apps/desktop/Tests/Fixtures/update-restart-line.json).
+ * words): the threads restarted, those that restart once their turn and background work are done, those whose restart failed,
+ * and those given up because they did not start again, by their display names (shared cases: apps/desktop/Tests/Fixtures/update-restart-line.json).
  * A thread is listed when Talos was updated or its own instructions changed since its launch (Pantheon). Null when there is
  * nothing to say.
  */
@@ -264,7 +264,7 @@ export function updateRestartLine(o: {
     ...(o.restarted.length ? [`restarted ${list(o.restarted)}`] : []),
     ...(o.waiting.length
       ? [
-          `${list(o.waiting)} ${o.waiting.length === 1 ? 'restarts when its turn ends' : 'restart when their turns end'}`,
+          `${list(o.waiting)} ${o.waiting.length === 1 ? 'restarts once its turn and background work are done' : 'restart once their turns and background work are done'}`,
         ]
       : []),
     ...(o.failed.length ? [`${list(o.failed)} failed`] : []),

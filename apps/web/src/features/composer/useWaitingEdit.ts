@@ -2,23 +2,34 @@
 // "Editing" stay together across a thread switch. While it lasts, Send changes the waiting message instead of sending a new one.
 // The edit is also stored beside the draft (`editing:<thread>`; a thread id never holds a colon), so a reload or a closed app
 // resumes it, and what the box held before comes back after Cancel or after the change is made.
-import { ownValue, WAITING_EDIT_FEATURE, WAITING_WORDING } from '@talos-app/protocol'
+import { type MessageRefT, ownValue, WAITING_EDIT_FEATURE, WAITING_WORDING } from '@talos-app/protocol'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef } from 'react'
 import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { titleNow } from '../memory/noteTitle.ts'
 import { ALREADY_HAS_IT, useWaitingEditStore } from '../threads/waitingEditStore.ts'
-import { type Chip, composerResets, loadDraft, saveDraft, useComposerStore } from './composerStore.ts'
+import {
+  attachNotes,
+  type Chip,
+  composerResets,
+  loadDraft,
+  noteChip,
+  saveDraft,
+  useComposerStore,
+} from './composerStore.ts'
 
 /** Said when a resumed edit finds its message no longer waiting. The words stay in the box and nothing is sent. */
 export const GONE_WHILE_AWAY = 'That message is no longer waiting. Look in the chat before you send these words again.'
 
-/** Said after an edit was sent while the box held files. */
+/** Said after an edit was sent while the box held files or notes. */
 function stillHere(files: Chip[]): string {
+  const notes = files.filter((c) => c.memory).length
+  if (notes > 0 && notes < files.length) return 'Your notes and files are still here. Send them as a new message.'
   const photos = files.every((c) => (c.ref?.mime ?? c.file?.type ?? '').startsWith('image/'))
-  const what = photos ? 'photo' : 'file'
+  const what = notes > 0 ? 'note' : photos ? 'photo' : 'file'
   return files.length === 1
     ? `The ${what} is still here. Send it as a new message.`
     : `The ${what}s are still here. Send them as a new message.`
@@ -44,8 +55,8 @@ export function useWaitingEdit(o: {
   /** Puts a saved draft back into the box; false when it could not. */
   putBack: (id: string) => Promise<boolean>
   emptyBox: () => void
-  /** Saves these words as a draft of their own. */
-  keepForLater: (words: string) => Promise<void>
+  /** Saves these words, and the notes that went with them, as a draft of their own. */
+  keepForLater: (words: string, notes: Chip[]) => Promise<void>
   /** True when a message was accepted (useComposerSend). */
   send: () => Promise<boolean | undefined>
 }) {
@@ -203,10 +214,13 @@ export function useWaitingEdit(o: {
       busy.current = false
     }
   }
-  /** A message was taken back: its words return to the box, or are saved for later while the box holds an edit. */
-  const takeBack = async (words: string) => {
+  /** A message was taken back: its words and notes return to the box, or are saved for later while the box holds an edit. */
+  const takeBack = async (words: string, refs: readonly MessageRefT[] = []) => {
+    const notes = refs.map((r) => noteChip(r, titleNow(client, r)))
+    if (!words.trim() && notes.length === 0) return
+    if (ownValue(store().edits, threadId)) return void (await o.keepForLater(words, notes))
+    if (notes.length > 0) attachNotes(threadId, notes)
     if (!words.trim()) return
-    if (ownValue(store().edits, threadId)) return void (await o.keepForLater(words))
     const join = (cur: string) => (cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${words}` : words)
     // the owner moved to another thread meanwhile: the words wait in this thread's draft
     if (threadNow.current !== threadId || !taRef.current)

@@ -4,7 +4,7 @@
 //   - `env` reaches every process the session starts, the shell that runs the permission hook among them, and steers Claude
 //     Code itself. What can run code before the hook's own `env -i` has no short list (a preload, an imported bash function,
 //     xtrace's PS4, GCONV_PATH with a charset, CLAUDE_CODE_SHELL_PREFIX wrapping every hook and command), so `env` is ALLOWED
-//     only a short list of Claude Code tunables, in every folder, the agent folder too.
+//     only a short list of Claude Code tunables and one switch of the kit's, in every folder, the agent folder too.
 //   - outside the agent folder, only the plain top-level keys below are allowed (no hooks, status lines, helpers, plugins, MCP
 //     servers), and `permissions` only `deny` and `ask` (an `allow` rule would let the session skip the card altogether).
 //   - the agent folder's own settings carry the kit's hooks, status line and the owner's rules (Main runs with them too): there
@@ -19,6 +19,7 @@ import {
   THREAD_FOLDER_ALLOWED_ENV,
   THREAD_FOLDER_ALLOWED_KEYS,
   THREAD_FOLDER_ALLOWED_PERMISSION_KEYS,
+  threadFolderEnvAllowed,
 } from '@talos-app/protocol'
 import { ensureDir, smallText, writeFileAtomic } from '../fsutil.ts'
 import { workerDir } from './files.ts'
@@ -226,11 +227,9 @@ export function projectSettingsProblem(folder: string, isAgentFolder: boolean): 
     if (s.env !== undefined) {
       if (s.env === null || typeof s.env !== 'object' || Array.isArray(s.env))
         return `${file} has an env that is not an object: ${FIX}`
-      // a key off the list, or a value that is not plain text or a number (what else would Claude Code make of it?)
+      // a key off the list, a value that is not plain text or a number (what else would Claude Code make of it?), or not one of its key's
       const env = s.env as Record<string, unknown>
-      const other = Object.keys(env).filter(
-        (k) => !ALLOWED_ENV.has(k) || !['string', 'number', 'boolean'].includes(typeof env[k]),
-      )
+      const other = Object.keys(env).filter((k) => !threadFolderEnvAllowed(k, env[k]))
       if (other.length > 0) return `${file} sets ${shown(other)} in env, which a thread session may not set: ${FIX}`
     }
     // the agent folder's own settings carry the kit's hooks and status line and the owner's rules: only env is held there

@@ -469,6 +469,15 @@ cp "$SB/good-python" "$XDG_DATA_HOME/talos/venv/bin/python"
 : > "$SB/index.calls"
 out="$(TALOS_RERANK_MODEL_DIR="$SB/nomodel" bash "$SB/agent/scripts/memory/refresh-index.sh" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'mem_rerank.py' "$SB/index.calls"; } && ok "refresh-index.sh without the reranker model does not run the probe" || no "probe ran without a model (rc=$rc)"
+# only the job downloads: without it (the morning brief, the weekly check) a model still to come, or one never checked, is left alone
+RD="$XDG_DATA_HOME/talos/models/bge-reranker-v2-m3-int8"; mkdir -p "$RD/onnx"; echo x > "$RD/onnx/model_int8.onnx"
+printf '#!/bin/bash\necho "$*" >> "%s/fetch.calls"\n' "$SB" > "$SB/agent/scripts/memory/fetch-reranker.sh"
+bash "$SB/agent/scripts/memory/refresh-index.sh" >/dev/null 2>&1; CHRONOS_JOB=talos-weekly-wiki-lint bash "$SB/agent/scripts/memory/refresh-index.sh" >/dev/null 2>&1
+n="$(cat "$SB/fetch.calls" 2>/dev/null)"
+if /usr/bin/pmset -g batt 2>/dev/null | grep -q "'Battery Power'"; then want=""; else want="--if-enough-memory --max-secs 1500"; fi
+CHRONOS_JOB=talos-memory-index bash "$SB/agent/scripts/memory/refresh-index.sh" >/dev/null 2>&1
+{ [ -z "$n" ] && [ "$(cat "$SB/fetch.calls" 2>/dev/null)" = "$want" ]; } && ok "refresh-index.sh downloads only in its own job, never for the brief or the weekly check" || no "refresh-index.sh downloads wrong" "$n / $(cat "$SB/fetch.calls" 2>/dev/null)"
+rm -rf "$RD" "$SB/agent/scripts/memory/fetch-reranker.sh"
 unset XDG_DATA_HOME
 
 # 8e. RESTRICTED BY DEFAULT (1.1.2-cli): the shipped Claude jobs carry a tool list, rendered for this agent folder

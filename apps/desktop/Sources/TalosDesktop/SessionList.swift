@@ -12,7 +12,7 @@ enum SessionList {
     var waiting: String?
     switch model.status.needsYou {
     case .dialog(let what)?: waiting = what
-    case let n?: waiting = SupervisorController.describe(n, popup: model.status.safetyDialog != nil)
+    case let n?: waiting = SupervisorController.describe(n, popup: model.status.askHasPopup)
     case nil: break
     }
     return .init(state: state, hasScreen: screen(onSdk: onSdk, hasScreen: hasScreen), needsYou: waiting, onSdk: onSdk)

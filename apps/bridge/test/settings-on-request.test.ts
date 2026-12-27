@@ -3,14 +3,17 @@
 // from someone who isn't the owner cause a change", so most of these are the ways the answer must stay no: a share, inbox
 // content, forwarded text with no note, the lead's hand-off, the owner's words in another thread or from too long ago, the lock.
 // Real bridge + FakeRelay + a signing FakeApp.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
+import { type AgentConfigT, CONFIG_PROPOSE_FEATURE, type ConfigChange, newId } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
+import { plainChanges, plainUndo } from '../src/config-propose/setup-lines.ts'
 import { appMessageNotification } from '../src/notify.ts'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
 import { type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
 
+setDefaultTimeout(t(30_000))
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
@@ -87,14 +90,27 @@ describe('asked, the lock off (the default): made at once, and the owner is told
     h = await start()
     await ownerSays(h)
     const r = await propose(h, MONTH)
-    expect(r.isError, text(r)).toBeFalsy()
     expect(text(r)).toContain('applied: the owner asked')
     expect(cfg(h).media_keep_days).toBe(30)
     expect(configCards(h)).toHaveLength(0)
-    await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Changed')), 4000, 'the notice')
-    const n = notices(h).find((m) => m.text.startsWith('Changed'))
-    expect(n?.thread_id).toBe('general')
-    expect(n?.text).toBe('Changed Keep attachments: for good → 30 days. To undo: Keep attachments back to for good.')
+    await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Keep attachments')), 4000, 'the notice')
+    const n = notices(h).find((m) => m.thread_id === 'general' && m.text.startsWith('Keep attachments'))
+    expect(n?.text).toBe('Keep attachments: now 30 days.\nTo undo: Keep attachments back to for good.')
+  })
+
+  test('the agent and this chat take a new name: one short sentence, and the way back on a line of its own', () => {
+    const c = { threads: [{ id: 'general', name: 'Atlas' }] } as unknown as AgentConfigT
+    const both = [
+      { path: 'agent.name', old: 'Talos', new: 'Atlas' },
+      { path: 'threads.general.name', old: 'General', new: 'Atlas' },
+    ] as ConfigChange[]
+    expect(plainChanges(both, c, 'general')).toBe('Your agent is called Atlas now.')
+    expect(plainUndo(both, c, 'general')).toBe(
+      'To undo: Agent name back to Talos; the name of this chat back to General.',
+    )
+    expect(plainChanges(both, c, 'trip')).toContain('The thread General is called Atlas now.')
+    const unnamed = [{ path: 'owner.display_name', old: 'Sam', new: 'You' }] as ConfigChange[]
+    expect(plainChanges(unnamed, c, 'general')).toBe('Your agent has no name for you any more.')
   })
 
   test('shortening attachment keeping: the line says what the hour will remove and that undo before then keeps it', async () => {
@@ -107,8 +123,8 @@ describe('asked, the lock off (the default): made at once, and the owner is told
     utimesSync(old, t, t)
     await ownerSays(h)
     expect(text(await propose(h, MONTH))).toContain('applied')
-    await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Changed')), 4000, 'the notice')
-    const n = notices(h).find((m) => m.text.startsWith('Changed'))?.text ?? ''
+    await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Keep attachments')), 4000, 'the notice')
+    const n = notices(h).find((m) => m.text.startsWith('Keep attachments'))?.text ?? ''
     expect(n).toMatch(
       /In an hour \(.+\), about 1 file .* will be removed and can't be downloaded again; undo before then and nothing is removed\./,
     )

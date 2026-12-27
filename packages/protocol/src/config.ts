@@ -167,7 +167,7 @@ export const AgentConfig = z.object({
    */
   auto_continue_at_limit: z.boolean().default(AUTO_CONTINUE_AT_LIMIT_DEFAULT).catch(AUTO_CONTINUE_AT_LIMIT_DEFAULT),
   /**
-   * The theme the owner applied, the same on every device: a stock id (`talos`, `paper`, `hearth`, `iris`, `harbor`) or a whole custom theme
+   * The theme the owner applied, the same on every device: a stock id (`STOCK_THEME_IDS`) or a whole custom theme
    * the agent drafted and the owner tapped Apply on. Absent, or any other value (a custom theme that fails validation), means
    * `talos`. An older bridge drops the key when it reads the file. theme.json in the agent folder is a draft, never read as this.
    */

@@ -109,9 +109,9 @@ export function SessionSheet({
           {words.short}
         </p>
         <SheetDescription className="mt-2 mb-0 text-sm">{words.long}</SheetDescription>
-        {words.folder && (
+        {words.detail && (
           <ShowDetails>
-            <code>{words.folder}</code>
+            <code>{words.detail}</code>
           </ShowDetails>
         )}
         {words.step && (

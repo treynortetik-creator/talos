@@ -19,6 +19,8 @@ public struct ClaudeInstaller: Sendable {
   public var version: String
   public var env: [String: String]
   public var bash = "/bin/bash"
+  /// The bun inside the app: it stands in for `zstd`, which a Mac does not have. nil (a development build): the script does as it always did.
+  public var bun: String? = BundledTools.dir.map { $0 + "/bun" }
   public var timeout: Double = 600
   /// Where Claude Code lands (`~/.local/bin/claude`); checked after the script ran.
   public var expectedBinary: String
@@ -60,7 +62,9 @@ public struct ClaudeInstaller: Sendable {
       return "Talos couldn't make a folder to run the Claude Code installer in. Press Retry. \(last)"
     }
     defer { try? FileManager.default.removeItem(atPath: dir) }
-    let r = ProcessRunner.run([bash, scriptPath, version], env: Self.minimalEnv(env), cwd: dir, timeout: timeout, killGroup: true)
+    var e = Self.minimalEnv(env)
+    if let tools = zstdStandIn(in: dir) { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
+    let r = ProcessRunner.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout, killGroup: true)
     if r.timedOut {
       log("claude installer: stopped after \(Int(timeout)) s")
       return "Installing Claude Code took too long and was stopped. Press Retry. \(last)"
@@ -74,6 +78,22 @@ public struct ClaudeInstaller: Sendable {
       return "The Claude Code installer finished, but Claude Code is not where it should be. Press Retry. \(last)"
     }
     return nil
+  }
+
+  /// With a `zstd` on the PATH the script downloads Claude Code compressed (about 120 MB, not 350). A folder with one made of the app's own
+  /// bun, for the end of the PATH; nil when there is no bun. The script checks what comes out against Anthropic's checksum and
+  /// downloads the plain file when it does not match, so a stand-in that fails costs time, never a wrong program.
+  func zstdStandIn(in dir: String) -> String? {
+    guard let bun, FileManager.default.isExecutableFile(atPath: bun) else { return nil }
+    let tools = dir + "/tools"
+    let text = """
+      #!/bin/sh
+      # zstd -d -q -c FILE, the one call the installer makes
+      for f; do :; done
+      cd / && exec \(LaunchSpec.shellQuote(bun)) --no-env-file -e 'await Bun.write(Bun.stdout, new Response(Bun.file(process.argv[1]).stream().pipeThrough(new DecompressionStream("zstd"))))' "$f"
+      """
+    do { try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch { return nil }
+    return FileManager.default.createFile(atPath: tools + "/zstd", contents: Data(text.utf8), attributes: [.posixPermissions: 0o700]) ? tools : nil
   }
 
   /// HOME, PATH and the proxy settings; nothing else of the owner's environment reaches the installer.

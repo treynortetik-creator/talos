@@ -6,7 +6,14 @@
 // While a message stands here the chat leaves it out (`inStrip`); it becomes a bubble once the agent has it.
 // A message sent while the agent is at work stands here from the start; one sent to a free agent is a bubble, and comes here only when it
 // still waits after FIRST_LOOK_MS. After that the Mac says what waits (`waiting.request`).
-import { isSpokenFollowUp, type MessageT, ownValue, WAITING_EDIT_FEATURE, WAITING_WORDING } from '@talos-app/protocol'
+import {
+  isSpokenFollowUp,
+  type MessageRefT,
+  type MessageT,
+  ownValue,
+  WAITING_EDIT_FEATURE,
+  WAITING_WORDING,
+} from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -185,7 +192,7 @@ export function WaitingMessages({
   onEdit: (id: string, words: string) => void
   onCancel: () => void
   /** The words of a message that was taken back, so that the cross never loses them. */
-  onWithdrawn?: (words: string) => void
+  onWithdrawn?: (words: string, notes?: readonly MessageRefT[]) => void
 }) {
   const client = useTalosClient()
   const host = useHost()
@@ -206,7 +213,12 @@ export function WaitingMessages({
   const problem = useWaitingEditStore((s) => ownValue(s.problems, threadId)) ?? ''
   const setProblem = useCallback((p: string) => useWaitingEditStore.getState().setProblem(threadId, p), [threadId])
   // A take-back whose answer never came. The Mac may have done it: its row in the thread says so, sooner or later than the timeout.
-  const [unanswered, setUnanswered] = useState<{ thread: string; id: string; words: string } | null>(null)
+  const [unanswered, setUnanswered] = useState<{
+    thread: string
+    id: string
+    words: string
+    notes: MessageRefT[] | undefined
+  } | null>(null)
   const giveBack = useRef(onWithdrawn)
   giveBack.current = onWithdrawn
   useEffect(() => {
@@ -218,7 +230,7 @@ export function WaitingMessages({
     if (!done) return
     setUnanswered(null)
     setProblem('')
-    giveBack.current?.(unanswered.words)
+    giveBack.current?.(unanswered.words, unanswered.notes)
   }, [unanswered, messages, threadId, setProblem])
   // the row stays, with its words, when the agent takes the message while it is being edited
   const edit = useWaitingEditStore((s) => ownValue(s.edits, threadId))
@@ -254,6 +266,7 @@ export function WaitingMessages({
         shown: text.trim() || files,
         editable,
         files: files !== '',
+        notes: m.refs,
         off: i.editable === null && !atMac(m),
       },
     ]
@@ -265,10 +278,23 @@ export function WaitingMessages({
     return () => useWaitingEditStore.getState().setInStrip(threadId, undefined)
   }, [threadId, inStrip])
   if (edit && !rows.some((r) => r.id === edit.id))
-    rows.unshift({ id: edit.id, text: edit.was, shown: edit.was, editable: true, files: false, off: false })
+    rows.unshift({
+      id: edit.id,
+      text: edit.was,
+      shown: edit.was,
+      editable: true,
+      files: false,
+      notes: undefined,
+      off: false,
+    })
   if (rows.length === 0 && !problem) return null
 
-  const change = async (id: string, ask: () => Promise<WaitingAnswer> | undefined, words: string) => {
+  const change = async (
+    id: string,
+    ask: () => Promise<WaitingAnswer> | undefined,
+    words: string,
+    notes: MessageRefT[] | undefined,
+  ) => {
     const before = unanswered?.thread === threadId && unanswered.id === id
     setUnanswered(null)
     setBusy(true)
@@ -281,10 +307,10 @@ export function WaitingMessages({
       if (a.outcome === 'done' || (a.outcome === 'gone' && before)) {
         setWithdrawn((ids) => [...ids, id])
         announce('Message withdrawn.')
-        onWithdrawn?.(words)
+        onWithdrawn?.(words, notes)
       } else setProblem(a.outcome === 'taken' ? ALREADY_HAS_IT : WAITING_WORDING.gone)
     } catch (e) {
-      setUnanswered({ thread: threadId, id, words })
+      setUnanswered({ thread: threadId, id, words, notes })
       setProblem(placeWords((e as Error).message || WAITING_WORDING.failed, host))
     } finally {
       setBusy(false)
@@ -336,7 +362,7 @@ export function WaitingMessages({
                     }
                     if (r.files && performance.now() - askedAt.current <= DOUBLE_TAP_MS) return
                     setAsking(null)
-                    void change(r.id, () => client.waiting?.withdraw(threadId, r.id), r.text)
+                    void change(r.id, () => client.waiting?.withdraw(threadId, r.id), r.text, r.notes)
                   }}
                 >
                   {asking === r.id ? 'Delete?' : <IconClose width={18} height={18} />}

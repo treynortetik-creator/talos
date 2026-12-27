@@ -116,7 +116,7 @@ export function NewProjectScreen() {
           />
         )}
         <div className="flex flex-col gap-2">
-          <Button type="submit" disabled={!ready} className="min-h-12 text-base">
+          <Button type="submit" disabled={!ready} aria-busy={busy} className="min-h-12 text-base">
             {busy ? 'Starting…' : 'Start project thread'}
           </Button>
           {note && (

@@ -11,7 +11,6 @@ import {
   BROWSER_VIEW_FEATURE,
   CARD_CODE_FEATURE,
   DRIVING_FEATURE,
-  FEATURES_MAX,
   FILES_FEATURE,
   FILES_PUT_FEATURE,
   FILES_SENT_FEATURE,
@@ -66,6 +65,7 @@ import {
   TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
   THEMES_V2_FEATURE,
+  THEMES_V3_FEATURE,
   THREAD_SESSIONS_FEATURE,
   THREAD_TRACE_FEATURE,
   THREAD_TRACE_PAGE_FEATURE,
@@ -144,7 +144,7 @@ export function bridgeFeatures(svc: {
   // Order matters: a page that reads only the first FEATURES_MAX_V1 (the relay passes an older one that many) loses the
   // tail. The keep-list comes first (APP_KEEP_FEATURES in test/features-budget.test.ts: what an older page cannot do
   // without), then the rest; a new feature goes at the end, where it is the one an older page goes without.
-  const list = [
+  return [
     hostFeature(),
     THREADS_FEATURE,
     THREAD_SESSIONS_FEATURE,
@@ -181,8 +181,9 @@ export function bridgeFeatures(svc: {
     ...(svc.agentPlugins ? [PLUGIN_ADD_FEATURE] : []),
     // the same service takes `target: {thread}` on that frame (one thread only): an app sends a thread target only to a bridge that lists this
     ...(svc.agentPlugins ? [PLUGIN_ADD_TARGET_FEATURE] : []),
-    // the config takes every stock theme id (iris, harbor): always on, last, where an older page goes without it
+    // the config takes every stock theme id (themes/2: iris and harbor; themes/3: all): always on, last, where an older page goes without it
     THEMES_V2_FEATURE,
+    THEMES_V3_FEATURE,
     // reads the newer Always allow kinds (generic, schedule, config); before attest/1, which a test pins last
     ALWAYS_ALLOW_2_FEATURE,
     // reads `always_allow_tools` and takes `always` on a permission card; before attest/1, which a test pins last
@@ -247,12 +248,10 @@ export function bridgeFeatures(svc: {
     // can take a Nyx sign-in's result through the relay (nyx.connect / nyx.callback): newest, so an older page goes without it first
     ...(svc.nyxRead?.available ? [NYX_READ_FEATURE] : []),
     ...(svc.nyxAgents?.available ? [NYX_AGENTS_FEATURE] : []),
-    // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it, so last
+    // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it. A list over
+    // FEATURES_MAX makes room for it (helloFeatures), and test/features-budget.test.ts says so before the list is full
     READY_WIDE_FEATURE,
   ]
-  // A hello carries FEATURES_MAX and no more, or its tail is cut and the bridge dials twice (test/features-budget.test.ts). With every option
-  // on, the one no app and no relay reads makes room: the app has no control yet that adds a plugin to one thread only.
-  return list.length > FEATURES_MAX ? list.filter((f) => f !== PLUGIN_ADD_TARGET_FEATURE) : list
 }
 
 type Challenge = Extract<Frame, { type: 'challenge' }>

@@ -20,6 +20,14 @@ export type { LinkPlan }
 export const linkPlan = (text: string, links: readonly MemoryLinkT[], from: string, complete = true): LinkPlan =>
   planLinks(text, links, from, complete)
 
+// "(see [[README]] and [[_index]])": the note a new agent starts with names Talos's own help files, which are nobody's memories
+const HELP_FILE = String.raw`\[\[(?:README|_index)(?:\|[^\]\n]*)?\]\]`
+// each run of spaces has one place to match in: two would make a long run take time by its square
+const HELP_FILES = String.raw`see(?:\s+also)?:?\s+${HELP_FILE}(?:(?:,\s*|\s+)?(?:and\s+)?${HELP_FILE})*`
+const HELP_LINE = new RegExp(String.raw`\s?\(${HELP_FILES}\)|(?:^|(?<=[.!?])[ \t]+)${HELP_FILES}\.?[ \t]*$`, 'gim')
+/** A note's text without a sentence that only points to Talos's own help files. */
+export const withoutHelpFiles = (body: string): string => body.replace(HELP_LINE, '')
+
 const wikiGlobal = () => new RegExp(WIKI_SOURCE, 'g')
 
 // Own markdown-it and own DOMPurify instance. The renderer itself decides what is code: a link is only ever made where

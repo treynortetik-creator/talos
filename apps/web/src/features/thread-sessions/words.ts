@@ -4,13 +4,13 @@
 import type { Host, WorkerStatusItemT } from '@talos-app/protocol'
 import { placeWords } from '../../lib/hostWords.ts'
 import { needsYouWhy } from '../../lib/plainWords.ts'
-import { missingFolder, workerErrorText, workerFailureText } from './store.ts'
+import { startFailureDetail, startFailureWhy, workerErrorText, workerFailureText } from './store.ts'
 
 export type SessionTone = 'needs' | 'working' | 'long' | 'idle' | 'parked' | 'failed' | 'offline' | 'none'
 
 export type SessionWords = {
-  /** A missing folder's full path: shown only behind Details. */
-  folder?: string | undefined
+  /** Why it did not start, as it was recorded (or a missing folder's full path): shown only behind Details. */
+  detail?: string | undefined
   tone: SessionTone
   short: string
   long: string
@@ -147,11 +147,13 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
   if (item.state === 'failed') {
     const code = item.error ?? 'unknown'
     const why = (c: string) => workerErrorText(c, i.host ?? null, NAME) // `sessionWords` puts the name in
+    const when = item.error_at ? ` (${at(item.error_at)})` : ''
+    const startWhy = startFailureWhy(item, i.host ?? null)
     return {
       tone: 'failed',
       short: `Failed · ${code === 'start_failed' && item.folder_missing ? 'folder missing' : (SHORT_ERROR[code] ?? SHORT_ERROR.unknown)}`,
-      long: `${workerFailureText(item, i.host ?? null, NAME) ?? why('unknown')}${item.error_at ? ` (${at(item.error_at)})` : ''}.`,
-      folder: missingFolder(item),
+      long: `${workerFailureText(item, i.host ?? null, NAME) ?? why('unknown')}${when}.${startWhy ? ` ${startWhy}` : ''}`,
+      detail: startFailureDetail(item),
     }
   }
   if (i.pendingCard) {

@@ -245,6 +245,8 @@ export function paths(home: string, inboxRoot: string = join(homedir(), '.talos-
     ownWindowUsed: join(home, 'own-window-used'),
     /** The Mac app's one-shot setup request (onboarding-hello.ts): a small file the app writes here, in a folder only this user may write. */
     onboardingDir: join(home, 'onboarding'),
+    /** Copies of files on their way into a new project (folders/handover-files.ts). */
+    comingFiles: join(home, 'coming-files'),
     pid: join(home, 'bridge.pid'),
     envFile: join(home, 'bridge.env'),
     /** The Talos mod's shared secret (docs/CLAUDE-CODE.md C2.3): 0600, rewritten by the live bridge, read by the mod. */

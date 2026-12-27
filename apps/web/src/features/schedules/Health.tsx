@@ -11,7 +11,7 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, fill } from './constants.ts'
 import { type Banner, onHold, problemNow, takeOverWords, unapprovedJobs } from './logic.ts'
-import { refusal, Ticks } from './shared.tsx'
+import { refusal, restartOnce, Ticks } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 import { UpdateSchedulerButton } from './UpdateScheduler.tsx'
 
@@ -187,9 +187,7 @@ export function FixSheet({
     try {
       await client.schedules.controlSchedule('take_over', null)
       // said on the page: this sheet goes away with its banner
-      onNotice(
-        'Done. Talos runs your jobs now. Restart your agent once so its old timers stop: Settings, Agent, Restart agent.',
-      )
+      onNotice(`Done. Talos runs your jobs now. ${restartOnce()}`)
       onOpenChange(false)
       void refreshSchedules(client)
     } catch (e) {

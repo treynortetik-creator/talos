@@ -71,7 +71,7 @@ import { OWNER_SPOKE_MS, ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../tr
 import { keptInboxThreadIds, removeGoneInboxes } from '../worker/inbox.ts'
 import { folderIssue } from './folder-check.ts'
 import { isSetupChange, strictlyQuiet, touchesSetup } from './setup-gate.ts'
-import { setupLines, withFolderWords } from './setup-lines.ts'
+import { plainChanges, plainUndo, setupLines, withFolderWords } from './setup-lines.ts'
 
 /** How recently the owner must have spoken in the thread for the agent to propose a setting there. */
 export { OWNER_SPOKE_MS, SETTINGS_LOCKED }
@@ -102,7 +102,7 @@ export const decidesAlerts = (path: string): boolean =>
   path === 'quiet_window' ||
   path === 'default_thread' ||
   /^threads\.[^.]+\.notify$/.test(path)
-/** What the owner reads in the thread after a change made because he asked: "Changed Timezone: UTC → Europe/Paris. To undo: …" */
+/** What the agent reads of a change made because the owner asked: "Changed Timezone: UTC → Europe/Paris. To undo: …" */
 const changedText = (changes: ConfigChange[], config: AgentConfigT) =>
   `${clip(`Changed ${changes.map((c) => describeChange(c, config)).join('; ')}.`, 280)} ${clip(undoText(changes, config), 200)}`
 
@@ -448,17 +448,20 @@ export class ConfigProposals {
         : [],
     )
     const config = ctx.config.config
-    const said = (shown: ConfigChange[], lines: string[]) => [changedText(shown, config), ...lines, ...notes].join(' ')
-    await postSystemNotice(ctx, said(withFolderWords(changes), setupLines(changes, config)), {
-      // the agent keeps the folder's full path
-      agentText: said(
-        changes,
-        setupLines(changes, config, (path) => path),
-      ),
-      thread: ctx.config.thread(threadId) ? threadRef(ctx, threadId) : defaultThreadRef(ctx),
-      ...(id ? { id } : {}),
-      settingsChanged: changes.some((c) => decidesAlerts(c.path)),
-    }).catch(() => {})
+    const thread = ctx.config.thread(threadId) ? threadRef(ctx, threadId) : defaultThreadRef(ctx)
+    const shown = withFolderWords(changes)
+    const plain = [clip(plainChanges(shown, config, thread.id), 500), ...setupLines(changes, config), ...notes]
+    await postSystemNotice(
+      ctx,
+      `${plain.filter(Boolean).join(' ')}\n${clip(plainUndo(shown, config, thread.id), 300)}`,
+      {
+        // the agent keeps the settings' own names and the folder's full path
+        agentText: [changedText(changes, config), ...setupLines(changes, config, (path) => path), ...notes].join(' '),
+        thread,
+        ...(id ? { id } : {}),
+        settingsChanged: changes.some((c) => decidesAlerts(c.path)),
+      },
+    ).catch(() => {})
   }
 
   /**

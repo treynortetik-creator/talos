@@ -63,14 +63,6 @@ struct SdkStartAgainGuiTests {
     return m
   }
 
-  func waitFor(_ what: () -> Bool) async -> Bool {
-    for _ in 0..<80 {
-      if what() { return true }
-      try? await Task.sleep(nanoseconds: 50_000_000)
-    }
-    return what()
-  }
-
   // item 1: Start again and the setup wait's start request (both go through `beginSession`)
   @Test func startAgainOnTheSdkAsksTheHelperToStartMain() async throws {
     let calls = Calls()

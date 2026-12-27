@@ -1066,7 +1066,7 @@ export class SdkThreadRunner {
   }
 
   private newRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null): Rec {
-    const asks = recAsks(this.recs, id, this.p.toolAsks, this.p.homePaths.home, (r) => this.save(r))
+    const asks = recAsks(this.recs, id, this.p.toolAsks, this.p.homePaths.home, (r) => this.save(r), this.thread)
     const rec = makeRec(id, entry, state, start, asks)
     this.recs.set(id, rec)
     return rec

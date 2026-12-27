@@ -834,7 +834,7 @@ export class PermissionRelay {
       ...(req.default_no ? { default_no: true } : {}),
       ...(req.opens !== undefined ? { opens: req.opens } : {}),
       ...(this.askedWhy(req, mainSession) ? { asked_why: 'your_rule' as const } : {}),
-      ...besideCall(this.explainer !== undefined, req.tool_name, req.tool_input, req.cwd, ctx.env),
+      ...besideCall(this.explainer !== undefined, req.tool_name, req.tool_input, req.cwd, ctx.env, req.thread),
       // the relay may be asking the same thing in a card of its own (its preview did not match exactly): say so, keep Allow
       // (said unless this card took the twin: a channel request that comes later is not made into a card, but nothing says it will)
       ...(relayMayCarry && !twin ? { other_channels: ['Another card for this call'] } : {}),

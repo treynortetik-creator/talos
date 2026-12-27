@@ -4,6 +4,7 @@
 import { join } from 'node:path'
 import {
   type AgentModelT,
+  NEEDS_YOU_UNTYPEABLE,
   standsAlone,
   supervisorFresh,
   threadSessionMode,
@@ -22,12 +23,14 @@ import { stepJobsOf } from '../step-jobs/service.ts'
 import { agentList, claudeModels } from '../thread-agents.ts'
 import { pendingOf } from '../wake-me/service.ts'
 import type { WakeMeStore } from '../wake-me/store.ts'
+import type { WorkerStore } from '../worker/store.ts'
 import { deafStatus } from './deaf.ts'
 import type { GovernorReading } from './governor.ts'
+import { ownerMessageStuck } from './owner-waiting.ts'
 import { mainNeedsYou, workerStatusItem } from './status-line.ts'
 import type { ThreadOffers } from './thread-offers.ts'
 
-type Deps = { ctx: BridgeContext; wakes: WakeMeStore; offers: ThreadOffers }
+type Deps = { ctx: BridgeContext; store: WorkerStore; wakes: WakeMeStore; offers: ThreadOffers }
 
 /** Claude's models as Main's session lists them; the list is read again only when its file or the model Main runs changed. */
 const keptModels = new WeakMap<BridgeContext, { from: string; models: AgentModelT[] }>()
@@ -48,12 +51,15 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   const cfg = ctx.config.config
   const threads: WorkerStatusItemT[] = []
   const deaf = fresh ? deafStatus(ctx.paths.home, now) : undefined // threads Talos cannot type into (deaf.ts)
+  const stuck = ownerMessageStuck(d.store, now)
   const parked = d.offers.waitingLists() // messages waiting for the owner's choice, by thread (thread-offers.ts)
   for (const t of cfg.threads) {
     // a thread switched off since still lists what is parked for it, so that stays findable (and takeable)
     if (threadSessionMode(cfg, t.id) !== 'dedicated' && !parked.has(t.id)) continue
     const e = file?.threads[t.id]
     const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, ctx.config.sdkDefault), e, now)
+    // a screen Talos does not type into, with no message of the owner's stuck behind it: nothing to say, on any screen or in a push
+    if (item.needs_you?.kind === NEEDS_YOU_UNTYPEABLE && !stuck.has(t.id)) delete item.needs_you
     Object.assign(item, deaf?.get(t.id))
     const wl = parked.get(t.id)
     // another agent's messages, and a project's, are never Main's to take, so the thread has no such line

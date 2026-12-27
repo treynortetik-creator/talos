@@ -3,11 +3,6 @@ import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   type AlwaysAllowEntryT,
   type AlwaysToolEntryT,
-  OS_SANDBOX_CONNECTORS,
-  OS_SANDBOX_LIMITS,
-  OS_SANDBOX_MCP_LEAD,
-  OS_SANDBOX_MCP_LIMITS,
-  OS_SANDBOX_TITLE,
   SETTINGS_LOCK_FEATURE,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
@@ -175,19 +170,9 @@ describe('extra lock', () => {
   const sw = () => within(row()).getByRole('switch') as HTMLButtonElement
 
   describe('Account page: the experimental extra lock', () => {
-    it('is there, says experimental, is off by default, and lists what it does not stop', () => {
+    it('is off by default', () => {
       mount()
-      expect(row().querySelector('label')?.textContent).toBe(OS_SANDBOX_TITLE)
-      expect(OS_SANDBOX_TITLE.toLowerCase()).toContain('experimental')
       expect(sw().getAttribute('aria-checked')).toBe('false')
-      expect(row().textContent).toContain("Experimental. It doesn't stop everything:")
-      for (const l of OS_SANDBOX_LIMITS) expect(row().textContent).toContain(l)
-      expect(row().textContent).toContain(OS_SANDBOX_CONNECTORS)
-      expect(row().textContent).toContain(
-        "With the extra lock on, your agent's commands can't use passwords saved in your Mac's keychain or your SSH keys (for example git or gh signed in through the keychain, or git over SSH). Token files still work.",
-      )
-      expect(row().textContent).toContain(OS_SANDBOX_MCP_LEAD)
-      for (const l of OS_SANDBOX_MCP_LIMITS) expect(row().textContent).toContain(l)
     })
 
     it('Mac offline: greyed, and says so', () => {

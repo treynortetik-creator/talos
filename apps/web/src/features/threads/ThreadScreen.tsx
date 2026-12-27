@@ -1,4 +1,4 @@
-import { type InboxItemT, MsgId, NAME_QUESTION, ownValue, STOP_HERE } from '@talos-app/protocol'
+import { type InboxItemT, MsgId, NAME_QUESTION, ownValue, projectOf, STOP_HERE } from '@talos-app/protocol'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
@@ -32,7 +32,7 @@ import { SignInAgainLine } from '../thread-sessions/SignInAgainLine.tsx'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { UsageLimitLine } from '../thread-sessions/UsageLimitLine.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
-import { StuckLine, WaitingLine } from '../thread-sessions/WaitingLine.tsx'
+import { NotStartedLine, StuckLine, WaitingLine } from '../thread-sessions/WaitingLine.tsx'
 import { ArchivedBanner } from './ArchivedBanner.tsx'
 import { Banners } from './Banners.tsx'
 import { ChatWidthButton } from './ChatWidthButton.tsx'
@@ -354,6 +354,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         </div>
         {(!other || other.limits) && <UsageLimitLine threadId={threadId} />}
         <StuckLine threadId={threadId} name={thread?.name ?? 'This thread'} />
+        <NotStartedLine threadId={threadId} name={thread?.name ?? 'This thread'} />
         <WaitingLine threadId={threadId} />
         <JobLine threadId={threadId} />
         <SignInAgainLine threadId={threadId} />
@@ -367,7 +368,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                 ? 'Ask about your inbox'
                 : naming
                   ? 'Or type a name'
-                  : `Message ${other?.name ?? macName ?? agent}`
+                  : `Message ${projectOf(thread) ? thread.name : (other?.name ?? macName ?? agent)}`
             }
           />
         </TimelineScrollProvider>

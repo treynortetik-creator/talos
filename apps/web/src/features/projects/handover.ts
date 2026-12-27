@@ -1,7 +1,9 @@
 // "Make it a project": the agent writes the handover note as its answer in the thread, the person reads and changes it, and the Mac writes
 // it into the new folder as HANDOVER.md in the same step that moves the thread (HANDOVER_KEY in packages/protocol/src/projects.ts).
 import {
+  HANDOVER_FILES_KEY,
   HANDOVER_KEY,
+  type HandoverFile,
   type MessageT,
   PROJECTS_FEATURE,
   projectIssue,
@@ -18,7 +20,7 @@ export const handoverAsk = (project: string): string =>
   [
     `This thread becomes the project “${project}”. Whoever works on it next starts fresh and has only your note, so please write a handover note.`,
     '',
-    'Answer with the note alone, in one message, starting with the heading “Handover”. Use these headings: Goal, Decisions, Where things stand, Open questions, Files (with their full paths), Next step. Keep it under 8,000 characters, leave out personal things the project doesn’t need, and change no files.',
+    'Answer with the note alone, in one message, starting with the heading “Handover”. Use these headings: Goal, Decisions, Where things stand, Open questions, Files, Next step. Under Files put each file the project needs on a line of its own: its full path between backticks, then what it is. Name single files, no folders. They are copied into the project’s folder. Keep it under 8,000 characters, leave out personal things the project doesn’t need, and change no files.',
   ].join('\n')
 
 const PARTS = ['Goal', 'Decisions', 'Where things stand', 'Open questions', 'Files', 'Next step']
@@ -38,7 +40,7 @@ const eachLine = (note: string, change: (line: string) => string): string => {
     })
     .join('\n')
 }
-const plainHeading = (line: string): string =>
+export const plainHeading = (line: string): string =>
   /^ {0,3}#{1,6}[ \t]+/.test(line) ? line.replace(/^ {0,3}#{1,6}[ \t]+/, '').replace(/[ \t]+#+[ \t]*$|\*\*/g, '') : line
 
 /** The note as the person reads and changes it: headings are plain lines, and its title is left out. */
@@ -76,7 +78,13 @@ export function noteAfter(messages: readonly MessageT[], askedId: string): strin
 }
 
 /** What was asked and typed, by thread: leaving the screen and coming back loses nothing. Gone with the page. */
-export type HandoverDraft = { askedId?: string; askedAt?: number; note?: string }
+export type HandoverDraft = {
+  askedId?: string
+  askedAt?: number
+  note?: string
+  /** The ticks the person changed, by the file's key (comingFiles.ts). */
+  ticks?: Record<string, boolean>
+}
 export const useHandovers = create<Record<string, HandoverDraft>>(() => ({}))
 export const setHandover = (threadId: string, d: HandoverDraft | null): void =>
   useHandovers.setState(({ [threadId]: _was, ...rest }) => (d ? { ...rest, [threadId]: d } : rest), true)
@@ -92,7 +100,8 @@ export const asProject = (threads: readonly ThreadT[], id: string, cwd: string):
         }
       : t,
   )
-export const withNote = (id: string, note: string) => new Map([[id, { [HANDOVER_KEY]: note }]])
+export const withNote = (id: string, note: string, files: readonly HandoverFile[]) =>
+  new Map([[id, { [HANDOVER_KEY]: note, ...(files.length > 0 ? { [HANDOVER_FILES_KEY]: files } : {}) }]])
 
 /** Whether "Make it a project" shows for this thread, and why it can't be tapped when it does. Undefined: it does not show. */
 export function useCanBecomeProject(thread: ThreadT): { why: string | null } | undefined {

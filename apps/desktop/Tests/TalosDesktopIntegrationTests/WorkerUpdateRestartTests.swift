@@ -307,7 +307,7 @@ struct WorkerUpdateRestartTests {
     #expect(r.wait(5) { !quiet() }, "a draft in the box")
     try r.instructions("trip", "changed")
     release.value = "r2"
-    #expect(r.wait(10) { said.value == ["Updated or instructions changed: trip restarts when its turn ends."] }, "\(said.value) \(r.auditLines)")
+    #expect(r.wait(10) { said.value == ["Updated or instructions changed: trip restarts once its turn and background work are done."] }, "\(said.value) \(r.auditLines)")
     usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 1, "never into the owner's draft")
     #expect(said.value.count == 1, "named once")

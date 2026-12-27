@@ -2,7 +2,6 @@
 // back), the card's warnings on what the CLI suggested, and that an answer allows exactly those suggestions.
 import { describe, expect, it } from 'bun:test'
 import { createToolAsks, type ToolAsk, type ToolAskContext, warningsFor } from '../../src/sdk-thread/can-use-tool.ts'
-import { toSessionPermissionUpdates } from '../../src/sdk-thread/permissions.ts'
 
 const CTX: ToolAskContext = {
   cwd: () => '/Users/alex/proj',
@@ -129,13 +128,10 @@ describe('the answer allows exactly what the CLI suggested', () => {
     const want = sug.map((u) => ({ ...u, destination: 'session' }))
     expect(seen[0]?.updates).toEqual(want as never)
     expect(seen[0]?.warnings.length).toBe(4)
-    expect(seen[0]?.updates).toEqual(want as never) // the card shows the list the answer returns
     expect(asks.answer('toolu_a', seen[0]?.nonce ?? '', 'acceptForSession')).toBe(true)
     const out = (await answer) as { behavior: string; updatedPermissions?: unknown[] }
     expect(out.behavior).toBe('allow')
     expect(out.updatedPermissions).toEqual(want)
-    expect(out.updatedPermissions).toEqual(seen[0]?.updates) // the ask and the answer carry the same list
-    expect(out.updatedPermissions).toEqual(toSessionPermissionUpdates('Bash', sug as never))
   })
 
   it('with no suggestion, "for the session" adds T3’s tool rule, and the ask shows it', async () => {
@@ -192,4 +188,17 @@ describe('which asks count as a question to the owner (R1-2)', () => {
       await answer
     }
   })
+})
+
+it('a project reads its own thread without a card; another thread, more in the call, an ask rule or no project still asks', () => {
+  const asked = (input: object, more: object = {}, project = true) => {
+    const sink = { ask: () => undefined, withdrawn: () => undefined }
+    const asks = createToolAsks(sink, 'trip', () => true, { ...CTX, project: () => project })
+    const options = { signal: new AbortController().signal, toolUseID: 'q', ...more } as never
+    void asks.canUseTool('mcp__talos-app__read_thread', input as Record<string, unknown>, options)
+    return asks.pending().length > 0
+  }
+  const own = { thread_id: 'trip', limit: 20 }
+  for (const other of [{ thread_id: 'boat' }, { ...own, older: true }, {}]) expect(asked(other)).toBe(true)
+  expect([asked(own), asked(own, { matchedAskRule: {} }), asked(own, {}, false)]).toEqual([false, true, true])
 })

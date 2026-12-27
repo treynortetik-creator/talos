@@ -15,6 +15,10 @@ default for a new agent (the root `./install.sh`, the Mac app's Create, Windows 
 
 ## Turn on semantic search
 
+A new agent on a computer with the scheduler gets it by itself after its first answer, not on battery (`.index/.search-later` marks it as
+still to come, `.index/setup.log` says how the last try went). Until then search goes by words, and there is nothing to do. The
+commands below set it up at once.
+
 ```bash
 ./install.sh                                    # a new agent gets it by default (--no-memory-search skips it), or:
 bash scripts/memory/setup.sh                    # from an existing agent folder, or to try again after a failed setup
@@ -63,6 +67,7 @@ change the embedding model.
 | Line | Meaning |
 |---|---|
 | `semantic: live` | both arms ran |
+| `semantic: NOT HERE YET` | a new agent: it is set up by itself soon; lexical until then, nothing to do |
 | `semantic: NOT INSTALLED` | no venv: lexical only (run `bash scripts/memory/setup.sh`) |
 | `semantic: NO INDEX` | venv present, index missing or empty: run `mem_index.py` |
 | `semantic: INDEX STALE` | last clean index run more than 48 hours ago; recent notes are not searchable semantically |
@@ -111,6 +116,9 @@ Treat "likely not recorded" as a prompt to try other words, not as proof: a ques
 | `--no-rerank` | never rerank this query |
 
 `TALOS_RECALL_RERANK=1` or `0` does what `--rerank` / `--no-rerank` do; a flag beats the variable. `TALOS_RG=/path/to/rg` picks the ripgrep to use.
+
+**Where a variable goes.** `TALOS_RECALL_RERANK` may stand under `env` in `.claude/settings.json`. Every other variable on this page goes
+in front of the command or in your shell profile: with one of them in `.claude/settings.json`, threads in the agent's folder don't start.
 
 `RECALL_SUPERSEDED_FACTOR` is the score multiplier for a note marked as replaced: default 0.3; a value outside 0 to 1, or not a number, falls back to 0.3.
 
@@ -161,9 +169,10 @@ evidence: the dream run reads leads only to decide where to look (see `setup/dre
 `python3 scripts/recall.py "what did we decide about X" --rerank` (or `TALOS_RECALL_RERANK=1`) re-sorts the top 15 files with a
 cross-encoder (bge-reranker-v2-m3, int8, CPU) that reads each file's best chunk against the question. It needs this
 semantic stack plus the model: `bash scripts/memory/fetch-reranker.sh` or `bash scripts/memory/setup.sh --rerank` (about 571 MB;
-`./install.sh --with-reranker` does the same at install time). A NEW install from the root `./install.sh` downloads the model by
-default with the search (skipped, in one line, on a computer with under 3 GiB of memory; `--no-reranker` skips it; a failed download
-never fails the install, and `talos-app doctor` says so with the retry command).
+`./install.sh --with-reranker` does the same at install time). A NEW install from the root `./install.sh` gets the model by
+itself later: the daily index job downloads it once the agent has 50 notes and the computer is not on battery (never on a computer with
+under 3 GiB of memory; `--no-reranker` skips it). Only that job does; the morning brief and the weekly check never wait for a download. Every
+file is checked against its published SHA-256, and a damaged one is fetched again. Without that job the install downloads it at once.
 
 **By default, for questions, where it is fast.** A query is a question when it ends with `?`, starts with who, what, when, where,
 why, how, which, did, do, does, is, are, was, were, can or should, or contains decide, decided or decision. A question is

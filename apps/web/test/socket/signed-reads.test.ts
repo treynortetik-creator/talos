@@ -19,9 +19,8 @@ describe('v6fu review', () => {
     await relay?.stop()
   })
 
-  async function start(now: () => number = Date.now) {
+  async function newClient(now: () => number = Date.now) {
     relay = await new FakeRelay().start()
-    bridge = await new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey, features: ['search/1'] }).connect()
     const c = createSocketClient({
       storage: createMemoryStorage(),
       wsUrl: `${relay.wsBase}/ws`,
@@ -31,6 +30,13 @@ describe('v6fu review', () => {
     })
     client = c
     await c.ensureDevice()
+    return c
+  }
+
+  async function start(now: () => number = Date.now) {
+    const c = await newClient(now)
+    const r = relay as FakeRelay
+    bridge = await new FakeBridge({ relayWs: r.wsBase, key: r.bridgeKey, features: ['search/1'] }).connect()
     await c.start({ pinned: true })
     await waitFor(() => c.store.getState().connection === 'online', 4000, 'online')
     await waitFor(() => c.store.getState().presence.bridge_online, 4000, 'bridge online')
@@ -75,15 +81,7 @@ describe('v6fu review', () => {
     })
 
     it('does nothing while the device is not pinned (nothing the Mac would accept can be signed)', async () => {
-      relay = await new FakeRelay().start()
-      const c = createSocketClient({
-        storage: createMemoryStorage(),
-        wsUrl: `${relay.wsBase}/ws`,
-        backoff: { baseMs: 20, maxMs: 40 },
-        isOnline: () => true,
-      })
-      client = c
-      await c.ensureDevice()
+      const c = await newClient()
       await c.start({ pinned: false })
       await waitFor(() => c.store.getState().connection === 'online', 4000, 'online')
       c.fetchMedia(newId('md'))
@@ -94,15 +92,7 @@ describe('v6fu review', () => {
 
   describe('media.fetch asked before the socket is ready is sent when it is (not silently dropped)', () => {
     it('an ask made right after start(), before the ready frame, goes out once the connection is up', async () => {
-      relay = await new FakeRelay().start()
-      const c = createSocketClient({
-        storage: createMemoryStorage(),
-        wsUrl: `${relay.wsBase}/ws`,
-        backoff: { baseMs: 20, maxMs: 40 },
-        isOnline: () => true,
-      })
-      client = c
-      await c.ensureDevice()
+      const c = await newClient()
       await c.start({ pinned: true })
       const mediaId = newId('md')
       c.fetchMedia(mediaId) // a cached chip mounted and probed before the socket finished connecting
@@ -114,15 +104,7 @@ describe('v6fu review', () => {
     })
 
     it('an ask made before the device is pinned is sent when it is pinned', async () => {
-      relay = await new FakeRelay().start()
-      const c = createSocketClient({
-        storage: createMemoryStorage(),
-        wsUrl: `${relay.wsBase}/ws`,
-        backoff: { baseMs: 20, maxMs: 40 },
-        isOnline: () => true,
-      })
-      client = c
-      await c.ensureDevice()
+      const c = await newClient()
       await c.start({ pinned: false })
       await waitFor(() => c.store.getState().connection === 'online', 4000, 'online')
       const mediaId = newId('md')
@@ -134,15 +116,7 @@ describe('v6fu review', () => {
     })
 
     it("an ask made before the device is pinned is sent when the Mac's own frame pins it", async () => {
-      relay = await new FakeRelay().start()
-      const c = createSocketClient({
-        storage: createMemoryStorage(),
-        wsUrl: `${relay.wsBase}/ws`,
-        backoff: { baseMs: 20, maxMs: 40 },
-        isOnline: () => true,
-      })
-      client = c
-      await c.ensureDevice()
+      const c = await newClient()
       await c.start({ pinned: false })
       await waitFor(() => c.store.getState().connection === 'online', 4000, 'online')
       const key = await c.deviceKey()

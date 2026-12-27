@@ -131,8 +131,8 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
 - **Kit options pass straight through to the kit installer** (`kit/install.sh`): `--with-vault DIR` (a private vault),
   `--with-memory-search`, `--with-reranker`, `--with-voice`, `--with-qwen-voice`, `--with-parakeet`, `--with-diarize`,
   `--global-pointer`, `--embed-model small`. All are off by default except memory search: a new agent gets semantic memory
-  search (memory/ and wiki/) with no flag; `--no-memory-search` skips the search. The reranker
-  model (about 571 MB) comes with the search by default too, except on a computer with under 3 GiB of memory; `--no-reranker`
+  search (memory/ and wiki/) with no flag, set up by itself after its first answer (asked for by name: at once); `--no-memory-search` skips the search. The reranker
+  model (about 571 MB) comes later by itself, once the agent has 50 notes, except on a computer with under 3 GiB of memory; `--no-reranker`
   skips it. An agent
   that already exists is not changed. See [`kit/README.md`](kit/README.md), "Optional extras".
 - The scheduler (Chronos) comes with Talos: the installer sets it up from `apps/chronos` in this clone,

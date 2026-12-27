@@ -1,7 +1,7 @@
 // "Make it a project" for a thread that is there already: choose the folder, let the agent write the handover note (handover.ts), read and
 // change it, then the Mac writes the note and moves the thread in one step. If the note can't be written, nothing moves.
 import { HANDOVER_MAX, projectOf, type ThreadT } from '@talos-app/protocol'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useHoldUnsaved } from '../../lib/useHoldUnsaved.ts'
@@ -12,6 +12,8 @@ import { useNow } from '../cards/util.ts'
 import { friendlyPatchError, useThreadPatch } from '../threads/manage/useThreadPatch.ts'
 import { overviewPath } from '../threads/overview/paths.ts'
 import { useAgentName } from '../threads/useThreads.ts'
+import { ComingFiles } from './ComingFiles.tsx'
+import { isTicked, tooMuchToBring, useComingFiles } from './comingFiles.ts'
 import {
   asProject,
   EMPTY_HANDOVER,
@@ -51,6 +53,7 @@ function MakeProject({ thread }: { thread: ThreadT }) {
   const client = useTalosClient()
   const agent = useAgentName()
   const noteId = useId()
+  const page = useRef<HTMLDivElement>(null)
   const { macOnline, busy, err, setErr, apply } = useThreadPatch()
   const place = useProjectPlace(thread.name, busy, err, () => setErr(null))
   const can = useCanBecomeProject(thread)
@@ -60,6 +63,9 @@ function MakeProject({ thread }: { thread: ThreadT }) {
   const [asking, setAsking] = useState(false)
   const note = draft?.note ?? (written && shownNote(written))
   const file = noteForFile(note ?? '', written)
+  const coming = useComingFiles(thread.id, written, agent)
+  const picked = (coming ?? []).filter((f) => isTicked(f, draft?.ticks))
+  const tooMuch = tooMuchToBring(picked)
   useHoldUnsaved(draft?.note !== undefined)
 
   const ask = async () => {
@@ -80,7 +86,17 @@ function MakeProject({ thread }: { thread: ThreadT }) {
   const move = async () => {
     const cwd = place.path
     if (!note?.trim() || cwd === null) return
-    const ok = await apply((latest) => asProject(latest, thread.id, cwd), {}, { always: withNote(thread.id, file) })
+    const ok = await apply(
+      (latest) => asProject(latest, thread.id, cwd),
+      {},
+      {
+        always: withNote(
+          thread.id,
+          file,
+          picked.map((f) => f.pick),
+        ),
+      },
+    )
     if (!ok) return
     const now = client.store.getState().threads.find((t) => t.id === thread.id)
     if (!projectOf(now)) return setErr('Another change reached your Mac first. Try again to make it a project.')
@@ -104,7 +120,7 @@ function MakeProject({ thread }: { thread: ThreadT }) {
       testId="make-project-screen"
       onBack={() => nav(overviewPath(thread.id, true))}
     >
-      <div className="flex flex-col gap-6">
+      <div ref={page} className="flex flex-col gap-6">
         <p className="m-0 text-base">
           Your messages stay here, and {agent} starts fresh in the project’s folder with a note about where things
           stand.
@@ -140,10 +156,23 @@ function MakeProject({ thread }: { thread: ThreadT }) {
             </p>
           )
         )}
+        {note !== null && (
+          <ComingFiles
+            files={coming}
+            ticks={draft?.ticks}
+            disabled={busy}
+            onTick={(key, on) => {
+              // a line below the list may go now: a shorter page, scrolled to its end, would slide the rows under the next click
+              if (page.current) page.current.style.minHeight = `${page.current.offsetHeight}px`
+              setErr(null)
+              setHandover(thread.id, { ...draft, ticks: { ...draft?.ticks, [key]: on } })
+            }}
+          />
+        )}
         <div className="flex flex-col gap-2">
           {note !== null ? (
             <Button
-              disabled={!ready || long || note.trim() === ''}
+              disabled={!ready || long || note.trim() === '' || coming === null || tooMuch !== null}
               onClick={() => void move()}
               className="min-h-12 text-base"
             >

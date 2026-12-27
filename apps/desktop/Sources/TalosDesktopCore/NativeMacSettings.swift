@@ -168,7 +168,20 @@ public struct MacSettingsLook: Equatable, Sendable {
   public enum Mode: String, Sendable { case light, dark }
   public enum TextSize: String, CaseIterable, Sendable { case standard = "default", large, larger, largest }
   /// `STOCK_THEME_IDS` (packages/protocol/src/theme.ts).
-  public enum ThemeName: String, CaseIterable, Sendable { case talos, paper, hearth, iris, harbor }
+  public enum ThemeName: String, CaseIterable, Sendable {
+    case talos
+    case villa
+    case paper
+    case ink
+    case hearth
+    case olive
+    case iris
+    case rose
+    case harbor
+    case clear
+    // the darkest goes last
+    case night
+  }
   public var mode: Mode
   public var name: ThemeName
   public var textSize: TextSize

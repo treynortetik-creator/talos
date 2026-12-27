@@ -40,6 +40,7 @@ export function toFolderListing(f: Record<string, unknown>, asked: string | null
   return {
     home: typeof f.home === 'string' ? f.home : '',
     ...(typeof f.agent_dir === 'string' ? { agentDir: f.agent_dir } : {}),
+    ...(f.brings_files === true ? { bringsFiles: true } : {}),
     ...(asked !== null ? { path: asked } : {}),
     // the folder above the one asked, worked out here: the answer's own `parent` is not trusted
     parent: asked === null ? null : typeof f.parent === 'string' && f.parent === parentOf(asked) ? f.parent : null,

@@ -71,7 +71,7 @@ export function MoreMenu({
         align="end"
         sideOffset={16} // clear of the line above the foot
         collisionPadding={8}
-        className="max-h-[var(--radix-popover-content-available-height)] w-max min-w-[min(13rem,60vw)] max-w-[calc(100vw-1rem)] overflow-y-auto border-chrome-line bg-chrome p-1.5 text-on-chrome shadow-lg"
+        className="frieze max-h-[var(--radix-popover-content-available-height)] w-max min-w-[min(13rem,60vw)] max-w-[calc(100vw-1rem)] overflow-y-auto border-chrome-line bg-chrome p-1.5 text-on-chrome shadow-lg"
         onOpenAutoFocus={(e) => {
           e.preventDefault()
           focusMenuItem(list.current, 'first')

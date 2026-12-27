@@ -16,7 +16,9 @@ import {
   TOO_LONG_FIND,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { WorkersReader } from '../worker/files.ts'
 import { commandFolders, commandLeads, isFolder, type Leads, landsAt, leads, programs } from './call-places.ts'
+import { commitAuthor } from './commit-author.ts'
 import { permissionFindings } from './explain-floor.ts'
 import { explainRequestOf, findingsOf } from './explainer.ts'
 import { resolvedPath } from './frontmatter-risk.ts'
@@ -121,9 +123,21 @@ function readFinds(tool: string, input: unknown, cwd: string | undefined, home: 
   ])
 }
 
-export function seenIn(tool: string, input: unknown, cwd: string | undefined, env: BridgeContext['env']): CardSeenT {
+/** Whether the thread's session was started as a project: only then does each command start in `cwd` (supervisor/worker-spec.ts); another keeps an earlier `cd`. */
+const asProject = (home: string, thread: string | undefined): boolean =>
+  thread !== undefined && new WorkersReader(home).read()?.threads[thread]?.launched?.project !== undefined
+
+/** `thread`: the proven thread whose session makes the call; none: Main. */
+export function seenIn(
+  tool: string,
+  input: unknown,
+  cwd: string | undefined,
+  env: BridgeContext['env'],
+  thread?: string,
+): CardSeenT {
   let finds: string[] = []
   let looks = false
+  let author: CardSeenT['author']
   let folders: (string | undefined)[] = tool === 'Bash' || READERS.has(tool) || WRITERS.has(tool) ? [cwd] : []
   const agentDirs = [env.home, ...(env.claudeConfigDir ? [env.claudeConfigDir] : [])]
   try {
@@ -140,6 +154,7 @@ export function seenIn(tool: string, input: unknown, cwd: string | undefined, en
       const git = all.filter((p) => isGitLook(p.words))
       looks = git.length > 0 && git.every((p) => gitOnlyLooks(p.words, p.cwd))
       if (git.length > 0 && !looks) finds.push(BLIND_FIND)
+      if (asProject(env.home, thread)) author = commitAuthor(command, cwd, env.userHome, env.home)
       if (all.some((p) => gitRunsOwn(p.words, p.cwd))) finds.push(PROJECT_CODE_FIND)
     } else if (tool.startsWith('mcp__')) finds = permissionFindings(tool, json).map((f) => f.why)
     else if (READERS.has(tool)) finds = readFinds(tool, JSON.parse(json), cwd, env.userHome)
@@ -152,6 +167,7 @@ export function seenIn(tool: string, input: unknown, cwd: string | undefined, en
   return {
     ...(env.userHome.length <= 300 ? { home: env.userHome } : {}),
     ...(looks ? { git_looks: true as const } : {}),
+    ...(author === undefined ? {} : { author }),
     finds: [...new Set(finds)].slice(0, 60),
   }
 }

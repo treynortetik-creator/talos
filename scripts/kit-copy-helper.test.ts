@@ -3,7 +3,7 @@
 // that leads out of the folder (an owner's vault would be copied into temp during the 1.x gate), and a shipped kit's own scripts/
 // link into the release must become a real folder, so that a file removed from the copy is never the release's.
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -42,8 +42,6 @@ describe('talos_copy_kit', () => {
     copy(kit, join(root, 'copy'))
     expect(lstatSync(join(root, 'copy', 'vault')).isSymbolicLink()).toBe(true)
     expect(files(join(root, 'copy', 'scripts'))).toEqual(['a.sh'])
-    // nothing from the outside folder was copied into the copy
-    expect(readdirSync(join(root, 'copy')).filter((n) => n === 'secret-note.txt')).toEqual([])
-    expect(existsSync(join(root, 'copy', 'secret-note.txt'))).toBe(false)
+    expect(readdirSync(join(root, 'copy')).sort()).toEqual(['scripts', 'vault']) // and nothing from the outside folder
   })
 })

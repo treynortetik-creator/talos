@@ -400,6 +400,14 @@ export class FilesService {
     }
   }
 
+  /** The real path of one file in the thread's folder, fenced as a read of it is (for folders/handover-files.ts). Opens nothing. */
+  async fencedFile(threadId: string, path: string): Promise<string> {
+    const { real } = await this.resolve(await this.rootOf(threadId), path)
+    const st = await fsp.lstat(real).catch(() => null)
+    if (!st?.isFile() || st.nlink !== 1) this.refuse()
+    return real
+  }
+
   /**
    * A folder dropped in the Mac app (src/files/folder-drop.ts): as the disk spells it, when it is the very folder the app saw
    * (`fileId`: its inode; the same path on another Mac is another folder), not a link, and by this pane's own rules neither

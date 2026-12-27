@@ -69,7 +69,7 @@ public enum ThreadSessions {
         return "It stopped at a question only this Mac can answer. Open claude in its folder below and answer it there, then open this thread's settings in the app and press Restart. A message alone won't start it."
       case "resume_missing": return "Its conversation can't be resumed. Start fresh from the app to begin a new one."
       case "crash_loop": return "It kept crashing, so it was stopped."
-      case "start_failed": return "It didn't start."
+      case "start_failed": return "It didn't start. \(StartWhy.sentence(e.error?.detail))"
       case "folder_claimed": return "Another thread session works in that folder."
       case "mode_escalation_denied":
         return "It was not started: it would have more access than the main session (a wider permission mode, more MCP servers or fewer deny rules). Narrow its settings in the app, then press Restart."

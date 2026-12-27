@@ -257,9 +257,13 @@ export function workerErrorText(code: string | undefined, host: Host | null, age
   return t === undefined ? undefined : placeWords(t, host).replace('{agent}', () => agent)
 }
 
-/** The full path of the folder a failed start did not find, for behind Details. */
-export const missingFolder = (w: WorkerStatusItemT | undefined) =>
-  w?.state === 'failed' && w.error === 'start_failed' && w.folder_missing ? w.cwd : undefined
+/** What a failed start shows behind Details: the full path of the folder it did not find, else the reason as the Mac recorded it. */
+export const startFailureDetail = (w: WorkerStatusItemT | undefined) =>
+  w?.state === 'failed' && w.error === 'start_failed' ? (w.folder_missing ? w.cwd : w.start_detail) : undefined
+
+/** Why a thread did not start and what to do, as whole sentences (the Mac's own, start-why.ts); none from an older Mac, or for a missing folder. */
+export const startFailureWhy = (w: WorkerStatusItemT, host: Host | null): string | undefined =>
+  w.error === 'start_failed' && w.start_why ? placeWords(w.start_why, host) : undefined
 
 /** A failed worker's reason, naming the folder when that was what its start did not find. */
 export function workerFailureText(w: WorkerStatusItemT, host: Host | null, agent: string): string | undefined {
@@ -276,7 +280,12 @@ export function workerLine(w: WorkerStatusItemT | undefined, host: Host | null, 
   if (!w) return 'Starts with the next message.'
   const when = (iso: string | undefined) =>
     iso ? new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''
-  if (w.state === 'failed') return workerFailureText(w, host, agent) ?? WORKER_STATE_TEXT.failed
+  if (w.state === 'failed') {
+    const why = startFailureWhy(w, host)
+    return why
+      ? `${WORKER_ERROR_TEXT.start_failed}. ${why}`
+      : (workerFailureText(w, host, agent) ?? WORKER_STATE_TEXT.failed)
+  }
   if (w.state === 'parked') return w.parked_at ? `Parked ${when(w.parked_at)}` : 'Parked'
   return WORKER_STATE_TEXT[w.state]
 }

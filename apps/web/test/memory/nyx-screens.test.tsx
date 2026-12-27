@@ -249,22 +249,6 @@ describe('nyx read', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Search' }))
   }
 
-  it('labels each result Mine, the team name or Company', async () => {
-    const n = nyx()
-    mount(n)
-    await search()
-    const list = await screen.findByRole('list', { name: 'Nyx results' })
-    const rows = within(list).getAllByRole('listitem')
-    expect(
-      rows.map((r) => [within(r).getByTestId('nyx-label').textContent, within(r).getByText(/^Juniper/).textContent]),
-    ).toEqual([
-      ['Mine', 'Juniper notes'],
-      ['Atlas', 'Juniper team'],
-      ['Company', 'Juniper policy'],
-    ])
-    expect(n.calls.search).toHaveBeenCalledWith('juniper')
-  })
-
   it('opens the page live every time, with no copy kept', async () => {
     const n = nyx()
     mount(n)

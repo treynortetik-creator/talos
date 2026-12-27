@@ -3,11 +3,20 @@
 // it. The explanation (permission-explain.ts) comes later and can be talked round; nothing it says takes one of these away.
 import { z } from 'zod'
 
+/** Who a commit names as its author: `none`, git has no name or address there; `unclear`, the Mac can't tell. */
+export const CommitAuthor = z.union([
+  z.object({ name: z.string().min(1).max(100), email: z.string().min(1).max(100) }),
+  z.enum(['none', 'unclear']),
+])
+export type CommitAuthorT = z.infer<typeof CommitAuthor>
+
 export const CardSeen = z.object({
   /** The home folder of the person whose Mac this is: only a folder under it is called "yours". */
   home: z.string().min(1).max(300).optional().catch(undefined),
   /** The Mac read the project's own git settings and hooks, and none of them makes a look more than a look. Absent from an older Mac. */
   git_looks: z.literal(true).optional().catch(undefined),
+  /** The call commits, in a session started as a project: the name and the address that go into it. Absent: no commit, another session, or an older Mac. */
+  author: CommitAuthor.optional().catch(undefined),
   /** Clauses that follow "this": "deletes files". An app that does not know one still shows it. */
   finds: z.array(z.string().min(1).max(200)).max(60),
 })

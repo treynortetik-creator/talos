@@ -2,7 +2,7 @@
 // are PROVISIONAL (the owner may change them): change them here and nowhere else. Nothing from a message is put in a line here except
 // through the card's own fields, which show the owner's own first words.
 import type { ErrorCodeT } from '@talos-app/protocol'
-import { clipUnits } from '@talos-app/protocol'
+import { clipUnits, QUEUED_AFTER_NAME, QUEUED_START } from '@talos-app/protocol'
 import { REASON_TEXT } from './reasons.ts'
 
 /** The buttons. A card for a thread that can never answer (switched off, an attachment it cannot be given) offers Drop it instead of Keep waiting. */
@@ -10,8 +10,8 @@ export const BUTTONS = { take: 'Have Main take it', keep: 'Keep waiting', drop: 
 
 /**
  * Why the thread did not answer, as the offer stores it: `deadline` (and its three variants for a session that was alive), `switched_off`,
- * `files`, `code:<ErrorCodeT>` (the router's own reason for a session that failed, is gone, or would not be started), or `folder:<path>`
- * (its session did not start: that folder was not there).
+ * `files`, `code:<ErrorCodeT>` (the router's own reason for a session that failed, is gone, or would not be started), `folder:<path>`
+ * (its session did not start: that folder was not there), or `start:<why>` (it did not start for another reason: start-why.ts's sentence).
  */
 export type OfferReason =
   | 'deadline'
@@ -22,6 +22,7 @@ export type OfferReason =
   | 'files'
   | `code:${string}`
   | `folder:${string}`
+  | `start:${string}`
 
 export const codeReason = (code: ErrorCodeT): OfferReason => `code:${code}`
 
@@ -29,11 +30,18 @@ export const folderReason = (path: string): OfferReason => `folder:${path}`
 const missingFolder = (reason: string): string | undefined =>
   reason.startsWith('folder:') ? reason.slice('folder:'.length) : undefined
 
-/** The reason as bridge.log may have it: codes only, never the folder's path. */
-export const logReason = (reason: string): string => (missingFolder(reason) === undefined ? reason : 'folder_missing')
+export const startReason = (why: string): OfferReason => `start:${why}`
+const notStarted = (reason: string): string | undefined =>
+  reason.startsWith('start:') ? reason.slice('start:'.length) : undefined
 
-/** What the card's body and the plain line add for a missing folder: which one, and what to do. Not in the title, which is cut at 120. */
-const folderHelp = (reason: string): string => {
+/** The reason as bridge.log may have it: codes only, never the folder's path. */
+export const logReason = (reason: string): string =>
+  missingFolder(reason) !== undefined ? 'folder_missing' : notStarted(reason) !== undefined ? 'start_failed' : reason
+
+/** What the card's body and the plain line add for a start that failed: which folder is missing or why else, and what to do. Not in the title, which is cut at 120. */
+const startHelp = (reason: string): string => {
+  const why = notStarted(reason)
+  if (why !== undefined) return ` ${why} What you sent goes out then.`
   const path = missingFolder(reason)
   return path === undefined
     ? ''
@@ -65,6 +73,7 @@ export function reasonWords(reason: string): string {
       return "your attachment couldn't be given to it"
     default: {
       if (missingFolder(reason) !== undefined) return 'its folder is missing'
+      if (notStarted(reason) !== undefined) return "it didn't start"
       const code = errorCodeOf(reason)
       if (code === 'worker_unavailable') return "its session isn't running"
       if (code === 'usage_governor') return 'plan limits are close'
@@ -73,11 +82,11 @@ export function reasonWords(reason: string): string {
   }
 }
 
-/** The first sentence for a message. It stays queued only where waiting can work: a switched-off thread or a lost attachment never gets it. */
+/** The first sentence for a message; the app knows the queued one again and takes it away once the answer is there. It stays queued only where waiting can work: a switched-off thread or a lost attachment never gets it. */
 const notReached = (name: string, reason: string): string =>
   waitingCannotWork(reason)
     ? `Your message can't reach ${name} (${reasonWords(reason)}).`
-    : `Your message hasn't reached ${name} yet. It stays queued (${reasonWords(reason)}).`
+    : `${QUEUED_START}${name}${QUEUED_AFTER_NAME}${reasonWords(reason)}).`
 
 /** At most 120 characters: a long thread name is shortened, so the reason at the end is never cut. */
 export const title = (name: string, reason: string, cardTap: boolean): string => {
@@ -99,9 +108,9 @@ const screenWords = (name: string, reason: string): string =>
 
 export const BODY = {
   message: (name: string, n: number, canWait: boolean, reason: string): string =>
-    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}.${screenWords(name, reason)} Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}${folderHelp(reason)}`,
+    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}.${screenWords(name, reason)} Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}${startHelp(reason)}`,
   cardTap: (name: string, reason: string): string =>
-    `Your answer on a card is waiting for ${name}.${screenWords(name, reason)} Main can be told what you chose, or you can drop it.${folderHelp(reason)}`,
+    `Your answer on a card is waiting for ${name}.${screenWords(name, reason)} Main can be told what you chose, or you can drop it.${startHelp(reason)}`,
 } as const
 
 /** Where the messages of a card ended up when it closes: `n` of them, and the thread that read them or that they wait for now. */
@@ -202,4 +211,4 @@ export const plainLine = (name: string, reason: string, cardTap = false): string
     cardTap
       ? `${name} can't take your answer right now (${reasonWords(reason)}). Your answer on a card is waiting.`
       : notReached(name, reason)
-  }${screenWords(name, reason)}${folderHelp(reason)}`
+  }${screenWords(name, reason)}${startHelp(reason)}`

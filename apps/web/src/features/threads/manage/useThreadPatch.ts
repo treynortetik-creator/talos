@@ -186,7 +186,7 @@ export function friendlyPatchError(e: unknown, what: 'settings' | 'threads' = 's
         : 'Something else changed these settings at the same time. They are up to date now; try again.'
     case 'thread_session_refused': {
       const why = plainSaid(said)
-      if (why) return `Your Mac said no: ${why}`
+      if (why) return /^Your (?:Mac|computer)\b/.test(why) ? why : `Your Mac said no: ${why}`
       return /folder/i.test(said) ? BAD_FOLDER : REFUSED
     }
     case 'config_field_forbidden':

@@ -290,7 +290,11 @@ function wakeTime(json: string): string | undefined {
   const date = say({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
   return `${date}, ${say({ hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ')}`
 }
-const text = (json: string): string => (/^".*"$/s.test(json) ? `\u201c${json.slice(1, -1)}\u201d` : json)
+/** Quote marks inside the words are plain ones here; Details keeps the call as it was sent. */
+const text = (json: string): string =>
+  /^".*"$/s.test(json)
+    ? `\u201c${json.slice(1, -1).replace(/\\(["\\])/g, (both, mark) => (mark === '"' ? mark : both))}\u201d`
+    : json
 
 export type FaceWords = {
   title: string
@@ -298,8 +302,14 @@ export type FaceWords = {
   /** Something that decides the call has no name for a person: the card then says that Talos can't tell. */
   unsure: boolean
 }
-/** The same words for the face of a card, where no field name and no data stand: what they leave out is in Details, and a line says so. */
-export function faceWords({ title, lines }: TalosToolWords): FaceWords {
+/**
+ * The same words for the face of a card, where no field name and no data stand: what they leave out is in Details, and a line says so.
+ * `threadName`: a thread's name by its id, for the thread that is read; one the app doesn't know is named as the call names it.
+ */
+export function faceWords(
+  { title, lines }: TalosToolWords,
+  threadName?: (id: string) => string | undefined,
+): FaceWords {
   const out: string[] = []
   let more = false
   let unsure = false
@@ -323,6 +333,12 @@ export function faceWords({ title, lines }: TalosToolWords): FaceWords {
       const mode = MODE_WORDS[json.slice(1, -1)]
       if (mode) out.push(mode)
       else unsure = true
+    } else if (key === 'thread_id' && title === TITLES.read_thread && /^"/.test(json)) {
+      const name = threadName?.(json.slice(1, -1))
+      out.push(`Thread: ${text(name === undefined ? json : `"${name}"`)}`)
+    } else if (key === 'older' && title === TITLES.read_thread) {
+      if (json === 'true') out.push('Also what was written before it became a project')
+      else more = true
     } else if (key === 'Why') out.push(`Why, in your agent's words: ${text(json)}`)
     else if (Object.hasOwn(PART_LABELS, key) && /^"/.test(json)) out.push(`${PART_LABELS[key]}: ${text(json)}`)
     else if (key === 'thread_id' || key === 'In thread' || SAYS_ITSELF.get(title)?.includes(key)) more = true

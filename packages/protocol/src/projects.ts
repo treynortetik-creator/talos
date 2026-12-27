@@ -24,12 +24,24 @@ export const HANDOVER_MAX = 32_000
  * and when the file can't be written the whole change is refused, so the thread stays as it was.
  */
 export const HANDOVER_KEY = 'handover'
+/**
+ * The key of the files that come along, beside the note: `HandoverFile`s the person ticked. The Mac copies each into the project's folder
+ * in the same step, or refuses the whole change. Only a Mac whose `fs.listing` says `brings_files` knows it.
+ */
+export const HANDOVER_FILES_KEY = 'handover_files'
+/** The most files, and the most bytes of them together, that come along. */
+export const HANDOVER_FILES_MAX = 50
+export const HANDOVER_FILES_BYTES = 2 * 1024 ** 3
+/** A file by its path inside the agent's folder, or an attachment of this thread. */
+export type HandoverFile = { path: string } | { media_id: string }
 
 export type ProjectSettings = {
   /** It may look things up in the agent's memory. */
   lookup: boolean
   /** It may open the agent's folder. */
   agentFolder: boolean
+  /** From when on its thread is the project's own (`project_since`): its first message. Absent: none came yet, from before that was kept, or it can't be read. */
+  since?: string
 }
 
 type Raw = { session_opts?: unknown; parent_id?: unknown } | null | undefined
@@ -47,7 +59,13 @@ export function projectOf(t: Raw): ProjectSettings | undefined {
   const o = isObject(t?.session_opts) ? t.session_opts : {}
   if (o.project === false) return undefined
   if (o.project === undefined && !savedAsProject(t)) return undefined
-  return { lookup: o.memory_lookup === undefined || o.memory_lookup === true, agentFolder: o.agent_folder === true }
+  return {
+    lookup: o.memory_lookup === undefined || o.memory_lookup === true,
+    agentFolder: o.agent_folder === true,
+    ...(typeof o.project_since === 'string' && !Number.isNaN(Date.parse(o.project_since))
+      ? { since: o.project_since }
+      : {}),
+  }
 }
 
 /** The settings in one word, as a session's launch record keeps them: another word is another start. */
@@ -58,6 +76,31 @@ export const projectKey = (p: ProjectSettings): string =>
 export const standsAlone = (t: ({ agent?: unknown } & NonNullable<Raw>) | null | undefined): boolean =>
   otherAgent(t) !== undefined || projectOf(t) !== undefined
 
+/** `project_since` of a new project until its first message: no date, so nothing in its thread counts as its own yet. */
+export const NO_MESSAGE_YET = 'no message yet'
+
+/**
+ * Keeps on each project since when its thread is its own, for the config about to be written: from the first message that goes to its session
+ * (`first`), as an answer from before may still come in after the change. Only this sets it: what a change itself says about it does not
+ * count, and a thread that stops being a project loses it.
+ */
+export function stampProjects<C extends { threads: readonly ProjectThread[] }>(
+  before: C,
+  after: C,
+  first?: { thread: string; at: number },
+): C {
+  const threads = after.threads.map((t) => {
+    const old = before.threads.find((x) => x.id === t.id)
+    const was = projectOf(old) ? old?.session_opts?.project_since : NO_MESSAGE_YET
+    const starts = was === NO_MESSAGE_YET && first?.thread === t.id
+    const since = !projectOf(t) ? undefined : starts ? new Date(first.at).toISOString() : was
+    if (t.session_opts?.project_since === since) return t
+    const { project_since: _, ...opts } = t.session_opts ?? {}
+    return { ...t, session_opts: { ...opts, ...(since === undefined ? {} : { project_since: since }) } }
+  })
+  return { ...after, threads }
+}
+
 type ProjectThread = {
   id: string
   name?: string
@@ -66,7 +109,9 @@ type ProjectThread = {
   agent?: string | undefined
   parent_id?: string | undefined
   session?: 'shared' | 'dedicated' | undefined
-  session_opts?: { cwd?: string | undefined; project?: boolean | undefined } | undefined
+  session_opts?:
+    | { cwd?: string | undefined; project?: boolean | undefined; project_since?: string | undefined }
+    | undefined
 }
 
 /** What a project is always saved with: the mark, its own session, and the parent that is no thread. Unchanged: the same object. */

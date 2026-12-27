@@ -25,6 +25,7 @@ import { machineName } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { goneFolder } from '../sdk-thread/folder-gone.ts'
+import { startDetail, startWhy } from './start-why.ts'
 
 const HOUR_MS = 60 * 60_000
 const KNOWN: ReadonlySet<string> = new Set(WORKER_NEEDS_YOU_KINDS)
@@ -42,7 +43,13 @@ export function workerStatusItem(thread: string, runtime: ThreadRuntimeT, e: Wor
     item.error = e.error.code
     item.error_at = e.error.at
     const gone = goneFolder(e)
-    if (gone !== null) Object.assign(item, { folder_missing: true, cwd: gone }) // the missing one: the entry may name another
+    if (gone !== null)
+      Object.assign(item, { folder_missing: true, cwd: gone }) // the missing one: the entry may name another
+    else if (e.error.code === 'start_failed') {
+      item.start_why = startWhy(e.error.detail)
+      const detail = startDetail(e.error.detail ?? '')
+      if (detail) item.start_detail = detail
+    }
   }
   return Object.assign(item, statusLine(e, now))
 }

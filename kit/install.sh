@@ -48,6 +48,9 @@
 #                         the agent's notes). Opt-in: without it, search is grep and the link graph. A stock Mac
 #                         has only Python 3.9: if no 3.10+ is found the install still succeeds and prints the one
 #                         command that fixes it (brew install uv) and how to add search afterwards.
+#   --memory-search-later the root installer's default, with --with-memory-search: nobody waits for those downloads. Talos sets the
+#                         search up by itself after the agent's first answer (or the daily index job does), not on battery.
+#                         At once, as without it, when there are no jobs or the search is on this computer already
 #   --embed-model M       auto (default: small under 15 GiB of memory, base otherwise) | base (about 210 MB) |
 #                         small (about 67 MB); only with --with-memory-search
 #   --global-pointer      also add a small marked block to your GLOBAL ~/.claude/CLAUDE.md telling every Claude Code
@@ -62,7 +65,7 @@
 #   --with-parakeet       also set up Parakeet TDT speech-to-text for scripts/stt.sh (Apple Silicon): bash scripts/voice/setup.sh --parakeet
 #   --with-diarize        also set up speaker-labelled transcription (scripts/stt-diarize/): bash scripts/voice/setup.sh --diarize
 #   --reranker-auto       the root installer's default: like --with-reranker, but skipped (one line) on a computer with
-#                         under 3 GiB of memory
+#                         under 3 GiB of memory, and downloaded later by the daily index job, once the agent has 50 notes
 #   --with-reranker       also download the opt-in reranker model for `recall.py --rerank` (about 571 MB; implies
 #                         --with-memory-search's stack: run that first or together)
 #   --with-vault DIR      also create a private personal vault at DIR from optional/personal/: a second folder for
@@ -92,7 +95,7 @@ CHRONOS_BUNDLED="$(cd "$KIT/.." 2>/dev/null && pwd)/apps/chronos"
 if [ "${CHRONOS_TEST_MODE:-}" = 1 ] && [ -n "${TALOS_CHRONOS_BUNDLED:-}" ]; then CHRONOS_BUNDLED="$TALOS_CHRONOS_BUNDLED"; fi
 
 AGENT_DIR="$HOME/talos-agent"; CHRONOS_PATH=""
-DO_CHRONOS=1; DO_JOBS=1; FULL_JOBS=0; REINSTALL=0; SET_WS=0; MEMSEARCH=0; EMBED=auto; VAULT=""; VAULT_EXISTS=0; VOICE=0; GPOINTER=0; QWEN=0; PARAKEET=0; DIARIZE=0; RERANKER=0; NOTIFY=none; NOLOAD=0; SESSION_HOOK=1; PROTECTED_OK=0; SYNCED_OK=0; DRY=0; ADD_ONLY=0; MOVE_ASIDE=0; PARENT_OK=0
+DO_CHRONOS=1; DO_JOBS=1; FULL_JOBS=0; REINSTALL=0; SET_WS=0; MEMSEARCH=0; SEARCH_LATER=0; EMBED=auto; VAULT=""; VAULT_EXISTS=0; VOICE=0; GPOINTER=0; QWEN=0; PARAKEET=0; DIARIZE=0; RERANKER=0; NOTIFY=none; NOLOAD=0; SESSION_HOOK=1; PROTECTED_OK=0; SYNCED_OK=0; DRY=0; ADD_ONLY=0; MOVE_ASIDE=0; PARENT_OK=0
 
 usage() { awk 'NR>1 { if ($0 ~ /^#/) print; else exit }' "$0" | sed 's/^# \{0,1\}//'; }
 # A flag's value is never the next flag: `--with-vault --dry-run` must not make "--dry-run" a folder name.
@@ -108,6 +111,7 @@ while [ $# -gt 0 ]; do
     --reinstall-chronos) REINSTALL=1; shift ;;
     --set-chronos-workspace) SET_WS=1; shift ;;
     --with-memory-search) MEMSEARCH=1; shift ;;
+    --memory-search-later) SEARCH_LATER=1; shift ;;
     --with-voice) VOICE=1; shift ;;
     --global-pointer) GPOINTER=1; shift ;;
     --with-qwen-voice) QWEN=1; shift ;;
@@ -774,7 +778,7 @@ if [ "${OLDCLONE_SAY:-0}" = 1 ] && [ "$DRY" != 1 ]; then say "   $(chronos_old_c
 # only then is the marker removed. A --no-load run is a choice, not a failure: it removes a marker it made itself, never an older one.
 if [ "$DO_CHRONOS" = 1 ] && [ "$DRY" != 1 ] && [ "$CHRONOS_RAN" = 1 ] && [ "$SCHED_FAILED" != 1 ]; then
   # a finishing run also adds the memory search's own job (the first run, with no scheduler, set the search up with --no-job)
-  if [ "$FINISHING" = 1 ] && [ "$DO_JOBS" = 1 ] && [ "$MEMSEARCH" != 1 ] && [ -f "$AGENT_DIR/.index/.wanted" ] && [ -f "$AGENT_DIR/.index/memory.db" ]; then
+  if [ "$FINISHING" = 1 ] && [ "$DO_JOBS" = 1 ] && [ "$MEMSEARCH" != 1 ] && [ -f "$AGENT_DIR/.index/.wanted" ] && { [ -f "$AGENT_DIR/.index/memory.db" ] || [ -f "$AGENT_DIR/.index/.search-later" ]; }; then
     if "$PY" "$KIT/scripts/talos-jobs.py" enable talos-memory-index >/dev/null 2>&1; then JOBS_ON="$JOBS_ON talos-memory-index"; say "   talos-memory-index: on (the semantic memory search's daily refresh)"
     else say "   could not turn on talos-memory-index; python3 $AGENT_DIR/scripts/talos-jobs.py enable talos-memory-index"; fi
   fi
@@ -822,7 +826,16 @@ fi
 # ---------------------------------------------------------------- 6. semantic memory search (opt-in)
 if [ "$MEMSEARCH" = 1 ]; then
   step "Semantic memory search ($EMBED model)"
-  if [ "$DRY" = 1 ]; then
+  [ "$DO_JOBS" = 1 ] && [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv/.talos-memory-ok" ] || SEARCH_LATER=0
+  [ "$SEARCH_LATER" != 1 ] || say "   later, by itself, after this agent's first answer; until then search goes by words. Now: bash $AGENT_DIR/scripts/memory/setup.sh"
+  if [ "$SEARCH_LATER" = 1 ] && [ "$DRY" != 1 ]; then
+    _mrc=0
+    mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.wanted" && printf '%s\n' "$EMBED" > "$AGENT_DIR/.index/.search-later"
+    # the job is the second chance (scripts/memory/refresh-index.sh sets the search up while .search-later is there)
+    if [ "$SCHED_FAILED" = 1 ]; then :
+    elif "$PY" "$KIT/scripts/talos-jobs.py" enable talos-memory-index >/dev/null 2>&1; then say "   talos-memory-index: on (the daily refresh)"
+    else say "   could not turn on talos-memory-index; python3 $AGENT_DIR/scripts/talos-jobs.py enable talos-memory-index"; fi
+  elif [ "$DRY" = 1 ]; then
     bash "$KIT/scripts/memory/setup.sh" --agent-dir "$KIT" --as-agent-dir "$AGENT_DIR" --embed-model "$EMBED" --dry-run $([ "$DO_JOBS" = 1 ] || echo --no-job)
   else
     _mrc=0
@@ -881,7 +894,13 @@ if [ "$RERANKER" = auto ] && { [ "$MEMSEARCH" != 1 ] || { [ "$DRY" != 1 ] && [ "
 elif [ "$RERANKER" = 1 ] || [ "$RERANKER" = auto ]; then
   step "Reranker model (recall.py --rerank)"
   _rr_gate=(); [ "$RERANKER" = auto ] && _rr_gate=(--if-enough-memory)
-  if [ "$DRY" = 1 ]; then bash "$KIT/scripts/memory/fetch-reranker.sh" --dry-run ${_rr_gate[@]+"${_rr_gate[@]}"}
+  _rr_dir="${XDG_DATA_HOME:-$HOME/.local/share}/talos/models/bge-reranker-v2-m3-int8"
+  if [ "$RERANKER" = auto ] && [ "$DO_JOBS" = 1 ] && [ ! -s "$_rr_dir/onnx/model_int8.onnx" ]; then
+    # nobody waits for 571 MB that a new agent has no use for yet: the daily index job fetches it (scripts/memory/refresh-index.sh).
+    # Without that job, or with the model already on this computer, it goes on below as ever.
+    say "   reranker: later, by itself, once this agent has 50 notes (about 571 MB). Now: bash $AGENT_DIR/scripts/memory/fetch-reranker.sh"
+    [ "$DRY" = 1 ] || { mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.rerank-later"; }
+  elif [ "$DRY" = 1 ]; then bash "$KIT/scripts/memory/fetch-reranker.sh" --dry-run ${_rr_gate[@]+"${_rr_gate[@]}"}
   else
     # the marker tells the doctor a model was meant to be here (it warns, with the retry command, while the files are missing)
     mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.rerank-wanted"

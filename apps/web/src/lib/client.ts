@@ -12,6 +12,7 @@ import type {
   FrameOf,
   FrameType,
   InboxItemT,
+  MessageRefT,
   MessageT,
   PresenceT,
   RouteReq,
@@ -237,6 +238,8 @@ export interface TalosClient {
     threadId: string
     text: string
     attachments?: AttachmentRefT[]
+    /** Notes from Memory; the Mac checks each again before the agent may open it. */
+    refs?: MessageRefT[]
     replyTo?: string
     intent?: 'what_did_i_miss' | 'run'
     /** With `intent: 'run'`: the block the tap is for (protocol `RunBlockRef`). The Mac runs each tap once (by its message id). */

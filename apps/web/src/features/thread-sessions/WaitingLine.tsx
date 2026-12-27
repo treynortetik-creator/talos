@@ -3,12 +3,20 @@
 // sends `main_take` with the hash of the list shown; the Mac refuses a list that has changed and says so here. Shown only when the relay
 // lists MAIN_TAKE_FEATURE: an older relay refuses the whole action frame. Words are provisional and live in this file.
 import { MAIN_TAKE_FEATURE } from '@talos-app/protocol'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
-import { type ControlOutcome, useThreadSessionsController, useWorkersStatus } from './store.ts'
+import {
+  type ControlOutcome,
+  startFailureDetail,
+  useThreadSessionsController,
+  useThreadSessionView,
+  useWorkersStatus,
+  workerLine,
+} from './store.ts'
 import { useThreadAgent } from './threadAgent.ts'
 import { UNTYPEABLE } from './words.ts'
 
@@ -64,35 +72,66 @@ export function WaitingLine({ threadId }: { threadId: string }) {
 
 /** A thread's agent that is stuck, with the one thing that helps. Talos has restarted it by itself where it could; this is for when that did not help. */
 export function StuckLine({ threadId, name }: { threadId: string; name: string }) {
+  const status = useWorkersStatus()
+  if (status?.threads.find((t) => t.thread_id === threadId)?.needs_you?.kind !== UNTYPEABLE) return null
+  return (
+    <RestartLine threadId={threadId} name={name} testId="stuck-line">
+      <p className="m-0 min-w-0 flex-1 break-words text-sm text-text-2">
+        {name} is stuck and can't read your messages.
+      </p>
+    </RestartLine>
+  )
+}
+
+/** A thread that did not start: why, what to do, and Restart, the only thing that starts it again (a new message does not). What waits goes out by itself then. */
+export function NotStartedLine({ threadId, name }: { threadId: string; name: string }) {
+  const host = useHost()
+  const online = useWorkersStatus()?.supervisor_online === true
+  const { dedicated, worker } = useThreadSessionView(threadId)
+  if (!dedicated || !online || worker?.state !== 'failed' || worker.error !== 'start_failed') return null
+  const detail = startFailureDetail(worker)
+  const waits = worker.waiting?.count ?? 0
+  return (
+    // a start that fails again is a new line: its button works again
+    <RestartLine key={worker.error_at} threadId={threadId} name={name} testId="not-started-line">
+      <div className="min-w-0 flex-1 text-sm text-text-2">
+        <p className="m-0 break-words">
+          {workerLine(worker, host, name).replace(/\.?$/, '.')}
+          {waits > 0 && ` Your waiting ${waits === 1 ? 'message goes' : 'messages go'} out then.`}
+        </p>
+        {detail && (
+          <ShowDetails>
+            <code>{detail}</code>
+          </ShowDetails>
+        )}
+      </div>
+    </RestartLine>
+  )
+}
+
+function RestartLine(p: { threadId: string; name: string; testId: string; children: ReactNode }) {
   const host = useHost()
   const ctl = useThreadSessionsController()
-  const status = useWorkersStatus()
   const blocked = useWriteBlock()
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<ControlOutcome | null>(null)
-  if (status?.threads.find((t) => t.thread_id === threadId)?.needs_you?.kind !== UNTYPEABLE) return null
 
   const restart = async () => {
     setBusy(true)
     setOutcome(null)
-    setOutcome(await ctl.control(threadId, 'restart'))
+    setOutcome(await ctl.control(p.threadId, 'restart'))
     setBusy(false)
   }
   return (
-    <div
-      data-testid="stuck-line"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-1"
-    >
-      <p className="m-0 min-w-0 flex-1 break-words text-sm text-text-2">
-        {name} is stuck and can't read your messages.
-      </p>
+    <div data-testid={p.testId} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-1">
+      {p.children}
       <Button
         variant="outline"
         className="shrink-0"
         disabled={busy || blocked !== null || outcome?.ok === true}
         onClick={() => void restart()}
       >
-        Restart {name}
+        Restart {p.name}
       </Button>
       {outcome && (
         <p

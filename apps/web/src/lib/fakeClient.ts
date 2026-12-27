@@ -210,6 +210,7 @@ export function seedState(): ClientState {
         'voice-local/1',
         'run/1',
         'themes/2',
+        'themes/3',
         TERM_VIEW_FEATURE, // the fake Mac shows its pane (lib/fakeTerm.ts)
         TERM_TYPE_FEATURE, // and takes keys into it
         TERM_SHELL_FEATURE, // and opens a shell on the Mac app
@@ -716,6 +717,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       threadId,
       text,
       attachments = [],
+      refs,
       replyTo,
       intent,
       runBlock,
@@ -734,6 +736,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         client_msg_id: clientMsgId,
         text,
         attachments,
+        ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
         ...(intent ? { intent } : {}),
         ...(runBlock ? { run_block: runBlock } : {}),
@@ -748,6 +751,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         text,
         format: 'plain',
         attachments,
+        ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
         via: 'app',
         created_at: iso(),

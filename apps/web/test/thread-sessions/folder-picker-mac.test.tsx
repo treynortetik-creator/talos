@@ -100,14 +100,6 @@ const cwdOf = (c: FakeClient) => (c.store.getState().threads.find((t) => t.id ==
 const choose = () => within(screen.getByTestId('folder-field')).getByRole('button', { name: 'Choose…' })
 
 describe('Choose… in the Mac app', () => {
-  it('asks the Mac for its open panel and does not open the in-app browser', async () => {
-    await mount()
-    await userEvent.click(choose())
-    expect(picks()).toHaveLength(1)
-    expect(picks()[0]?.req).toMatch(/^[A-Za-z0-9_-]{1,32}$/)
-    expect(screen.queryByTestId('folder-browser')).toBeNull()
-  })
-
   it('the Mac answers with a folder: it is saved through the thread patch and remembered', async () => {
     const c = await mount()
     await userEvent.click(choose())

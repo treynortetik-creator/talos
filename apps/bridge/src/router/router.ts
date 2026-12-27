@@ -430,6 +430,7 @@ export class ThreadRouter {
       if (n.meta.kind === 'wake') return undefined // a wake already held for its own session stays there
       return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(held, messageId, d.thread)
     }
+    if (parkable(n) && n.meta.kind !== 'card_action') this.ctx.config.noteFirstMessage(d.thread, n.meta.ts, now)
     this.wake(d.thread, n.meta.kind === 'card_action' ? 'card_action' : 'message')
     if (d.cold) {
       // shown where the owner is waiting: the message's own thread (a sub-thread answered by its parent's lead included)
@@ -962,7 +963,7 @@ export class ThreadRouter {
     this.contextFeed.reset()
   }
   status(file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {
-    return workersStatus({ ctx: this.ctx, wakes: this.wakes, offers: this.offers }, file, g, now)
+    return workersStatus({ ctx: this.ctx, store: this.store, wakes: this.wakes, offers: this.offers }, file, g, now)
   }
   close(): void {
     this.retries.close()

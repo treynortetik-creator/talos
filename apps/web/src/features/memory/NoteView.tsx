@@ -7,9 +7,10 @@ import { useHostWords } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
+import { AskAboutNote } from './AskAboutNote.tsx'
 import { errorWords, MEMORY_TEXT } from './memoryText.ts'
 import { changedLine, type Note, type Notes } from './notes.ts'
-import { linkPlan, renderNote } from './noteText.ts'
+import { linkPlan, renderNote, withoutHelpFiles } from './noteText.ts'
 
 type Loaded = {
   text: string
@@ -95,7 +96,7 @@ export function NoteView({
     // the name stands above already, so the text does not say it again
     const body = splitNote(note.text).body.replace(/^\s*#[ \t]+.+?[ \t]*(?:\r?\n|$)/, '')
     const nameOf = (r: string, p: string) => notes.all.find((n) => n.root === r && n.path === p)?.name
-    return renderNote(body, note.links, plan, nameOf)
+    return renderNote(withoutHelpFiles(body), note.links, plan, nameOf)
   }, [note, path, notes])
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -134,6 +135,7 @@ export function NoteView({
       ) : (
         <>
           <p className="m-0 mt-1 text-sm text-text-2">{changedLine(Date.parse(note.mtime))}</p>
+          <AskAboutNote name={name} memory={{ kind: 'memory', root_id: rootId, path, sha256: note.sha256 }} />
           {html !== null ? (
             // biome-ignore lint/a11y/noStaticElementInteractions: delegated handler; the links inside stay focusable and activatable
             // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation of a link fires click, which this intercepts

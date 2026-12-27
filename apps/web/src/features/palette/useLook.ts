@@ -1,5 +1,5 @@
 // The palette's hold on the looks: what is set now (for the list) and how a choice is applied (the Settings controls' own setters).
-import { STOCK_THEME_IDS, type StockThemeId, THEMES_V2_FEATURE } from '@talos-app/protocol'
+import { offeredStockThemes, THEMES_V2_FEATURE, THEMES_V3_FEATURE } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import {
@@ -34,11 +34,12 @@ export function useLook(setNote: (text: string) => void): {
   const stockTheme = useStockTheme()
   const textSize = useTextSize()
   const code = useCodeType()
-  // the two newer stock themes are offered only once the Mac lists themes/2 (or one is already applied), as in Settings
-  const feature = useFeature(THEMES_V2_FEATURE)
-  const stockIds: StockThemeId[] = useMemo(
-    () => STOCK_THEME_IDS.filter((id) => (id !== 'iris' && id !== 'harbor') || feature !== 'off' || stockTheme === id),
-    [feature, stockTheme],
+  // the same colour themes as in Settings
+  const v2 = useFeature(THEMES_V2_FEATURE)
+  const v3 = useFeature(THEMES_V3_FEATURE)
+  const stockIds = useMemo(
+    () => offeredStockThemes((f) => (f === THEMES_V3_FEATURE ? v3 : v2) === 'off', stockTheme),
+    [v2, v3, stockTheme],
   )
   const look = useMemo(
     () => ({ theme, stockTheme, textSize, codeFont: code.font, codeSize: code.size, stockIds }),

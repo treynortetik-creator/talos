@@ -17,7 +17,7 @@ extension SupervisorController {
 
     f.agent = menuAgent(helper: helper, coordinator: coordinator, signedOut: &f.signedOut)
 
-    f.add(needsYou: status.needsYou)
+    f.add(needsYou: status.needsYou, popup: status.askHasPopup)
     if status.safetyDialog != nil { f.needsYouHere = true }
 
     if web.hasRelay {
@@ -36,6 +36,7 @@ extension SupervisorController {
     }
     f.needsALook = f.needsALook || SupervisorNotice.needsALook(liveNotice) || helperNeedsLook || !threadNotice.isEmpty
     f.badge = web.needsYou
+    f.agentName = coordinator.agentName
     return f
   }
 

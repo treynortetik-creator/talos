@@ -440,7 +440,7 @@ export class Inbound {
     if (items.length) this.enqueue(items, true)
   }
 
-  private enqueue(items: Item[], fromReplay: boolean) {
+  enqueue(items: Item[], fromReplay: boolean) {
     this.queue = this.queue
       .then(() => this.processBatch(items, fromReplay))
       .catch((e) => this.ctx.log.error('inbound batch failed', { error: (e as Error).message }))

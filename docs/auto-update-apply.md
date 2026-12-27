@@ -76,8 +76,9 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       then pnpm -r rebuild of exactly the packages in ARCHIVE_BUILD_ALLOW (the same two as package.json's pnpm.onlyBuiltDependencies:
       better-sqlite3 and esbuild, dependencies of workspace members; a test keeps the lists equal). Without pnpm: bun install
       --frozen-lockfile --ignore-scripts, which runs NO script at all (so no native build of better-sqlite3, which only the relay
-      uses, and not esbuild's postinstall, which only checks its binary). A packages failure removes DIR.next, why "deps". DIR is
-      never touched.
+      uses, and not esbuild's postinstall, which only checks its binary), and only the bridge's packages (--filter=@talos-app/bridge),
+      as at the first setup; the git route does the same. A DIR with a built relay (apps/relay/dist/index.js) gets every package.
+      A packages failure removes DIR.next, why "deps". DIR is never touched.
       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
       deps, checkout (DIR.next is a link, DIR is a git checkout, or the private folder or DIR.next could not be made), stopped (another run
       holds apply.lock), no_space. Exit 0 ok; 20 refused (nothing

@@ -1,5 +1,5 @@
 {
-  "about": "What the project settings a thread session loads (.claude/settings.json and settings.local.json in its folder and that folder's repo roots) may carry. One table for Linux (packages/protocol/src/thread-folder-settings.ts) and the Mac (WorkerHookFolder.swift) and the hook (kit/hooks/permission-relay.py), held equal by apps/bridge/test/supervisor/swift-parity.test.ts: edit them together. refusedFrontmatterKeys: the frontmatter keys a skill, command or agent file (.claude/{skills,commands,agents}/**/*.md) in those folders may not carry.",
+  "about": "What the project settings a thread session loads (.claude/settings.json and settings.local.json in its folder and that folder's repo roots) may carry. One table for Linux (packages/protocol/src/thread-folder-settings.ts) and the Mac (WorkerHookFolder.swift) and the hook (kit/hooks/permission-relay.py), held equal by apps/bridge/test/supervisor/swift-parity.test.ts: edit them together. allowedEnvValues: the only values such a key may have (the words kit/scripts/memory/rerank_when.py reads). refusedFrontmatterKeys: the frontmatter keys a skill, command or agent file (.claude/{skills,commands,agents}/**/*.md) in those folders may not carry.",
   "version": 1,
   "allowedEnv": [
     "BASH_DEFAULT_TIMEOUT_MS",
@@ -19,8 +19,12 @@
     "DISABLE_BUG_COMMAND",
     "DISABLE_COST_WARNINGS",
     "DISABLE_NON_ESSENTIAL_MODEL_CALLS",
-    "DISABLE_PROMPT_CACHING"
+    "DISABLE_PROMPT_CACHING",
+    "TALOS_RECALL_RERANK"
   ],
+  "allowedEnvValues": {
+    "TALOS_RECALL_RERANK": ["0", "1", "true", "false", "yes", "no", "on", "off"]
+  },
   "allowedKeys": [
     "$schema",
     "env",

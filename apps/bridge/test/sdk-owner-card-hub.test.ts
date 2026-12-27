@@ -521,7 +521,8 @@ describe('the real sink, the real asks and the real hub', () => {
     const { x, can } = await wire({ fake: true })
     const own = startCanUseTool(can, 'Bash', { command: 'git status' }, { toolUseID: 'toolu_own' })
     const helper = startCanUseTool(can, 'Bash', { command: 'git log' }, { toolUseID: 'toolu_sub', agentID: 'a1' })
-    await eventually(() => expect(cards(x)).toHaveLength(2))
+    // both confirmed too: the bridge looks at expiry then, which must not fall after the jump below
+    await eventually(() => expect([cards(x).length, x.bridge.ctx.store.outboxCount()]).toEqual([2, 0]))
     await advanceSteps(clk, 3_000, 3_000, x.bridge.client) // the cards' own arming moment
     clk.set(clk.now() + 3_700_000)
     await advanceSteps(clk, 11_000, 5_500, x.bridge.client)

@@ -103,6 +103,8 @@ export interface FilesServiceSeam {
   read(
     f: Pick<FrameOf<'files.read'>, 'thread_id' | 'path' | 'offset'>,
   ): Promise<Omit<FrameOf<'files.file'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>>
+  /** The real path of one file the pane would open, to copy it from. */
+  fencedFile(threadId: string, path: string): Promise<string>
 }
 
 /** The bug reporter's read (src/bug-context/**): the Mac's versions, filed errors and cleaned log tail, for the signed device only. */

@@ -13,6 +13,7 @@ import { getSessionController } from '../../src/features/session/store.ts'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
 import { getThreadSessionsController } from '../../src/features/thread-sessions/store.ts'
 import { ThreadSessionsSection } from '../../src/features/thread-sessions/ThreadSessionsSection.tsx'
+import { NotStartedLine } from '../../src/features/thread-sessions/WaitingLine.tsx'
 import { ToolsTab } from '../../src/features/threads/overview/OtherTabs.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -235,6 +236,30 @@ describe('own session', () => {
       await show({ cwd: '/Volumes/Work/trip' })
       expect(screen.getByTestId('own-session-state').textContent).toBe("It didn't start")
       expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
+    })
+
+    it('a thread that did not start says why above the message box, with the reason as recorded behind Details, and Restart', async () => {
+      const client = setup()
+      withConfig(client, (c) => ({
+        dedicated: { enabled: true },
+        threads: [...c.threads, { ...trip, session: 'dedicated' }],
+      }))
+      mount(client, <NotStartedLine threadId="trip" name="Trip" />)
+      const why = "A setting in your agent's folder isn't allowed in threads: OTHER_SWITCH."
+      const failed = { thread_id: 'trip', state: 'failed', error: 'start_failed', start_why: why, start_detail: '~/a' }
+      const waiting = { count: 2, ids_hash: 'h', oldest_at: '2026-10-30T00:00:00.000Z' }
+      await act(async () =>
+        client.emit('workers.status', { status: status({ threads: [{ ...failed, waiting }] as never }) }),
+      )
+      const line = screen.getByTestId('not-started-line')
+      expect(line.textContent).toContain(`It didn't start. ${why} Your waiting messages go out then.`)
+      expect(within(line).getByTestId('show-details').textContent).toContain('~/a')
+      await userEvent.click(within(line).getByRole('button', { name: 'Restart Trip' }))
+      await waitFor(() =>
+        expect(client.sent).toContainEqual(
+          expect.objectContaining({ type: 'thread.session.control', action: 'restart' }),
+        ),
+      )
     })
   })
 
@@ -482,7 +507,7 @@ describe('review pr69', () => {
       stop()
     })
 
-    it('a thread-scoped session.state and ready.thread_session_states never replace main in the session store', async () => {
+    it('a thread-scoped state never replaces main in the session store: session.state, ready.thread_session_states, ready.session_state', async () => {
       const client = setup()
       const ctl = getSessionController(client)
       const stop = ctl.start()
@@ -496,40 +521,17 @@ describe('review pr69', () => {
       client.emit('session.state', { state: { ...st, session_id: 'main-1' } })
       client.emit('session.state', { state: { ...st, session_id: 'w-1', scope: { thread_id: 'trip' } } })
       const s = client.store.getState()
-      client.emit('ready', {
-        session_id: 'sess_1',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 0,
-        presence: s.presence,
-        thread_session_states: [
-          { thread_id: 'trip', state: { ...st, session_id: 'w-2', scope: { thread_id: 'trip' } } },
-        ],
-      })
-      expect(ctl.store.getState().state?.session_id).toBe('main-1')
-      stop()
-    })
-
-    it('REVIEW-FAIL: a scoped state in ready.session_state is not taken as main (the session.state filter is not applied to ready)', async () => {
-      const client = setup()
-      const ctl = getSessionController(client)
-      const stop = ctl.start()
-      const st = {
-        source: 'mod' as const,
-        capabilities: [],
-        rate_limits: [],
-        surfaces: [],
-        at: '2026-10-30T00:00:00.000Z',
+      const state = { ...st, session_id: 'w-2', scope: { thread_id: 'trip' } }
+      for (const scoped of [{ thread_session_states: [{ thread_id: 'trip', state }] }, { session_state: state }]) {
+        client.emit('ready', {
+          session_id: 'sess_1',
+          policy: { max_frame_bytes: 262144, ping_ms: 25000 },
+          server_seq: 0,
+          presence: s.presence,
+          ...scoped,
+        })
+        expect(ctl.store.getState().state?.session_id).toBe('main-1')
       }
-      client.emit('session.state', { state: { ...st, session_id: 'main-1' } })
-      const s = client.store.getState()
-      client.emit('ready', {
-        session_id: 'sess_1',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 0,
-        presence: s.presence,
-        session_state: { ...st, session_id: 'w-1', scope: { thread_id: 'trip' } },
-      })
-      expect(ctl.store.getState().state?.session_id).toBe('main-1')
       stop()
     })
   })
@@ -776,9 +778,8 @@ describe('subthread inherit shown', () => {
     it('turning the limit on starts from the parent’s list, not an empty one', async () => {
       const client = await mount('tools')
       await userEvent.click(await screen.findByRole('switch', { name: 'Limit tools' }))
-      await act(async () => {})
-      const t = client.store.getState().threads.find((x) => x.id === 'bugs')
-      expect(t?.session_opts?.mcp_allow).toEqual(['github'])
+      const bugs = () => client.store.getState().threads.find((x) => x.id === 'bugs')
+      await waitFor(() => expect(bugs()?.session_opts?.mcp_allow).toEqual(['github']))
     })
   })
 })

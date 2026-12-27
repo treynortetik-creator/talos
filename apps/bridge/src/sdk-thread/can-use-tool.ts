@@ -5,6 +5,7 @@
 //  - an ask is kept in a map by its tool use id until the owner's answer comes (`answer`), or it is withdrawn (the SDK's abort signal
 //    fired, the turn ended: `withdrawTurn`, or the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled
 //    tool execution.";
+//  - a project's look at its own thread is allowed at once (`readsOwnThread`);
 //  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
 // AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
 // ExitPlanMode uses the ordinary one-call approval. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
@@ -77,6 +78,8 @@ export type ToolAskContext = {
   userHome?: string
   /** The Talos/bridge home. */
   talosHome?: string
+  /** The session was started as a project, and since when its thread is its own is known (projects.ts): it reads its own thread without a card. Absent: false. */
+  project?(): boolean
   /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
   helperRuns?(agentId: string): boolean
 }
@@ -209,6 +212,25 @@ const asksToSwitch = (toolUseID: string, input: Record<string, unknown>): boolea
   toolUseID.startsWith('confirm_') &&
   (input.metadata as { source?: unknown } | undefined)?.source === 'refusal_fallback_preference'
 
+/** What a call that reads a thread may hold: with anything else in it (`older` too), the owner is asked. */
+const READ_INPUTS = new Set(['thread_id', 'limit', 'before'])
+/**
+ * A look at the thread's own messages and nothing else; the tool gives only those since the project's first message (tools/threads.ts). No allow rule
+ * can say this: a rule names the tool, not the thread, and the tool also reads threads the owner linked. A call that something else stopped (an ask rule, a check of Claude Code's) is still the owner's to decide.
+ */
+const readsOwnThread = (
+  thread: string,
+  toolName: string,
+  input: Record<string, unknown>,
+  o: CallbackOptions,
+): boolean =>
+  toolName === 'mcp__talos-app__read_thread' &&
+  input.thread_id === thread &&
+  Object.keys(input).every((k) => READ_INPUTS.has(k)) &&
+  o.decisionReason === undefined &&
+  o.defaultToNo !== true &&
+  (o as { matchedAskRule?: unknown }).matchedAskRule === undefined
+
 type Waiting = {
   ask: ToolAsk
   options: CallbackOptions
@@ -318,6 +340,8 @@ export function createToolAsks(
         message: `Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: ${reason}`,
         toolUseID,
       })
+    if (ctx.project?.() === true && !options.signal.aborted && readsOwnThread(thread, toolName, toolInput, options))
+      return Promise.resolve({ behavior: 'allow', updatedInput: toolInput, toolUseID })
     if (!sink) return Promise.resolve({ behavior: 'deny', message: NOT_LISTENED, toolUseID })
     if (options.signal.aborted) return Promise.resolve({ behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID })
     withdraw(toolUseID) // the same id asked again: the first one is over
@@ -407,11 +431,13 @@ export function createToolAsks(
       return { ...m, stop_reason: 'refusal', terminal_reason: undefined, errors: [] }
     },
     withdrawAll() {
+      stayed = false // the process went before the turn's end: the next answer is not the one that was stopped
       let n = 0
       for (const id of [...waiting.keys()]) if (withdraw(id)) n++
       return n
     },
     withdrawTurn(stopped) {
+      if (stopped) stayed = false // also how a thread's turn goes when its process ends (rec.ts, forgetTurn)
       for (const [id, w] of [...waiting]) if (stopped || !ofLiveHelper(w)) withdraw(id)
     },
     noting(note) {

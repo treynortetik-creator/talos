@@ -22,6 +22,7 @@ origin, and the output has a `today:` line (rules and settings: scripts/memory/r
             subprocess in its own venv, so nothing here needs a single third-party package.
 
 When the semantic arm is not available the output SAYS WHY on its first line, and the lexical arm still answers:
+    semantic: NOT HERE YET    a new agent: lexical only until Talos has set it up by itself (nothing to do)
     semantic: NOT INSTALLED   no venv: lexical only (enable: bash scripts/memory/setup.sh)
     semantic: NO INDEX        the venv exists, the index does not (run mem_index.py)
     semantic: INDEX STALE     searched, but notes newer than the index are not in it
@@ -251,6 +252,8 @@ def index_age_hours():
 def semantic_status():
     """-> (state, human text). state: live | not-installed | no-index | stale."""
     py = venv_python()
+    if os.path.exists(os.path.join(ROOT, ".index", ".search-later")):   # a new install: refresh-index.sh sets it up
+        return "not-installed", "NOT HERE YET: lexical only; it is set up by itself soon, nothing to do"
     # the venv is shared (voice uses it too): its python existing does not mean the memory packages are in it
     if not os.path.exists(py) or not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(py)), ".talos-memory-ok")):
         return "not-installed", "NOT INSTALLED: lexical only (enable: bash scripts/memory/setup.sh)"

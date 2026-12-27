@@ -31,6 +31,7 @@ struct StatusLineTests {
     ({ $0.takenOver = true }, "Another copy of Talos took over", .seeAgent),
     ({ $0.phoneCut = true }, "Your phone can't reach your agent", nil),
     ({ $0.needsYouHere = true }, "Your agent needs you on this Mac", .seeAgent),
+    ({ $0.needsYouHere = true; $0.answerOnScreen = true }, "Your agent needs you on this Mac", .showScreen),
     ({ $0.agent = .starting }, "Talos is starting your agent\u{2026}", nil),
     ({ $0.badge = 1 }, "1 thing is waiting for you", .showWaiting),
     ({ $0.needsALook = true }, "Something needs a look", .seeAgent),
@@ -43,6 +44,7 @@ struct StatusLineTests {
       let s = StatusMenuModel.status(Self.facts(row.edit))
       #expect(s.line == row.line && s.fix == row.fix, "\(row.line): got \(s.line)")
     }
+    #expect(StatusMenuModel.status(Self.facts { $0.agentName = "Atlas" }).line == "Atlas is working")
   }
 
   /// With two things wrong, the earlier rule wins: every rule against every later one that can hold with it.

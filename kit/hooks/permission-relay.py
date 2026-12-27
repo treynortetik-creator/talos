@@ -250,8 +250,13 @@ ALLOWED_ENV = frozenset((
     "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "BASH_MAX_OUTPUT_LENGTH", "MAX_THINKING_TOKENS", "MAX_MCP_OUTPUT_TOKENS", "MCP_TIMEOUT",
     "MCP_TOOL_TIMEOUT", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "DISABLE_ERROR_REPORTING", "DISABLE_BUG_COMMAND",
-    "DISABLE_COST_WARNINGS", "DISABLE_NON_ESSENTIAL_MODEL_CALLS", "DISABLE_PROMPT_CACHING",
+    "DISABLE_COST_WARNINGS", "DISABLE_NON_ESSENTIAL_MODEL_CALLS", "DISABLE_PROMPT_CACHING", "TALOS_RECALL_RERANK",
 ))
+# The only values a key of that list may have, where it is held to some. The kit's own switch (setup/memory-search.md), written by a
+# session: at most its memory search sorts its hits another way or takes longer (it names no program, file or address).
+ALLOWED_ENV_VALUES = {
+    "TALOS_RECALL_RERANK": ("0", "1", "true", "false", "yes", "no", "on", "off"),
+}
 ALLOWED_KEYS = frozenset((
     "$schema", "env", "permissions", "model", "includeCoAuthoredBy", "alwaysThinkingEnabled", "outputStyle",
     "claudeMdExcludes", "skillOverrides",
@@ -799,7 +804,9 @@ def _file_problem(path, kit_owned):
             return "%s cannot be read as settings" % path
         for k in sorted(env):
             v = env[k]
-            if k not in ALLOWED_ENV or not isinstance(v, (str, int, float)):      # a bool is an int here, as it is a number in the app
+            text = v if isinstance(v, str) else str(v).lower()                    # true reads "true"
+            if (k not in ALLOWED_ENV or not isinstance(v, (str, int, float))      # a bool is an int here, as it is a number in the app
+                    or text not in ALLOWED_ENV_VALUES.get(k, (text,))):
                 return "%s sets %s for the session" % (path, _shown(k))
     if kit_owned:
         return None

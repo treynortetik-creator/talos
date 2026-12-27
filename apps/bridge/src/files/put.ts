@@ -62,7 +62,8 @@ export function plainUploadName(name: unknown): string | null {
   return name
 }
 
-const isInstructions = (name: string) => forms(name).some((n) => FILES_PUT_REFUSED_NAMES.includes(n))
+/** An instruction file Claude Code reads (AGENTS.md, CLAUDE.md), in any spelling the disk may answer to. */
+export const isInstructions = (name: string) => forms(name).some((n) => FILES_PUT_REFUSED_NAMES.includes(n))
 /** The names a created file must not turn out to be, whatever the disk folds: the instruction files and node_modules. */
 const NEVER = [...FILES_PUT_REFUSED_NAMES, 'node_modules']
 

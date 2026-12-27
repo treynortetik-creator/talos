@@ -11,6 +11,7 @@ import {
   projectOf,
   settleAgentThreads,
   settleProjects,
+  stampProjects,
   Thread,
   type ThreadT,
   UNREADABLE_AGENT,
@@ -34,10 +35,14 @@ test('a project is never Main’s, keeps its mark when an older Talos drops it, 
   const dropped = settleProjects(config({ parent_id: PROJECT_PARENT, session_opts: { cwd } }))
   expect(dropped.threads[0]?.session_opts?.project).toBe(true)
   const plain = config({ session_opts: { cwd } })
-  expect(projectIssue(plain, project, { owner: true, macSupports: true })).toBeNull()
-  expect(projectIssue(plain, project, { owner: false, macSupports: true })).not.toBeNull()
-  expect(projectIssue(plain, project, { owner: true, macSupports: false })).not.toBeNull()
+  const makes = (owner: boolean, macSupports: boolean) => projectIssue(plain, project, { owner, macSupports }) === null
+  expect([makes(true, true), makes(false, true), makes(true, false)]).toEqual([true, false, false])
   expect(projectIssue(project, plain, { owner: false, macSupports: true })).not.toBeNull()
+  const early = config({ session_opts: { cwd, project: true, project_since: '1960-01-01T00:00:00.000Z' } })
+  const fresh = stampProjects(plain, early)
+  const got = [project, early, fresh].map((was) => stampProjects(was, project, { thread: 'site', at: 0 }))
+  const since = [fresh, ...got].map((c) => projectOf(c.threads[0])?.since?.slice(0, 4)).join()
+  expect(since).toBe(',,1960,1970')
   const chatgpt = settleProjects(settleAgentThreads(config({ agent: 'chatgpt', session_opts: { cwd, project: true } })))
   expect(projectIssue(plain, chatgpt, { owner: true, macSupports: true })).toBeNull()
   const { agent, session_opts, ...left } = chatgpt.threads[0] as ThreadT

@@ -59,16 +59,21 @@ public enum ProjectStart {
   static let lockedCommands =
     "Your commands can't open it either. A program that makes a sandbox of its own can't do that in them (`sandbox_apply: Operation not permitted`): start a browser with `--no-sandbox`, and Swift with `swift build --disable-sandbox`. `brew install` and `brew services` don't work in them: give the owner that command alone in a ```bash block; it gets a play button that runs it."
 
+  static let commitName =
+    "Before your first commit, look at `git config user.name` and `git config user.email`. If one is empty, ask the owner once which name and address to use for this project and set both with `git config`. Never take the address of the Claude sign-in for it."
+
   /// A project's opening text. `locked`: its commands run in the lock.
   public static func opening(_ id: String, stateFile: String, agentDir: String, _ p: Settings, locked: Bool = false) -> String {
     [
       "You are the session for the Talos project \"\(id)\". Work in its folder.",
-      "Keep \(stateFile) current (under 8,000 characters) and read it first after a restart.",
+      "Keep \(stateFile) current (under 8,000 characters) and read it first after a restart. Use your file tools for it, not a command: most commands ask the owner first. What a switch lets you do is how it is today: don't note it as a rule.",
       "If HANDOVER.md is in the folder, read it before your first answer: it says where things stand.",
+      "Your own thread: `read_thread` gives what was written since it became a project. For what is older add `older: true`; the owner is asked first.",
       p.lookup
         ? "What the owner's agent knows: look it up with `memory_lookup` when you need it."
         : "Looking things up in the agent's memory is off for this project. A note the owner attaches opens with `memory_lookup`.",
       p.agentFolder ? "You may open the agent's folder: \(agentDir). No git commands there." : "The agent's own folder is closed to this project.",
+      commitName,
     ].joined(separator: "\n") + (locked ? "\n" + lockedCommands : "")
   }
 }

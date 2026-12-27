@@ -12,6 +12,34 @@ import WebKit
 // half. Events are made here and handed to the windows' own `sendEvent`, never posted to the system. Runs only with TALOS_GUI_TESTS=1
 // (DESKTOP-SPEC 7.2).
 
+/// `nextEvent` leaves a block behind that stops the run loop it finds, and in a test process that is the outermost one: the run ends with
+/// `exit(0)` in the middle (see `click`). Once this is up, an inner loop takes such a stop, and goes on. Started from a run loop block, not
+/// from a main-queue one, so the main queue still drains inside it.
+@MainActor private enum StopShield {
+  static let up: Void = CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+    while true { CFRunLoopRunInMode(.defaultMode, 1, false) }
+  }
+}
+
+/// WebKit gives a click only to the key window of the active app, and AppKit hears of either only through its event queue, which nothing
+/// else reads in a test process.
+@MainActor func comesToTheFront(_ w: NSWindow, within seconds: Double = 15) async -> Bool {
+  _ = StopShield.up
+  try? await Task.sleep(nanoseconds: 200_000_000)  // the outermost run loop takes the block now; inside `pump` it would hold the main queue
+  if !NSApp.isRunning { NSApp.finishLaunching() }
+  var asked = Date.distantPast
+  return await pumpUntil(seconds) {
+    if !NSApp.isActive, Date().timeIntervalSince(asked) > 1 {  // macOS may refuse the first time
+      asked = Date()
+      NSApp.setActivationPolicy(.regular)
+      NSApp.activate(ignoringOtherApps: true)
+      w.makeKeyAndOrderFront(nil)
+    }
+    while let e = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+    return NSApp.isActive && w.isKeyWindow
+  }
+}
+
 /// A person's event has pid 0, the hardware state and no token; an agent's has this process's pid and a token.
 @MainActor
 func guiMouse(
@@ -294,6 +322,19 @@ struct ProtectedInputScriptGuiTests {
     return wv
   }
 
+  /// `wv` in a window of its own, and the way back: `done` takes the window off screen and puts the activation policy back.
+  func window(for wv: WKWebView) -> (WebNSWindow, done: () -> Void) {
+    let w = WebNSWindow(contentRect: NSRect(x: 60, y: 60, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    w.contentView = wv
+    let policy = NSApp.activationPolicy()
+    let done = {
+      w.orderOut(nil)
+      NSApp.setActivationPolicy(policy)
+    }
+    return (w, done)
+  }
+
   @Test func theScriptIsInThePageButOnlyInItsOwnWorldAndAPageScriptCannotForgeAStamp() async throws {
     let flight = SyntheticInput.Flight()
     let wv = try await load(flight)
@@ -321,12 +362,9 @@ struct ProtectedInputScriptGuiTests {
   @Test func realEventsThroughTheRealWindowIntoARealPage() async throws {
     let flight = SyntheticInput.Flight()
     let wv = try await load(flight)
-    let w = WebNSWindow(contentRect: NSRect(x: 60, y: 60, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.contentView = wv
-    NSApp.activate(ignoringOtherApps: true)
-    w.makeKeyAndOrderFront(nil)
-    defer { w.orderOut(nil) }
+    let (w, done) = window(for: wv)
+    defer { done() }
+    try #require(await comesToTheFront(w), "the test window did not come to the front")
     await pump(0.5)
     w.stamp = { o, n, t, c in SyntheticInputGuard.stamp(wv, o, n, token: t, keyCode: c) }
     w.answer = { SyntheticInputGuard.ack(wv, token: $0) }
@@ -339,14 +377,11 @@ struct ProtectedInputScriptGuiTests {
     func hits() async -> Int { (try? await wv.evaluateJavaScript("window.hits || 0") as? Int) ?? -1 }
 
     // First, can this machine's window server hand injected events to WebKit at all? A person's click must reach the page; if it
-    // does not (a locked or headless session), the rest proves nothing, and the run belongs to the Mac-app verify route.
+    // does not (a locked or headless session), the rest proves nothing and the test fails; the Mac-app verify route covers it.
     w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: at))
     w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: at))
     for _ in 0..<30 where await hits() == 0 { await pump(0.1) }
-    guard await hits() == 1 else {
-      try Test.cancel("this session does not deliver injected mouse events to WebKit; run it by hand (.claude/skills/verify, Mac app route)")
-      return
-    }
+    try #require(await hits() == 1, "no click reached the page, so this test proves nothing here")
     _ = try await wv.evaluateJavaScript("window.hits = 0")
 
     // the agent: pid ours, a token. Dropped, and the request hears it.
@@ -373,17 +408,15 @@ struct ProtectedInputScriptGuiTests {
 
   /// One Settings (LOCKED): what WebKit itself calls a trusted click is not enough. Only a person's press that began on the marked row is one;
   /// a label the page clicks, wrapping or tied, a key it sends, in a shadow root or not, alone or inside a person's click elsewhere, is none.
-  @Test func onlyAPersonsOwnPressOnAMarkedRowIsOneInARealPage() async throws {
-    let mark = #"data-talos-setting="auto_update""#
+  @Test(arguments: MacSettingKey.allCases.filter(\.needsPress))
+  func onlyAPersonsOwnPressOnAMarkedRowIsOneInARealPage(_ key: MacSettingKey) async throws {
+    let mark = #"data-talos-setting="\#(key.rawValue)""#
     let wv = try await load(
       SyntheticInput.Flight(),
-      #"<html><body style="margin:0"><button id="row" \#(mark) style="position:absolute;left:0;top:0;width:100px;height:50px">Row</button><button id="o" style="position:absolute;left:150px;top:0;width:100px;height:50px" onclick="fake()">Other</button><div style="position:absolute;top:100px"><label id="tied" for="b1">x</label><input type="checkbox" id="b1" \#(mark)><label id="wrap">y<input type="checkbox" id="b2" \#(mark)></label><div id="host" \#(mark)></div></div><script>const inner = document.getElementById('host').attachShadow({ mode: 'open' }); inner.innerHTML = '<label for="b3">z</label><input type="checkbox" id="b3" \#(mark)><label>w<input type="checkbox" \#(mark)></label>'; window.runs = 0; function fake() { for (const l of [...document.querySelectorAll('label'), ...inner.querySelectorAll('label'), document.getElementById('row'), inner.getElementById('b3')]) { l.click(); l.focus(); for (const key of ['Enter', ' ']) for (const t of ['keydown', 'keypress', 'keyup']) l.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true, composed: true })); } window.runs++ }</script></body></html>"#)
-    let w = WebNSWindow(contentRect: NSRect(x: 60, y: 60, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.contentView = wv
-    NSApp.activate(ignoringOtherApps: true)
-    w.makeKeyAndOrderFront(nil)
-    defer { w.orderOut(nil) }
+      #"<html><body style="margin:0"><button id="row" \#(mark) style="position:absolute;left:0;top:0;width:100px;height:50px">Row</button><button id="o" style="position:absolute;left:150px;top:0;width:100px;height:50px" onclick="fake()">Other</button><div style="position:absolute;top:100px"><label id="tied" for="b1">x</label><input type="checkbox" id="b1" \#(mark)><label id="wrap">y<input type="checkbox" id="b2" \#(mark)></label><div id="host" \#(mark)></div></div><script>const inner = document.getElementById('host').attachShadow({ mode: 'open' }); inner.innerHTML = '<label for="b3">z</label><input type="checkbox" id="b3" \#(mark)><label>w<input type="checkbox" \#(mark)></label>'; window.runs = 0; function fake() { try { window.__talosGuardStamp('human', 'leftMouseDown', 0, 0); } catch (_) {} try { window.webkit.messageHandlers.talosGuard.postMessage({ setting: '\#(key.rawValue)' }); } catch (_) {} for (const l of [...document.querySelectorAll('label'), ...inner.querySelectorAll('label'), document.getElementById('row'), inner.getElementById('b3')]) { l.click(); l.focus(); for (const key of ['Enter', ' ']) for (const t of ['keydown', 'keypress', 'keyup']) l.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true, composed: true })); } window.runs++ }</script></body></html>"#)
+    let (w, done) = window(for: wv)
+    defer { done() }
+    try #require(await comesToTheFront(w), "the test window did not come to the front")
     await pump(1)  // past the moment in which a click only brings the window forward
     w.setActivationKeyForTest { true }
     w.stamp = { o, n, t, c in SyntheticInputGuard.stamp(wv, o, n, token: t, keyCode: c) }
@@ -392,19 +425,16 @@ struct ProtectedInputScriptGuiTests {
       w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: NSPoint(x: x, y: top), pid: pid))
       w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: NSPoint(x: x, y: top), pid: pid))
       await pump(0.5)
-      return w.takeSettingPress(.autoUpdate)
+      return w.takeSettingPress(key)
     }
-    guard try await pressed(50) else {
-      try Test.cancel("this session does not deliver injected mouse events to WebKit; run it by hand (.claude/skills/verify, Mac app route)")
-      return
-    }
-    #expect(!w.takeSettingPress(.autoUpdate) && !w.takeHumanActivation(), "spent, and it vouches for no Run")
+    try #require(try await pressed(50), "no click reached the page, so this test proves nothing here")
+    #expect(!w.takeSettingPress(key) && !w.takeHumanActivation(), "spent, and it vouches for no Run")
     #expect(try await !pressed(50, pid: 4242), "another program's click")
     #expect(try await !pressed(200), "a person's click elsewhere, with the page's own clicks inside it")
     #expect(try await wv.evaluateJavaScript("window.runs") as? Int == 1, "the page did try")
     _ = try await wv.evaluateJavaScript("fake()")
     await pump(0.5)
-    #expect(!w.takeSettingPress(.autoUpdate), "the page's clicks alone")
+    #expect(!w.takeSettingPress(key), "the page's clicks alone")
   }
 }
 

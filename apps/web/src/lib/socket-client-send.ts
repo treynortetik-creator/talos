@@ -65,6 +65,7 @@ export function createClientSend(
       threadId,
       text,
       attachments = [],
+      refs,
       replyTo,
       intent,
       runBlock,
@@ -90,11 +91,13 @@ export function createClientSend(
         text,
         format: 'plain',
         attachments,
+        ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
         via: 'app',
         created_at: new Date(now()).toISOString(),
       })
       const fields: Record<string, unknown> = { text, attachments: owned }
+      if (refs) fields.refs = refs
       if (replyTo) fields.reply_to = replyTo
       if (intent) fields.intent = intent
       if (runBlock) fields.run_block = runBlock

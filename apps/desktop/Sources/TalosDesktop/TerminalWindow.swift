@@ -115,7 +115,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
     @MainActor static func live(_ model: SupervisorController) -> SwitcherSource {
       SwitcherSource(
         workers: { model.workers?.snapshot() },
-        needsYou: { model.workers?.needsYou() ?? [:] },
+        needsYou: { model.workers?.needsYouSaid() ?? [:] },
         names: {
           SessionSwitcher.names(
             fromConfig: model.workers.flatMap { FileManager.default.contents(atPath: $0.options.talosHome + "/config.json") })

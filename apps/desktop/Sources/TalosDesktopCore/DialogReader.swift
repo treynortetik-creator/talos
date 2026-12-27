@@ -37,7 +37,7 @@ public enum DialogReader {
   public struct Dialog: Equatable, Sendable {
     public var kind: Kind
     /// The folder (trust) or the server name (MCP consent), only when it is on one row and so read whole. A path or name wrapped over rows
-    /// can't be rejoined exactly, and a half is never offered.
+    /// is taken only when it is one the Mac knows already (`mcpNames`, `folders`); a half is never offered.
     public var subject: String?
     /// The option rows, top to bottom, as drawn. Empty for login.
     public var options: [String]
@@ -55,15 +55,18 @@ public enum DialogReader {
   static let maxLabel = 120
   static let maxSubject = 500
   static let mcpHeader = "New MCP server found in this project"
+  /// The MCP question's own footer since Claude Code 2.1.353 at the latest (Fixtures/real-2.1.358-mcp), lower-cased. No other question may end in it.
+  static let mcpRejectFooter = "enter to confirm \u{00B7} esc to reject"
   /// An option row, with its indent, at or past this many characters may be the first row of a wrapped label.
   static let maxRow = 62
 
   /// `mcpNames`: the server names the folder's own `.mcp.json` defines, for an MCP question that wrapped the name over rows (see `wrappedMcpName`).
-  public static func read(rows: [String], escapedRows: [String]? = nil, mcpNames: [String] = []) -> Dialog? {
+  /// `folders`: the spellings of the folder the session was started in, for a folder question that wrapped the path (see `wrappedFolder`).
+  public static func read(rows: [String], escapedRows: [String]? = nil, mcpNames: [String] = [], folders: [String] = []) -> Dialog? {
     if let escapedRows, normalized(rows) != normalized(escapedRows) { return nil }
     switch DialogMatcher.liveDialog(rows) {
     case .loginExpired: return Dialog(kind: .login, subject: nil, options: [], cursor: nil)
-    case .trust: return readSelect(.trust, rows, escapedRows, mcpNames)
+    case .trust: return readSelect(.trust, rows, escapedRows, folders: folders)
     case .mcpConsent: return readSelect(.mcpConsent, rows, escapedRows, mcpNames)
     case .bypassDisclaimer: return readSelect(.bypass, rows, escapedRows, mcpNames)
     // never offered for a tap: computer use (Enter opens System Settings) and the usage-limit screen (an option spends usage credits)
@@ -117,7 +120,7 @@ public enum DialogReader {
 
   // MARK: the select
 
-  private static func readSelect(_ kind: Kind, _ rows: [String], _ escaped: [String]?, _ mcpNames: [String] = []) -> Dialog? {
+  private static func readSelect(_ kind: Kind, _ rows: [String], _ escaped: [String]?, _ mcpNames: [String] = [], folders: [String] = []) -> Dialog? {
     guard let rule = rows.lastIndex(where: DialogMatcher.isFrameRule) else { return nil }
     let top = rule + 1
     let block = Array(rows[top...])
@@ -144,7 +147,8 @@ public enum DialogReader {
     guard (first...last).allSatisfy({ block[$0].count < maxRow }) else { return nil }
     // the footer and nothing after it
     let after = block[(last + 1)...].filter { !isBlank($0) }
-    guard after.count == 1, let f = after.first?.trimmingCharacters(in: .whitespaces).lowercased(), f.hasPrefix("enter to confirm"), f.contains("esc to cancel")
+    guard after.count == 1, let f = after.first?.trimmingCharacters(in: .whitespaces).lowercased(),
+      (f.hasPrefix("enter to confirm") && f.contains("esc to cancel")) || (kind == .mcpConsent && f == mcpRejectFooter)
     else { return nil }
     let header = Array(block[0..<first])
     let subject: String?
@@ -155,8 +159,10 @@ public enum DialogReader {
       else { return nil }
       subject = nil
     case .trust:
-      guard let h = header.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "Accessing workspace:" }) else { return nil }
-      subject = rowAfter(header, h)
+      // one heading only: a wrapped folder name could end in a row that reads like the other one
+      let headings = header.indices.filter { DialogMatcher.Strings.trustHeadings.contains(header[$0].trimmingCharacters(in: .whitespaces)) }
+      guard headings.count == 1 else { return nil }
+      subject = rowAfter(header, headings[0], folders)
     case .mcpConsent:
       guard let h = header.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(mcpHeader) }) else { return nil }
       let t = header[h].trimmingCharacters(in: .whitespaces)
@@ -175,8 +181,23 @@ public enum DialogReader {
     return Dialog(kind: kind, subject: subject, options: options, cursor: c - first)
   }
 
-  /// "Accessing workspace:", a blank row, ONE row of text, a blank row: that row. Two rows are a wrapped path.
-  private static func rowAfter(_ header: [String], _ h: Int) -> String? {
+  /// The folder whose path the question wrapped over rows: the one of `folders` that is exactly these rows, one after the other. A row may
+  /// have ended at a space, which the screen does not show. Anything else is no folder (a half is never offered).
+  private static func wrappedFolder(_ run: [String], _ folders: [String]) -> String? {
+    folders.first { folder in
+      var rest = folder.unicodeScalars[...]
+      for (i, row) in run.enumerated() {
+        let part = row.trimmingCharacters(in: .whitespaces).unicodeScalars
+        if i > 0 { rest = rest.drop { $0 == " " } }
+        guard rest.starts(with: part) else { return false }
+        rest = rest.dropFirst(part.count)
+      }
+      return rest.isEmpty
+    }.flatMap(valid)
+  }
+
+  /// The heading, a blank row, ONE row of text, a blank row: that row. More rows are a wrapped path.
+  private static func rowAfter(_ header: [String], _ h: Int, _ folders: [String]) -> String? {
     guard h + 2 < header.count, isBlank(header[h + 1]) else { return nil }
     var run: [String] = []
     var k = h + 2
@@ -184,7 +205,8 @@ public enum DialogReader {
       run.append(header[k])
       k += 1
     }
-    guard run.count == 1, k < header.count else { return nil }
+    guard !run.isEmpty, k < header.count else { return nil }
+    guard run.count == 1 else { return wrappedFolder(run, folders) }
     return valid(run[0].trimmingCharacters(in: .whitespaces))
   }
 

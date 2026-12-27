@@ -5,6 +5,7 @@ import {
   leadReadThreads,
   type MessageT,
   neutralizeControlTags,
+  projectOf,
   type SearchHitT,
   subThreadsOf,
   wrapExternal,
@@ -245,6 +246,7 @@ export const readThread: ToolRecord = {
       thread_id: threadProps.thread_id,
       limit: { type: 'number', description: 'Up to 50, default 20.' },
       before: { type: 'string', description: 'A message id: return messages older than it.' },
+      older: { type: 'boolean', description: 'For a project: also what is from before it became one.' },
     },
     required: ['thread_id'],
   },
@@ -256,8 +258,20 @@ export const readThread: ToolRecord = {
       if (before !== undefined && !/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(before))
         throw new ToolError('before must be a message id (m_...)')
       const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
-      if (!page.messages.length) return ok('(no messages)')
       const own = ctx.worker?.thread
+      const since = id === own && args.older !== true ? projectOf(ctx.config.thread(id))?.since : undefined
+      if (since !== undefined) {
+        const kept = page.messages.filter((m) => Date.parse(m.created_at) >= Date.parse(since))
+        if (kept.length < page.messages.length) {
+          const rows = kept.map((m) => `${historyLine(ctx, m)}\n`).join('')
+          return ok(
+            neutralizeControlTags(
+              `${rows}(older messages are left out: call again with older=true and the owner is asked)`,
+            ),
+          )
+        }
+      }
+      if (!page.messages.length) return ok('(no messages)')
       if (own && !leadReadThreads(ctx.config.config, own).includes(id)) noteLinkedRead(ctx, own, page.messages)
       const lines = page.messages.map((m) => historyLine(ctx, m))
       const more = page.hasMore ? `\n(more: call again with before=${(page.messages[0] as { id: string }).id})` : ''

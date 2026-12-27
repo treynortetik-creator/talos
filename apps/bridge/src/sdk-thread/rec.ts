@@ -258,6 +258,7 @@ export function recAsks(
   sink: ToolAskSink | undefined,
   talosHome: string,
   save: (rec: Rec) => void,
+  thread: (id: string) => WorkerThread | undefined,
 ): ToolAsks {
   return createToolAsks(
     sink,
@@ -269,6 +270,8 @@ export function recAsks(
     },
     {
       cwd: () => recs.get(id)?.entry.cwd ?? '',
+      // as the running session was started
+      project: () => recs.get(id)?.entry.launched?.project !== undefined && thread(id)?.project?.since !== undefined,
       helperRuns: (agentId) => helperRuns(recs.get(id), agentId),
       mode: () => recs.get(id)?.mode,
       setMode: (m) => {

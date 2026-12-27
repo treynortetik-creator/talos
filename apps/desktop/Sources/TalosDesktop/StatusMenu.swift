@@ -73,6 +73,10 @@ struct StatusMenuContent: View {
       NSApp.activate(ignoringOtherApps: true)
     case .seeBlocked: SettingsRouter.open(.setup) { openWindow(id: $0) }  // its blocked panel lists every process
     case .seeAgent: SettingsRouter.open(.agent) { openWindow(id: $0) }
+    case .showScreen:
+      TerminalWindowController.shared.attach(model: model)
+      TerminalWindowController.shared.show()
+      TerminalWindowController.shared.select(SessionSwitcher.mainId, takeKeyboard: true)  // the question is the agent's, whatever thread was open there
     case .startAgent where model.startBlock != nil: SettingsRouter.open(.agent) { openWindow(id: $0) }  // the reason stands there, beside Start
     case .startAgent:
       // Only a plain Start, as the button says: the card can have changed since the menu was drawn (to "Reset and start", which

@@ -2,6 +2,10 @@
 import { z } from 'zod'
 import { IsoTs } from './ids.ts'
 
+/** The line in a thread for a message its session did not take: how it starts, and what follows the thread's name. */
+export const QUEUED_START = "Your message hasn't reached "
+export const QUEUED_AFTER_NAME = ' yet. It stays queued ('
+
 /** The longest `waiting.ids_hash` (and a `main_take`'s `ids_hash`): a short digest of the parked message ids, enough to tell one list from another. */
 export const WAITING_HASH_MAX = 64
 /**

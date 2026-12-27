@@ -49,8 +49,8 @@ it('a new thread: nothing is asked of an offline Mac, and one message makes one 
   await act(() => patch(asked[0]?.patch ?? {})) // the Mac is back and takes the first request
   await userEvent.type(box(), '{Enter}')
   await screen.findByRole('heading', { name: 'Plan the garden party' }) // the key is in no name
-  const { threads, messages } = client.store.getState()
-  expect(threads).toHaveLength(before + 1)
+  const state = () => client.store.getState()
+  expect(state().threads).toHaveLength(before + 1)
   await waitFor(async () => expect(await device.get('drafts', '#new')).toBeUndefined())
-  expect(messages.new_thread?.filter((m) => m.author === 'owner')).toHaveLength(1)
+  await waitFor(() => expect(state().messages.new_thread?.filter((m) => m.author === 'owner')).toHaveLength(1))
 })

@@ -329,7 +329,7 @@ struct CloneProvisionerTests {
     defer { w.cleanUp() }
     #expect(w.provisioner().run() == .ok(clone: w.dest))
     let bun = try String(contentsOfFile: w.home + "/bun.log", encoding: .utf8)
-    #expect(bun.contains("install --frozen-lockfile --ignore-scripts") && bun.contains("cwd=\(w.dest)") && bun.contains("hooks=1"), "\(bun)")
+    #expect(bun.contains("install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge") && bun.contains("cwd=\(w.dest)") && bun.contains("hooks=1"), "\(bun)")
     #expect(!FileManager.default.fileExists(atPath: w.home + "/pnpm.log"))
     let inst = try String(contentsOfFile: w.home + "/installer.log", encoding: .utf8)
     #expect(inst.contains("js=bun") && inst.contains("hooks=1"), "the clone's installer is told to use bun and to skip git hooks: \(inst)")

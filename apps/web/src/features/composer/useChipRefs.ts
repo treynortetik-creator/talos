@@ -4,24 +4,26 @@
 // `lost:<thread>` (an older build does not read that key) and comes back as a failed chip, "attach it again", so Send never leaves
 // it out without a word. A Send that said so, a removal or attaching it again drops the name.
 // A "Send as a text file" chip is left out: its words come back into the box (fileWords.ts), and the chip would repeat them.
+// A note from Memory comes back too: its place and name (never its text) are stored under `notes:<thread>`.
 // The list lives under `refs:<thread>` (a thread id never holds a colon), and the time each was stored sits beside it under `refs-at:<thread>`
 // (so a build from before the time was kept still reads the list). It goes with
 // the rest of the device's drafts at a session end. The relay evicts media after its BUFFER_DAYS (7 by default, reported by
 // /api/status), so a stored file older than that window comes back as a failed chip ("attach it again"), never as a ready
 // one that Send would post as a missing file. While the window is unknown (the status can not be read) the file is kept.
 
-import { AttachmentRef, type AttachmentRefT, ownValue } from '@talos-app/protocol'
+import { AttachmentRef, type AttachmentRefT, MessageRef, ownValue } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { Storage } from '../../lib/storage.ts'
 import { getKnownLimits } from '../health/limits.ts'
 import { fetchStatus } from '../health/useHealthStatus.ts'
-import { type Chip, composerResets, firstFiles, newChipKey, useComposerStore } from './composerStore.ts'
+import { type Chip, composerResets, firstFiles, newChipKey, noteChip, useComposerStore } from './composerStore.ts'
 import { otherTabOpen, tabId, tabReady } from './fileWords.ts'
 import { isTooBigNote } from './uploadError.ts'
 
 const refsKey = (threadId: string) => `refs:${threadId}`
 const atKey = (threadId: string) => `refs-at:${threadId}`
 const lostKey = (threadId: string) => `lost:${threadId}`
+const notesKey = (threadId: string) => `notes:${threadId}`
 const DAY_MS = 86_400_000
 const STATUS_WAIT_MS = 4000
 export const EXPIRED_NOTE = 'No longer on the relay. Attach it again.'
@@ -85,6 +87,15 @@ function notAgain(lost: Lost[], added: Chip[]): Lost[] {
   return rest
 }
 
+/** Notes from Memory as they are stored, here and in a draft set aside. */
+export const notesOfChips = (chips: Chip[]) => chips.flatMap((c) => (c.memory ? [{ ref: c.memory, name: c.name }] : []))
+export function readNotes(v: unknown): Chip[] {
+  return (Array.isArray(v) ? v : []).flatMap((x: { ref?: unknown; name?: unknown } | null) => {
+    const ref = MessageRef.safeParse(x?.ref)
+    return ref.success && typeof x?.name === 'string' ? [noteChip(ref.data, x.name)] : []
+  })
+}
+
 /** When each file stored for the thread was uploaded, by media id. */
 export async function fileTimes(storage: Storage, threadId: string): Promise<Record<string, number>> {
   const t = await storage.get<unknown>('drafts', atKey(threadId)).catch(() => undefined)
@@ -128,7 +139,7 @@ export async function mediaWindowDays(): Promise<number | undefined> {
 }
 
 /** What the store holds for a thread, as this page last read or wrote it. */
-type Kept = { written: string; lost: string; stamps: Map<string, number> }
+type Kept = { written: string; lost: string; notes: string; stamps: Map<string, number> }
 
 /** The thread's ready files as they are stored; a file seen for the first time gets its time now. */
 function listOf(chips: Chip[], kept: Kept): { refs: AttachmentRefT[]; raw: string } {
@@ -153,6 +164,12 @@ function writeRefs(storage: Storage, threadId: string, chips: Chip[], kept: Kept
     kept.written = raw
     save(refsKey(threadId), refs)
     save(atKey(threadId), Object.fromEntries(refs.map((r) => [r.media_id, kept.stamps.get(r.media_id)])))
+  }
+  const notes = notesOfChips([...firstFiles(threadId), ...chips])
+  const notesRaw = JSON.stringify(notes)
+  if (notesRaw !== kept.notes) {
+    kept.notes = notesRaw
+    save(notesKey(threadId), notes)
   }
   const lost = lostOf(chips)
   const lostRaw = JSON.stringify(lost)
@@ -198,14 +215,14 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
   // The thread whose stored list has been read: nothing is written before that (the chips would still be empty).
   const readFor = useRef<string | null>(null)
   /** `stamps`: when each stored file was uploaded, by media id, kept across writes so a rewrite never renews an old file. */
-  const kept = useRef<Kept>({ written: '', lost: '', stamps: new Map() })
+  const kept = useRef<Kept>({ written: '', lost: '', notes: '', stamps: new Map() })
   /** Bumped when the read ends, so the write effect compares memory with storage: a file that became ready, or left, while the
    * box was closed or the read ran has no chip change coming to store it. */
   const [readTick, setReadTick] = useState(0)
   useEffect(() => {
     readFor.current = null
     away.get(threadId)?.()
-    const mine: Kept = { written: '', lost: '', stamps: new Map() }
+    const mine: Kept = { written: '', lost: '', notes: '', stamps: new Map() }
     kept.current = mine
     const reset = composerResets()
     let gone = false
@@ -228,7 +245,8 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
     void Promise.all([
       loadRefs(storage, threadId, now).catch(() => null),
       loadLost(storage, threadId).catch(() => null),
-    ]).then(([read, lostRead]) => {
+      storage.get<unknown>('drafts', notesKey(threadId)).then(readNotes, () => null),
+    ]).then(([read, lostRead, notesRead]) => {
       if (reading.get(threadId) !== before) return
       reading.delete(threadId)
       if (composerResets() !== reset) return
@@ -245,7 +263,8 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
         (lostRead ?? []).filter((e) => !keys.has(e.key) && !before.has(e.key)),
         live.filter((c) => !before.has(c.key)),
       ).map((e): Chip => ({ key: e.key, name: e.name, state: 'error', note: e.note ?? UNFINISHED_NOTE, lost: true }))
-      if (lost.length > 0) useComposerStore.getState().setChips(threadId, [...lost, ...live])
+      const notes = (notesRead ?? []).filter((c) => !keys.has(c.key) && !before.has(c.key))
+      if (lost.length + notes.length > 0) useComposerStore.getState().setChips(threadId, [...lost, ...notes, ...live])
       // Nothing is put back (an empty stored list, or every stored file already in memory): the chips in memory are left as they are.
       if (back.length > 0) {
         // Shown at once, as ready: the window may take a network read to learn, and a file attached meanwhile must not
@@ -259,6 +278,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
             progress: 1,
           })),
           ...lost,
+          ...notes,
           ...live,
         ])
         // Only the files put back are checked against the window; a chip already in memory keeps its state.
@@ -281,6 +301,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
         )
       }
       mine.lost = JSON.stringify(lostRead ?? lostOf(live))
+      mine.notes = JSON.stringify(notesOfChips(notesRead ?? live))
       if (gone) return storeWhileAway(storage, threadId, mine)
       readFor.current = threadId
       setReadTick((n) => n + 1)

@@ -183,7 +183,7 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     expect(handled()).toEqual([])
   })
 
-  test("the Mac's needs_you for a deaf thread, as workers.json carries it, reaches workers.status with its kind and its step", async () => {
+  test("the Mac's needs_you for a deaf thread reaches workers.status, with its kind and its step, only while an owner message is stuck", async () => {
     const hh = await hub()
     liveWorker(hh)
     const raw = JSON.parse(readFileSync(join(hh.home, 'workers.json'), 'utf8'))
@@ -191,11 +191,13 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     raw.threads.trip.needs_you = { kind: NEEDS_YOU_UNTYPEABLE, since: new Date(now - 11 * 60_000).toISOString() }
     writeFileSync(join(hh.home, 'workers.json'), JSON.stringify(raw))
     const file = WorkersFile.parse(JSON.parse(readFileSync(join(hh.home, 'workers.json'), 'utf8')))
-    const r = new ThreadRouter(hh.bridge.ctx, async () => {}, { store: workerStoreOf(hh.bridge.ctx) })
-    const item = r.status(file, { state: 'open' } as never, now).threads[0]
-    expect(item?.needs_you?.kind).toBe(NEEDS_YOU_UNTYPEABLE) // a known kind: named, not "a prompt"
-    expect(item?.needs_you?.since).toBe(raw.threads.trip.needs_you.since)
-    expect(item?.needs_you?.step).toContain('it keeps its conversation')
+    const store = workerStoreOf(hh.bridge.ctx)
+    const r = new ThreadRouter(hh.bridge.ctx, async () => {}, { store })
+    const needs = () => r.status(file, { state: 'open' } as never, now).threads[0]?.needs_you
+    expect(needs()).toBeUndefined() // idle: no message waits
+    const times = { woke_at: now - 60_000, deadline_at: now + 60_000 }
+    store.addRoute({ message_id: 'm1', thread_id: 'trip', notification: owner('m1'), cold: false, ...times })
+    expect(needs()).toEqual({ ...raw.threads.trip.needs_you, step: expect.stringContaining('keeps its') })
     r.close()
   })
 })

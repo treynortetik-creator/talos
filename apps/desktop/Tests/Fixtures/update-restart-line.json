@@ -27,14 +27,14 @@
       "restarted": [],
       "waiting": ["Trip"],
       "failed": [],
-      "line": "Updated or instructions changed: Trip restarts when its turn ends."
+      "line": "Updated or instructions changed: Trip restarts once its turn and background work are done."
     },
     {
       "name": "two waiting",
       "restarted": [],
       "waiting": ["Trip", "Garden"],
       "failed": [],
-      "line": "Updated or instructions changed: Trip, Garden restart when their turns end."
+      "line": "Updated or instructions changed: Trip, Garden restart once their turns and background work are done."
     },
     {
       "name": "one failed",
@@ -48,14 +48,14 @@
       "restarted": ["A", "B"],
       "waiting": ["C"],
       "failed": ["D"],
-      "line": "Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed."
+      "line": "Updated or instructions changed: restarted A, B; C restarts once its turn and background work are done; D failed."
     },
     {
       "name": "line breaks in a name are one space",
       "restarted": ["Tr\nip", "Ga\r\n rden"],
       "waiting": ["x y"],
       "failed": [],
-      "line": "Updated or instructions changed: restarted Tr ip, Ga rden; x y restarts when its turn ends."
+      "line": "Updated or instructions changed: restarted Tr ip, Ga rden; x y restarts once its turn and background work are done."
     },
     {
       "name": "non-ASCII names",
@@ -86,7 +86,7 @@
       "waiting": ["C"],
       "failed": ["D"],
       "notRestarted": ["E"],
-      "line": "Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed; E was not restarted (it did not start again)."
+      "line": "Updated or instructions changed: restarted A, B; C restarts once its turn and background work are done; D failed; E was not restarted (it did not start again)."
     }
   ]
 }

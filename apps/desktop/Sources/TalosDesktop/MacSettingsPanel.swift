@@ -137,7 +137,7 @@ final class MacSettingsPartView: NSView {
   override func scrollWheel(with event: NSEvent) {}
   override func magnify(with event: NSEvent) {}
   override func swipe(with event: NSEvent) {}
-  override func keyDown(with event: NSEvent) {}
+  override func keyDown(with event: NSEvent) { press(event) }
   override func keyUp(with event: NSEvent) {}
 }
 

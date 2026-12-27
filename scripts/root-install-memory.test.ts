@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { piece, run, sandbox } from './root-install-harness.ts'
 
+const LATER = '--with-memory-search --memory-search-later'
 const ON = { TALOS_INSTALL_MEMSEARCH_DEFAULT: 'on' }
 const memoryJson = (home: string) => join(home, '.config', 'talos', 'app', 'memory.json')
 
@@ -17,10 +18,9 @@ const step = (body: string, args: string[] = [], env: Record<string, string> = {
 
 describe('install-memory.sh: what a new agent gets', () => {
   it.each<[string, string[], Record<string, string>, string]>([
-    ['by default', [], {}, '--with-memory-search --reranker-auto'],
-    ['search asked for by name: once', ['--with-memory-search'], {}, '--with-memory-search --reranker-auto'],
-    ['the reranker asked for by name', ['--with-reranker'], {}, '--with-reranker --with-memory-search'],
-    ['--no-reranker', [], { NO_RERANKER: '1' }, '--with-memory-search'],
+    ['by default: after the first answer', [], {}, `${LATER} --reranker-auto`],
+    ['the reranker asked for by name', ['--with-reranker'], {}, `--with-reranker ${LATER}`],
+    ['search by name: now; --no-reranker', ['--with-memory-search'], { NO_RERANKER: '1' }, '--with-memory-search'],
     ['--no-memory-search: no reranker either', [], { NO_MEMSEARCH: '1' }, ''],
     ['where nothing may be downloaded', [], { TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off' }, ''],
     ['an agent that is there already', [], { ALREADY: '1' }, ''],
@@ -120,7 +120,7 @@ describe('root install.sh: memory for a new agent', () => {
     const sb = sandbox()
     const r = run(sb, ['--dry-run', '--no-app'], ON)
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain(`kit/install.sh --agent-dir ${sb.agent} --no-chronos --with-memory-search --reranker-auto`)
+    expect(r.out).toContain(`kit/install.sh --agent-dir ${sb.agent} --no-chronos ${LATER} --reranker-auto`)
     expect(r.out).toContain('talos-app memory init --defaults)')
     expect(r.out).toMatch(/\(auto: (\d+ GiB of memory here|this computer's memory could not be read)/)
   })

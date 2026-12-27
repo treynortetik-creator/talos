@@ -1065,6 +1065,8 @@ export const FsListingFrame = frame('fs.listing', {
   agent_dir: z.string().max(FOLDER_PATH_MAX).optional(),
   path: z.string().max(FOLDER_PATH_MAX).optional(),
   parent: z.string().max(FOLDER_PATH_MAX).nullable().optional(),
+  /** With no path asked: this Mac copies files into a new project's folder (HANDOVER_FILES_KEY). Here, as a hello's features are full. */
+  brings_files: z.boolean().optional(),
   entries: z.array(FsEntry).max(FOLDER_LIST_MAX),
   more: z.number().int().min(0),
 })

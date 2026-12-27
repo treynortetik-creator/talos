@@ -10,7 +10,7 @@ import TalosSupervisor
 // C-LIVE (DESKTOP-COMPANION-SPEC 11.4) on real NSPanels, real NSEvent monitors and one real page. Runs only with
 // TALOS_GUI_TESTS=1 from a logged-in session. No test activates the app, plays a sound, or touches the owner's windows.
 
-private func feedFrame(
+func feedFrame(
   busy: Bool = false, needs: Int = 0, unread: Int = 0, failed: Int = 0, rows: [[String: Any]] = [], reply: (String, Int)? = nil
 ) -> CompanionFeed {
   let o: [String: Any] = [

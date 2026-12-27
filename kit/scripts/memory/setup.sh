@@ -1,7 +1,7 @@
 #!/bin/bash
 # setup.sh: turn on semantic memory search for this agent. OPT-IN; grep search works without it.
 #
-#   bash scripts/memory/setup.sh [--agent-dir DIR] [--embed-model auto|base|small] [--dry-run] [--no-index] [--no-job] [--no-uv-fetch]
+#   bash scripts/memory/setup.sh [--agent-dir DIR] [--embed-model auto|base|small] [--dry-run] [--no-index] [--no-job] [--no-uv-fetch] [--no-wait]
 #
 # What it does, in order (each step is skipped if it is already done):
 #   1. finds a Python 3.10+ (the semantic packages need it; Apple's python3 is 3.9):
@@ -31,15 +31,16 @@
 #   --dry-run            print exactly what would happen and create nothing
 #   --no-index           build the venv and model but do not run the first index
 #   --rerank             ALSO download the opt-in reranker model for `recall.py --rerank` (about 571 MB; see fetch-reranker.sh)
+#   --no-wait            exit 4 when another run is setting it up on this computer (by default this one waits for it)
 #   --venv-only          just create the shared venv (no packages, no model, no index); used by scripts/voice/setup.sh
 #
 # Remove it again with ./uninstall.sh --remove-memory-search (the per-agent .index/ goes with the agent folder).
-# XDG_DATA_HOME moves ~/.local/share. Exit codes: 0 done, 3 no suitable Python (grep search still works), 1 error.
+# XDG_DATA_HOME moves ~/.local/share. Exit codes: 0 done, 3 no suitable Python (grep search still works), 4 another run is at it (--no-wait), 1 error.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 _tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 AGENT_DIR="$(python3 "$HERE/../_agent_root.py" "$0" 2 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/../.." && pwd)"   # the agent folder, not the plugin release
-MODEL=auto; RERANK=0; DRY=0; DO_INDEX=1; DO_JOB=1; PLAN_LABEL=""; VENV_ONLY=0
+MODEL=auto; RERANK=0; DRY=0; DO_INDEX=1; DO_JOB=1; PLAN_LABEL=""; VENV_ONLY=0; WAIT=1
 NO_UV_FETCH=0; [ "${TALOS_MEMSEARCH_NO_UV_FETCH:-}" = 1 ] && NO_UV_FETCH=1
 PKGS="fastembed==0.8.0 sqlite-vec==0.1.9 apsw==3.53.1.0"
 while [ $# -gt 0 ]; do
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --venv-only) VENV_ONLY=1; shift ;;
     --rerank) RERANK=1; shift ;;
     --no-uv-fetch) NO_UV_FETCH=1; shift ;;
+    --no-wait) WAIT=0; shift ;;
     --as-agent-dir) PLAN_LABEL="${2:?}"; shift 2 ;;     # install.sh --dry-run only: what to print as the agent folder
     -h|--help) awk 'NR>1 { if ($0 ~ /^#/) print; else exit }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
@@ -83,6 +85,18 @@ VENV="$DATA/venv"
 PYV="$VENV/bin/python"
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
+# one setup at a time: the venv and the model are shared by every agent on this computer. A kernel lock, which ends with this script and
+# what it started, so a run that was killed never blocks the next one. (With no python3 to take it, the setup goes on without.)
+one_at_a_time() {
+  local rc=0
+  mkdir -p "$DATA" && exec 9>>"$DATA/memory-setup.lock" || { echo "cannot write in $DATA" >&2; exit 1; }
+  python3 -c 'import fcntl, sys
+try: fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    if sys.argv[1] == "0": sys.exit(75)
+    print("another setup is running; waiting for it", flush=True); fcntl.flock(9, fcntl.LOCK_EX)' "$WAIT" 2>/dev/null || rc=$?
+  [ "$rc" != 75 ] || { echo "another run is setting it up already"; exit 4; }
+}
 
 # ---- find a python
 # the Talos app's python (no pip) cannot load compiled packages from a venv: uv brings its own
@@ -177,8 +191,8 @@ UVBIN=""; case "$PYSRC" in uv|"$UVDIR/uv") UVBIN="$PYSRC" ;; esac
 if [ "$VENV_ONLY" = 1 ]; then
   [ -n "$PYSRC" ] || { [ -z "$FETCH_FAIL" ] || echo "$FETCH_FAIL" >&2; echo "no Python 3.10+ found. Run:  brew install uv   (no Homebrew: curl -LsSf https://astral.sh/uv/install.sh | sh)" >&2; exit 3; }
   [ "$DRY" = 1 ] && { echo "would create the shared venv at $VENV"; exit 0; }
+  one_at_a_time
   if [ ! -x "$PYV" ]; then
-    mkdir -p "$DATA" || exit 1
     if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || exit 1; else "$PYSRC" -m venv "$VENV" || exit 1; fi
   fi
   echo "shared venv ready at $VENV"; exit 0
@@ -216,13 +230,13 @@ fi
 if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing was created."; exit 0; fi
 
 # ---- venv
+one_at_a_time
 step "Python environment"
 have_pkgs() { "$PYV" -c 'import fastembed, sqlite_vec, apsw' >/dev/null 2>&1; }
 if [ -x "$PYV" ] && have_pkgs; then
   say "   venv already has the packages: $PYV"
   : > "$VENV/.talos-memory-ok"
 else
-  mkdir -p "$DATA" || { echo "cannot create $DATA" >&2; exit 1; }
   if [ ! -x "$PYV" ]; then
     if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || { echo "uv could not create the venv" >&2; exit 1; }
     else "$PYSRC" -m venv "$VENV" || { echo "could not create the venv with $PYSRC" >&2; exit 1; }; fi
@@ -242,9 +256,36 @@ fi
 # ---- model
 step "Embedding model ($MODEL_NAME)"
 ( cd "$AGENT_DIR/scripts/memory" && "$PYV" - "$MODEL_NAME" <<'PYEOF'
-import sys
+import glob, hashlib, os, shutil, sys
 import mem_common as M
-M.get_embedder(sys.argv[1])
+
+
+def damaged():
+    # Hugging Face's cache names a large file by its SHA-256: one that does not match was broken on the way or on the disk
+    for path in glob.glob(os.path.join(M.MODEL_CACHE, "models--*", "blobs", "*")):
+        name, digest = os.path.basename(path), hashlib.sha256()
+        if len(name) == 64:
+            with open(path, "rb") as fh:
+                for part in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(part)
+            if digest.hexdigest() != name:
+                yield path
+
+
+# a damaged model, from now or from before, goes, and is fetched once more
+for last in (False, True):
+    for path in list(damaged()):
+        folder, real = os.path.dirname(os.path.dirname(path)), os.path.realpath(path)   # (newer versions keep the file itself elsewhere)
+        print("   damaged, fetching it again:", os.path.basename(folder))
+        shutil.rmtree(folder, ignore_errors=True)
+        if os.path.exists(real):
+            os.remove(real)
+    M._embedder.clear()
+    M.get_embedder(sys.argv[1])
+    if not list(damaged()):
+        break
+    if last:
+        sys.exit("the model is damaged")
 print("   model ready in", M.MODEL_CACHE)
 PYEOF
 ) || { echo "model download failed (network?). Re-run this when online; grep search still works." >&2; exit 1; }
@@ -253,7 +294,10 @@ PYEOF
 if [ "$DO_INDEX" = 1 ]; then
   step "First index"
   "$PYV" "$AGENT_DIR/scripts/memory/mem_index.py" --full --embed-model "$MODEL" || { echo "indexing failed; see $AGENT_DIR/.index/index.log" >&2; exit 1; }
+  rm -f "$AGENT_DIR/.index/.search-later" "$AGENT_DIR/.index/.search-tried"   # what a new install left to do later is done
 fi
+
+exec 9>&-   # the shared part is done
 
 # ---- the refresh job
 if [ "$DO_JOB" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ] && [ -f "$AGENT_DIR/scripts/talos-jobs.py" ]; then

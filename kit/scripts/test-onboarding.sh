@@ -29,7 +29,10 @@ hook | grep -q 'SETUP (offer once)' && ok "no state file: the first start offers
 hook | grep -q -- '--- SETUP' && bad "a second start offered again" || ok "a second start prints nothing (offered once)"
 
 # ---- 2. yes, then kill mid-wave: the next start resumes at the saved wave ----
-st start >/dev/null; [ "$(field state)" = in_progress ] && ok "start -> in_progress" || bad "start did not set in_progress"
+printf '# Onboarding progress\n\n**Interview state:** not_offered. Optional.\n\nThe rest.\n' > "$A/wiki/_onboarding-progress.md"
+st start >/dev/null; grep -q 'Interview state' "$A/wiki/_onboarding-progress.md" && bad "the old state line stayed" || { grep -q 'The rest.' "$A/wiki/_onboarding-progress.md" && ok "the old state line goes, the rest stays" || bad "the progress file lost its text"; }
+rm -f "$A/wiki/_onboarding-progress.md"
+[ "$(field state)" = in_progress ] && ok "start -> in_progress" || bad "start did not set in_progress"
 printf 'Name: Ada\n' | st record --wave 1 >/dev/null
 printf 'Owner: Alex Example\n' | st record --wave 2 >/dev/null
 [ "$(field wave)" = 3 ] && ok "two waves recorded -> next wave is 3" || bad "wave is $(field wave), not 3"

@@ -333,7 +333,10 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     confirmEnabled = false
     pinTimer?.cancel()
     write(PairingSession.yesBytes)
-    phase = .done("Confirmed. If the Talos window shows This device is ready, you're signed in.")
+    phase = .done(
+      purpose == .phone
+        ? "Confirmed. If your phone shows This device is ready, it's connected."
+        : "Confirmed. If the Talos window shows This device is ready, you're signed in.")
     // From here the child is never ended early: it writes the owner's answer and exits by itself; only a stuck one is ended, after a grace.
     endChild(after: exitGrace)
     return true

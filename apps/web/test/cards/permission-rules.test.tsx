@@ -514,6 +514,8 @@ describe('talos tool permission', () => {
       expect(words('restart_main', {})?.title).toBe('Restart the main agent')
       expect(words('restart_main', {})?.lines).toEqual(['No details.'])
       expect(faceWords(words('handoff', { thread_id: 'g', type: 'TASK', text: 'x '.repeat(300) })!).unsure).toBe(false)
+      const quoted = words('handoff', { thread_id: 'g', type: 'TASK', text: 'Is "Lake" right?' })!
+      expect(faceWords(quoted).lines).toContain('Message: \u201cIs "Lake" right?\u201d')
     })
 
     it('several changes read as one line each, with the reason', () => {

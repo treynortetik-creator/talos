@@ -13,13 +13,6 @@ import TalosTestSupport
 @Suite("Restart your agent on the SDK", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 @MainActor
 struct SdkRestartGuiTests {
-  final class Calls: @unchecked Sendable {
-    private let lock = NSLock()
-    private var all: [[String]] = []
-    func add(_ a: [String]) { lock.withLock { all.append(a) } }
-    var list: [[String]] { lock.withLock { all } }
-  }
-
   func model(sdk: Bool = true, live: String? = nil, status: Int32 = 0, calls: Calls) throws -> SupervisorController {
     cannotTakeTheKeyboard()
     _ = TmuxWorld.root

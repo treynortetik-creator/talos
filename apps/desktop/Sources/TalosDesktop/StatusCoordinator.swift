@@ -29,7 +29,7 @@ final class StatusCoordinator: ObservableObject {
   private(set) var relayOK: Bool?
   private var quiet: QuietWindow?
   private var lastPhase: Supervisor.Phase?
-  private(set) var agentName = "Talos"
+  @Published private(set) var agentName = "Talos"
   private var started = false
   /// The companion's feed (spec 2.2): a Core-typed copy of the session, the page badge and the relay, recomputed with the
   /// menu's own inputs. Nothing adds a second poller.
@@ -172,7 +172,7 @@ final class StatusCoordinator: ObservableObject {
         self.helperStopped = stopped
         self.helperStuck = stuck
         if let m = self.model, m.mainOnSdk { _ = self.sdkDownFor(running: m.sdkMainRunningNow) }
-        if let name { self.agentName = name }
+        if let name { self.setIfChanged(\.agentName, to: name) }
         self.quiet = qw
         self.bridgeRead = true
         self.recompute()

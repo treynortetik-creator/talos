@@ -133,6 +133,11 @@ export const notAddedWords = (left: number): string =>
 export const removeToSendWords = (over: number): string =>
   `Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message. Remove ${over} to send.`
 
+/** The same for notes from Memory, which are counted apart from the files. */
+export const MAX_MESSAGE_NOTES = 5
+export const removeNotesToSendWords = (over: number): string =>
+  `Only ${MAX_MESSAGE_NOTES} notes fit in one message. Remove ${over} to send.`
+
 /** The words of a long message could not be kept aside, so nothing was moved out of the box. */
 export const COULDNT_SAVE_WORDS = "Couldn't save your message. Try again."
 

@@ -5,35 +5,69 @@
 //     `ready` (it then reads the marker as all of IMPLIED_BRIDGE_FEATURES). An older relay still gets them by name.
 // Apps read every other bridge feature (presence.features), and the owner's phone build updates slowly, so none of those
 // is retired.
+import { NATIVE_ACT_DEVICE_FEATURE } from './act-device.ts'
+import { ATTEST_FEATURE } from './bridge-attest.ts'
 import { ACCOUNT_SWITCH_FEATURE, ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
 import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
 import { CARD_CODE_FEATURE } from './frames-cards.ts'
 import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
 import { FEATURES_MAX, FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from './models.ts'
 import { CARD_OPENS_FEATURE } from './permission-opens.ts'
+import { PLUGIN_ADD_TARGET_FEATURE } from './plugin-add.ts'
 import { PROBLEMS_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
 import { SESSION_THREAD_COMMANDS_FEATURE, SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
 import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
 import { SESSION_SUPPORTED_MODELS_FEATURE } from './supported-models.ts'
+import { THEMES_V2_FEATURE, THEMES_V3_FEATURE } from './theme.ts'
 import { TURN_PUSH_FEATURE } from './turn-push.ts'
 
 /** In `ready.features`: this relay reads a bridge hello's FEATURES_IMPLIED_FEATURE as all of IMPLIED_BRIDGE_FEATURES. */
 export const FEATURES_IMPLIED_FEATURE = 'features-implied/1'
 /** Bridge features only the relay reads, which a bridge leaves out for FEATURES_IMPLIED_FEATURE. */
 export const IMPLIED_BRIDGE_FEATURES: readonly string[] = [NATIVE_ACT_FEATURE, PROBLEMS_FEATURE]
+/**
+ * In `ready.features`: this relay reads a bridge hello's FEATURES_IMPLIED_2_FEATURE as all of IMPLIED_2_BRIDGE_FEATURES. A bridge
+ * hears it only when its hello lists READY_WIDE_FEATURE.
+ */
+export const FEATURES_IMPLIED_2_FEATURE = 'features-implied/2'
+/**
+ * More bridge features only the relay reads (no app ever did). Frozen once released, and only features EVERY bridge that knows the
+ * marker has: the marker claims them all.
+ */
+export const IMPLIED_2_BRIDGE_FEATURES: readonly string[] = [
+  TURN_PUSH_FEATURE,
+  ASK_TABS_FEATURE,
+  GENERIC_SELECT_FEATURE,
+  ACCOUNT_SWITCH_FEATURE,
+  USAGE_SPEND_FEATURE,
+  SESSION_TURN_THREAD_FEATURE,
+  NATIVE_ACT_DEVICE_FEATURE,
+  ATTEST_FEATURE,
+]
+
+/**
+ * What makes room, in this order, when a relay without FEATURES_IMPLIED_2_FEATURE would get too long a list: the one nothing reads yet
+ * (a plugin for one thread only), the themes such a relay's own app does not know, and then its offer of iris and harbor.
+ */
+const SPARE_BRIDGE_FEATURES: readonly string[] = [PLUGIN_ADD_TARGET_FEATURE, THEMES_V3_FEATURE, THEMES_V2_FEATURE]
 
 /**
  * `all` is everything this bridge implements, most important first (what an older relay or app sees is the first 20).
  * `relay` is the last `ready.features` from this relay, or null before the first one: then the list is the one any relay
- * takes.
+ * takes. READY_WIDE_FEATURE is never cut from a wide list: without it the relay keeps back all it has past the V1 twenty.
  */
 export function helloFeatures(all: readonly string[], relay: readonly string[] | null): string[] {
-  const implied = relay?.includes(FEATURES_IMPLIED_FEATURE) === true
-  const list = implied
-    ? [FEATURES_IMPLIED_FEATURE, ...all.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
-    : [...all]
-  return list.slice(0, relay?.includes(WIDE_FEATURES_FEATURE) ? FEATURES_MAX : FEATURES_MAX_V1)
+  let list = [...all]
+  if (relay?.includes(FEATURES_IMPLIED_FEATURE))
+    list = [FEATURES_IMPLIED_FEATURE, ...list.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
+  if (relay?.includes(FEATURES_IMPLIED_2_FEATURE))
+    list = [...list.filter((f) => !IMPLIED_2_BRIDGE_FEATURES.includes(f)), FEATURES_IMPLIED_2_FEATURE]
+  if (!relay?.includes(WIDE_FEATURES_FEATURE)) return list.slice(0, FEATURES_MAX_V1)
+  for (const spare of SPARE_BRIDGE_FEATURES) if (list.length > FEATURES_MAX) list = list.filter((f) => f !== spare)
+  if (list.length > FEATURES_MAX && list.includes(READY_WIDE_FEATURE))
+    list = [...list.filter((f) => f !== READY_WIDE_FEATURE).slice(0, FEATURES_MAX - 1), READY_WIDE_FEATURE]
+  return list.slice(0, FEATURES_MAX)
 }
 
 /**
@@ -101,25 +135,27 @@ export function readyFeaturesFor(relay: readonly string[], reader: readonly stri
   const first = RELAY_FEATURES_V1.filter((f) => relay.includes(f))
   const wide = reader.includes(forApp ? WIDE_FEATURES_FEATURE : READY_WIDE_FEATURE)
   const rest = wide ? relay.filter((f) => !RELAY_FEATURES_V1.includes(f)) : []
-  const extras = READY_GATED.filter((g) => (forApp ? g.forApp === true : reader.includes(g.gate))).flatMap(
+  const extras = READY_GATED.filter((g) => (forApp ? g.forApp === true : bridgeHasFeature(reader, g.gate))).flatMap(
     (g) => g.features,
   )
   return [...new Set([...first, ...rest, ...extras])].slice(0, FEATURES_MAX)
 }
 
-/** True when `features` (a bridge hello's) has `feature`, by name or through FEATURES_IMPLIED_FEATURE. */
+/** True when `features` (a bridge hello's) has `feature`, by name or through a marker that stands for it. */
 export function bridgeHasFeature(features: readonly string[], feature: string): boolean {
   if (features.includes(feature)) return true
-  return IMPLIED_BRIDGE_FEATURES.includes(feature) && features.includes(FEATURES_IMPLIED_FEATURE)
+  if (IMPLIED_BRIDGE_FEATURES.includes(feature)) return features.includes(FEATURES_IMPLIED_FEATURE)
+  return IMPLIED_2_BRIDGE_FEATURES.includes(feature) && features.includes(FEATURES_IMPLIED_2_FEATURE)
 }
 
 /**
  * After `ready`: whether the hello that went out (`sent`) should be sent again as `helloFeatures(all, relay)`. Only when
- * it matters: the relay would have taken a feature `sent` left out, or `sent` leans on FEATURES_IMPLIED_FEATURE and this
- * relay does not read it (a relay rolled back since the last `ready`). A hello that merely names the retired ones is fine.
+ * it matters: the relay would have taken a feature `sent` left out, or `sent` leans on a marker (FEATURES_IMPLIED_FEATURE,
+ * FEATURES_IMPLIED_2_FEATURE) and this relay does not read it (a relay rolled back since the last `ready`). A hello that merely names the retired ones is fine.
  */
 export function helloNeedsResend(all: readonly string[], sent: readonly string[], relay: readonly string[]): boolean {
-  if (sent.includes(FEATURES_IMPLIED_FEATURE) && !relay.includes(FEATURES_IMPLIED_FEATURE)) return true
+  for (const marker of [FEATURES_IMPLIED_FEATURE, FEATURES_IMPLIED_2_FEATURE])
+    if (sent.includes(marker) && !relay.includes(marker)) return true
   const want = helloFeatures(all, relay)
   return all.some((f) => bridgeHasFeature(want, f) && !bridgeHasFeature(sent, f))
 }

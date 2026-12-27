@@ -57,7 +57,7 @@ only a unit test covers is NOT exercised here (say which test). The landing note
 ## Themes (any visual change)
 
 The theme list is read from code, not remembered: `STOCK_THEME_IDS` in `packages/protocol/src/theme.ts`. `capture.mjs` runs every route under
-EVERY id in that list (today `talos` = default, `paper`, `hearth`, `iris`, `harbor`; new ones are picked up with no edit). `--themes talos,paper` narrows it
+EVERY id in that list (`talos` = default; new ones are picked up with no edit). `--themes talos,paper` narrows it
 (a change that is not visual may use `--themes talos`; say so in the route list). Themes change COLOURS ONLY. For each theme the script:
 
 1. **Sets it the way the owner does**: Settings > Appearance > Colour theme, then opens the route in the same page. (A stored value does not

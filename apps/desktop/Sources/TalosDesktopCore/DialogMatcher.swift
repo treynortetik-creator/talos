@@ -21,6 +21,8 @@ public enum DialogMatcher {
     /// What `--resume <id>` itself prints in the CLI (read from 2.1.314); `resumeMissing` is the other path's wording.
     public static let resumeMissingConversation = "No conversation found with session ID"
     public static let trust = ["Yes, I trust this folder", "Yes, I trust these settings"]
+    /// The folder question's heading, a row of its own: Claude Code 2.1.318 to 2.1.322, and since 2.1.353 at the latest (Fixtures/real-2.1.358-start).
+    public static let trustHeadings = ["Accessing workspace:", "Trust this folder?"]
     public static let mcpConsent = ["New MCP server found in this project", "new MCP servers found in this project"]
     public static let bypass = "WARNING: Claude Code running in Bypass Permissions mode"
     public static let login = ["Please run /login", "Run /login", "Not logged in", "OAuth token has expired"]
@@ -126,6 +128,10 @@ public enum DialogMatcher {
     let l = cleaned.lowercased()
     return l.hasPrefix("enter to confirm") || l.contains("esc to cancel")
   }
+
+  /// The footer of the question about several new MCP servers at once (real 2.1.358, checkboxes): `space to select · esc to reject all`. No
+  /// reader offers that question for a tap; it only counts as one that waits, so the thread says so.
+  static func isServersFooter(_ cleaned: String) -> Bool { cleaned.lowercased() == "space to select \u{00B7} esc to reject all" }
 
   /// `❯ 2. Something`: a cursor in front of a numbered option.
   static func isIndexedCursor(_ cleaned: String) -> Bool {
@@ -341,8 +347,10 @@ public enum DialogMatcher {
     }
     guard cleaned.filter({ $0.first == Strings.pointer }).count == 1 else { return .none }
     let footer = cleaned.contains(where: isSelectFooter)
-    guard footer || cleaned.contains(where: isIndexedCursor) else { return .none }
+    let servers = cleaned.last.map(isServersFooter) ?? false
+    guard footer || servers || cleaned.contains(where: isIndexedCursor) else { return .none }
     let s = classify(block)
+    if servers, s != .mcpConsent { return .none }
     switch s {
     case .trust, .mcpConsent, .bypassDisclaimer, .loginExpired: break
     default: return .none

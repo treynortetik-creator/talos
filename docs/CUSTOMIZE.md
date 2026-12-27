@@ -19,7 +19,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   and `apps/web/src/ui/threadIcons.ts`.
 - Theme and text-size choice (light, dark, system) live in `apps/web/src/lib/theme.ts`; the picker is in
   `apps/web/src/features/settings/sections.tsx`.
-- The stock theme (talos, paper, hearth, iris, harbor) is the `theme` setting in the owner's config, so every device follows it. The picker
+- The stock theme (one of `STOCK_THEME_IDS`, `packages/protocol/src/theme.ts`) is the `theme` setting in the owner's config, so every device follows it. The picker
   is `ThemePicker.tsx`, the sync is `ThemeSync.tsx`, and the stock files are `packages/protocol/themes`. Owner bubbles, the
   phone top band and the frieze warning read the `--figure-*` tokens (text, surfaces, line, status colours, focus ring, wave)
   and `--frieze-warn`, which every stock theme sets. `?theme=default` in the address always gets back to talos.

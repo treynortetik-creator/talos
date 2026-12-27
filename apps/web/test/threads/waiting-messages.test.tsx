@@ -325,9 +325,11 @@ describe('nothing the owner wrote is lost or sent twice', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('gives the words back when a second try finds the message gone, and only once', async () => {
+  it('gives the words and the note back when a second try finds the message gone, and only once', async () => {
     let tries = 0
     const { client } = open(['Book the hotel'], () => (tries++ === 0 ? noAnswer() : { items: [], outcome: 'gone' }))
+    const refs = [{ kind: 'memory', root_id: 'wiki', path: 'trip.md', sha256: 'a'.repeat(64) }] as MessageT['refs']
+    act(() => client.store.setState({ messages: { general: [{ ...msg('m_w0', 'Book the hotel'), refs }] } }))
     await waitFor(() => expect(rows()).toHaveLength(1))
     await userEvent.click(cross())
     await screen.findByRole('alert')
@@ -335,6 +337,7 @@ describe('nothing the owner wrote is lost or sent twice', () => {
     await waitFor(() => expect(field().value).toBe('Book the hotel'))
     act(() => client.store.setState((s) => ({ messages: { ...s.messages, general: [takenBackRow()] } })))
     expect(field().value).toBe('Book the hotel')
+    expect(useComposerStore.getState().chips.general).toMatchObject([{ memory: refs?.[0] }])
   })
 
   it('does not give the words back when the message is only missing here: the agent may still read it', async () => {
@@ -367,11 +370,8 @@ describe('nothing the owner wrote is lost or sent twice', () => {
   it('says a photo added during an edit was not sent, and keeps it', async () => {
     open(['Book the hotel'])
     await startEdit()
-    act(() =>
-      useComposerStore
-        .getState()
-        .setChips('general', [{ key: 'p', name: photo.name, state: 'ready', progress: 1, ref: photo as never }]),
-    )
+    const chip = { key: 'p', name: photo.name, state: 'ready' as const, progress: 1, ref: photo as never }
+    act(() => useComposerStore.getState().setChips('general', [chip]))
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/photo is still here/)
     expect(useComposerStore.getState().chips.general).toHaveLength(1)

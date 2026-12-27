@@ -134,6 +134,8 @@ export type FolderListing = {
   home: string
   /** The main agent folder, when the Mac knows it. */
   agentDir?: string
+  /** This Mac copies files into a new project's folder (said only when no path was asked). */
+  bringsFiles?: boolean
   /** The folder listed, absolute (absent when the ask had no path). */
   path?: string
   parent: string | null

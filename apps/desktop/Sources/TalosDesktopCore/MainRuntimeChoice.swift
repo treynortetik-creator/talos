@@ -104,6 +104,11 @@ public enum MainRuntimeChoice {
   /// Main's pane waits because the SDK host's Main has not stopped yet.
   public static let waitsOnSdkHostLine = "Main's window will start when the Main in the background has stopped"
 
+  /// Where the agent runs, as Setup says it to a person; the words of `menuLine` and the status line are under Details there.
+  public static func plainLine(_ runtime: MainRuntime) -> String {
+    runtime == .sdk ? "Your agent runs in the background." : "Your agent runs in its own window."
+  }
+
   /// The status line while Main runs on the SDK (instead of "not running").
   public static let agentLineOnSdk = "in the background"
 }

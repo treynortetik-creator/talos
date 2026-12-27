@@ -137,6 +137,16 @@ export function gitOnlyLooks(words: readonly string[], cwd: string | undefined):
   }
 }
 
+/** True only when the project around `cwd` could be read and nothing it brings runs with a commit. */
+export function commitsPlainly(cwd: string): boolean {
+  try {
+    const p = projectAt(cwd)
+    return p !== undefined && !p.runs && !startsHook(p, COMMITS) && innerPlain(p, 0)
+  } catch {
+    return false
+  }
+}
+
 /** Whether a commit, a push or a pull starts something the project brings. Without a project to read, nothing is said. */
 export function gitRunsOwn(words: readonly string[], cwd: string | undefined): boolean {
   const events = hooksFor(CHANGES, words)

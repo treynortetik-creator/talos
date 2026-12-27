@@ -360,6 +360,19 @@ export class HistoryStore {
       .map((r) => r.value)
   }
 
+  /** Whether the agent has answered the owner yet, in any thread (its own hello and chats brought over do not count). */
+  hasAnswered(): boolean {
+    return (
+      this.db
+        .query(
+          `SELECT 1 FROM messages a WHERE a.author = 'agent' AND a.copied_at IS NULL AND EXISTS (
+             SELECT 1 FROM messages o WHERE o.thread_id = a.thread_id AND o.author = 'owner' AND o.copied_at IS NULL AND o.ord < a.ord)
+           LIMIT 1`,
+        )
+        .get() != null
+    )
+  }
+
   /**
    * When the owner last wrote in a thread before `before` (not counting `exceptId`), or undefined for the first message.
    * A share (via='share', or shared material with no typed words) is not the owner's words and is skipped, the same rule as

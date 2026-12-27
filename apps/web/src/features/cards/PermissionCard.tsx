@@ -13,6 +13,7 @@ import {
   alwaysToolWarning,
   BLIND_FIND,
   type CardT,
+  type CommitAuthorT,
   cardExpiryMs,
   cleanDenyNote,
   cleanSessionRules,
@@ -36,6 +37,7 @@ import {
   toolOf,
 } from '@talos-app/protocol'
 import { Fragment, type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useTalos } from '../../lib/client.ts'
 import { dropTaps } from '../../lib/ghostTap.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
@@ -128,7 +130,8 @@ export function PermissionCardLive(props: Props) {
   const plan = allowable ? proposedPlan(card) : undefined
   // Talos's own tools read in plain words on the face; the whole call stays behind Details
   const raw = allowable && !plan ? talosToolWordsOf(card) : undefined
-  const words = raw && faceWords(raw)
+  const threads = useTalos((s) => s.threads)
+  const words = raw && faceWords(raw, (id) => threads.find((t) => t.id === id)?.name)
   const title = cardShownTitle(card)
   const shown = explainShown(saysItself(card) ? undefined : card.explain, card.created_at, now)
   // Talos couldn't read all of the call, or the explanation and Talos (or the agent's own words) contradict each other
@@ -251,6 +254,11 @@ export function PermissionCardLive(props: Props) {
         </p>
       ))}
       {doubt ? null : warned}
+      {card.seen?.author ? (
+        <p data-testid="permission-author" className="mt-2 text-sm text-text [overflow-wrap:anywhere]">
+          {revealHidden(authorWords(card.seen.author))}
+        </p>
+      ) : null}
       {allowable && toolOf(card) === 'ExitPlanMode' ? (
         <p className="mt-2 text-sm text-text-2">
           Starting this plan gives Claude the same access it had before planning. That may include full access.
@@ -345,6 +353,14 @@ export function PermissionCardLive(props: Props) {
     </article>
   )
 }
+
+/** Whose name and address the project's history keeps for a commit. */
+const authorWords = (author: CommitAuthorT): string =>
+  author === 'none'
+    ? 'No name and address are set for this project yet.'
+    : author === 'unclear'
+      ? "Talos can't tell which name and address the project's history will show."
+      : `The project's history will show the name \u201c${author.name}\u201d and the address ${author.email}.`
 
 type Face =
   | { kind: 'none' }

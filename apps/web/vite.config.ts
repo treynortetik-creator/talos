@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { STYLE_SINGLETON_ALIAS } from './vite.alias.ts'
 import { brandPlugin } from './vite.brand.ts'
+import { KIT_FILES } from './vite.kit.ts'
 import { precachePolicy } from './vite.shell.ts'
 
 // Playwright's relay-backed server proxies the API, media and the socket to the test harness.
@@ -27,6 +28,7 @@ const previewKeepsIdle = {
 const precache = precachePolicy()
 
 export default defineConfig({
+  define: KIT_FILES,
   resolve: { alias: STYLE_SINGLETON_ALIAS },
   plugins: [
     previewKeepsIdle,

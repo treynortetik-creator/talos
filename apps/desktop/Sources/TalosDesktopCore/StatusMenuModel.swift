@@ -29,6 +29,8 @@ public enum StatusMenuModel {
     public var signedOut = false
     /// The agent waits on a question at this Mac.
     public var needsYouHere = false
+    /// That question has no Talos popup: only the agent's own screen takes the answer.
+    public var answerOnScreen = false
     /// The Talos window is signed out, or signed in as a device this Mac does not know.
     public var notConnected = false
     public var serverUnreachable = false
@@ -43,12 +45,14 @@ public enum StatusMenuModel {
     public var phoneCut = false
     /// A server is joined and nothing has confirmed the connection yet.
     public var checking = false
+    /// What the owner calls the agent.
+    public var agentName = "Talos"
     public init() {}
   }
 
   /// The one button that may stand under the status line. None of them ends anything.
   public enum Fix: Equatable, Sendable, CaseIterable {
-    case setUp, seeBlocked, startAgent, seeAgent, signIn, connectMac, tryAgain, showWaiting
+    case setUp, seeBlocked, startAgent, seeAgent, showScreen, signIn, connectMac, tryAgain, showWaiting
   }
 
   public struct Status: Equatable, Sendable {
@@ -83,15 +87,16 @@ public enum StatusMenuModel {
     if f.serverUnreachable { return Status("Talos can't reach its server", f.serverReasonKnown ? .seeAgent : .tryAgain) }
     // before the phone: this Mac's own connection is down then too, but the other copy may have the phone
     if f.takenOver { return Status("Another copy of Talos took over", .seeAgent) }
+    let question = f.answerOnScreen ? Fix.showScreen : .seeAgent
     // a question at this Mac is often why the phone is cut off: the line says the phone, and the button still leads to the question
     // not while the agent is still starting, when nothing can reach it yet
-    if f.phoneCut, f.agent != .starting || f.needsYouHere { return Status("Your phone can't reach your agent", f.needsYouHere ? .seeAgent : nil) }
-    if f.needsYouHere { return Status("Your agent needs you on this Mac", .seeAgent) }
+    if f.phoneCut, f.agent != .starting || f.needsYouHere { return Status("Your phone can't reach your agent", f.needsYouHere ? question : nil) }
+    if f.needsYouHere { return Status("Your agent needs you on this Mac", question) }
     if f.agent == .starting { return Status(starting) }
     if f.badge > 0 { return Status(f.badge == 1 ? "1 thing is waiting for you" : "\(f.badge) things are waiting for you", .showWaiting) }
     if f.needsALook { return look }
     if f.checking { return Status("Talos is checking the connection\u{2026}") }
-    return Status("Talos is working")
+    return Status("\(f.agentName) is working")
   }
 
   /// The page the badge's number is counted from (the cards waiting for the owner).
@@ -186,7 +191,7 @@ public enum StatusMenuModel {
   public static func title(_ fix: Fix) -> String {
     switch fix {
     case .setUp: return OnboardingCopy.menuSetUp
-    case .seeBlocked, .seeAgent: return "See what to do\u{2026}"
+    case .seeBlocked, .seeAgent, .showScreen: return "See what to do\u{2026}"
     case .startAgent: return MacWords.startMyAgent
     case .signIn: return MacWords.signInToClaude
     case .connectMac: return MacWords.connectThisMac

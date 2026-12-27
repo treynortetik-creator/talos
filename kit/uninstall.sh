@@ -410,6 +410,7 @@ if [ "$RM_MEM" = 1 ]; then
     elif rm -rf "$_data/$d"; then echo "  removed $_data/$d"; else failed "deleting $_data/$d"; fi
   done
   rmdir "$_data/models" 2>/dev/null || true
+  rm -f "$_data/memory-setup.lock"
   # the venv is shared: the Kokoro voice and yt-fetch (youtube-transcript-api) run in it too
   _shared_pkg() { local p; for p in "$1"/lib/python*/site-packages/kokoro_onnx* "$1"/lib/python*/site-packages/youtube_transcript_api*; do [ -e "$p" ] && return 0; done; return 1; }
   if [ ! -d "$_data/venv" ]; then echo "  no $_data/venv"

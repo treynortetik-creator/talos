@@ -421,6 +421,7 @@ describe('restart in place', () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       fireEvent.click(b)
       await screen.findByRole('button', { name: 'Restarting…' })
+      await waitFor(() => expect(frames(c)).toHaveLength(1)) // signed and sent before the clock jumps
       await act(async () => void (await vi.advanceTimersByTimeAsync(BACK_WAIT_MS + 1000)))
       expect((await screen.findByTestId('banner-note')).textContent).toContain('has not come back')
       expect(frames(c)).toHaveLength(1)

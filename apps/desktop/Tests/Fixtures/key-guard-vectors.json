@@ -188,6 +188,10 @@
     "real-2.1.332-remote-control/bottom.txt": ["box-empty"],
     "real-2.1.340-named-session/bottom.txt": ["box-empty"],
     "real-1586-agents-tray/bottom.txt": ["box-empty"],
+    "real-2.1.358-mcp/mcp-2.txt": ["mcp_consent"],
+    "real-2.1.358-start/servers.txt": [],
+    "real-2.1.358-start/trust-0.txt": ["trust"],
+    "real-2.1.358-start/trust-1.txt": ["trust"],
     "real-2429-restart-to-apply/bottom.txt": ["box-empty"]
   },
   "usage_limit": {

@@ -1,4 +1,4 @@
-import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
+import type { AttachmentRefT, CardT, InboxItemT, MessageRefT, MessageT } from '@talos-app/protocol'
 import { knownSummary, ownValue } from '@talos-app/protocol'
 import { createContext, memo, type RefObject, Suspense, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
@@ -13,12 +13,13 @@ import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { copyTable } from '../../lib/tableClipboard.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconMic } from '../../ui/icons.tsx'
+import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconFile, IconMic } from '../../ui/icons.tsx'
 import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
-import { type Chip, composerResets, useComposerStore } from '../composer/composerStore.ts'
+import { attachNotes, type Chip, composerResets, noteChip, useComposerStore } from '../composer/composerStore.ts'
 import { threadFilesPath } from '../files/threadFilesLink.ts'
+import { titleNow, useNoteTitle } from '../memory/noteTitle.ts'
 import { PageCard } from '../pages/PageCard.tsx'
 import { AppEchoRow, AppViewCard, CardView, EventRow } from '../registry.ts'
 import { SharedContentBox } from '../share/SharedContentBox.tsx'
@@ -94,6 +95,11 @@ function FailedActions({ m }: { m: MessageT }) {
         excerpt: parent?.text ? excerptOf(parent.text, parent.format) : 'An earlier message',
       })
     if (chips.length > 0) st.setChips(m.thread_id, (cur) => [...cur, ...chips])
+    if (m.refs)
+      attachNotes(
+        m.thread_id,
+        m.refs.map((r) => noteChip(r, titleNow(client, r))),
+      )
   }
   return (
     <span className="ml-auto flex flex-col items-end">
@@ -656,11 +662,24 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
           ))}
         </div>
       )}
+      {m.refs?.map((r) => (
+        <SentNote key={`${r.root_id}/${r.path}`} note={r} />
+      ))}
       {m.kind === 'voice_note' && (m.attachments ?? []).length === 0 && (
         <p className="m-0 text-sm text-text-2">Voice note (uploading…)</p>
       )}
       <PublishedPage m={m} />
     </>
+  )
+}
+
+/** A note from Memory that went with the message, by its title. */
+function SentNote({ note }: { note: MessageRefT }) {
+  return (
+    <p className="m-0 mt-2 flex items-center gap-2 text-sm" data-testid="msg-note">
+      <IconFile width={16} height={16} className="shrink-0" />
+      <span className="min-w-0 truncate">{useNoteTitle(note)}</span>
+    </p>
   )
 }
 
@@ -857,17 +876,26 @@ export const MessageView = memo(function MessageView({
   }
   if (m.author === 'system') {
     const failed = /security check/i.test(m.text ?? '')
+    // the way back from a changed setting is the notice's last line: behind a tap
+    const [, before, undo] = /^([\s\S]+)\nTo undo: ([^\n]+)$/.exec(m.text ?? '') ?? []
+    const said = before ?? m.text
     return (
       <div role="status" className="px-4 py-2 text-center text-sm text-text-2">
         <div className="flex items-center justify-center gap-2">
           {failed && <Mascot state="worried" size={24} name={agent} decorative animate={false} />}
-          <span className={m.text?.includes('\n') ? 'whitespace-pre-line text-left' : undefined}>{m.text}</span>
+          <span className={said?.includes('\n') ? 'whitespace-pre-line text-left' : undefined}>{said}</span>
           {repeat !== undefined && repeat > 1 && (
             <span data-testid="notice-repeat" className="font-semibold">
               ×{repeat}
             </span>
           )}
         </div>
+        {undo && (
+          <details data-testid="notice-undo">
+            <summary className="cursor-pointer py-2">Undo</summary>
+            Tell your agent, or change it in Settings: {undo}
+          </details>
+        )}
         <QuietLines messageId={m.id} />
         {m.actions && m.actions.length > 0 && <SystemRowActions actions={m.actions} />}
       </div>

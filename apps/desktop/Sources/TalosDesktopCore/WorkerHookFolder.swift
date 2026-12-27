@@ -6,7 +6,7 @@ import Foundation
 /// `apiKeyHelper`, `CLAUDE_CODE_SHELL_PREFIX`). Closing that by lists kept missing a way in, so a thread session outside the agent
 /// folder does not load those files at all: it starts with `--setting-sources user` (WorkerSpec.swift). The lists stay, as defence in
 /// depth and to tell the owner:
-///  - `env` may hold only Claude Code's own tunables (`allowedEnv`), each a plain value;
+///  - `env` may hold only Claude Code's own tunables and one switch of the kit's (`allowedEnv`), each a plain value;
 ///  - outside the agent folder, only the settings keys of `allowedKeys`, and `permissions` with only `deny`, `ask` and `defaultMode`;
 ///  - the agent folder's settings carry the kit's own hooks and status line by design, so only their `env` is held to this there.
 /// Outside the agent folder a file that carries anything else is a WARNING: the start goes ahead (the file is ignored) and the thread
@@ -16,13 +16,22 @@ import Foundation
 /// are denied in its settings (`WorkerFence.settingsDeny`).
 /// The same lists are the kit hook script's, permission-relay.py (swift-parity.test.ts holds them equal, and to the shared table).
 extension WorkerHook {
-  /// Claude Code's own tunables: numbers and switches, none of which names a program, a library or a folder to run from.
+  /// Claude Code's own tunables and one switch of the kit's: numbers and switches, none of which names a program, a library or a folder to run from.
   public static let allowedEnv: Set<String> = [
     "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "BASH_MAX_OUTPUT_LENGTH", "MAX_THINKING_TOKENS", "MAX_MCP_OUTPUT_TOKENS", "MCP_TIMEOUT",
     "MCP_TOOL_TIMEOUT", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "DISABLE_ERROR_REPORTING", "DISABLE_BUG_COMMAND",
-    "DISABLE_COST_WARNINGS", "DISABLE_NON_ESSENTIAL_MODEL_CALLS", "DISABLE_PROMPT_CACHING",
+    "DISABLE_COST_WARNINGS", "DISABLE_NON_ESSENTIAL_MODEL_CALLS", "DISABLE_PROMPT_CACHING", "TALOS_RECALL_RERANK",
   ]
+  /// The only values a key of that list may have, where it is held to some. The kit's own switch (kit/setup/memory-search.md), written by a
+  /// session: at most its memory search sorts its hits another way or takes longer (it names no program, file or address).
+  static let allowedEnvValues: [String: Set<String>] = [
+    "TALOS_RECALL_RERANK": ["0", "1", "true", "false", "yes", "no", "on", "off"]
+  ]
+  static func envAllowed(_ key: String, _ value: Any?) -> Bool {
+    guard allowedEnv.contains(key), let text = (value as? String) ?? (value as? NSNumber)?.stringValue else { return false }
+    return allowedEnvValues[key]?.contains(text) ?? true
+  }
   /// The settings keys a thread folder's project settings may have (outside the agent folder).
   public static let allowedKeys: Set<String> = [
     // each names text or a choice, never a path, a program or a deletion (cleanupPeriodDays went: it deletes transcripts, R1-6)
@@ -207,8 +216,7 @@ extension WorkerHook {
     if let env = json["env"] {
       guard let dict = env as? [String: Any] else { return unknown }
       for k in dict.keys.sorted() {
-        let plainValue = dict[k] is String || dict[k] is NSNumber
-        if !allowedEnv.contains(k) || !plainValue {
+        if !envAllowed(k, dict[k]) {
           return "the thread folder's \(file) sets \(shownKey(k)) for the session, which is not one of Claude Code's own settings a thread session may change (remove it from that file's env)"
         }
       }

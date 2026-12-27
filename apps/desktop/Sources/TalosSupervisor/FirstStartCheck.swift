@@ -54,7 +54,8 @@ public enum FirstStartCheck {
     if s.tmuxWait != .none { return .waitingForWindow }
     if case .dialog(let l)? = s.needsYou, l == DialogMatcher.Screen.trust.label, s.safetyDialog != nil { return .safetyQuestion }  // the popup is there
     if case .stopped(let r) = s.phase, r == .tmuxUnanswered || r == .tmuxResetFailed { return .windowUnanswered }
-    return state(phase: s.phase, needsYou: s.needsYou, bridgeLive: s.bridgeLive)
+    let state = state(phase: s.phase, needsYou: s.needsYou, bridgeLive: s.bridgeLive)
+    return state == .safetyQuestion && s.safetyDialog == nil ? .terminalDialog : state  // no popup came: the agent's screen
   }
 
   public static func state(phase: Supervisor.Phase, needsYou: Supervisor.NeedsYou?, bridgeLive: Bool) -> State {

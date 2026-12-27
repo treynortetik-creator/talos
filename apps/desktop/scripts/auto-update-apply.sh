@@ -222,9 +222,13 @@ result() {  # result <ok true|false> [why] [restored true|false]
 
 # The packages: pnpm when the Mac has it, else bun (the app's own, last on the PATH it passes): the same choice the app made when it first
 # installed this clone (scripts/install-js.sh), with the same flags. TALOS_JS_RUNTIME=bun forces bun.
+# With bun only the bridge's own packages come (BUN_ONLY), as at the first setup; what an older install has beside them stays. A checkout
+# with a built relay (`talos-app relay-local` may run it) gets every package, as before.
+BUN_ONLY=--filter=@talos-app/bridge
+[ ! -e "$CHECKOUT/apps/relay/dist/index.js" ] || BUN_ONLY=
 deps() {
   ( cd "$CHECKOUT" || exit 1
-    if [ "${TALOS_JS_RUNTIME:-}" = bun ] || ! command -v pnpm >/dev/null 2>&1; then TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts </dev/null
+    if [ "${TALOS_JS_RUNTIME:-}" = bun ] || ! command -v pnpm >/dev/null 2>&1; then TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null
     else pnpm install --frozen-lockfile </dev/null; fi )
 }
 # Changes of its own: a tracked file changed, a file the repo's own TRACKED .gitignore files do not ignore (so .git/info/exclude hides

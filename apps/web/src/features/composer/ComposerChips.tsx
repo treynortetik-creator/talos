@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { TalosClient } from '../../lib/client.ts'
-import { IconClose, IconPencil } from '../../ui/icons.tsx'
+import { IconClose, IconFile, IconPencil } from '../../ui/icons.tsx'
 import { type Chip, replaceChipFile, uploadChip, useComposerStore } from './composerStore.ts'
 import { ImageAnnotationDialog } from './ImageAnnotationDialog.tsx'
 import { canDrawOn } from './ImageAnnotationOverlay.tsx'
@@ -105,6 +105,7 @@ export function ChipList({
           className="flex min-h-9 items-center gap-2 rounded-pill border border-line bg-surface px-3 text-sm"
         >
           {c.file?.type.startsWith('image/') && c.file.size <= THUMB_MAX_BYTES ? <ChipThumb file={c.file} /> : null}
+          {c.memory && <IconFile width={16} height={16} className="shrink-0 text-text-2" />}
           <span id={`${nameId}-${index}`} className="max-w-40 truncate">
             {c.name}
           </span>

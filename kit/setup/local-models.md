@@ -26,6 +26,9 @@ audio or text leaves it.
 - **Memory search:** `scripts/recall.py` uses plain text search (grep style). Fast, exact words only.
 - **Speaker labels:** `scripts/stt-diarize/diarize_transcribe.sh` says which pieces are missing and how to add them.
 
+Set the variables on this page in front of the command or in your shell profile, not in `.claude/settings.json`: with one of them there,
+threads in the agent's folder don't start.
+
 ## Speech to text
 
 Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force one with `TALOS_STT=parakeet|whisper`

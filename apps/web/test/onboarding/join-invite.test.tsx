@@ -17,7 +17,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-it('opens the emailed invite before login and copies it for Mac setup', async () => {
+it('opens the emailed invite before login and copies it for Mac setup, and the next one opened in the same tab', async () => {
   const write = vi.spyOn(getPlatform().clipboard, 'write').mockResolvedValue(true)
   openInvite(path)
   // the download address never carries the invite
@@ -26,6 +26,15 @@ it('opens the emailed invite before login and copies it for Mac setup', async ()
   fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))
   expect(write).toHaveBeenCalledWith(`https://talos.example.com${path}`)
   expect(await screen.findByText('Invite link copied.')).toBeTruthy()
+  // another email link opens in the same tab: its invite is the one that is copied
+  const next = '/join#c=AnotherInviteCode1234'
+  await act(() => {
+    window.history.pushState({}, '', next)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  expect(screen.queryByText('Invite link copied.')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Copy invite link' }))
+  expect(write).toHaveBeenLastCalledWith(`https://talos.example.com${next}`)
 })
 
 it.each(['/join', '/join#c=short', '/join?code=ExampleInviteCode1234'])(
@@ -42,19 +51,4 @@ it('a copy the browser refused is not called copied: it says where to copy by ha
   openInvite(path)
   fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))
   expect(await screen.findByText(/copy the link from the address bar/i)).toBeTruthy()
-})
-
-it('copies the current invite when another email link opens in the same tab', async () => {
-  const write = vi.spyOn(getPlatform().clipboard, 'write').mockResolvedValue(true)
-  openInvite(path)
-  fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))
-  await screen.findByText('Invite link copied.')
-  const next = '/join#c=AnotherInviteCode1234'
-  await act(() => {
-    window.history.pushState({}, '', next)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  })
-  expect(screen.queryByText('Invite link copied.')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Copy invite link' }))
-  expect(write).toHaveBeenLastCalledWith(`https://talos.example.com${next}`)
 })

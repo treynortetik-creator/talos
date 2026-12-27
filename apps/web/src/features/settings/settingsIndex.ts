@@ -8,6 +8,7 @@ import {
   type MacSettingsTabId,
   OS_SANDBOX_TITLE,
   SETTINGS_PLACES,
+  STOCK_THEME_IDS,
 } from '@talos-app/protocol'
 import { shareSheetAvailable } from '../../lib/nativeShare.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
@@ -100,7 +101,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   appearance: [
     'look design style font color colour',
     ['theme', 'Theme', 'dark light mode colour color night black white system'],
-    ['colour-theme', 'Colour theme', 'color palette paper hearth iris harbor default'],
+    ['colour-theme', 'Colour theme', `color palette default ${STOCK_THEME_IDS.join(' ')}`],
     ['seasonal-looks', 'Seasonal looks', 'holiday mascot art', { needs: 'computer', offered: hasSeasonalArt }],
     ['text-size', 'Text size', 'font bigger smaller larger zoom words letters read'],
     ['chat-width-group', 'Chat width', 'wide narrow full width comfortable', { needs: 'computer' }],

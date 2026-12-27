@@ -13,7 +13,7 @@ import { FOLDER_TEXT, folderName, useFolderInfo } from '../thread-sessions/folde
 const quiet =
   'min-h-11 self-start text-left text-base text-accent-text underline underline-offset-2 disabled:opacity-50'
 
-/** "Use a folder I already have": the Mac's own panel in the Mac app, the list of folders everywhere else. */
+/** "Use a folder I already have", and "Choose another folder" after that: the Mac's own panel in the Mac app, the list of folders everywhere else. */
 export function PickFolder({
   words,
   disabled,
@@ -59,21 +59,23 @@ export function PickFolder({
   )
 }
 
-/** The folders that are in Documents already: a proposed one among them is not called new. Null until the Mac says. */
-function useInDocuments(home: string | undefined, look: boolean): ReadonlySet<string> | null {
+/** The folders that are in Documents, or in the home folder, already: a proposed one among them is not called new. Null until the Mac says. */
+function useFoldersIn(home: string | undefined, inHome: boolean, look: boolean): ReadonlySet<string> | null {
   const folders = useTalosClient().folders
   const [names, setNames] = useState<ReadonlySet<string> | null>(null)
   useEffect(() => {
     if (!folders || !home || !look) return
     let live = true
-    folders.list(`${home.replace(/\/+$/, '')}/Documents`, false).then(
+    setNames(null)
+    const base = home.replace(/\/+$/, '')
+    folders.list(inHome ? base : `${base}/Documents`, false).then(
       (r) => live && setNames(new Set(r.entries.map((n) => n.normalize('NFC').toLowerCase()))),
       () => {}, // the Mac says it when the project is saved
     )
     return () => {
       live = false
     }
-  }, [folders, home, look])
+  }, [folders, home, inHome, look])
   return names
 }
 
@@ -101,16 +103,19 @@ export function useProjectPlace(
   const typed = name.trim()
   const documents = home ? proposedProjectFolder(home, typed) : null
   const proposed = documents && inHome ? documents.replace(/\/Documents\/([^/]+)$/, '/$1') : documents
-  const there = useInDocuments(home, own === null && !inHome && typed !== '')
+  const there = useFoldersIn(home, inHome, own === null && typed !== '')
   // the Mac's own words when a new folder can't be made in Documents
   const refused = /choose another folder/i.test(typeof said === 'string' ? said : (said?.text ?? ''))
   const path = own ?? proposed
   const shown = own ? folderName(own) : proposed ? folderName(proposed) : typed || 'Project'
+  const isThere = there?.has(shown.normalize('NFC').toLowerCase())
   const where = own
     ? 'A folder you already have'
     : inHome
-      ? 'In your home folder'
-      : there?.has(shown.normalize('NFC').toLowerCase())
+      ? isThere
+        ? 'Already in your home folder'
+        : 'In your home folder'
+      : isThere
         ? 'Already in Documents'
         : 'New folder in Documents'
   const field = (
@@ -142,12 +147,15 @@ export function useProjectPlace(
             Make it in your home folder instead
           </button>
         )}
-        {own ? (
+        <PickFolder
+          words={own ? 'Choose another folder' : 'Use a folder I already have'}
+          disabled={disabled}
+          onPick={setOwn}
+        />
+        {own && (
           <button type="button" disabled={disabled} onClick={() => setOwn(null)} className={quiet}>
             Make a new folder instead
           </button>
-        ) : (
-          <PickFolder words="Use a folder I already have" disabled={disabled} onPick={setOwn} />
         )}
       </div>
     </fieldset>

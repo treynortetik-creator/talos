@@ -13,6 +13,8 @@ import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import {
+  attachNotes,
+  type Chip,
   clearDraftAfterSend,
   composerResets,
   EMPTY_CHIPS,
@@ -25,7 +27,7 @@ import {
 } from './composerStore.ts'
 import { dropKept, exclusive } from './fileWords.ts'
 import type { TerminalQuote } from './terminalQuote.ts'
-import { expireChips, fileTimes, mediaWindowDays } from './useChipRefs.ts'
+import { expireChips, fileTimes, mediaWindowDays, notesOfChips, readNotes } from './useChipRefs.ts'
 import { type Note, PICK_WAIT } from './useComposerSend.ts'
 import { readReply } from './useReplyQuote.ts'
 
@@ -35,6 +37,8 @@ export type AsideDraft = {
   text: string
   /** `at`: when the file was uploaded, so that putting it back never makes an old file look new. */
   files: { ref: AttachmentRefT; at: number }[]
+  /** Notes from Memory. */
+  notes?: Chip[]
   quotes: TerminalQuote[]
   reply?: ReplyTarget
 }
@@ -53,8 +57,11 @@ function readAside(v: unknown): AsideDraft[] {
       isObject(q) && typeof q.id === 'string' && typeof q.label === 'string' && typeof q.text === 'string',
   )
   const reply = readReply(v.reply)
+  const notes = readNotes(v.notes)
   const at = typeof v.at === 'number' ? v.at : 0
-  return [{ id: v.id, at, text: v.text, files, quotes, ...(reply ? { reply } : {}) }]
+  return [
+    { id: v.id, at, text: v.text, files, quotes, ...(notes.length > 0 ? { notes } : {}), ...(reply ? { reply } : {}) },
+  ]
 }
 
 /** The list as stored. A failed read throws: it must never pass for an empty list and be written back as one. */
@@ -162,7 +169,8 @@ export function useAsideDrafts(o: {
     const id = newChipKey('aside')
     try {
       const times = await fileTimes(storage, threadId)
-      const draft: AsideDraft = {
+      const notes = notesOfChips(was.chips)
+      const draft = {
         id,
         at: Date.now(),
         text: [...words, ...(was.text.trim() || words.length === 0 ? [was.text] : [])].join('\n\n'),
@@ -172,6 +180,7 @@ export function useAsideDrafts(o: {
             : [],
         ),
         quotes: was.quotes,
+        ...(notes.length > 0 ? { notes } : {}),
         ...(was.reply ? { reply: was.reply } : {}),
       }
       await exclusive(threadId, () => change(storage, threadId, resets, (list) => [draft, ...list]))
@@ -268,6 +277,7 @@ export function useAsideDrafts(o: {
           setError(null)
           // More files than one message carries: all come back, and Send says how many to remove.
           if (back.length > 0) s.setChips(threadId, (cur) => [...cur, ...back])
+          if (draft.notes) attachNotes(threadId, draft.notes)
           s.addQuotes(threadId, draft.quotes)
           if (draft.reply && !ownValue(s.replyTo, threadId)) s.setReplyTo(threadId, draft.reply)
           const keys = new Set(back.map((c) => c.key))
@@ -304,10 +314,11 @@ export function useAsideDrafts(o: {
       keepFocus(false)
     })
 
-  /** Saves words that are not in the box as a draft of their own (a message taken back while another is being edited). */
-  const keep = async (words: string): Promise<void> => {
+  /** Saves words and notes that are not in the box as a draft of their own (a message taken back while another is being edited). */
+  const keep = async (words: string, notes: Chip[]): Promise<void> => {
     const resets = composerResets()
-    const draft: AsideDraft = { id: newChipKey('aside'), at: Date.now(), text: words, files: [], quotes: [] }
+    const own = notes.length > 0 ? { notes: notesOfChips(notes) } : {}
+    const draft = { id: newChipKey('aside'), at: Date.now(), text: words, files: [], quotes: [], ...own }
     try {
       await exclusive(threadId, () => change(storage, threadId, resets, (list) => [...list, draft]))
       announce(ANNOUNCE.draftSetAside)

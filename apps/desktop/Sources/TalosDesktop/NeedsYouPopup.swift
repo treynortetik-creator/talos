@@ -327,10 +327,11 @@ final class NeedsYouPopupController {
     let origins = NeedsYouPlacement.origins(panels: present.map { (isMain: $0.isMain, size: panels[$0.id]!.frame.size) }, area: area)
     for (p, target) in zip(present, origins) {
       guard let panel = panels[p.id] else { continue }
-      if panel.frame.origin != target {
-        panel.setFrameOrigin(target)
-        if !fresh.contains(where: { $0 === panel }) { coordinator.rearm(dialogId: p.id) }
+      let moved = NeedsYouPlacement.move(from: panel.frame.origin, to: target) {
+        panel.setFrameOrigin($0)
+        return panel.frame.origin
       }
+      if moved, !fresh.contains(where: { $0 === panel }) { coordinator.rearm(dialogId: p.id) }
     }
   }
 

@@ -9,11 +9,14 @@ import type { AsideDraft } from './useAsideDrafts.ts'
 const SNIPPET_MAX_CHARS = 90
 const DOUBLE_TAP_MS = 500
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`
+const count = (n: number, one: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : `${one}s`}`])
+/** "2 files", "1 note", "2 files, 1 note"; nothing without either. */
+const attached = (d: AsideDraft) =>
+  [...count(d.files.length, 'file'), ...count(d.notes?.length ?? 0, 'note')].join(', ')
 
 function snippetOf(d: AsideDraft): string {
   const trimmed = d.text.trim().replace(/\s+/g, ' ')
-  if (!trimmed) return d.files.length > 0 ? files(d.files.length) : (d.quotes[0]?.label ?? 'Empty draft')
+  if (!trimmed) return attached(d) || (d.quotes[0]?.label ?? 'Empty draft')
   if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed
   const end = snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS
   return `${trimmed.slice(0, end).trimEnd()}…`
@@ -79,9 +82,9 @@ export function AsideDrafts({
                   <span dir="auto" className="min-w-0 flex-1 truncate">
                     {snippet}
                   </span>
-                  {d.files.length > 0 && d.text.trim() && (
+                  {attached(d) && d.text.trim() && (
                     <span className="flex shrink-0 items-center gap-1 text-text-2">
-                      <IconFile width={14} height={14} /> {files(d.files.length)}
+                      <IconFile width={14} height={14} /> {attached(d)}
                     </span>
                   )}
                   {asking !== d.id && <span className="shrink-0 px-1 underline">Put back</span>}

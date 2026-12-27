@@ -18,6 +18,7 @@ import {
   jcs,
   LibraryPinList,
   MAX_THREADS,
+  NO_MESSAGE_YET,
   newThreadNameIssue,
   otherAgent,
   phoneValueIssue,
@@ -27,6 +28,7 @@ import {
   sessionFieldsIssue,
   settleAgentThreads,
   settleProjects,
+  stampProjects,
   subThreadPatchIssue,
   threadAgentIssue,
   threadOptsIssue,
@@ -41,6 +43,7 @@ import { withoutGoneThreadRules } from './always-rules.ts'
 import { saveConfigVersion } from './config-history.ts'
 import { DESKTOP_REFUSED_ELSEWHERE, splitDesktopPatch, writeDesktopHandoff } from './desktop-handoff.ts'
 import { takeHandovers, writeHandovers } from './folders/handover.ts'
+import type { CopiedFile } from './folders/handover-files.ts'
 import { settleProjectFolders } from './folders/project-folder.ts'
 import { mtimeMs, readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { rememberSwitch } from './guards/os-sandbox-record.ts'
@@ -109,8 +112,12 @@ export function supervisorFlagOpts(flag: (key: SubThreadFlag) => boolean) {
   }
 }
 
-/** What some threads are always saved with: archived ones, another agent's and projects. */
-const settled = (c: AgentConfigT): AgentConfigT => settleProjects(settleAgentThreads(clearArchivedSessions(c)))
+/** What some threads are always saved with: archived ones, another agent's and projects, with since when their thread is their own. */
+const settled = (was: AgentConfigT, c: AgentConfigT, first?: { thread: string; at: number }): AgentConfigT =>
+  stampProjects(was, settleProjects(settleAgentThreads(clearArchivedSessions(c))), first)
+
+/** How old a project's first message may be for its own time to count (`noteFirstMessage`). */
+const FIRST_MESSAGE_MAX_AGE_MS = 10 * 60_000
 
 export class ConfigFile {
   private current!: AgentConfigT
@@ -417,10 +424,23 @@ export class ConfigFile {
     }
   }
 
-  /** Writes `next` with rev bumped. `flip`: the write is the terminal flip's own (it is not told to the flip). */
+  /** A message goes to the thread's own session: a new project's first one is kept (projects.ts). When it can't be, the project goes on asking. */
+  noteFirstMessage(thread: string, sent: string | undefined, now: number): void {
+    if (this.thread(thread)?.session_opts?.project_since !== NO_MESSAGE_YET) return
+    // the message's own time, as its row has it, or it would count as older itself; only when that is within the last ten minutes, else now
+    const own = Date.parse(sent ?? '')
+    const at = own <= now && now - own <= FIRST_MESSAGE_MAX_AGE_MS ? own : now
+    try {
+      this.update((c) => c, { first: { thread, at } })
+    } catch (e) {
+      this.log?.warn("a project's first message was not noted", { thread, error: (e as Error).message })
+    }
+  }
+
+  /** Writes `next` with rev bumped. `flip`: the write is the terminal flip's own (it is not told to the flip). `first`: a project's first message. */
   update(
     mutate: (c: AgentConfigT) => AgentConfigT,
-    opts: { setsTrustMode?: boolean; flip?: boolean } = {},
+    opts: { setsTrustMode?: boolean; flip?: boolean; first?: { thread: string; at: number } } = {},
   ): AgentConfigT {
     this.reloadIfChanged()
     const base = this.config
@@ -449,7 +469,7 @@ export class ConfigFile {
     // archiving a thread (the agent's archive_thread) also turns its own session off (docs/OPTION-C.md 9.2)
     // a tool turning a thread on, on a config that never wrote the thread-sessions switch, writes it (thread-sessions.ts)
     this.write(
-      clearUnswitchedSessions(writeSwitchOnFirstUse(base, settled(checked.config))),
+      clearUnswitchedSessions(writeSwitchOnFirstUse(base, settled(base, checked.config, opts.first))),
       opts.setsTrustMode === true,
     )
     this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.talosHome, this.roots.home))
@@ -466,7 +486,7 @@ export class ConfigFile {
     baseRev: number,
     patch: Record<string, unknown>,
     now: number = Date.now(),
-    opts: { agent?: boolean } = {},
+    opts: { agent?: boolean; files?: ReadonlyMap<unknown, readonly CopiedFile[]> } = {},
   ): PatchResult {
     // The four desktop.json switches are not config.json settings: they are checked here and handed to the Mac app (never stored).
     const split = splitDesktopPatch(patch)
@@ -494,7 +514,7 @@ export class ConfigFile {
     baseRev: number,
     sent: Record<string, unknown>,
     now: number,
-    opts: { agent?: boolean },
+    opts: { agent?: boolean; files?: ReadonlyMap<unknown, readonly CopiedFile[]> },
   ): PatchResult {
     // the note a thread becomes a project with is a file to write, never a setting (folders/handover.ts)
     const { patch, notes } = takeHandovers(sent)
@@ -554,7 +574,7 @@ export class ConfigFile {
     // the switch is shown on until it is written: the first thread turned on writes it, so the Mac starts that session; with no
     // switch written, no thread is on its own session (cur is read that way, and so is what is written), so it is the only one
     // (thread-sessions.ts). Judged as asked: a thread that may never have its own session is refused in words, not cleared.
-    const asked = writeSwitchOnFirstUse(cur, settled(checked.config), patch)
+    const asked = writeSwitchOnFirstUse(cur, settled(cur, checked.config), patch)
     // a project's folder: made when it is not there yet, by the owner's own change only (folders/project-folder.ts)
     const folders = settleProjectFolders(cur, asked, this.roots, !opts.agent)
     if ('issue' in folders) return { ok: false, code: 'thread_session_refused', message: folders.issue }
@@ -567,7 +587,7 @@ export class ConfigFile {
     // sub-threads (docs/THREADS.md "Sub-threads"): one level, folder and MCP list inside the parent's, Mac support first
     const sub = subThreadPatchIssue(cur, asked, this.subThreadOpts())
     if (sub) return refused({ ok: false, code: 'bad_frame', message: sub })
-    const handed = writeHandovers(cur, asked, notes)
+    const handed = writeHandovers(cur, asked, notes, opts.files)
     if ('issue' in handed) return refused({ ok: false, code: 'thread_session_refused', message: handed.issue })
     const next = clearUnswitchedSessions(asked)
     // Trust mode is the one setting `write` keeps from the file rather than from memory. A patch that names it is the

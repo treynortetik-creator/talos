@@ -176,7 +176,10 @@ export const lines = {
     const asks = `This thread is waiting for you ${needsWhy(kind)}.`
     // the questions that have a card (connected app, working without asking, start-up warning): this line is what the owner gets
     // when no card could be made for it, and it says so (the screen could not be read whole, or no bridge made one)
-    if (kind === 'mcp_consent' || kind === 'bypass_disclaimer' || kind === 'dev_channels')
+    // several new servers at once never have a card, so that line says where to answer
+    if (kind === 'mcp_consent')
+      return `${asks} Talos could not put it on a card, so nothing was pressed. ${w.windows ? WINDOWS_OPEN_SESSION : answerByCommand(w)}`
+    if (kind === 'bypass_disclaimer' || kind === 'dev_channels')
       return `${asks} Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`
     return w.windows ? `${asks} ${WINDOWS_OPEN_SESSION}` : `${asks} ${answerByCommand(w)}`
   },

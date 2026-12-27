@@ -292,6 +292,39 @@ struct NeedsYouPopupScreenTests {
     #expect(h.asked.count == 1)
   }
 
+  /// Usable height 689 and a popup of 306 put the middle on a half point. macOS moves the window off it, which looked like a move at every
+  /// tick, so no click ever counted.
+  @Test func aPopupMacOSRoundsIsNotTakenForOneThatMovesAndARealMoveStillBlocks() {
+    let h = Harness()
+    h.offers = [item(idA)]
+    let size = CGSize(width: 380, height: 306)
+    var area = CGRect(x: 0, y: 54, width: 1440, height: 689)
+    var at = CGPoint.zero
+    func tick(offset: CGFloat = 0) {
+      _ = h.c.refresh()
+      var target = NeedsYouPlacement.origins(panels: [(isMain: true, size: size)], area: area)[0]
+      #expect(target.x == target.x.rounded() && target.y == target.y.rounded(), "whole points")
+      target.y += offset
+      let moved = NeedsYouPlacement.move(from: at, to: target) {
+        at = CGPoint(x: $0.x.rounded(.down), y: $0.y.rounded(.down))  // what macOS does
+        return at
+      }
+      if moved { h.c.rearm(dialogId: idA) }
+    }
+    tick(offset: 0.5)
+    h.settle()
+    tick(offset: 0.5)  // a screen that rounds even so: the window stands where it stood
+    area.size.height = 789  // the Dock got smaller: a real move
+    tick()
+    h.c.click(dialogId: idA, button: 1)
+    #expect(h.asked.isEmpty, "it moved just now")
+    h.settle()
+    tick()
+    tick(offset: 0.5)
+    h.c.click(dialogId: idA, button: 1)
+    #expect(h.asked.count == 1, "two ticks without a move: the click counts")
+  }
+
   @Test func whenAnotherDeviceWonThePopupNamesIt() {
     let h = Harness()
     h.offers = [item(idA)]

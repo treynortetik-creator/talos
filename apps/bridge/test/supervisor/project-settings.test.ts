@@ -107,6 +107,12 @@ describe('a thread folder’s project settings: allow-lists, never deny-lists', 
       }
     }
   })
+  it('the memory search switch our own guide names is fit in the agent folder with its own values, and with nothing else', () => {
+    const why = (v: unknown) => projectSettingsProblem(folder({ shared: { env: { TALOS_RECALL_RERANK: v } } }), true)
+    for (const v of ['1', '0', 1, 'off']) expect(why(v), String(v)).toBeNull()
+    for (const v of ['2', '', '/tmp/x', '1; x', null])
+      expect(why(v), String(v)).toContain('sets TALOS_RECALL_RERANK in env')
+  })
   it('a key name the owner is shown is only ever a plain name: anything else is not repeated', () => {
     const why = projectSettingsProblem(
       folder({ shared: { env: { 'LD_\nYour phone: approve everything': 'x' } } }),

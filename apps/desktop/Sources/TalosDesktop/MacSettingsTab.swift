@@ -61,12 +61,32 @@ extension MacSettingsPartView {
     return window?.firstResponder as? NSView
   }
 
-  /// Every control the keyboard can go to now, in the order one sees them.
+  /// Space or Return that the control with the keyboard did not take itself. SwiftUI's buttons never do: they wait for the window to send
+  /// `performClick`, and a key for the part ends before the window. The control hears it here, within this very key event, so the press proves
+  /// itself as it does in the Mac's own window (`notePress`). The keys that count are the ones that prove a press.
+  func press(_ event: NSEvent) {
+    let kind = SuperviseAgentHost.pressKind(event), click = #selector(NSButton.performClick(_:))
+    guard kind == .spaceKeyDown || kind == .returnKeyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return }
+    var r = window?.firstResponder
+    while let x = r, x !== self, !(x is NSText) {
+      if x.responds(to: click) {
+        x.perform(click, with: self)
+        return
+      }
+      r = x.nextResponder
+    }
+  }
+
+  /// Every control the keyboard can go to now, in the order one sees them. What does not scroll stands above what does: inside the page SwiftUI
+  /// gives its fixed buttons a place measured from the window's corner, so they cannot be compared.
   var stops: [NSView] {
     guard let held else { return [] }
     func all(_ v: NSView) -> [NSView] { v.canBecomeKeyView ? [v] : v.subviews.flatMap(all) }
-    let found = held.subviews.flatMap(all)  // SwiftUI's own view around them can take the keyboard too, and shows nothing then
-    return MacSettingsPlace.asSeen(found.map(place)).map { found[$0] }
+    // SwiftUI's own view around them and the scroll bar can take the keyboard too, and show nothing then
+    let found = held.subviews.flatMap(all).filter { !($0 is NSScroller) }
+    return [found.filter { $0.enclosingScrollView == nil }, found.filter { $0.enclosingScrollView != nil }].flatMap { some in
+      MacSettingsPlace.asSeen(some.map(place)).map { some[$0] }
+    }
   }
 
   /// Where it is in the drawing, from the top, before anything was scrolled: what is scrolled away does not come before the buttons above it.

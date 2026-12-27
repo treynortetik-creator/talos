@@ -219,6 +219,11 @@ final class WorkerHookTests {
       #expect(
         why() == "the thread folder's \(local) has \(key), which a thread session's project settings may not carry: it can run a program beside the permission hook or widen the session (move it out of that file)")
     }
+    // the memory search switch our own guide names: its own values pass, anything else is refused and said by name
+    try put("{\"env\":{\"TALOS_RECALL_RERANK\":\"1\"}}")
+    #expect(why(agent: true) == nil)
+    try put("{\"env\":{\"TALOS_RECALL_RERANK\":\"/tmp/x\"}}")
+    #expect(StartWhy.sentence(why(agent: true)).hasPrefix("A setting in your agent's folder isn't allowed in threads: TALOS_RECALL_RERANK. "))
     try put("{\"hooks\":{\"PreToolUse\":[]},\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}")
     #expect(why(agent: true) == nil, "the agent folder's kit hooks and status line are by design")
     for k in ["allow", "additionalDirectories"] {

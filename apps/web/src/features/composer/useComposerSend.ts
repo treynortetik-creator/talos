@@ -1,7 +1,7 @@
 // Sending the box: a message with its ready attachments, or a typed session control. The words are taken off the box
 // first and handed back (with the chips) if the send fails.
 
-import { type AttachmentRefT, MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
+import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
 import {
   type Dispatch,
   type MutableRefObject,
@@ -33,7 +33,7 @@ import {
 import { dropKept, holdWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import { moveBox, ThreadNotMade, type ThreadStarter } from './threadStarter.ts'
-import { removeToSendWords } from './uploadError.ts'
+import { MAX_MESSAGE_NOTES, removeNotesToSendWords, removeToSendWords } from './uploadError.ts'
 import { dropStoredReply } from './useReplyQuote.ts'
 
 // Zero-width space, ZWNJ, ZWJ, word joiner and BOM: JS trim() keeps them, yet a draft of only these shows nothing.
@@ -43,6 +43,8 @@ export const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 
 /** How the note about a pick still on its way begins; it goes once the pick is over. */
 export const PICK_WAIT = 'Waiting for your'
 const KEY_LEFT = 'The key you pasted was not kept. Paste it again.'
+/** Said for the owner when a note goes without a word: the agent gets a message, and a list has a line to show. */
+const NOTE_ALONE = 'Here is a note.'
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
 
 export function useComposerSend(o: {
@@ -105,7 +107,7 @@ export function useComposerSend(o: {
     },
     [threadId],
   )
-  const ready = chips.filter((c) => c.state === 'ready' && c.ref)
+  const ready = chips.filter((c) => c.state === 'ready' && (c.ref || c.memory))
   const uploading = chips.some((c) => c.state === 'uploading')
   const picking = picks[0]?.what
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
@@ -169,17 +171,22 @@ export function useComposerSend(o: {
     // Over the protocol's cap: nothing is cleared or queued (a retry could never work). The box offers "Send as a text file".
     if (sentText.trim().length > MAX_MESSAGE_CHARS) return
     // Whatever put the files there (a retry, files taken back with Edit): a message over the limit is never queued.
-    if (ready.length > MAX_MESSAGE_ATTACHMENTS) {
-      setError(removeToSendWords(ready.length - MAX_MESSAGE_ATTACHMENTS))
+    const attachments = ready.flatMap((c) => c.ref ?? [])
+    const refs = ready.flatMap((c) => c.memory ?? [])
+    if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
+      setError(removeToSendWords(attachments.length - MAX_MESSAGE_ATTACHMENTS))
       return
     }
-    const attachments = ready.map((c) => c.ref as AttachmentRefT)
+    if (refs.length > MAX_MESSAGE_NOTES) {
+      setError(removeNotesToSendWords(refs.length - MAX_MESSAGE_NOTES))
+      return
+    }
     const composed = composeWithQuotes(sentText, quotes)
     if (!composed.ok) {
       setError(composed.message)
       return
     }
-    const body = composed.text
+    const body = !hasWords(composed.text) && refs.length > 0 && attachments.length === 0 ? NOTE_ALONE : composed.text
     const sentQuotes = quotes
     // CC-C3: /compact, /clear, /model x ... typed out run as session controls when the mod's list knows them.
     const typed = !starter && ready.length === 0 && sentQuotes.length === 0 ? session.typed(threadId, body) : null
@@ -238,6 +245,7 @@ export function useComposerSend(o: {
         threadId: to,
         text: body,
         attachments,
+        ...(refs.length > 0 ? { refs } : {}),
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
       if (starter) {

@@ -75,6 +75,25 @@ function isOpen(s: QuietState, id: string, rows: readonly MessageT[], cards: rea
   return !!(w.turn_started_at || w.needs_you || w.waiting || w.deaf || w.error || w.wakes?.length || w.wakes_total)
 }
 
+type UsedState = Pick<
+  QuietState,
+  'messages' | 'statuses' | 'cards' | 'lastUsed' | 'missedBefore' | 'threadUse' | 'workers'
+>
+/** When the thread was last used (ms), as far as this device knows. */
+export function threadUsedMs(s: UsedState, t: ThreadT): number {
+  const use = s.threadUse
+  return Math.max(
+    rowFacts(ownValue(s.messages, t.id) ?? []).usedAt,
+    ownValue(s.lastUsed ?? {}, t.id) ?? 0,
+    // the relay knows every use since it began to; without it, it may have been used in rows this device never got
+    use ? isoMs(ownValue(use.used, t.id)) || isoMs(use.since) : (s.missedBefore ?? 0),
+    isoMs(t.created_at),
+    isoMs(ownValue(s.statuses, t.id)?.since),
+    isoMs(s.workers?.threads.find((x) => x.thread_id === t.id)?.last_turn_at),
+    ...s.cards.filter((c) => c.thread_id === t.id).map(cardUsedMs),
+  )
+}
+
 function isQuiet(s: QuietState, t: ThreadT, now: number): boolean {
   if (t.id === s.mainThread || t.kind === 'system') return false
   const rows = ownValue(s.messages, t.id) ?? []
@@ -88,17 +107,7 @@ function isQuiet(s: QuietState, t: ThreadT, now: number): boolean {
   const slept = ownValue(use?.asleep ?? {}, t.id)
   if (slept !== undefined && rowFacts(rows).seq <= slept && cards.every((c) => (cardSeqOf(c) ?? 0) <= slept))
     return true
-  const usedAt = Math.max(
-    rowFacts(rows).usedAt,
-    noted,
-    // the relay knows every use since it began to; without it, it may have been used in rows this device never got
-    use ? isoMs(ownValue(use.used, t.id)) || isoMs(use.since) : (s.missedBefore ?? 0),
-    isoMs(t.created_at),
-    isoMs(ownValue(s.statuses, t.id)?.since),
-    isoMs(s.workers?.threads.find((x) => x.thread_id === t.id)?.last_turn_at),
-    ...cards.map(cardUsedMs),
-  )
-  return usedAt < now - QUIET_AFTER_MS
+  return threadUsedMs(s, t) < now - QUIET_AFTER_MS
 }
 
 /** The quiet threads. A parent and its sub-threads are one: they are quiet together, or none of them is. */

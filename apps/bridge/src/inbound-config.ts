@@ -1,17 +1,47 @@
 // Settings patches from the app.
 // Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
+import { HANDOVER_FILES_KEY } from '@talos-app/protocol'
 import { defaultThreadRef } from './context.ts'
 import { emitConfigEvents, emitFolderEvents } from './events.ts'
+import { ComingAside, comingFiles } from './folders/handover-files.ts'
 import { configSyncFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import type { Item, Of } from './inbound-shared.ts'
 import { systemNotification } from './notify.ts'
+import { refuseWhenStopping } from './stopping.ts'
 import { recordOwnerFolders } from './supervisor/owner-folders.ts'
 import { describeDefaultChange, describeThreadChanges } from './thread-changes.ts'
 import { forgetThreads, removedThreadIds } from './thread-forget.ts'
 import { isLateNewThread, noteAutoNames } from './thread-namer.ts'
 import { keptInboxThreadIds, removeGoneInboxes } from './worker/inbox.ts'
+
+/** Whether the patch asks for files to come along into a new project. */
+const asksForFiles = (patch: { threads?: unknown }) =>
+  Array.isArray(patch.threads) &&
+  patch.threads.some((t) => typeof t === 'object' && t !== null && HANDOVER_FILES_KEY in t)
+
+/**
+ * The files that come along are found, judged and copied beside the queue, however long that takes, so messages and other threads go on.
+ * Then the change takes its turn like one that just arrived: the owner and the settings are checked as they are by then.
+ */
+async function copyFirst(i: Inbound, it: Item, patch: Record<string, unknown>): Promise<void> {
+  const { ctx } = i
+  const found = await comingFiles(ctx, patch)
+  if ('issue' in found) return i.reject(it, 'thread_session_refused', found.issue)
+  const aside = new ComingAside(ctx.paths.comingFiles)
+  try {
+    const stop = () => refuseWhenStopping(ctx)
+    const along = await aside.copy(found.files, stop)
+    stop()
+    if ('issue' in along) return i.reject(it, 'thread_session_refused', along.issue)
+    it.along = along.files
+    i.enqueue([it], false)
+    await i.queue
+  } finally {
+    aside.clear()
+  }
+}
 
 export const configFrames = {
   async onConfigPatch(this: Inbound, it: Item, f: Of<'config.patch'>) {
@@ -20,6 +50,8 @@ export const configFrames = {
     const rawPatch = it.raw.patch
     if (typeof rawPatch !== 'object' || rawPatch === null || Array.isArray(rawPatch))
       return this.reject(it, 'bad_frame', 'patch must be an object')
+    if (!it.along && asksForFiles(rawPatch))
+      return void this.guard(it, () => copyFirst(this, it, rawPatch as Record<string, unknown>), [it])
     const before = ctx.config.config
     // a thread with a card still waiting for the owner is not deleted: the card would stay on the devices with nobody to answer it
     const left = new Set(
@@ -40,7 +72,9 @@ export const configFrames = {
     // the person was told long ago that the thread was not made: it must not turn up empty now
     if (isLateNewThread(before.threads, (rawPatch as { threads?: unknown }).threads, f.ts, ctx.clock.now()))
       return this.reject(it, 'mac_offline', 'Your Mac was away for too long. Send your message again.')
-    const r = ctx.config.applyPatch(f.base_rev, rawPatch as Record<string, unknown>, ctx.clock.now())
+    const r = ctx.config.applyPatch(f.base_rev, rawPatch as Record<string, unknown>, ctx.clock.now(), {
+      ...(it.along ? { files: it.along } : {}),
+    })
     if (!r.ok) {
       ctx.log.warn('config.patch rejected', { code: r.code })
       this.reject(it, r.code, r.message)

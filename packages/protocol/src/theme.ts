@@ -1,11 +1,17 @@
 // Theme format: plain data that can only set a fixed list of colour tokens, in light and dark. A theme changes colours only:
 // fonts, sizes and corner radii are always tokens.css's own. A theme can hold no url(), var(), calc() or free text, so
 // applying one cannot run or fetch anything. Colours are #rrggbb.
+import clear from '../themes/clear.json' with { type: 'json' }
 import harbor from '../themes/harbor.json' with { type: 'json' }
 import hearth from '../themes/hearth.json' with { type: 'json' }
+import ink from '../themes/ink.json' with { type: 'json' }
 import iris from '../themes/iris.json' with { type: 'json' }
+import night from '../themes/night.json' with { type: 'json' }
+import olive from '../themes/olive.json' with { type: 'json' }
 import paper from '../themes/paper.json' with { type: 'json' }
+import rose from '../themes/rose.json' with { type: 'json' }
 import talos from '../themes/talos.json' with { type: 'json' }
+import villa from '../themes/villa.json' with { type: 'json' }
 
 export const THEME_COLOR_TOKENS = [
   '--bg',
@@ -220,11 +226,57 @@ export function validateTheme(input: unknown): ThemeResult {
 }
 
 /** The ids of the stock themes: the values the `theme` setting in the owner's config may hold. */
-export const STOCK_THEME_IDS = ['talos', 'paper', 'hearth', 'iris', 'harbor'] as const
-/** A bridge that lists this accepts every id in STOCK_THEME_IDS in its config (an older one drops iris and harbor to talos). */
+// biome-ignore format: one a line, so a theme can be added or left out on its own
+export const STOCK_THEME_IDS = [
+  'talos',
+  'villa',
+  'paper',
+  'ink',
+  'hearth',
+  'olive',
+  'iris',
+  'rose',
+  'harbor',
+  'clear',
+  // the darkest goes last
+  'night',
+] as const
+/** A bridge that lists this accepts iris and harbor in its config (an older one drops them to talos). */
 export const THEMES_V2_FEATURE = 'themes/2'
+/** A bridge that lists this accepts every id in STOCK_THEME_IDS as of version 0.1.60, iris and harbor too. */
+export const THEMES_V3_FEATURE = 'themes/3'
 export type StockThemeId = (typeof STOCK_THEME_IDS)[number]
 
-export const STOCK_THEMES: readonly Theme[] = [talos, paper, hearth, iris, harbor] as Theme[]
+// biome-ignore format: one a line, as above
+export const STOCK_THEMES: readonly Theme[] = [
+  talos,
+  villa,
+  paper,
+  ink,
+  hearth,
+  olive,
+  iris,
+  rose,
+  harbor,
+  clear,
+  // the darkest goes last
+  night,
+] as Theme[]
+
+/** The name a person reads: the id with a capital. */
+export const stockThemeLabel = (id: StockThemeId): string => id.charAt(0).toUpperCase() + id.slice(1)
+
+const FIRST_IDS: readonly StockThemeId[] = ['talos', 'paper', 'hearth']
+const V2_IDS: readonly StockThemeId[] = ['iris', 'harbor']
+/**
+ * The stock themes to offer: an older Mac drops an id it does not know to talos, so a newer theme needs the Mac's word for it.
+ * `lacks` says a feature is surely missing; `current`, the one applied now, is always there.
+ */
+export function offeredStockThemes(lacks: (feature: string) => boolean, current: string): StockThemeId[] {
+  const v3 = !lacks(THEMES_V3_FEATURE)
+  const v2 = v3 || !lacks(THEMES_V2_FEATURE)
+  return STOCK_THEME_IDS.filter((id) => id === current || FIRST_IDS.includes(id) || (V2_IDS.includes(id) ? v2 : v3))
+}
+
 /** The theme that matches tokens.css as shipped. */
 export const DEFAULT_THEME: Theme = talos as Theme

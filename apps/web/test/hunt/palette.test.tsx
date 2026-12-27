@@ -77,8 +77,10 @@ describe('palette double run', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     fireEvent.keyUp(window, { key: 'Enter' })
     fireEvent.keyDown(box, { key: 'Enter' })
+    const runs = () => client.sent.filter((f) => f.type === 'session.control')
+    await waitFor(() => expect(runs()).not.toHaveLength(0)) // signed first
     await act(async () => wait())
-    expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(1) // fails: 2
+    expect(runs()).toHaveLength(1) // fails: 2
   })
 })
 
@@ -112,11 +114,9 @@ describe('palette model args', () => {
   it('the palette can switch the model: "/model <a listed model>" then Enter sends the control', async () => {
     const { client, ctl } = await mount()
     expect(ctl.store.getState().modOnline).toBe(true)
-    const model = ctl.allowedModels()[0]
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: `/model ${model}` } })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: `/model ${ctl.allowedModels()[0]}` } })
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
-    await act(async () => wait())
-    expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(1) // fails: 0, went to /search
+    await waitFor(() => expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(1)) // fails: 0, went to /search
   })
 })
 

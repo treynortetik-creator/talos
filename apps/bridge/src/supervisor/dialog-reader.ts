@@ -56,6 +56,8 @@ const MAX_OPTIONS = 6
 const MAX_LABEL = 120
 const MAX_SUBJECT = 500
 const MCP_HEADER = 'New MCP server found in this project'
+/** The MCP question's own footer since Claude Code 2.1.353 at the latest, lower-cased. No other question may end in it. */
+const MCP_REJECT_FOOTER = 'enter to confirm · esc to reject'
 /** An option row, with its indent, at or past this many characters may be the first row of a wrapped label. */
 const MAX_ROW = 62
 
@@ -197,7 +199,14 @@ function readSelect(
   if (rule < 0) return null
   const top = rule + 1
   // Claude Code 2.1.346 draws this footer in lower case (`enter to confirm · esc to cancel`), as the Mac's matcher reads it
-  const shape = selectShape(rows, escaped, top, (f) => f.startsWith('enter to confirm') && f.includes('esc to cancel'))
+  const shape = selectShape(
+    rows,
+    escaped,
+    top,
+    (f) =>
+      (f.startsWith('enter to confirm') && f.includes('esc to cancel')) ||
+      (kind === 'mcp_consent' && f === MCP_REJECT_FOOTER),
+  )
   if (shape === null) return null
   const { block, first, c, options } = shape
   const header = block.slice(0, first)
@@ -208,9 +217,10 @@ function readSelect(
     if (options.length !== 2 || options[0] !== 'No, exit' || options[1] !== 'Yes, I accept') return null
     subject = null
   } else if (kind === 'trust') {
-    const h = header.findLastIndex((r) => trimWS(r) === 'Accessing workspace:')
-    if (h < 0) return null
-    subject = rowAfter(header, h)
+    // one heading only: a wrapped folder name could end in a row that reads like the other one
+    const at = header.flatMap((r, i) => (STRINGS.trustHeadings.some((t) => t === trimWS(r)) ? [i] : []))
+    if (at.length !== 1) return null
+    subject = rowAfter(header, at[0] as number)
   } else {
     const h = header.findIndex((r) => trimWS(r).startsWith(MCP_HEADER))
     if (h < 0) return null
@@ -293,7 +303,7 @@ export function confirmNamesAccount(rows: readonly string[], accounts: AccountPa
   return text.includes(accounts.started) || text.includes(accounts.current) || /account/i.test(text)
 }
 
-/** "Accessing workspace:", a blank row, ONE row of text, a blank row: that row. Two rows are a wrapped path. */
+/** The heading, a blank row, ONE row of text, a blank row: that row. Two rows are a wrapped path. */
 function rowAfter(header: string[], h: number): string | null {
   if (h + 2 >= header.length || !isBlank(header[h + 1] as string)) return null
   const run: string[] = []

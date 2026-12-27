@@ -122,7 +122,7 @@ describe('help screen', () => {
       stubStatus(async () => json(statusOf({ beat: { mac_update } })))
       const client = open('/settings/about')
       await userEvent.click(await screen.findByRole('button', { name: 'Update Mac' }))
-      expect(client.sent.at(-1)).toMatchObject({ action: 'update_mac', update_version: '1.5.0' })
+      await waitFor(() => expect(client.sent.at(-1)).toMatchObject({ action: 'update_mac', update_version: '1.5.0' }))
     })
 
     it('says an away Mac is updating only when it had begun, and says when it stays away', () => {

@@ -228,40 +228,24 @@ describe('CardView: pending card', () => {
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
   })
 
-  it('maps a relay rejection to plain words', async () => {
+  it.each([
+    ['maps a relay rejection to plain words', ['card_expired'], /^This card expired\. Nothing ran\.$/],
+    [
+      "shows the relay's own message when a save fails with a code that has no wording of its own",
+      ['internal', 'The subject is longer than 200 characters.'],
+      /^The subject is longer than 200 characters\.$/,
+    ],
+    ['says it did not hear back when the relay fails with a bare internal error', ['internal'], /Check whether it ran/],
+  ] as const)('%s', async (_name, [code, message], words) => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     const { TalosClientError } = await import('../../src/lib/client.ts')
     client.resolveCard = async () => {
-      throw new TalosClientError('card_expired')
+      throw new TalosClientError(code, message)
     }
     renderWith(view(card), client)
     await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toBe('This card expired. Nothing ran.')
-  })
-
-  it("shows the relay's own message when a save fails with a code that has no wording of its own", async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const { TalosClientError } = await import('../../src/lib/client.ts')
-    client.resolveCard = async () => {
-      throw new TalosClientError('internal', 'The subject is longer than 200 characters.')
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toBe('The subject is longer than 200 characters.')
-  })
-
-  it('says it did not hear back when the relay fails with a bare internal error (a deploy)', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const { TalosClientError } = await import('../../src/lib/client.ts')
-    client.resolveCard = async () => {
-      throw new TalosClientError('internal')
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Check whether it ran/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(words)
   })
 
   // The relay's refusals keep their own words.

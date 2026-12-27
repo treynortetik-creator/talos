@@ -8,7 +8,7 @@ import TalosDesktopCore
 // Mini Talos delivers thread replies, on real NSPanels. Runs only with TALOS_GUI_TESTS=1 from a logged-in session. Fictional
 // threads and text; no test activates the app, posts a real notification, or touches the owner's windows.
 
-private func feedFrame(
+private func replyFrame(
   needs: Int = 0, unread: Int = 0, rows: [[String: Any]] = [], reply: (String, Int)? = nil, held: [(String, Int)] = [],
   viewing: String? = nil
 ) -> CompanionFeed {
@@ -47,13 +47,13 @@ extension CompanionController {
 struct CompanionReplyBubbleGuiTests {
   /// A reply in `general` ("Daily plan") the way the page's feed reports it.
   private func reply(_ t: LiveFixture, _ thread: String = "general", seq: Int = 2) {
-    t.feed(feedFrame(reply: (thread, seq - 1)))
-    t.feed(feedFrame(unread: 1, reply: (thread, seq)))
+    t.feed(replyFrame(reply: (thread, seq - 1)))
+    t.feed(replyFrame(unread: 1, reply: (thread, seq)))
   }
 
   /// The page holds a reply for him (the flag is on) and says so in its feed.
   private func held(_ t: LiveFixture, _ thread: String = "general", seq: Int = 5) {
-    t.feed(feedFrame(unread: 1, held: [(thread, seq)]))
+    t.feed(replyFrame(unread: 1, held: [(thread, seq)]))
   }
 
   private func replyText(_ t: LiveFixture, _ text: String = "Ticket's in: ISH-5238 is codenamed Tron: Hephaestus and more words that go on and on", at i: Int = 0) {
@@ -137,7 +137,7 @@ struct CompanionReplyBubbleGuiTests {
     #expect(t.c.replyBubbleIsShowing)
     #expect(t.c.replyBubbleViewForTest?.headerField.stringValue == "DAILY PLAN · new reply")
     #expect(t.acks.last == [HeldReply(thread: "general", seq: 5)], "the page may now forget it")
-    t.feed(feedFrame(unread: 1, held: [("general", 5)]))  // the page has not heard yet
+    t.feed(replyFrame(unread: 1, held: [("general", 5)]))  // the page has not heard yet
     #expect(t.replyRequests.count == 1, "and he does not take it twice")
     t.c.replyBubbleViewForTest?.onOpen?()
     #expect(t.paths == ["/t/general"])
@@ -148,9 +148,9 @@ struct CompanionReplyBubbleGuiTests {
     defer { t.done() }
     t.fx.inputs.windowIsKey = true
     let working: [[String: Any]] = [["thread_id": "general", "state": "working"]]
-    t.feed(feedFrame(rows: working, held: [("general", 5)]))
+    t.feed(replyFrame(rows: working, held: [("general", 5)]))
     t.fx.advance(ReplyLedger.expiry + 5)
-    t.feed(feedFrame(rows: working, held: [("general", 5)]))
+    t.feed(replyFrame(rows: working, held: [("general", 5)]))
     #expect(t.fallbackBanners == ["general:Daily plan"])
     #expect(t.acks.last == [HeldReply(thread: "general", seq: 5)], "acked in the same breath, so the page does not toast it too")
   }

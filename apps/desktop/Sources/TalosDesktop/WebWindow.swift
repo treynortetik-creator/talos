@@ -90,6 +90,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   var agentNowHeight: Int? { didSet { if agentNowHeight != oldValue { tellAgentNow() } } }  // what "My agent now" needs in the page
   var agentNowTold: NativeToWeb?  // the last `mac_agent_now` this page got
   private(set) var offersMacSettings = false  // `WebPolicy.macSettings` is in the user agent of the page that is up
+  var connectingThisMac = false  // the page connected this Mac and was not replaced since (`followAgentPlace`)
   let macPanel = MacSettingsPanel()  // the part of Settings this app draws over the page (MacSettingsPanel.swift)
   var shellPaneSlot: (thread: String, rect: TerminalViewRect)?
   /// Set while this Mac is signing out or being forgotten, until the next document loads: the page that is on its way out is
@@ -518,6 +519,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   private var pendingAcks: [UUID: @MainActor (AckOutcome) -> Void] = [:]
+  var waitsForPage: Bool { !pendingAcks.isEmpty }
 
   private func finishAck(_ id: UUID, _ answer: AckOutcome) {
     pendingAcks.removeValue(forKey: id)?(answer)

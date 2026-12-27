@@ -60,7 +60,7 @@ struct MainSafetyTests {
     #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
     let item = try #require(r.sup.safetyPopupItem())
     let c = NeedsYouPopupContent.make(item)
-    #expect(item.thread == Supervisor.mainPopupThread && c.title == "Use harmless?")
+    #expect(item.thread == Supervisor.mainPopupThread && c.title == "Use talos-app?")
     #expect(c.buttons.map(\.text) == ["Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server"])
     #expect(c.footer == "Answer it here.", "the phone was not told: \(c.footer)")
     #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
@@ -68,7 +68,7 @@ struct MainSafetyTests {
     Thread.sleep(forTimeInterval: 0.8)  // timing-ok: nothing may be pressed in it
     #expect(keys.keys.isEmpty, "nothing is pressed on the question by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
-    #expect(SupervisorNotice.mainDialog(DialogMatcher.Screen.mcpConsent.label) == "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup")
+    #expect(SupervisorNotice.mainDialog(DialogMatcher.Screen.mcpConsent.label, popup: true) == "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup")
     // a click that names another label (the offer or the screen changed) presses nothing
     #expect(click(r, item, 0, label: "Use all of them") == .nothing(.screenChanged))
     #expect(keys.keys.isEmpty)

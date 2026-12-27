@@ -10,7 +10,10 @@ public enum UpdateRestartLine {
     var parts: [String] = []
     if !restarted.isEmpty { parts.append("restarted \(list(restarted))") }
     if !waiting.isEmpty {
-      parts.append("\(list(waiting)) \(waiting.count == 1 ? "restarts when its turn ends" : "restart when their turns end")")
+      parts.append(
+        waiting.count == 1
+          ? "\(list(waiting)) restarts once its turn and background work are done"
+          : "\(list(waiting)) restart once their turns and background work are done")
     }
     if !failed.isEmpty { parts.append("\(list(failed)) failed") }
     if !notRestarted.isEmpty {

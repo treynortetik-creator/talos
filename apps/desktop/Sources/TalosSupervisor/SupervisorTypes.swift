@@ -278,6 +278,10 @@ extension Supervisor {
     public var apiKeyDialog: DialogOffer?
     /// Main's MCP-server question or bypass disclaimer as a Mac popup offer (`SupervisorSafetyPopup`), answered only by a real click.
     public var safetyDialog: DialogOffer?
+    /// A Talos popup stands for what Main's pane asks. A generic menu and several questions at once have none (`panePopupItem`).
+    public var askHasPopup: Bool {
+      safetyDialog != nil || devDialog != nil || apiKeyDialog != nil || paneDialog.map { $0.questions == nil && $0.kind.hasPopup } ?? false
+    }
     /// The Mac told the phone, for this start, that Main waits at the Mac for one of those two (`postSafetyWaitingToPhone`).
     public var safetyPhoneTold = false
     /// The Mac told the phone, for this start, that Main waits at the Mac (`postDevWaitingToPhone`): the popup's footer says so only then.

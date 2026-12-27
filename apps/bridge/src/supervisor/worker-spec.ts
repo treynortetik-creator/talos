@@ -544,8 +544,12 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.TELEGRAM_STATE_DIR = noChannel
   env.IMESSAGE_STATE_DIR = noChannel
   Object.assign(env, compactWindowEnv(i.compactWindow))
-  const lockedShell = i.projectShell ? { [SHELL_ENV]: i.projectShell } : {}
-  Object.assign(env, lockedShell)
+  const projectEnv = {
+    ...(i.projectShell ? { [SHELL_ENV]: i.projectShell } : {}),
+    // every command starts in the project's folder, whatever an earlier `cd` did: a card's checks know that folder only
+    ...(i.project ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' } : {}),
+  }
+  Object.assign(env, projectEnv)
   // with a list, claude.ai connectors are not fetched (the setting below says the same; some versions read only one of them)
   if (connectorsOff(mcp)) env[CONNECTORS_ENV] = 'false'
 
@@ -577,11 +581,11 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   const plugins = workerPluginSwitches(i.threadPlugins, mcp?.disabledPlugins, isInstructionPlugin)
   let settings: Json = withInstructionFiles({
     enabledPlugins: plugins,
-    // the locked shell here too: the owner's user settings may name another, and these win
+    // the project's own here too: the owner's user settings may say another, and these win
     env: {
       ...{ TELEGRAM_STATE_DIR: noChannel, IMESSAGE_STATE_DIR: noChannel },
       ...compactWindowEnv(i.compactWindow),
-      ...lockedShell,
+      ...projectEnv,
     },
   })
   if (i.effort !== null) settings.effortLevel = i.effort

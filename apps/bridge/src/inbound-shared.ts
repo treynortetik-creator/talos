@@ -1,5 +1,6 @@
 // Types and constants the inbound frame families share.
 import type { Frame } from '@talos-app/protocol'
+import type { CopiedFile } from './folders/handover-files.ts'
 import { MAX_FUTURE_MS } from './history-store.ts'
 import type { BacklogItem } from './notify.ts'
 import { say } from './owner-words.ts'
@@ -17,6 +18,8 @@ export type Item = {
   release?: boolean
   /** Arrived after a revocation of its device that could not be written to devices.json. */
   afterRevoke?: boolean
+  /** A settings change whose files that come along are copied already: it has come back to the queue (inbound-config.ts). */
+  along?: Map<unknown, CopiedFile[]>
 }
 
 export type OwnerCheck = { ok: true; deviceId: string } | { ok: false; reason: string; deviceId?: string }

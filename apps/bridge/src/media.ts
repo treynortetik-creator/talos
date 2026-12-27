@@ -492,6 +492,23 @@ export class MediaStore {
     return true
   }
 
+  /** The kept copy of an attachment as it was sent (never the JPEG made of an iPhone photo), fetched once more when it is not here. Throws. */
+  async original(ref: AttachmentRefT): Promise<string> {
+    const kept = () => {
+      const raw = readRegularFile(join(this.p.media, `${ref.media_id}.json`), 64 * 1024)
+      const path: unknown = raw && (JSON.parse(raw.toString('utf8')) as { path?: unknown }).path
+      const bytes = typeof path === 'string' ? readRegularFile(path, MAX_FILE_BYTES) : null
+      return bytes && sha256Hex(new Uint8Array(bytes)) === ref.sha256 ? (path as string) : null
+    }
+    if (this.removedInfo(ref.media_id)) throw new MediaError(`${ref.media_id} was removed`)
+    const here = kept()
+    if (here) return here
+    await this.download(ref)
+    const got = kept()
+    if (!got) throw new MediaError(`cannot keep ${ref.media_id}`)
+    return got
+  }
+
   /**
    * True when this Mac still holds the bytes of an upload it made (the sidecar is there and the file it names is not empty).
    * Kept audio is pruned after a week, so a cached answer must check before it is trusted.

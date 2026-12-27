@@ -218,7 +218,7 @@ export class FolderService implements FolderServiceSeam {
 
   async list(f: Pick<FrameOf<'fs.list'>, 'path' | 'hidden'>): Promise<FolderBody> {
     const base = { home: this.home, ...(this.deps.agentDir ? { agent_dir: this.deps.agentDir } : {}) }
-    if (f.path === null) return { ...base, entries: [], more: 0 }
+    if (f.path === null) return { ...base, brings_files: true, entries: [], more: 0 }
     const path = this.clean(f.path)
     const stop = { now: false }
     let timer: ReturnType<typeof setTimeout> | undefined

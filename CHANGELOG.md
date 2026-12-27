@@ -1,5 +1,72 @@
 # Changelog
 
+## The Mac app says version 0.1.60
+
+- The entries below, down to version 0.1.59, are new in this version.
+
+## Six new colour themes
+
+- Settings, Appearance has six new colour themes, each light and dark: Clear, with the strongest contrast, Villa, Ink, Rose, Olive and Night. Your other devices follow your choice.
+
+## Projects ask you less
+
+- A project reads its own thread, from your first message to it on, and keeps its own notes without asking you. For what is older, another thread, another folder or your agent's files it asks as before, and the card names the thread. A project you already have goes on asking before it reads its thread.
+- Before a project saves a version of its work, the card shows which name and address go with it. When Talos can't tell, the card says so. If none are set, the project asks you once which ones to use. It doesn't take the address of your Claude sign-in by itself.
+- When a folder can't be used for a new project, "Choose another folder" opens the choice again.
+- The message box in a project says the project's name.
+
+## Repaired
+
+- The memory search switch from our own guide (`TALOS_RECALL_RERANK`) in your agent's settings no longer stops your threads from starting.
+- When a thread doesn't start, the line above the message box says why and what to do, with a Restart button. Your waiting messages go out after the restart, and "Your message hasn't reached…" stands there once, not once for each message.
+- After you connect your Mac, Settings shows This Mac also when a sheet was open at that moment. Before, it could stay away until you went to another window.
+- When you connect a phone, your Mac tells you to look at the phone, no longer at the Talos window.
+- When you choose which files come along into a new project, the list no longer moves when you remove a tick.
+- "Your message hasn't reached…" goes away once the answer is there.
+- A thread no longer says "Stuck · needs a restart" when none of your messages is waiting for it.
+- After an update, the line about threads that restart later says that they also finish their background work first.
+- The red dot, the other dots and the numbers in the menu stand out in every colour theme. In light mode some were hard to see.
+- When every part of Talos was in use on your Mac, it could stop asking for a password on a private card and stop showing an answer while it was being written. Both stay now.
+- The buttons in the Talos popup react on every Mac.
+
+## The Mac app says version 0.1.59
+
+- The entries below, down to version 0.1.58, are new in this version.
+
+## Memory: ask about a note
+
+- An open note has a button, "Ask about this note". Choose a thread, and the note waits in its message box. You write your question and send it yourself.
+
+## A new project gets its files
+
+- When you make a thread a project, the files your agent names in its note can come along. They are listed under the note with their sizes, and you choose with a tick. Talos copies them into the project's folder; the originals stay where they are. Personal notes and Talos's own files are marked and never ticked for you. If a file can't be copied, nothing is moved and Talos tells you why.
+
+## Setting up a new Mac downloads much less
+
+- Talos needs over 1 GB less before your agent can answer. The part that finds notes by their meaning now comes by itself soon after the first answer, when your Mac is plugged in; until then your agent finds notes by their words. A large part that sorts search results better comes later, once your agent has about 50 notes. If you already have them, nothing changes.
+- The first update after that is smaller too: it leaves out what your Mac does not need.
+
+## The Mac's settings say it in plain words
+
+- The Agent tab and the menu say your agent's own name, such as "Atlas is working".
+- Setup says in one sentence where your agent runs. The technical lines are behind Details.
+
+## Plainer words when your agent changes something
+
+- When your agent changes a setting for you, the line in the chat is one short sentence, such as "Your agent is called Atlas now." Tap Undo under it to see how to go back.
+- A note in Memory no longer ends with a pointer to Talos's own help files.
+- When one agent asks to hand a task to another, quotes in the message look like normal quotes.
+
+## Repaired
+
+- When you connect your Mac and the words match, the Talos window goes on to your agent. Before, it could jump back to "Connect this device", and you had to press Continue again.
+- When you choose "Make it in your home folder instead" for a new project, Talos says if a folder with that name is already there.
+- Schedules names the right place for restarting your agent.
+- In Settings, This Mac, the keyboard now works on every button: Tab goes to them in the order you see them, and Space or Return presses them. If you press Stop twice by mistake, your agent keeps running.
+- When Claude asks whether your agent may work in a folder or use a new connected tool, the Talos popup comes again and you can answer there. With newer versions of Claude it never came, and the agent stood still.
+- When Claude asks something that Talos can't show in a popup, "See what to do…" now opens your agent's screen, where you can answer.
+- When Claude asks about several new connected tools at once, the thread says that it is waiting for you and where to answer. Before, it said nothing.
+
 ## The Mac app says version 0.1.58
 
 - The entries below, down to version 0.1.57, are new in this version.

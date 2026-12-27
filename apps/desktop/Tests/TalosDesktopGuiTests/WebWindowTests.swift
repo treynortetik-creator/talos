@@ -59,27 +59,32 @@ struct WebWindowTests {
     #expect(got() == [.badge(3)], "got \(got())")
   }
 
-  // The two gate tests that stood here loaded pages the navigation policy cancels, so no script ever ran. The review's
-  // `aCspSandboxedTopLevelPageIsDropped` (real HTTP, real CSP header, proof the page ran) replaces them.
-
-  @Test func aMediaMainFrameLoadGoesToTheBrowserAndNeverLoads() async throws {
-    let (c, _, opened) = makeController()
-    let wv = try #require(c.webView)
-    wv.load(URLRequest(url: URL(string: "https://relay.example.com/media/x/page")!))
-    await until { !opened().isEmpty }
-    await pump(0.3)
-    #expect(opened() == [URL(string: "https://relay.example.com/media/x/page")!])
-  }
-
-  @Test func theUserAgentCarriesTheMarkAndTheHandlerExistsOnlyBecauseWeAddedIt() async throws {
-    let (c, _, _) = makeController()
-    let wv = try #require(c.webView)
-    wv.loadHTMLString("<html></html>", baseURL: URL(string: "https://relay.example.com/")!)
-    await until { !wv.isLoading }
-    let ua = try await wv.evaluateJavaScript("navigator.userAgent") as? String
-    #expect(ua?.contains(" TalosDesktop/") == true, "ua: \(ua ?? "nil")")
-    let hasHandler = try await wv.evaluateJavaScript("typeof window.webkit.messageHandlers.talos.postMessage") as? String
-    #expect(hasHandler == "function")
+  /// The small window with the four words is in front, so the Talos window is not. A replaced page never answers a script: none is waited for.
+  @Test(arguments: [false, true]) func aPageThatConnectsThisMacOrHoldsWordsIsReplacedOnlyAfterwards(saysSignedIn: Bool) async throws {
+    let runs = MacSettingsBridge.agentRunsHere
+    defer { MacSettingsBridge.agentRunsHere = runs }
+    MacSettingsBridge.agentRunsHere = { false }
+    let c = makeController().0, wv = try #require(c.webView)
+    wv.loadHTMLString("<textarea></textarea>", baseURL: URL(string: "https://relay.example.com/enroll")!)
+    await until { !wv.isLoading && wv.url?.path == "/enroll" }
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    MacSettingsBridge.agentRunsHere = { true }
+    c.followAgentPlace(atStart: saysSignedIn)
+    await pump(0.2)
+    try #require(c.webView === wv, "replaced while it connects this Mac")
+    wv.evaluateJavaScript("history.replaceState(null, '', '/'); document.querySelector('textarea').value = 'half'", completionHandler: nil)
+    await until { wv.url?.path == "/" }
+    c.nativeMessage(.modalView(TerminalViewRect(x: 0, y: 0, width: 800, height: 600), composer: false))
+    for _ in 0..<1200 { c.followAgentPlace() }  // the start question stays open for 20 minutes of looks
+    await pump(0.2)
+    #expect(c.webView === wv && c.connectingThisMac, "a dialog is open; no look uses the chance up")
+    c.nativeMessage(.modalView(nil, composer: false))
+    c.followAgentPlace()
+    await pump(0.2)
+    #expect(c.webView === wv && c.connectingThisMac, "a half-written message; the first look is not used up")
+    wv.evaluateJavaScript("document.querySelector('textarea').value = ''", completionHandler: nil)
+    await until { c.followAgentPlace(); return c.webView !== wv }
+    #expect(c.webView?.configuration.applicationNameForUserAgent?.hasSuffix(",mac-settings") == true && !c.followAgentPlace() && !c.connectingThisMac)
   }
 
   @Test func nativeToWebReachesTheTopFrameOnly() async throws {

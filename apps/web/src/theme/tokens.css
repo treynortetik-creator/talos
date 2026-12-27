@@ -213,11 +213,15 @@
 
 /* The black frieze (phone header, bottom bar, drawer, desktop sidebar) is black in both themes, so it takes the lifted
    warning colour the dark theme uses. The light theme's darker --warn is 2.6:1 on it, and the needs-you dot is the only
-   cue in the phone header. */
+   cue in the phone header. The same for the red dot, and for the numbers and dots filled with --accent: a theme's --accent is
+   made for its page and can be 1.2:1 here, --chrome-accent-text is 4.5:1 or better on it (THEME_CONTRAST_PAIRS). */
 :root[data-brand="talos"] .frieze {
   --control-scheme: dark;
   --scroll-ink: var(--on-chrome-2);
   --warn: var(--frieze-warn);
+  --danger: var(--figure-danger);
+  --accent: var(--chrome-accent-text);
+  --on-accent: var(--chrome);
   --focus: var(--talos-cream); /* light's black ring is invisible on the always-black chrome */
 }
 

@@ -11,10 +11,13 @@ JS_BUN=0; [ "${TALOS_JS_RUNTIME:-}" = bun ] && JS_BUN=1
 # The copy setting alone leaves files that are already linked as they are, so a clone that still has one (an install from before this, or
 # a later plain `pnpm install`) is installed with --force once, which rewrites every file as a copy. Symlinks are not followed.
 JS_BUN_COPY=""; [ "${TALOS_INSTALL_OS:-$(uname -s)}" = Darwin ] || JS_BUN_COPY="--backend=copyfile"
+# On a Mac only the bridge's own packages come: the web app, the iPhone app, the relay and the build tools are not run from this clone there
+# (about 125 MB less to download). Elsewhere everything comes: the relay may run from the clone.
+JS_BUN_ONLY=""; [ -n "$JS_BUN_COPY" ] || JS_BUN_ONLY="--filter=@talos-app/bridge"
 js_linked() { [ -d "$REPO/node_modules" ] && [ -n "$(find "$REPO/node_modules" "$REPO/apps/bridge/node_modules" -type f -links +1 2>/dev/null | head -n 1)" ]; }
 js_force() { if js_linked; then printf '%s' --force; fi; }
 JS_FORCE_WORD=""; js_linked && JS_FORCE_WORD=" --force"   # the words name --force when the install will force (the plan, the failure line)
-if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}"; js_install() { local f; f="$(js_force)"; (cd "$REPO" && TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"}); }
+if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}${JS_BUN_ONLY:+ $JS_BUN_ONLY}"; js_install() { local f; f="$(js_force)"; (cd "$REPO" && TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"} ${JS_BUN_ONLY:+"$JS_BUN_ONLY"}); }
 else JS_INSTALL_WORDS="pnpm install --frozen-lockfile${JS_FORCE_WORD} --config.package-import-method=copy"; js_install() { local f; f="$(js_force)"; (cd "$REPO" && pnpm install --frozen-lockfile ${f:+"$f"} --config.package-import-method=copy --config.confirm-modules-purge=false); }; fi
 # the node and pnpm prerequisites (called from step 1, where `check`, `problem` and the version numbers are defined)
 check_node_pnpm() {

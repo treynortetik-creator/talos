@@ -46,6 +46,14 @@ const mount = (m: MessageT) =>
     </MemoryRouter>,
   )
 
+it('a changed setting: the way back is behind a tap, not in the sentence', () => {
+  mount(row({ text: 'Your agent is called Atlas now.\nTo undo: Agent name back to Talos.' }))
+  expect(screen.getByText('Your agent is called Atlas now.')).toBeTruthy()
+  const undo = screen.getByTestId('notice-undo') as HTMLDetailsElement
+  expect(undo.open).toBe(false)
+  expect(undo.textContent).toContain('Agent name back to Talos')
+})
+
 describe('the quiet notice with pane lines', () => {
   it('shows the lines the app holds for that message, one per row, under the notice', () => {
     act(() => useQuietLines.getState().set(ID, ['Reading the file', 'Running the tests']))

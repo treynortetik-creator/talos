@@ -43,6 +43,7 @@ import { deafStatus } from './deaf.ts'
 import { sayOnce } from './handover-retry.ts'
 import type { Decision } from './reach.ts'
 import { failureReason } from './reasons.ts'
+import { startWhy } from './start-why.ts'
 import * as W from './thread-offer-words.ts'
 import { shownLine } from './update-resend.ts'
 
@@ -70,7 +71,7 @@ export const parkable = (n: Notification): boolean =>
   // an owner's answer on a card; not the notice that a card expired (the owner answered nothing: it is handled as before)
   (n.meta.kind === 'card_action' && n.meta.card_action !== 'expired')
 
-/** Why a session did not take a message, for its card: the folder its start did not find (while there is still none), else the reason code (`code`, or the failure's own). */
+/** Why a session did not take a message, for its card: the folder its start did not find (while there is still none), why else it did not start, else the reason code (`code`, or the failure's own). */
 export function failedWhy(
   r: { ctx: BridgeContext; workers: { read(): WorkersFileT | null } },
   thread: string,
@@ -79,6 +80,8 @@ export function failedWhy(
   const e = r.workers.read()?.threads[thread]
   const folder = goneFolder(e)
   if (e && folder !== null && !folderIsBack(r.ctx, thread, e)) return W.folderReason(folder)
+  if (folder === null && e?.state === 'failed' && e.error?.code === 'start_failed')
+    return W.startReason(startWhy(e.error.detail))
   // a screen the supervisor flagged as one Talos does not type into names Restart, as it does for a message that waited out its claim time
   return offerReason(r.workers.read(), thread, W.codeReason(code ?? (e ? failureReason(e) : 'worker_unavailable')))
 }
@@ -802,11 +805,15 @@ export class ThreadOffers {
     return card
   }
 
-  /** The words for a group whose card cannot be built: once, in the thread (never silent). */
+  /**
+   * The words for a group with no card: once, in the thread (never silent). Known by its oldest message, so another message that waits for the
+   * same reason adds no second line. The line about a group named by all its messages is an earlier build's.
+   */
   private plainOnce(g: Group, name: string): null {
-    const key = `thread_offer_plain:${g.ids.join(',')}:${g.reason}`
+    const key = `thread_offer_plain:${g.ids[0]}:${g.reason}`
     const { ctx } = this
-    if (ctx.store.kvGet(key) !== undefined) return null
+    if (ctx.store.kvGet(key) !== undefined || ctx.store.kvGet(`thread_offer_plain:${g.ids.join(',')}:${g.reason}`))
+      return null
     ctx.store.kvSet(key, String(ctx.clock.now()))
     postSystemNotice(ctx, W.plainLine(name, g.reason, g.cardTap), { thread: threadRef(ctx, g.thread) }).catch((e) =>
       ctx.log.warn('thread offer line not posted', { error: (e as Error).message }),

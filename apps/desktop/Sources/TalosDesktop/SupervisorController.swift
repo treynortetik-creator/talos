@@ -453,7 +453,7 @@ final class SupervisorController: ObservableObject {
     status = supervisor.status
     switch e {
     case .needsYou(let n):
-      notice = "\(SupervisorNotice.needsYou): \(Self.describe(n, popup: status.safetyDialog != nil))"
+      notice = "\(SupervisorNotice.needsYou): \(Self.describe(n, popup: status.askHasPopup))"
       needsYouEventNotice = notice
     case .openSignIn:
       // shown, never forced on the owner: no activation, no key, and no login is started until he clicks (`showSignIn(startNow: false)`)

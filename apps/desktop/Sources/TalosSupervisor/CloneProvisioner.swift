@@ -366,7 +366,7 @@ public struct CloneProvisioner: Sendable {
     if let pnpm = config.pnpm {
       installer = [pnpm, "install", "--frozen-lockfile", "--config.confirm-modules-purge=false"]
     } else if let bun = config.bun {
-      installer = [bun, "install", "--frozen-lockfile", "--ignore-scripts"]  // same as scripts/install-js.sh
+      installer = [bun, "install", "--frozen-lockfile", "--ignore-scripts", "--filter=@talos-app/bridge"]  // same as scripts/install-js.sh
     } else {
       return fail(.dependencies, "Neither pnpm nor bun was found, and Talos's packages need one. Press Retry; if it keeps failing, reinstall Talos.")
     }

@@ -83,7 +83,7 @@ const planned = (opts: object) => {
     return { thread, refused: plan.refused.detail, deny: [], allow: [], prompt: '', memory: null, shells: [] }
   const s = JSON.parse(plan.settingsJSON)
   const prompt = readFileSync(at('.talos/workers/site/system-prompt.md'), 'utf8')
-  const shells = [plan.launch.env, s.env].map((e) => e.CLAUDE_CODE_SHELL)
+  const shells = [plan.launch.env, s.env].map((e) => e.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR && e.CLAUDE_CODE_SHELL)
   return { thread, deny: s.permissions.deny, allow: s.permissions.allow, prompt, memory: s.autoMemoryEnabled, shells }
 }
 

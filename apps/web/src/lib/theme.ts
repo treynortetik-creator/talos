@@ -1,7 +1,7 @@
 // Appearance: System / Light / Dark, and Text size. "System" removes the override so tokens.css follows prefers-color-scheme.
 // Text size sets the root font size (a percentage, so the browser's own default still counts): tokens and Tailwind spacing
 // are rem, so the whole app scales with it. Both are device settings, like light/dark: never sent anywhere (audit D53).
-// The stock theme further down (talos | paper | hearth | iris | harbor) is the exception: it is a setting of the owner's config.
+// The stock theme further down (an id of STOCK_THEME_IDS, or a custom one) is the exception: it is a setting of the owner's config.
 import {
   DEFAULT_THEME,
   STOCK_THEME_IDS,

@@ -37,6 +37,10 @@ export const MEMORY_TEXT = {
   reload: 'Show the new one',
   start: 'Only the start of this note is shown. It is very long.',
   more: 'Show more',
+  ask: 'Ask about this note',
+  askWhere: 'Which thread?',
+  askHint: 'The note goes into its message box. You write your question there.',
+  close: 'Close',
   nyx: 'Nyx',
 } as const
 

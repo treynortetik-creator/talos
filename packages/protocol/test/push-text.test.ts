@@ -59,7 +59,7 @@ describe('push', () => {
       )
     })
 
-    it('property: random text in message/card/sender fields never appears in the output', () => {
+    it('property: random text in message/card/sender/subject fields never appears in the payload or the APNs body', () => {
       let seed = 0x9e3779b9
       const rnd = () => {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -75,43 +75,6 @@ describe('push', () => {
         'device_pinned',
         'bridge_key',
         'storage_full',
-      ] as const
-      for (let n = 0; n < 500; n++) {
-        const text = `zz${Array.from({ length: 12 + Math.floor(rnd() * 40) }, () => alphabet[Math.floor(rnd() * alphabet.length)]).join('')}zz`
-        const intent = {
-          template: templates[n % templates.length],
-          thread_id: n % 2 ? 'general' : undefined,
-          // fields a careless caller might try to smuggle in; the type has nowhere for them
-          text,
-          message_text: text,
-          title: text,
-          card_title: text,
-          sender: text,
-          subject: text,
-          summary: text,
-        } as unknown as PushIntent
-        const json = JSON.stringify(buildPushPayload(intent, config))
-        expect(json).not.toContain(text)
-        expect(json).not.toContain(text.slice(2, 14))
-      }
-    })
-  })
-
-  describe('buildApnsBody (WP-I5)', () => {
-    it('property: random text in message/card/sender/subject fields never reaches the APNs body', () => {
-      let seed = 0x1234567
-      const rnd = () => {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-        return seed / 2 ** 32
-      }
-      const alphabet =
-        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <>"\'&;:/\\\u00e9\u4e2d\ud83d\ude00'
-      const templates = [
-        'reply',
-        'needs_you',
-        'overnight',
-        'session_stopped',
-        'device_pinned',
         'schedule_failed',
         'mac_back',
       ] as const
@@ -121,19 +84,25 @@ describe('push', () => {
           template: templates[n % templates.length],
           thread_id: n % 2 ? 'general' : undefined,
           card_id: n % 3 ? CARD : undefined,
+          // fields a careless caller might try to smuggle in; the type has nowhere for them
           text,
           message_text: text,
           title: text,
           card_title: text,
           sender: text,
           subject: text,
+          summary: text,
         } as unknown as PushIntent
-        const json = JSON.stringify(buildApnsBody(buildPushPayload(intent, config)))
-        expect(json).not.toContain(text)
-        expect(json).not.toContain(text.slice(2, 14))
+        const payload = buildPushPayload(intent, config)
+        for (const json of [JSON.stringify(payload), JSON.stringify(buildApnsBody(payload))]) {
+          expect(json).not.toContain(text)
+          expect(json).not.toContain(text.slice(2, 14))
+        }
       }
     })
+  })
 
+  describe('buildApnsBody (WP-I5)', () => {
     it('only a card push with a card id gets the Approve category; everything else is Open', () => {
       const cat = (i: PushIntent) => buildApnsBody(buildPushPayload(i, config)).aps.category
       expect(cat({ template: 'needs_you', card_id: CARD })).toBe('TALOS_CARD')

@@ -1,11 +1,14 @@
 // talos-app doctor's memory search row: semantic search is on by default for a new agent, but its setup downloads a venv and
 // a model and can fail (no network, no Python 3.10+). The install says so once; this row keeps saying it, with the one
 // command that sets it up again, in the doctor and in the Windows tray's Check Talos. Search still works without it (grep).
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Check } from './doctor-checks.ts'
 import { indexStatus } from './memory/index-status.ts'
+
+/** How long a search that is still to come is no reason to warn: a Mac may be on battery for days. */
+const SEARCH_LATER_MS = 7 * 24 * 3600_000
 
 /**
  * The row for `agentDir`, or undefined when it is not a Talos agent folder (no kit memory scripts there). A warning only for
@@ -37,6 +40,14 @@ export function memorySearchCheck(
       }
     return { level: 'ok', name: 'memory search', detail: 'semantic search is set up (grep and meaning)' }
   }
+  // a new install leaves the setup for after the first answer (kit/scripts/memory/refresh-index.sh): a warning only when it takes too long
+  const later = statSync(join(agentDir, '.index', '.search-later'), { throwIfNoEntry: false })
+  if (later && Date.now() - later.mtimeMs < SEARCH_LATER_MS)
+    return {
+      level: 'ok',
+      name: 'memory search',
+      detail: 'grep and links for now; semantic search is set up by itself soon, not on battery',
+    }
   // an agent installed before search was the default never asked for it: off, said plainly, not a warning
   if (!existsSync(join(agentDir, '.index', '.wanted')))
     return {
