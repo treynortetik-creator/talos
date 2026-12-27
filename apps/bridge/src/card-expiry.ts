@@ -92,9 +92,10 @@ export class CardExpiry {
     const row = ctx.ledger.get(id)
     if (!row) return
     const now = ctx.clock.now()
+    const told = (reason === 'expired' && ctx.permission.onCardRanOut(id)) || reason
     this.forget(id)
     ctx.transport
-      .sendDurable(cardUpdateFrame(now, { card_id: id, state: 'expired', reason }))
+      .sendDurable(cardUpdateFrame(now, { card_id: id, state: 'expired', reason: told }))
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     if (row.binding.kind === 'permission') return // the agent never hears about a permission card
     if (row.binding.kind === 'secret') return // nor about a private card: its waiting tool call was told by forget()

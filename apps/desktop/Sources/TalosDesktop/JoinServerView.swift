@@ -182,11 +182,17 @@ struct JoinServerContent: View {
     }
   }
 
+  /// The server of the invite in the field, for the request to the IT team.
+  private var invitedHost: String? { if case .ready(let p) = model.screen.reading { return p.host } else { return nil } }
+
   private func refused(_ why: String) -> some View {
     VStack(spacing: 14) {
       sentence(why)
-      Button(JoinCopy.tryAgain) { model.send(.tryAgain) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier("join-try-again")
+      HStack(spacing: 12) {
+        if let ask = JoinCopy.forIT(why, host: invitedHost) { CopyForIT(ask: ask).buttonStyle(PillStyle(kind: .outline)) }
+        Button(JoinCopy.tryAgain) { model.send(.tryAgain) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+          .accessibilityIdentifier("join-try-again")
+      }
     }
   }
 
@@ -205,6 +211,19 @@ struct JoinServerContent: View {
   private func sentence(_ s: String) -> some View {
     Text(s).font(OB.body(15)).textSelection(.enabled).foregroundStyle(OB.danger).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: 480).accessibilityIdentifier("join-sentence")
+  }
+}
+
+/// Puts the request for the company's IT team on the clipboard.
+struct CopyForIT: View {
+  let ask: String
+  @State private var copied = false
+  var body: some View {
+    Button(copied ? JoinCopy.copied : JoinCopy.copyForIT) {
+      SignInAction.copy(ask)
+      copied = true
+    }
+    .accessibilityIdentifier("copy-for-it")
   }
 }
 

@@ -40,7 +40,7 @@ actual meeting, ask it to prep you from the wiki: who is in the room, what is op
 with them, what changed recently. Watch whether it hops between notes, cites which
 ones, and tells you plainly what it does not know. Then go to the meeting.
 
-Afterwards, tell it everything the prep missed or got wrong, and watch the
+Afterward, tell it everything the prep missed or got wrong, and watch the
 corrections get filed.
 
 **Day 5 · Correct it on purpose.** Find something it does in a way you dislike.

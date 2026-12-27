@@ -309,6 +309,6 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
       () => ({ entry: subEntry(), log: supervisorLog().slice(-1500) }),
     )
     expect(subEntry()?.error).toMatchObject({ code: 'start_failed' })
-    expect(subEntry()?.error?.detail).toContain('the parent thread is not there any more')
+    expect(subEntry()?.error?.detail).toContain('the parent thread is not there anymore')
   }, 400_000)
 })

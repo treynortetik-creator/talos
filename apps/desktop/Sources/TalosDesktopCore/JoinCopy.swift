@@ -60,6 +60,19 @@ public enum JoinCopy {
   public static let rejoinButton = "Paste a new invite"
   public static let copyDetails = "Copy details"
   public static let copied = "Copied"
+  public static let copyForIT = "Copy for your IT team"
+  /// The request a sentence holds for the company's IT team (the words in quotes after "ask your IT team:"), with the server's address
+  /// when the sentence doesn't name it; nil when it holds none.
+  public static func forIT(_ line: String, host: String? = nil) -> String? {
+    // nothing answered: the sentence only offers the request (join-text.ts noAnswer), as a typing mistake looks the same
+    if line.hasSuffix("Copy a request for your IT team.") {
+      return host.map { "Please let this Mac reach \($0) on port 443, WebSocket included." }
+    }
+    guard let ask = line.range(of: "sk your IT team: \""), let end = line[ask.upperBound...].firstIndex(of: "\"") else { return nil }
+    let please = String(line[ask.upperBound..<end])
+    guard let host, !please.contains(host) else { return please }
+    return please + " (" + host + ")"
+  }
   public static let startedNote = "Your agent is stopped. Start it to connect to this server."
   public static let restartNote = "Restart your agent so it connects to this server."
   public static let restartButton = "Restart your agent"
@@ -104,7 +117,7 @@ public enum JoinCopy {
     [
       choiceTitle, choiceBody, title, firstRunTitle, firstRunBody, body, withoutInvite, fieldLabel, fieldHint, lost, confirm, joinButton, back,
       joining, joined, startButton, closeButton, tryAgain, switchButton, keepButton,
-      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
+      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, copyForIT, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
       oldServerLeftInPlace, oldServerStuck(folder: "~/.config/talos/app/app-old-2026-12-13"), startedNote, restartNote, restartButton, settingsButton,
       notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,
     ]

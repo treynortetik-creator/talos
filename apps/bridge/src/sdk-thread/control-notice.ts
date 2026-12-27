@@ -68,11 +68,11 @@ const NEXT = 'If its session has not started since, send a message to start it.'
 
 /** The line for a park that cancelled a start that waited, from what the park reports (held-start.ts). */
 const cancelledLine = (wake: ControlWake, { what, message }: CancelledStart) =>
-  `Talos cancelled this thread's waiting ${WAITED[what]} (${WAKE_REASON_TEXT[wake.reason]}). ${
+  `Talos canceled this thread's waiting ${WAITED[what]} (${WAKE_REASON_TEXT[wake.reason]}). ${
     message === 'goes on'
       ? 'A message was already waiting, so its session could still start for that message.'
       : message === 'cancelled'
-        ? `The start for a message that was already waiting was cancelled too. ${NEXT}`
+        ? `The start for a message that was already waiting was canceled too. ${NEXT}`
         : NEXT
   }`
 

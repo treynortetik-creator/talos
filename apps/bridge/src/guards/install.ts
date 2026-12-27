@@ -77,13 +77,19 @@ export function shellUnsafe(p: string): string | undefined {
 }
 
 /**
+ * Drops every variable bun itself reads: one can name code to load, or stop bun before the hook answers. By prefix, not by a list, so
+ * a newer bun's are gone too. `LC_ALL=C`: sed must not stop at bytes that are no text in the person's language.
+ */
+export const BUN_VARS_OFF = `unset BUN_OPTIONS $(/usr/bin/env | LC_ALL=C /usr/bin/sed -n 's/^\\(BUN_[A-Za-z0-9_]*\\)=.*/\\1/p')`
+
+/**
  * The hook's command line, one spelling for install and refresh. It fails closed only when it cannot start: when the pinned bun is
  * not an executable file or the checkout's cli.ts or bunfig.toml is gone, the shell prints the fixed deny (`GUARD_HOOK_GONE_JSON`) and exits 0, so
  * Claude Code blocks the call. When both are there the shell becomes the hook (`exec`), so its own answer, exit code and output are
  * exactly what they were: an allow, a deny, an exit 2, or a crash Claude Code treats as a non-blocking error. The hook runs outside the
  * sandbox, in the session's own folder, and bun reads that folder's `bunfig.toml` (a `preload` is code) and `.env` there: so it is
  * started with `--no-env-file` and `--config=<the checkout's apps/bridge/bunfig.toml>`, a file no session folder holds, and with
- * BUN_OPTIONS unset (it can carry `--preload=./file`).
+ * no BUN_ variable of the session's (`BUN_VARS_OFF`).
  */
 export function hookCommand(bun: string, checkout: string, rulesFile: string, sha: string): string {
   for (const p of [bun, checkout, rulesFile]) {
@@ -93,7 +99,7 @@ export function hookCommand(bun: string, checkout: string, rulesFile: string, sh
   const b = JSON.stringify(bun)
   const cli = JSON.stringify(join(checkout, 'apps', 'bridge', 'src', 'cli.ts'))
   const conf = JSON.stringify(bridgeBunfig(join(checkout, 'apps', 'bridge')))
-  return `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && unset BUN_OPTIONS && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${JSON.stringify(rulesFile)} --sha ${sha} || printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
+  return `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && ${BUN_VARS_OFF} && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${JSON.stringify(rulesFile)} --sha ${sha} || printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
 }
 
 /** The tools the hook is registered for (the PreToolUse matcher). */

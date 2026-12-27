@@ -9,7 +9,7 @@
 
 A **Schedules** tab in the Talos app that shows every scheduled job on the owner's Mac: name, schedule in plain words,
 next run, last run and its result, and on/off. It offers **Run now** and **Pause**, plus create, edit and delete.
-What the agent proposes, and every delete, goes through an **approve card**; a Save in the owner's own form is applied at once (S2.2). The owner can also tell the agent "every weekday at 07:30, summarise yesterday's commits into
+What the agent proposes, and every delete, goes through an **approve card**; a Save in the owner's own form is applied at once (S2.2). The owner can also tell the agent "every weekday at 07:30, summarize yesterday's commits into
 General"; the agent proposes a card, and one tap writes the job. At fire time the job is delivered into the **live
 Claude Code session** through the Talos channel. The agent hands the work to a sub-agent and posts the result.
 
@@ -156,7 +156,7 @@ converts naive times. `LocalDateTime` is used only for `once.at`.
 | `headless`                           | `false`      | `true` or absent | The launchd tick spawns `claude -p`. Never offered to the session.                                           | yes (explicit opt-in)                                                                                        |
 | `both`                               | `true`       | `true` or absent | The Chronos 0.2 meaning of `in_session:true`: session first, headless after grace.                           | read-only. Shown as "Session, with a background backup (set outside Talos)"; any edit must choose one runner |
 | invalid                              | `false`      | `false`          | Can never run. `validate` refuses it; the snapshot marks it `editable:false` with reason "Has no way to run" | no                                                                                                           |
-- `headless` absent means `true`, which keeps 0.2 behaviour for existing installs.
+- `headless` absent means `true`, which keeps 0.2 behavior for existing installs.
 - Restricted jobs, event-only jobs and command jobs are always `headless`.
 - The session-eligible set, as computed by `due --for session`, is `in_session && enabled && clock_on && !restricted
   && kind == 'claude'`. One-shots are eligible only when `session_runner == 'talos'`.
@@ -330,7 +330,7 @@ The interface is `SchedulerAdapter` in `packages/protocol/src/schedules-adapter.
      `schedule_conflict` otherwise;
    - for `update` and `adopt`, re-checks the current on-disk `content_hash` against the one bound in the card (N7). If
      the file changed again after the card was drawn, it refuses with `schedule_conflict` and writes nothing;
-   - writes the prompt bytes exactly, then the record (honouring `enabled`, `restricted`, `allowed_tools`,
+   - writes the prompt bytes exactly, then the record (honoring `enabled`, `restricted`, `allowed_tools`,
      `in_session`, `headless`);
    - writes `approved/<id>.json` for the new `content_hash` (N1);
    - recomputes the etag. All of this happens under the one lock.
@@ -550,7 +550,7 @@ the hub socket, scoped to the thread the connection proved:
   session itself claimed (`read_inbound`). A run main took after the deadline, another thread's run, a heartbeat wake and an
   unknown id answer `SKIP: …` / `not yours: …`. `schedule_run_start` is repeatable for the session's own open claim (it
   answers `GO` again, so a lost answer costs nothing); after the run is closed it answers `SKIP: already done`. A successful
-  `schedule_run_done` settles the router's claim, so a session that parks afterwards is not reported as having stopped.
+  `schedule_run_done` settles the router's claim, so a session that parks afterward is not reported as having stopped.
 - A request the hub cannot answer (no hub socket, a main bridge too old to know the request, no reply in 60 to 150 s depending on
   the tool) comes back as a failure that says the action may or may not have run and what to do next (for a start: check
   `schedules_list`, asking again is safe; for a propose: a card may be waiting, don't propose again until you've looked); it is
@@ -771,7 +771,7 @@ same checks and needs no second tap.
 - replaces several fire times with one, or changes `meta` (but see the mutes in S1.7).
 
 Everything else is `risk:'low'`: rename, description, time, days, catch-up, notify, result thread, switching memory off. Those can only narrow
-or move behaviour the owner already approved. `notify:'never'` stays low-risk, because failures always reach the app
+or move behavior the owner already approved. `notify:'never'` stays low-risk, because failures always reach the app
 (S3.6).
 
 With "Always allow schedule changes" on, an agent's low-risk change is applied without a card; a high-risk one never is, trust mode
@@ -782,7 +782,7 @@ changed fails closed.
 
 ### S8.3 Why some actions skip the card
 
-Pause, resume, turn off and run now only replay or narrow behaviour the owner already approved. They're still signed,
+Pause, resume, turn off and run now only replay or narrow behavior the owner already approved. They're still signed,
 so a relay can't trigger or block them. They must be fresh within 2 min and are rate limited. Run now is bounded by
 the claim and confirms when it already ran today or would replace today's run. `where:'session'` for a headless job is
 an owner choice, refused for restricted jobs (`schedule_read_only`).

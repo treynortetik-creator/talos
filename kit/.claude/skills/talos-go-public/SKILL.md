@@ -69,5 +69,5 @@ yours.**
   metadata, notebooks with saved output.
 - A zip or release asset is a second publish surface: scan it too.
 - Demo data is invented, not "anonymized" real data.
-- This skill is INSTRUCTED behaviour; what the script itself ENFORCES is: no change without `--yes-i-reviewed`, account
+- This skill is INSTRUCTED behavior; what the script itself ENFORCES is: no change without `--yes-i-reviewed`, account
   match, scan clean before a recreate, and README and LICENSE present.

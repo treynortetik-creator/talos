@@ -51,6 +51,7 @@ import {
   storedKeyOf,
   writeKeyFile,
 } from './keys.ts'
+import { blockedWhy, networkFetch, timeLimit } from './mac-network.ts'
 import { forgetMovedAway } from './moved-away.ts'
 import { askToTakeOver, type NewMacAsk, trustConnected } from './new-mac-ask.ts'
 import { preInviteRelease } from './relay/invite-cli.ts'
@@ -648,11 +649,11 @@ async function redeemInvite(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(REQUEST_MS),
+      signal: timeLimit(REQUEST_MS),
     })
     json = await readJsonCapped(res)
-  } catch {
-    return { ok: false, why: JOIN_WHY.unreachable } // the candidate stays: the relay may have enrolled it and the answer got lost
+  } catch (e) {
+    return { ok: false, why: blockedWhy(e, invite.host) ?? JOIN_WHY.noAnswer } // the candidate stays: the relay may have enrolled it and the answer got lost
   }
   if (res.status === 429) return { ok: false, why: JOIN_WHY.tooMany }
   const r = json as { ok?: unknown; reason?: unknown } | null
@@ -709,7 +710,7 @@ async function joinLocked(
     return fail(e)
   }
   if (!key) return { ok: false, why: JOIN_WHY.setup }
-  const fetchFn = deps.fetch ?? fetch
+  const fetchFn = deps.fetch ?? networkFetch
   const asked = invite.ask ? await askToTakeOver(invite, key, invite.ask, fetchFn) : { devices: [] }
   if (typeof asked === 'string') return { ok: false, why: asked }
   const no = invite.ask ? null : await redeemInvite(p, invite, key, fetchFn, at, fresh)
@@ -917,7 +918,7 @@ export async function discardUnfinished(
         ensureKeyDirAt(p.bridgeKeyJoinDir)
         renameSync(swapPath(p), join(p.bridgeKeyJoinDir, `join.swap.discarded-${Date.now()}`))
       }
-      const proven = async () => !!key && !!url && (await relayAcceptsKey(url, key, deps.fetch ?? fetch))
+      const proven = async () => !!key && !!url && (await relayAcceptsKey(url, key, deps.fetch ?? networkFetch))
       if (state === 'junk') {
         // A marker nothing can verify never drives a key or address change: it is only moved aside, no server asked, whatever the state.
         moveAside()

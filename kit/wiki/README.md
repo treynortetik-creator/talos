@@ -22,7 +22,7 @@ supersedes: [[note]]   # optional, on the newer note
 ---
 ```
 
-`org` is your employer, or any organisation that is not a partner or vendor; `me.md`'s first link
+`org` is your employer, or any organization that is not a partner or vendor; `me.md`'s first link
 is usually one. The linter accepts more types than this list, but these are the ones to reach for.
 
 Then the content, with `[[links]]` woven through it, an `## Open questions`
@@ -96,7 +96,7 @@ URL it carried is dropped. The nightly dream cycle follows the same rule for the
 
 `people/` · `projects/` · `playbooks/` · `concepts/` · `meetings/` · `sources/`
 
-Optional: `partners/` — outside organisations you deal with. It shares the dossier pattern with
+Optional: `partners/` — outside organizations you deal with. It shares the dossier pattern with
 `people/` (see below); create it only if you actually have partners to track.
 
 Add folders when you have three notes that want one. Not before.

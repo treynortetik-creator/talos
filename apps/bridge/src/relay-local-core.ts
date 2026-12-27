@@ -17,6 +17,7 @@ import {
 import { dirname, join } from 'node:path'
 import type { CliIO } from './cli-main.ts'
 import type { TailscaleRunner } from './peer/tailscale-serve.ts'
+import { mayRun } from './test-run.ts'
 
 export const DEFAULT_PORT = 8787
 /**
@@ -135,6 +136,9 @@ export const BOOTOUT_UNDER_WAY = 36
 /** Runs a control program (launchctl) with a time limit; never throws. */
 export async function runCtl(cmd: readonly string[]): Promise<CtlResult> {
   try {
+    // a test may look at launchd, and change only a stand-in
+    if (cmd[0] === 'launchctl' && cmd[1] !== 'print' && !mayRun(Bun.which('launchctl') ?? '/'))
+      throw new Error('the real launchctl, in a test')
     const p = Bun.spawn([...cmd], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', timeout: 30_000 })
     const [stdout, stderr, code] = await Promise.all([
       new Response(p.stdout as ReadableStream).text(),

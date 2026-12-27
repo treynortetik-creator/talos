@@ -11,7 +11,7 @@ meanings, both are given; the context decides, and a report should say which it 
   the only session that reaches the relay. Docs often write it "Main".
 - **`main` (the branch)**: the git branch every change lands on. When a build doc says "red main" or "push to `main`", it
   means this one. Code font marks the branch; the session is plain "main" or "Main".
-- **thread**: one conversation lane in the app, with its own name, topic and colour. The main session answers it unless the
+- **thread**: one conversation lane in the app, with its own name, topic and color. The main session answers it unless the
   thread has its own session (`docs/THREADS.md`).
 - **sub-thread**: a thread that sits under one other thread (`parent_id`), one level deep (`docs/THREADS.md`, "Sub-threads").
 - **worker**: the interactive `claude` session the desktop supervisor runs for a thread that has "Own session" turned on. It

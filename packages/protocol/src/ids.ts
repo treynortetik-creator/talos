@@ -40,6 +40,10 @@ export const ViewId = z.string().regex(new RegExp(`^av_${ULID_BODY}$`))
 export const AppRequestId = z.string().regex(new RegExp(`^ar_${ULID_BODY}$`))
 /** An org page (docs/ORG-PAGES-SPEC.md): `pg_` + a ULID, minted by the relay at the first publish. */
 export const PageId = z.string().regex(new RegExp(`^pg_${ULID_BODY}$`))
+/** A list or note the agent made for the owner (widgets.ts): `wd_` + a ULID, minted by the Mac. */
+export const WidgetId = z.string().regex(new RegExp(`^wd_${ULID_BODY}$`))
+/** The key one phone's Home Screen widget reads those with: its public name, never the secret. */
+export const WidgetKeyId = z.string().regex(new RegExp(`^wk_${ULID_BODY}$`))
 /** = Claude Code's tool_use_id. Validated before it touches any file name. */
 export const CaptureId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)
 const URL_MAX = 2000
@@ -111,7 +115,7 @@ export const PageCursor = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/)
 export type ThreadIdT = z.infer<typeof ThreadId>
 export type IntegrationIdT = z.infer<typeof IntegrationId>
 
-export type IdPrefix = 'm' | 'c' | 'e' | 'md' | 'v' | 'sh' | 'd' | 'pg'
+export type IdPrefix = 'm' | 'c' | 'e' | 'md' | 'v' | 'sh' | 'd' | 'pg' | 'wd' | 'wk'
 
 /** One drop of a folder on the Mac app: random, made by that app and written down on its Mac, so no other device can name one. */
 export const FolderDropId = z.string().regex(/^[0-9A-F]{32}$/)

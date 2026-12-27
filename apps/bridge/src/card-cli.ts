@@ -295,8 +295,8 @@ export type CodeSink = { readonly ready: boolean; give(code: string): boolean }
 export const CODE_NEEDS_UPDATE =
   'To show a pairing code, the app or relay needs updating, so nothing was run. Update them, then ask your agent for a new card.'
 export const CODE_CREATED = 'Pairing code created'
-export const CODE_CANCELLED = "The code couldn't reach your device, so it was cancelled."
-export const CODE_UNREAD_CANCELLED = "The code couldn't be read, so it was cancelled."
+export const CODE_CANCELLED = "The code couldn't reach your device, so it was canceled."
+export const CODE_UNREAD_CANCELLED = "The code couldn't be read, so it was canceled."
 
 const hide = (s: string) => s.replace(/talos-link:\S+|whsec_\S+/g, '(hidden)')
 const RESULT_MAX = 500

@@ -1,10 +1,10 @@
 // WP-S1 acceptance: discovery, the read path, single-flight, timeouts and queues, "no scheduler", headless thread.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ScheduleSnapshot } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { startHarness } from '../helpers.ts'
 import {
   ChronosBox,
@@ -44,11 +44,10 @@ function wrapBin(box: ChronosBox, opts: { hang?: string; fail?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'talos-wrapbin-'))
   const log = join(dir, 'calls.log')
   const bin = join(dir, 'chronos')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!/bin/sh\necho "$@" >> '${log}'\n${opts.hang ? `if [ "$1" = api ] && [ "$2" = ${opts.hang} ]; then exec sleep 30; fi\n` : ''}${opts.fail ? `if [ "$1" = api ] && [ "$2" = ${opts.fail} ]; then echo '{"error":{"code":"registry_unreadable","message":"no","fields":[]}}'; exit 0; fi\n` : ''}exec '${box.bin}' "$@"\n`,
   )
-  chmodSync(bin, 0o755)
   const calls = (verb: string) =>
     (() => {
       try {

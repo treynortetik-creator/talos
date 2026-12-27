@@ -1,8 +1,9 @@
 // What the Chronos adapter's child process sees: a stand-in `chronos` writes its environment out. Also runnable as a script, so a test
 // can give this process a TZ for real without changing its own time zone (a bun test file cannot put that back).
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fakeProgram } from '../../../../packages/testkit/src/fake-program.ts'
 import { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
 
 /** The environment the adapter's child saw: a stand-in `chronos` that writes `env` out and prints a harmless answer. */
@@ -10,8 +11,7 @@ export async function childEnv(inherit?: Record<string, string>): Promise<Record
   const dir = mkdtempSync(join(tmpdir(), 'talos-adapter-identity-'))
   const out = join(dir, 'env.txt')
   const bin = join(dir, 'chronos')
-  writeFileSync(bin, `#!/bin/sh\n/usr/bin/env > '${out}'\necho '{}'\n`)
-  chmodSync(bin, 0o755)
+  fakeProgram(bin, `#!/bin/sh\n/usr/bin/env > '${out}'\necho '{}'\n`)
   const adapter = new ChronosAdapter({
     bin,
     timeoutMs: 20_000,

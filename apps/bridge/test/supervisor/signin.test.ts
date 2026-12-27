@@ -4,10 +4,10 @@
 // CLI about the code (it reads one line, and takes it only if it is the one it issued) and that keeps its own signed-in state.
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import {
   bunLoginPty,
   claudeAuthStatus,
@@ -30,7 +30,7 @@ function fakeClaude(): { claude: string; dir: string; signedIn: () => boolean; s
   const dir = mkdtempSync(join(tmpdir(), 'talos-signin-test-'))
   dirs.push(dir)
   const claude = join(dir, 'claude')
-  writeFileSync(
+  fakeProgram(
     claude,
     `#!/bin/sh
 STATE="${dir}/in"
@@ -50,7 +50,6 @@ fi
 exit 2
 `,
   )
-  chmodSync(claude, 0o755)
   return {
     claude,
     dir,
@@ -232,8 +231,7 @@ describe('the status check reads only what it understood', () => {
     const dir = mkdtempSync(join(tmpdir(), 'talos-signin-status-'))
     dirs.push(dir)
     const claude = join(dir, 'claude')
-    writeFileSync(claude, `#!/bin/sh\n${body}\n`)
-    chmodSync(claude, 0o755)
+    fakeProgram(claude, `#!/bin/sh\n${body}\n`)
     return claude
   }
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
@@ -401,7 +399,7 @@ describe("the status check runs in Main's own environment", () => {
   it('claude auth status sees the variables the sign-in was given (the tray token file Main gets)', async () => {
     const f = fakeClaude()
     // the stand-in records one variable of its environment when asked for status
-    writeFileSync(
+    fakeProgram(
       f.claude,
       `#!/bin/sh
 if [ "$1" = "auth" ] && [ "$2" = "status" ]; then echo "$TALOS_TEST_MARK" > "${f.dir}/status-env"; echo '{"loggedIn":false}'; exit 1; fi

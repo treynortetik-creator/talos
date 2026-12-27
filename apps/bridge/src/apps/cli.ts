@@ -69,7 +69,7 @@ function pickServer(cat: AppCatalogT, name: string) {
   const hits = cat.servers.filter(
     (s) => s.server === name || (at > 0 && s.server === name.slice(0, at) && s.source === name.slice(at + 1)),
   )
-  if (hits.length === 0) throw new Error(`no catalogued server called ${escapeForTerminal(name)}`)
+  if (hits.length === 0) throw new Error(`no cataloged server called ${escapeForTerminal(name)}`)
   if (hits.length > 1)
     throw new Error(
       `${escapeForTerminal(name)} matches more than one source; use name@source (${hits.map((h) => h.source).join(', ')})`,

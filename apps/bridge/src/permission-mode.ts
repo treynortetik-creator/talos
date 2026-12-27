@@ -87,7 +87,7 @@ export const PERMISSION_MODE_TEXT = {
   title: (mode: PermissionModeName) => `Allow the agent to switch to ${PERMISSION_MODE_LABEL[mode]}?`,
   summary: (mode: PermissionModeName) =>
     mode === 'bypass'
-      ? 'Nothing would ask first any more, and no permission cards would reach your phone. Talos restarts the agent when it has finished what it is doing. You can change it back on your Mac in Settings → This Mac → Permissions.'
+      ? 'Nothing would ask first anymore, and no permission cards would reach your phone. Talos restarts the agent when it has finished what it is doing. You can change it back on your Mac in Settings → This Mac → Permissions.'
       : 'The agent would run without routine prompts and ask for the rest. Talos restarts the agent when it has finished what it is doing. You can change it back on your Mac in Settings → This Mac → Permissions.',
   warning: (mode: PermissionModeName) =>
     mode === 'bypass'

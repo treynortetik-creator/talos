@@ -194,6 +194,8 @@ export const appFrames = {
       case 'agent.signin':
       // a message the agent has not read yet (frames-waiting.ts): listed, edited or withdrawn on the Mac, never stored here
       case 'waiting.request':
+      // one list the agent made (protocol widgets.ts): read or ticked on the Mac
+      case 'widget.request':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
         return this.ephemeral.onRequest(a.id, frame, raw)
       // A private card's sealed password or key (protocol secret-card.ts): signed, sent on to the Mac only while it is connected, answered

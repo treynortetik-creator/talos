@@ -107,7 +107,7 @@ export const SDK_STOP_LINE = {
 
 /** Why a turn of another agent than Claude failed, as its driver says it (chatgpt/driver.ts): a fixed word, and when a used-up plan goes on (in seconds). */
 export type AgentStop = {
-  why: 'limit' | 'signed_out' | 'too_long' | 'busy'
+  why: 'limit' | 'signed_out' | 'too_long' | 'busy' | 'unasked'
   resets_at?: number | undefined
 }
 function agentStopLine(s: AgentStop, agent: string, who: string, nowMs: number, zone?: string): string {
@@ -121,6 +121,8 @@ function agentStopLine(s: AgentStop, agent: string, who: string, nowMs: number, 
       return notSignedInLine(who)
     case 'too_long':
       return `${agent} stopped early. ${CONTEXT_WINDOW_FULL_ERROR}`
+    case 'unasked':
+      return `${who} did something without asking you first, so Talos stopped it. Look at what it changed before you write here again.`
     case 'busy':
       return `${agent} stopped: ${who} has too much to do right now. Send a message in a few minutes to carry on.`
   }

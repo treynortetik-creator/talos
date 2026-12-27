@@ -15,7 +15,9 @@ import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DISK_LOW_BYTES, type Frame, type HealthBeatT, type MainStateT, mainBeatOf, newUlid } from '@talos-app/protocol'
 import { readInstallStatus } from '../claude-install-status.ts'
+import { companyRule } from '../company-rules.ts'
 import type { BridgeContext } from '../context.ts'
+import { agentDirFromEnv } from '../last-good.ts'
 import { macUpdateBeat } from '../mac-update.ts'
 import { mediaByAge } from '../media-retention.ts'
 import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
@@ -74,11 +76,19 @@ export class HealthMonitor implements HealthService {
   private lastSentAt = Number.NEGATIVE_INFINITY
   private lastKey = ''
   private fts5: boolean | null = null
+  /** The company rule found at the last look, and when that look was (none yet: due at once). */
+  private rule: string | null = null
+  private ruleAt = Number.NEGATIVE_INFINITY
   private disk: { at: number; free: number | null } | null = null
 
   constructor(
     private readonly ctx: BridgeContext,
-    private readonly dep: { connected: () => boolean; freeBytes?: () => number | null },
+    private readonly dep: {
+      connected: () => boolean
+      freeBytes?: () => number | null
+      /** The company rule that stops Talos here, as one sentence, or null. */
+      companyRule?: () => Promise<string | null>
+    },
   ) {
     this.startedAt = ctx.clock.now()
   }
@@ -116,6 +126,7 @@ export class HealthMonitor implements HealthService {
 
   private tick(): void {
     this.observeMod()
+    this.lookAtRules()
     if (!this.dep.connected()) {
       this.lastKey = '' // a reconnect starts with a fresh beat (onReady), whatever changed meanwhile
       return
@@ -160,6 +171,26 @@ export class HealthMonitor implements HealthService {
     return this.kvSeen.seen
   }
 
+  /** A company's rules can change while Talos runs: looked at again every minute. */
+  private lookAtRules(): void {
+    const now = this.ctx.clock.now()
+    if (now - this.ruleAt < BEAT_EVERY_MS) return
+    this.ruleAt = now
+    const look =
+      this.dep.companyRule ??
+      (() =>
+        companyRule({
+          env: process.env,
+          cwd: agentDirFromEnv(process.env) ?? this.ctx.env.home,
+          how: { via: 'inside' }, // this bridge runs, so no rule keeps it out
+        }))
+    void look()
+      .then((rule) => {
+        this.rule = rule
+      })
+      .catch(() => {})
+  }
+
   /** Free bytes, read at most every 30 s (null = unreadable: the field is then left out, never guessed). */
   private freeBytes(): number | null {
     const now = this.ctx.clock.now()
@@ -199,7 +230,7 @@ export class HealthMonitor implements HealthService {
       ...(mac ? { mac_update: mac } : {}),
       ...this.relayDeclaredField(),
       ...this.mainField(),
-      ...this.accountField(),
+      ...this.ruleOr(this.accountField()),
       ...this.claudeInstallField(),
     }
   }
@@ -225,6 +256,11 @@ export class HealthMonitor implements HealthService {
     } catch {
       return {}
     }
+  }
+
+  /** A company rule that stops Talos is shown in place of the account's own problem. */
+  private ruleOr(own: { account?: NonNullable<HealthBeatT['account']> }) {
+    return this.rule ? { account: { plan_label: own.account?.plan_label ?? null, problem: this.rule } } : own
   }
 
   /** The install of Claude the owner started here (run/claude-install.json): phase and reason, only while it is fresh. */

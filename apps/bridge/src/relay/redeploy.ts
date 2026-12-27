@@ -37,11 +37,11 @@ export const appDetail = (detail: string | undefined): string | undefined =>
   detail ? plainLine(detail).slice(0, 120) || undefined : undefined
 
 const TOKEN_MISSING =
-  "the Railway token is not in this computer's key store any more. Run talos-app relay connect again (in a terminal)."
+  "the Railway token is not in this computer's key store anymore. Run talos-app relay connect again (in a terminal)."
 const TOKEN_FIXES: Record<RelayRedeployErrorCodeT, string> = {
   ...FIXES,
   not_signed_in: 'Railway refused the saved token; make a new one and run talos-app relay connect',
-  not_found: "Railway can't find the relay service any more",
+  not_found: "Railway can't find the relay service anymore",
 }
 const cut = (s: string): string => s.replace(/[.\s]+$/, '').slice(0, 160)
 

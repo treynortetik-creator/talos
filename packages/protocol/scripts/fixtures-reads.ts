@@ -35,6 +35,34 @@ export function waitingFixtures({ env, ulid, owner }: FixtureHelpers): {
     items: [{ message_id: `m_${ulid(238)}`, editable: true }],
     outcome: 'done',
   }
+  // a list the agent made: ticked by the owner, answered, and told to every app
+  const widget = {
+    id: `wd_${ulid(910)}`,
+    title: 'Packing for Friday',
+    elements: [{ type: 'list', items: [{ text: 'Passport', done: true, at: '2026-11-01T18:01:00.000Z' }] }],
+    thread_id: 'general',
+    created_at: '2026-11-01T18:00:00.000Z',
+    updated_at: '2026-11-01T18:01:00.000Z',
+  }
+  signed['widget.request'] = {
+    ...env('widget.request', 911),
+    request_id: ulid(912),
+    widget_id: widget.id,
+    ticks: [{ element: 0, item: 0, text: 'Passport', done: true }],
+    ...owner,
+  }
+  unsigned['widget.result'] = { ...env('widget.result', 913), request_id: ulid(912), widget }
+  unsigned['widget.state'] = {
+    ...env('widget.state', 914),
+    ids: [widget.id],
+    widget,
+    runs: [{ at: '2026-11-02T01:00:00.000Z', name: 'Plan for tomorrow' }],
+  }
+  unsigned['widget.ticks'] = {
+    ...env('widget.ticks', 915),
+    widget_id: widget.id,
+    ticks: [{ element: 0, item: 0, text: 'Passport', done: true, at: '2026-11-01T18:01:00.000Z' }],
+  }
   return { unsigned, signed }
 }
 

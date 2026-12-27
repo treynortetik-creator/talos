@@ -14,7 +14,7 @@ Implement the requested change and test the affected behavior.
 | App screens                             | `apps/web/src/features/<name>`; the socket client is `apps/web/src/lib/socketClient.ts`                                   |
 | Error reports (problems)                | `docs/ERRORS.md`; `packages/protocol/src/problems.ts`, `apps/web/src/features/problems`, `apps/bridge/src/problems`       |
 | Settings screen                         | `apps/web/src/features/settings`                                                                                          |
-| A theme token (colour, font, radius)    | `apps/web/src/theme/tokens.css`. Setting, card kind, tool: `docs/CUSTOMIZE.md`                                            |
+| A theme token (color, font, radius)     | `apps/web/src/theme/tokens.css`. Setting, card kind, tool: `docs/CUSTOMIZE.md`                                            |
 | Webhook sources (Gmail, GitHub, ...)    | `packages/integrations/src/<name>`, user docs in `docs/integrations`                                                      |
 | Fakes and contract tests                | `packages/testkit/src`                                                                                                    |
 | Mac menu-bar app                        | `apps/desktop/Sources`                                                                                                    |

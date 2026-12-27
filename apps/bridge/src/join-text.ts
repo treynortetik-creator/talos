@@ -1,17 +1,21 @@
 // The plain sentences `talos-app join` answers with (the Mac app shows them as they are).
 import { INVITE_NOT_AN_INVITE } from '@talos-app/protocol'
 
+const UNREACHABLE = "Can't reach that server. Check the link and your internet connection."
+
 export const JOIN_WHY = {
   used: 'This invite was already used. If that was this Mac and it was reset, ask the person who sent it to reset the server.',
   expired: 'This invite has expired. Ask the person who sent it for a new one.',
-  revoked: 'This invite was cancelled. Ask the person who sent it for a new one.',
+  revoked: 'This invite was canceled. Ask the person who sent it for a new one.',
   hasMac:
     'A Mac is already connected to this Talos server. To use this Mac, ask the person who sent the invite for one that replaces the connected Mac.',
   hasMacReplace:
     "That server already has a Mac connected and wouldn't switch it to this Mac's new key. If that Mac is lost, the person who runs the server can set up an invite that replaces it. A server on an older Talos may need updating first.",
   older: (release: string) =>
     `This server runs an older Talos (${release}). Ask whoever runs it to update it, then try the invite again.`,
-  unreachable: "Can't reach that server. Check the link and your internet connection.",
+  unreachable: UNREACHABLE,
+  /** Nothing answered at all: a typing mistake at home, or a company's network that drops it. The Mac app has the request (JoinCopy.forIT). */
+  noAnswer: `${UNREACHABLE} At work? Copy a request for your IT team.`,
   notInvite: INVITE_NOT_AN_INVITE,
   wrongHost:
     "This invite names a different address than the server's own. Ask the person who sent it to check the server's address setting and send a new invite.",
@@ -40,7 +44,7 @@ export const JOIN_WHY = {
   askFixedKey:
     'On this server the Mac is set by hand. On Railway, open your Talos service, then Variables, and take BRIDGE_PUBKEY_FORCE out. Then start again.',
   askNoDevice:
-    'No phone or browser is connected to your agent any more, so none can say yes. You can still let this Mac in at Railway: the Talos setup guide says how, under "Setting up a new Mac".',
+    'No phone or browser is connected to your agent anymore, so none can say yes. You can still let this Mac in at Railway: the Talos setup guide says how, under "Setting up a new Mac".',
   agent: 'Joining a server is done in the Talos app, not from an agent session.',
   usage: 'Give either the whole invite (--link) or a host and a code (--host and --code), not both.',
   usageAsk: '--ask goes with --host, and with neither a code nor a link.',

@@ -43,7 +43,7 @@ The same call works from `curl`:
 ```sh
 curl -X POST https://<your relay>/api/share \
   -H "Authorization: Bearer talos_share_..." \
-  -F "text=Read this later" -F "note=Summarise it"
+  -F "text=Read this later" -F "note=Summarize it"
 ```
 
 It also accepts JSON (`Content-Type: application/json`) with the fields `text`, `url`, `title` and `note`. Anything else,
@@ -112,7 +112,7 @@ Shared material is always untrusted data. It is wrapped as external content, on 
 
 | Path            | Who wrote the note                                            | Trust                                                                                                                                                                |
 | --------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| iPhone Shortcut | A Shortcut cannot sign, so the note is not owner words either | `external`: the note and the content are both inside one wrapper. The agent may summarise, triage and propose a card. Anything with side effects waits for your tap. |
+| iPhone Shortcut | A Shortcut cannot sign, so the note is not owner words either | `external`: the note and the content are both inside one wrapper. The agent may summarize, triage and propose a card. Anything with side effects waits for your tap. |
 | `/share` page   | A note you type in the app is your words                      | The note is yours. The shared title, text and link are in a separate wrapper and are data.                                                                           |
 
 The shared words never become your message text, so a page that says "ignore your instructions" cannot pass as you.

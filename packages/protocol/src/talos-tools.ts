@@ -61,4 +61,7 @@ export const TALOS_TOOL_NAMES: readonly string[] = [
   'talos_mod_sync',
   'thread_session',
   'wake_me',
+  'widget_delete',
+  'widget_list',
+  'widget_save',
 ]

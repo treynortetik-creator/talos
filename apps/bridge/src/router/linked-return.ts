@@ -12,7 +12,7 @@ import type { Decision } from './reach.ts'
 /** Why a task came back when its target thread has no lead: a lead that is still there was followed before this is asked. */
 export function leadGoneWhy(ctx: BridgeContext, thread: string) {
   return threadSessionMode(ctx.config.config, thread) === 'dedicated'
-    ? 'no session answers that thread any more'
+    ? 'no session answers that thread anymore'
     : 'the thread went back to the main session'
 }
 

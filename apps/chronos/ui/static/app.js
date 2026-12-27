@@ -662,7 +662,7 @@
     ["", "Default (no override)", "Whatever the claude command picks on this Mac (or the global model in config.json, if you set one). The right pick when you have no reason to choose."],
     ["opus", "Opus (latest)", "The strongest tier: synthesis, multi-source research, anything where a wrong call costs you. Slowest and the most expensive."],
     ["sonnet", "Sonnet (latest)", "Faster and cheaper than the top tier. Right for checklists, file shuffling, housekeeping sweeps, summaries of data you hand it, and anything with a clear recipe."],
-    ["custom", "A specific model id", "Pin an exact version such as claude-sonnet-5-5 so a model upgrade never changes this job's behaviour. An install can forbid some models with model_denylist in config.json."]
+    ["custom", "A specific model id", "Pin an exact version such as claude-sonnet-5-5 so a model upgrade never changes this job's behavior. An install can forbid some models with model_denylist in config.json."]
   ];
   function tabModel(j, body) {
     var cur = j.model || "";
@@ -688,7 +688,7 @@
     }
     body.appendChild(h("div", { class: "panel" },
       h("div", { class: "panel-head" }, h("h3", { text: "Model for this job" })),
-      h("p", { class: "hint", text: "Chronos passes --model to every run of this job, clock or event. Leave it on Default to keep the current behaviour." }),
+      h("p", { class: "hint", text: "Chronos passes --model to every run of this job, clock or event. Leave it on Default to keep the current behavior." }),
       h("div", { class: "formgrid" }, h("label", { class: "f" }, "Model", sel, idIn)),
       h("div", { style: "margin-top:16px" }, meaning),
       h("p", { class: "hint", text: "The Usage tab shows what each model actually cost per run (list-price equivalents). Compare a job on two models before you commit to the cheaper one." }),

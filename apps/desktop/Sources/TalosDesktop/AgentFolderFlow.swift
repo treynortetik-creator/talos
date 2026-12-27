@@ -60,7 +60,8 @@ final class AgentFolderFlow: ObservableObject {
     /// What fetches the Talos code when there is no stamped clone and no record. nil config: nothing can be fetched.
     var provision: @Sendable () -> CloneProvisioner.Config? = {
       let home = NSHomeDirectory()
-      let env = LoginShellEnv.build(shellEnv: LiveSystem().loginShellEnv() ?? ProcessInfo.processInfo.environment, overrides: [:])
+      let env = MacProxy.adding(
+        to: LoginShellEnv.build(shellEnv: LiveSystem().loginShellEnv() ?? ProcessInfo.processInfo.environment, overrides: [:]))
       let exec = FileManager.default.isExecutableFile
       var c = CloneProvisioner.Config(
         version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -94,12 +95,13 @@ final class AgentFolderFlow: ObservableObject {
       let home = NSHomeDirectory()
       d.makeUpgrader = {
         let ctx = sup.mainClaudeContext()
+        let env = MacProxy.adding(to: ctx.env)
         let log: @Sendable (String) -> Void = { DesktopLog.setup($0) }
         var installer = ClaudeInstaller(
-          env: ctx.env, home: home, workDir: AutoSetup.appFolder(home: home), scriptPath: Bundle.main.path(forResource: "claude-install", ofType: "sh"))
+          env: env, home: home, workDir: AutoSetup.appFolder(home: home), scriptPath: Bundle.main.path(forResource: "claude-install", ofType: "sh"))
         installer.log = log
         return ClaudeUpgrader(
-          env: ctx.env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer,
+          env: env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer,
           lockPath: AutoSetup.appFolder(home: home) + "/claude-update.lock", log: log)
       }
       // install.sh asks `command -v claude`: it must see the claude the agent will launch (nothing else about the PATH changes)
@@ -124,7 +126,8 @@ final class AgentFolderFlow: ObservableObject {
       // the app's own bun and tmux are on the PATH last; with no pnpm the installer uses bun (TALOS_JS_RUNTIME), and no git hook
       // installer runs (it would run git, which on a Mac without the developer tools opens Apple's install dialog)
       var e = BundledTools.jsRuntimeEnv(
-        LoginShellEnv.build(shellEnv: LiveSystem().loginShellEnv() ?? ProcessInfo.processInfo.environment, overrides: [:]))
+        MacProxy.adding(
+          to: LoginShellEnv.build(shellEnv: LiveSystem().loginShellEnv() ?? ProcessInfo.processInfo.environment, overrides: [:])))
       e["TALOS_NO_HOOKS"] = "1"
       if let p = BundledTools.appending(toPath: e["PATH"], dir: NSHomeDirectory() + "/.local/bin") { e["PATH"] = p }
       return e

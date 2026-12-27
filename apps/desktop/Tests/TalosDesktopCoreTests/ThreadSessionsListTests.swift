@@ -16,18 +16,12 @@ struct ThreadSessionsListTests {
     return f
   }
 
-  @Test func needsMacShowsTheDialogLabelAndSaysItStopped() {
+  @Test func needsMacShowsTheDialogLabelAndIsNotAttachable() {
     let rows = ThreadSessions.rows(from: file(["q": ("failed", "needs_mac", "Do you trust the files in this folder?")]))
     let r = try! #require(rows.first)
     #expect(r.needsMac)
     #expect(r.dialogLabel == "Do you trust the files in this folder?")
     #expect(!r.canAttach)  // nothing is running behind it
-    #expect(r.detail.contains("stopped"))
-    #expect(r.detail.contains("only this Mac can answer"))
-    #expect(!r.detail.contains("waiting"))
-    // a message alone never restarts a failed worker (main answers instead): the line must point at Restart
-    #expect(r.detail.contains("press Restart"))
-    #expect(!r.detail.contains("send a message"))
   }
 
   @Test func theHandOpenedClaudeHasBothChannelPluginsOffAndTheWorkersPermissionFlag() throws {

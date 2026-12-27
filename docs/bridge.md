@@ -143,7 +143,7 @@ never asked. Restoring the last good setup is done at the Mac only, from the Tal
   carries `proof` (`AgentRequestProof`): the exact bytes the owner's device signed. `restart_main` writes none; it adds `why` (at most 80 characters) and, from a thread's lead, `by_thread`.
 - Only the proof decides who asked. The Mac app checks it itself (`RestartProofCheck`): a device paired and not revoked in
   `devices.json` (`DeviceKeys.pinnedKey`, the dialog answers' own check), the P-256 `talos-owner/v1` signature over the
-  signed bytes, that those bytes are exactly one `agent.recover` in its JCS form (the Mac's own canonicaliser, tested against
+  signed bytes, that those bytes are exactly one `agent.recover` in its JCS form (the Mac's own canonicalizer, tested against
   canonical.ts on shared vectors), signed no more than 5 minutes ago, after the app started, and never used before. Such a request restarts as the owner asked, whatever the restart check says. It is not a wall: devices.json is writable by anything running as you.
 - Every other request is an agent's. The app runs the restart check again when it reads one: on a no nothing restarts, the file is deleted and `last` records why. A request whose proof does not verify is refused, and the owner gets one fixed line.
 - The gap is per asker. The owner's (proved) request is held only to the last OWNER request acted on, so the owner can always restart
@@ -247,6 +247,12 @@ tokens:
   connected or the cause is not known yet. After a drop the bridge asks the relay's `/healthz` once and combines the answer with how the
   connection ended (`apps/bridge/src/relay-reachability.ts` lists the causes). `reason` and `fix` are fixed sentences: no address, key or
   error text. The Mac app and `talos-app doctor` show them.
+- On a company network the bridge connects directly first and uses the proxy in the Mac's network settings when that fails
+  (`apps/bridge/src/mac-network.ts`). When the settings name a proxy, it first asks `/healthz` which way answers, once, before
+  its first connection or its first change on the server. With `HTTPS_PROXY` set, that is the proxy the live connection turns to, and other requests
+  use it as Bun does. The bridge trusts the certificates the Mac trusts; when
+  that list changes while a certificate blocks the server, it restarts itself once, with no session in a turn. An automatic proxy file (PAC) and a proxy password in
+  the Mac's settings are not read.
 - `last_owner_at` is when the owner's newest message arrived (the message's own time), or `null` before the first. The Mac
   app's updater reads only whether it changed, to postpone an update the owner wrote during. Never the text, thread or id.
 - Only the live bridge writes it. A worker, or a headless process (`talos-app post`, scheduled jobs), never touches it.
@@ -361,7 +367,7 @@ and a session whose thread went back to shared, are refused.
 
 - `check` reads `main-restart-check.json` (above) and answers yes or no with the reasons in sentences. It writes nothing.
 - `go` needs `why`: 1-80 characters, cleaned as hand-off text is (one line, tag look-alikes and invisible characters
-  neutralised). It runs the same check; on no it writes nothing, posts nothing and counts nothing. On yes it writes
+  neutralized). It runs the same check; on no it writes nothing, posts nothing and counts nothing. On yes it writes
   `agent-request.json` through the phone's own writer, with a fresh `control_id`, no owner's proof, `why` and (from a
   lead) `by_thread`. The bridge's check is advice to the agent: the Mac app decides, and re-checks for itself when it reads the request.
 - Limits, on the bridge clock: no second `go` within 120 s of the last (the Mac's own gap; the answer says how long to
@@ -550,7 +556,7 @@ again), `talos-app schedules notify <message>` (Chronos's notify command: posts 
 | `schedules [adopt \| notify <msg>]`                                   | Lists the scheduler's jobs and health; `adopt` hands the registry to Talos (S3.7); `notify` is Chronos's notify command                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `apps scan \| list \| revoke \| login \| logout \| strict`            | MCP apps, at the Mac only (below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `install-app-hooks --agent-dir <dir>`                                 | Re-writes the app hook entries from the catalog into `<dir>/.claude/settings.local.json` (what `install.sh` calls); a no-op without a catalog                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `hook pre-tool-use \| post-tool-use \| post-tool-use-failure`         | Run by Claude Code around catalogued tool calls; not for people                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `hook pre-tool-use \| post-tool-use \| post-tool-use-failure`         | Run by Claude Code around cataloged tool calls; not for people                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `install-ask-rules --agent-dir <dir>`                                 | Shows a diff, asks y/N, then adds `permissions.ask` rules (deploys, merges, deletes, pushes, shells). `--dry-run` writes nothing; `--scope user` edits the user settings instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `guards refresh`                                                      | Run by the Mac app before each start of Main, not by people or sessions: rebuilds the installed guards from this release, pinned to this bun, for the checkout they were installed from (another checkout is refused). No arguments; refuses unless the guards are installed and intact; never installs or removes them. One stdout line: `guards refresh: unchanged`, `changed <rules bun settings>` or `refused <why>`                                                                                                                                                                                                                                                                       |
 
@@ -562,7 +568,7 @@ with the command that puts it back.
 Reads onboarding facts locally, also before the bridge or relay starts. It sends no message to Claude.
 
 - `claude` reports `found`, `version`, the Talos `minVersion`, and `tooOld`. The minimum is inclusive.
-- `account` reports `signedIn`, `planLabel`, `problem`, `tokenSource`, `apiKeySource`, and `apiProvider`. `problem` is null for an own Pro or Max login, otherwise one plain sentence on why Talos will not start (API key, another provider or endpoint, not the claude.ai login, free or API plan, or no report) and what to do. There is no API-key option. Settings → Help & updates → Connection details shows it as the "Claude account" row.
+- `account` reports `signedIn`, `planLabel`, `problem`, `tokenSource`, `apiKeySource`, and `apiProvider`. `problem` is null for an own login on a paid plan (Pro, Max, Team or Enterprise), otherwise one plain sentence on why Talos will not start (API key, another provider or endpoint, not the claude.ai login, free or API plan, or no report) and what to do. A company rule (Claude Code's managed settings, read only: `company-rules.ts`) that stops Talos comes first, by name. There is no API-key option. Settings → Help & updates → Connection details shows it as the "Claude account" row.
 - `mainRuntime` is the supervisor's configured runtime after applying its defaults. It is null until the supervisor has a readable configuration.
 - `claude.install` is the status of the last `talos-app claude install` (see below), or null when there is none or it is older than 30 minutes.
 - `tmux.found` records availability on PATH. `tmux.optional` is true.
@@ -627,7 +633,7 @@ notes are in [SECURITY.md](SECURITY.md); this is what the bridge does. While the
   nothing (exit 1 when something moved).
 - **Catalog:** `$TALOS_APP_HOME/apps/catalog.json` (0600) holds the approvals; `apps/resources/<sha256>.html` the exact
   HTML approved. Any change at a rescan asks again and shows a diff. `apps revoke <server|key-prefix>` declines an approval.
-- **Hooks:** the scan (and `install.sh`) writes three Claude Code hook entries per catalogued server into
+- **Hooks:** the scan (and `install.sh`) writes three Claude Code hook entries per cataloged server into
   `<agent-dir>/.claude/settings.local.json` (local scope, never `~/.claude`), merging with whatever is there. The
   PreToolUse entry is the gate and carries `"onFailure": "block"` with a 10 s timeout: any error in it denies the call.
 - **Tools:** `app_show` (a captured result becomes a view in a thread), `app_result` (refusals only), `list_apps`.
@@ -710,7 +716,7 @@ bridge checks the binding and the device key's own signature over this code (`pr
 unreadable `devices.json`, the owner is asked as for a new device.
 
 If the terminal closed before the phone finished, run `talos-app enroll --confirm` later. Pending codes are kept 24 hours
-and survive a bridge restart, except one that was cancelled with SIGTERM (the Mac app's Cancel) or that the Mac app made
+and survive a bridge restart, except one that was canceled with SIGTERM (the Mac app's Cancel) or that the Mac app made
 (`--no-qr`) and that ran out or lost its terminal: that code is removed at once, and a device that was just using it is refused.
 
 ### Enroll from a program
@@ -737,7 +743,7 @@ waiting in stdin was typed before anyone saw the words. Any other line, `yes` an
 closing, is no, and there is no second question. Exit code 0 after
 `pinned`, or after `answered` with `yes: false`; 1 otherwise. Killed by a signal, the process may end with no last
 event. SIGTERM cancels, in text mode too (the Mac app's Cancel): the code is removed from `enroll-pending/`, an open question
-is closed as cancelled (a device paired before stays paired and is told nothing; any other gets `code_unknown`), an answer already
+is closed as canceled (a device paired before stays paired and is told nothing; any other gets `code_unknown`), an answer already
 given stands, and the exit code is 143.
 
 ### Rotating the bridge key

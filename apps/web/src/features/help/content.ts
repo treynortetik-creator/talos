@@ -626,7 +626,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'Removing Talos. In ((Settings → This Mac → Setup)), press Remove… next to [[Remove Talos from this Mac]]. Your agent, its threads and its schedules stop, and nothing of Talos starts any more when you log in. Talos then quits and shows you the app in Finder: drag it to the Trash.',
+        text: 'Removing Talos. In ((Settings → This Mac → Setup)), press Remove… next to [[Remove Talos from this Mac]]. Your agent, its threads and its schedules stop, and nothing of Talos starts anymore when you log in. Talos then quits and shows you the app in Finder: drag it to the Trash.',
       },
       {
         kind: 'p',

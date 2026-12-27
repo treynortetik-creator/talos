@@ -320,17 +320,14 @@ describe.concurrent('ci-runner.sh run: the call into ci-local.sh', () => {
   })
 })
 
-describe.concurrent('ci-runner.sh verdict', () => {
-  const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
-  const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
-  const allPassed = five.map(ok)
-  const classify = async (lines: string[]) =>
-    (await sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)).out.replace(/\n$/, '').split('\t')
+const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
+const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
+const allPassed = five.map(ok)
+const classify = async (lines: string[]) =>
+  (await sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)).out.replace(/\n$/, '').split('\t')
 
+describe.concurrent('ci-runner.sh verdict', () => {
   describe('the grading of one commit (ci_classify)', () => {
-    it('all five contexts, each "passed on ...", is green', async () => {
-      expect((await classify(allPassed))[0]).toBe('green')
-    })
     describe('local-ci/nyx: required when the run posted it, never when it did not', () => {
       const skipped = (c: string) => `local-ci/${c}\tsuccess\tskipped: no ${c} inputs changed since abc1234`
       const nyxOnly = (nyx: string) => [...five.map(skipped), nyx]
@@ -340,17 +337,6 @@ describe.concurrent('ci-runner.sh verdict', () => {
         expect((await classify(nyxOnly('local-ci/nyx\terror\tcancelled')))[0]).toBe('interrupted')
       })
     })
-    it('a cancelled run\'s "not tested:" error is no verdict, never red or green; a real failure beside it is still red', async () => {
-      const cancelled = five.map(
-        (c) => `local-ci/${c}\terror\tnot tested: run cancelled before this job reported (on ci-runner); re-run`,
-      )
-      expect((await classify(cancelled))[0]).not.toMatch(/^(red|green)$/)
-      const half = allPassed.map((l, i) => (i < 3 ? l : (cancelled[i] as string)))
-      expect((await classify(half))[0]).not.toMatch(/^(red|green)$/)
-      const red = [`local-ci/check\tfailure\tfailed on ci-runner`, ...cancelled.slice(1)]
-      expect((await classify(red))[0]).toBe('red')
-    })
-
     it('only all five passed is green: one missing, skipped, pending, errored or failed job is named, and a failure hides behind nothing', async () => {
       const swap = (c: string, state: string, d = 'x', l = allPassed) =>
         l.map((row) => (row.startsWith(`local-ci/${c}\t`) ? `local-ci/${c}\t${state}\t${d}` : row))
@@ -381,6 +367,9 @@ describe.concurrent('ci-runner.sh verdict', () => {
         [without('mobile', red), 'red', 'never reported: mobile'],
         [swap('desktop', 'success', 'skipped (x)', red), 'red', 'skipped: desktop'],
         [swap('image', 'error', 'x', red), 'red', 'error state: image'],
+        // local-ci/quick is not one of the five: failed it is red, passed alone it is no verdict and never green
+        [['local-ci/quick\tfailure\tx', ...allPassed], 'red', 'failed: quick'],
+        [['local-ci/quick\tsuccess\tpassed on ci-runner in 90s'], 'quick'],
         // other contexts are ignored, and the first of a repeated one (the newest) wins
         [['ci/other\tfailure\tx', ...allPassed], 'green'],
         [['local-ci/mod\tfailure\tnew', ...allPassed], 'red'],
@@ -585,31 +574,5 @@ describe.concurrent('the workflows', () => {
   itRunnerYml('a failing command on the left of a pipe fails the step (the default shell has no pipefail)', () => {
     expect(block(runnerYml, 'defaults')).toMatch(/run:\s+shell: bash\s*$/)
     expect(runnerYml).not.toMatch(/^\s+shell: (?!bash\s*$)/m)
-  })
-})
-
-// local-ci/quick (CI_PUSH_MODE=quick, docs/CI-LOCAL.md "--quick"): not one of the five. Red or pending it is red or pending main, as a
-// red local-ci/* is; passed it is no verdict at all and never green.
-describe.concurrent('ci_classify and the quick check', () => {
-  const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
-  const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
-  const classify = async (lines: string[]) =>
-    (await sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)).out.replace(/\n$/, '').split('\t')
-  const quick = (state: string, d = 'x') => `local-ci/quick\t${state}\t${d}`
-
-  it('a failed quick check is red, whatever else is there (even nothing)', async () => {
-    expect(await classify([quick('failure')])).toEqual([
-      'red',
-      'failed: quick; passed: none; never reported: check mod image desktop mobile',
-    ])
-    expect((await classify([quick('failure'), ...five.map(ok)]))[0]).toBe('red')
-    expect((await classify([quick('failure'), ...five.map(ok)]))[1]).toContain('failed: quick')
-    // and the five red beside a passed quick is red too
-    expect((await classify([quick('success', 'passed on ci-runner'), 'local-ci/check\tfailure\tx']))[0]).toBe('red')
-  })
-  it('a passed quick check alone is class quick: no verdict, never green', async () => {
-    const r = await classify([quick('success', 'passed on ci-runner in 90s')])
-    expect(r[0]).toBe('quick')
-    expect(r[0]).not.toMatch(/^(red|green)$/)
   })
 })

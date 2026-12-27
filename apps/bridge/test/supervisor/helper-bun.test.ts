@@ -1,7 +1,6 @@
 // #2428: the background helper's LaunchAgent names a bun that is still there after `brew upgrade bun` and its cleanup, and the doctor
 // says so when it is not. A scratch Homebrew folder and a fake launchctl: nothing here touches the real ones.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { ownProgram } from '@talos-app/testkit'
 import { helperBunCheck } from '../../src/doctor-helper.ts'
 import {
   cmdSuperviseLaunchd,
@@ -40,9 +40,7 @@ function world() {
   /** A program that answers --version the way bun does. */
   const program = (path: string, version: string) => {
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, `#!/bin/sh\necho ${version}\n`, { mode: 0o755 })
-    spawnSync(path) // a Mac may check a new program at its first start, and `versionOf` waits 5 s: that is not what is tested here
-    return path
+    return ownProgram(path, `#!/bin/sh\necho ${version}\n`)
   }
   const cellar = (version: string, formula = 'bun') =>
     program(join(brew, 'Cellar', formula, version, 'bin/bun'), version)
@@ -250,7 +248,7 @@ describe('doctor and status say when the helper cannot start again', () => {
     w.binLink('1.3.11')
     expect(w.check()?.level).toBe('FAIL')
     expect(w.check()?.detail).toContain('1.3.11, older than 1.4.4')
-    writeFileSync(join(w.brew, 'Cellar/bun/1.3.11/bin/bun'), '#!/bin/sh\nexit 1\n')
+    ownProgram(join(w.brew, 'Cellar/bun/1.3.11/bin/bun'), '#!/bin/sh\nexit 1\n')
     expect(w.check()?.level).toBe('warn')
   })
   it('no row when there is no helper, when it serves another home, or off a Mac', async () => {

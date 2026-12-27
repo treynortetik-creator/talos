@@ -186,6 +186,7 @@ export function createSocketRequests(c: SocketCtx) {
       | 'voice.local_result'
       | 'mcp_added.result'
       | 'waiting.result'
+      | 'widget.result'
       | 'readiness.response'
       | 'mcp_sign_in_started'
       | 'mcp_sign_in_completed'

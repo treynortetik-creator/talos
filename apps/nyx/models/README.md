@@ -32,7 +32,7 @@ nice -n 15 python3 bench.py --cpus 1,2 | tee bench.jsonl
 
 ## Models
 
-| Model | Role | Licence |
+| Model | Role | License |
 |---|---|---|
 | BAAI/bge-base-en-v1.5 | embed | MIT |
 | cross-encoder/ms-marco-MiniLM-L6-v2 | rerank (default) | Apache-2.0 |

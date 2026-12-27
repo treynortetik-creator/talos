@@ -1,11 +1,12 @@
 // A real Chronos install in a temp HOME (apps/chronos, the one that ships), reachable through a wrapper script the bridge
 // can use as TALOS_APP_CHRONOS_BIN. No bridge imports here: the vitest contract suites (Node) use it too.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ChronosDraftT } from '@talos-app/protocol'
+import { fakeProgram } from '../../../../packages/testkit/src/fake-program.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 /**
@@ -78,11 +79,10 @@ export class ChronosBox {
       join(this.home, '.config', 'chronos', 'config.json'),
       JSON.stringify({ claude_bin: join(src, 'tests', 'fake-claude.sh') }),
     )
-    writeFileSync(
+    fakeProgram(
       this.bin,
       `#!/bin/sh\nexport HOME='${this.home}' TZ='${tz}' CHRONOS_TEST_MODE=1 PYTHONPYCACHEPREFIX='${PYCACHE}' FAKE_LAUNCHCTL_DIR='${this.dir}/launchctl' CHRONOS_LAUNCHCTL='${join(src, 'tests', 'fake-launchctl.sh')}'\nunset CHRONOS_CONFIG\nexec '${realPython()}' '${join(src, 'bin', 'chronos')}' "$@"\n`,
     )
-    chmodSync(this.bin, 0o755)
   }
 
   /**

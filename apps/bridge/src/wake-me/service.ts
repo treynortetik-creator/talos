@@ -256,14 +256,14 @@ export class WakeMe {
       return Promise.resolve(fail(`"${String(id).slice(0, 40)}" is not a wake id (they look like ${WAKE_ID_PREFIX}…).`))
     return this.svc.enqueue(async () => {
       const row = this.store.get(id)
-      if (!row) return fail(`No pending wake ${id}. It may have fired or been cancelled already.`)
+      if (!row) return fail(`No pending wake ${id}. It may have fired or been canceled already.`)
       if (by !== 'owner' && row.lane !== laneKey(by))
-        return fail(`Wake ${id} is not this session's. A session can cancel only its own wakes. Nothing was cancelled.`)
+        return fail(`Wake ${id} is not this session's. A session can cancel only its own wakes. Nothing was canceled.`)
       if (row.state === 'firing' || row.state === 'fired') return fail(`Wake ${id} has already fired.`)
       const gone = await this.deleteJob(id)
-      if (!gone.ok) return fail(`Wake ${id} was not cancelled: ${gone.error}`)
-      if (!this.store.remove(id, OPEN_WAKE_STATES)) return fail(`Wake ${id} fired before it could be cancelled.`)
-      return yes(`Cancelled wake ${id} (it was due ${this.when(row.at)}).`)
+      if (!gone.ok) return fail(`Wake ${id} was not canceled: ${gone.error}`)
+      if (!this.store.remove(id, OPEN_WAKE_STATES)) return fail(`Wake ${id} fired before it could be canceled.`)
+      return yes(`Canceled wake ${id} (it was due ${this.when(row.at)}).`)
     })
   }
 

@@ -32,6 +32,7 @@ import { agentNeverSetUp } from './agent-setup-state.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
 import { say } from './owner-words.ts'
+import { kitSkillFile } from './supervisor/main-kit.ts'
 import { deliverAgentMessage } from './tools/send.ts'
 
 export const HELLO_FILE = 'hello.json'
@@ -49,13 +50,18 @@ export const greeting = (name: string): string =>
   `Hi, I'm ${name}, your agent on ${say({ mac: 'this Mac', linux: 'this computer' })}. Let's do one small thing now. What would help?`
 
 /** What the agent is told. Nothing in it comes from the request but which phone line it ends with. */
-export function onboardingText(phone: PhoneState, hasServer = true, name = 'Talos'): string {
+export function onboardingText(
+  phone: PhoneState,
+  hasServer = true,
+  name = 'Talos',
+  skillFile: string | null = kitSkillFile('talos-interview'),
+): string {
   const later = hasServer
     ? 'I can also get to know you better. Any time, in Settings.'
     : 'I can also get to know you better. Any time, just ask me.'
   const lines = [
     `This note is from Talos's setup, not from the owner. Setup just finished, and Talos has asked them in this chat: "${START_QUESTION}" Don't greet them, and post nothing now. Wait for their answer:`,
-    `- "${START_OWN_AGENT}": run the talos-interview skill now, in this chat.`,
+    `- "${START_OWN_AGENT}": run the talos-interview skill now, in this chat.${skillFile ? ` Its file is ${skillFile}: if the skill isn't in your list, read that file and follow it.` : ''} Never search the disk for it.`,
     `- "${START_BOTH}": the same, and after the interview comes their project, as the skill says.`,
     `- "${START_PROJECT}": the app has opened the screen for it. Say one line here: "Go ahead. You find me here any time."`,
     `- "${START_LATER}": they closed the question. Reply with exactly this text: "${greeting(name)}" and these \`choices\`: ${HELLO_CHOICES.map((c) => `"${c}"`).join(', ')}.`,

@@ -3,9 +3,10 @@
 // needs Chronos to decide something (a claim race, a window) uses the real CLI instead. What it is good for is the bridge's
 // handling of answers Chronos 0.4 really prints. It refuses what the real CLI refuses at the door: an unknown verb is the
 // real error shape and exit 1. Every call (verb, args, stdin) is logged for the test to read back.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fakeProgram } from '../../../../packages/testkit/src/fake-program.ts'
 import { ChronosBox } from './chronos-box.ts'
 
 const FIX = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'packages', 'testkit', 'fixtures')
@@ -20,7 +21,7 @@ export class ReplayBox extends ChronosBox {
     super(now)
     this.answers = join(this.dir, 'answers')
     mkdirSync(this.answers, { recursive: true })
-    writeFileSync(
+    fakeProgram(
       this.bin,
       `#!/bin/sh
 d='${this.answers}'
@@ -34,7 +35,6 @@ printf '%s' '{"error":{"code":"unknown_verb","message":"replay has no answer for
 exit 1
 `,
     )
-    chmodSync(this.bin, 0o755)
   }
 
   /** The next answer for a verb (`snapshot`, `due`, `claim`, `session-prompt`, ...): a value, or a fixture. */

@@ -267,7 +267,7 @@ describe('thread sessions', () => {
       })
       expect(raw?.ok, raw?.text).toBe(true)
       expect(store().get(idIn(raw?.text ?? ''))).toMatchObject({ lane: 'trip', thread_id: 'trip' })
-      expect(text(await trip.callTool('wake_me', { cancel: idIn(raw?.text ?? '') }))).toContain('Cancelled wake')
+      expect(text(await trip.callTool('wake_me', { cancel: idIn(raw?.text ?? '') }))).toContain('Canceled wake')
       const gId = idIn(text(await garden.callTool('wake_me', { in_minutes: 15, note: 'garden one' })))
       const no = await trip.callTool('wake_me', { cancel: gId })
       expect(no.isError).toBe(true)
@@ -277,7 +277,7 @@ describe('thread sessions', () => {
       const mainNo = await h.bridge.callTool('wake_me', { cancel: gId })
       expect(text(mainNo)).toContain('is not this session')
       // its own: cancelled, job deleted, nothing fires
-      expect(text(await garden.callTool('wake_me', { cancel: gId }))).toContain('Cancelled wake')
+      expect(text(await garden.callTool('wake_me', { cancel: gId }))).toContain('Canceled wake')
       expect(await jobIds()).not.toContain(gId)
       await h.advance(16 * MIN)
       const tripGot = await inbound(trip)

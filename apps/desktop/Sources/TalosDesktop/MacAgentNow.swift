@@ -160,6 +160,8 @@ struct MacAgentNow: View {
 struct MacAgentNotices {
   var text: String
   var dismiss: (@MainActor () -> Void)?
+  /// What the company's IT team is to be asked, when the line says so.
+  var forIT: String?
 
   /// The reason it is not running and Talos's own notice first, then what a thread waits for, then the background helper.
   @MainActor static func now(_ model: SupervisorController, _ helper: SuperviseAgentHost) -> [MacAgentNotices] {
@@ -170,8 +172,11 @@ struct MacAgentNotices {
     let blocked: Bool = { if case .blocked = model.status.phase { return true } else { return false } }()
     let lines = StatusMenuModel.noticeLines(card: card?.reason, liveNotice: BlockedText.notice(model.liveNotice, whileBlocked: blocked))
     var out: [MacAgentNotices] = lines.map { line in
-      guard line == model.liveNotice, StatusMenuModel.canDismiss(line) else { return MacAgentNotices(text: line) }
-      return MacAgentNotices(text: line, dismiss: { model.dismissNotice() })
+      let ask = JoinCopy.forIT(line).flatMap { _ in
+        JoinCopy.forIT(line, host: JoinUndo.currentHost(bridgeEnv: JoinLive.bridgeEnv(model.configNow, home: nil)))  // the file is read only then
+      }
+      guard line == model.liveNotice, StatusMenuModel.canDismiss(line) else { return MacAgentNotices(text: line, forIT: ask) }
+      return MacAgentNotices(text: line, dismiss: { model.dismissNotice() }, forIT: ask)
     }
     if !model.threadNotice.isEmpty {
       var waiting = MacAgentNotices(text: model.threadNotice)
@@ -190,6 +195,7 @@ struct MacAgentNotice: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       SettingsCaption(notice.text)
+      if let ask = notice.forIT { CopyForIT(ask: ask).buttonStyle(SettingsLinkStyle(size: 12)) }
       if let dismiss = notice.dismiss { Button(OnboardingCopy.dismissNotice) { dismiss() }.buttonStyle(SettingsLinkStyle(size: 12)) }
     }
   }

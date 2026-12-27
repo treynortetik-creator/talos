@@ -39,7 +39,7 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
 - **What:** NVIDIA's English speech recognition model, run on the Mac GPU through `parakeet-mlx` (weights
   `mlx-community/parakeet-tdt-0.6b-v2`).
 - **For:** audio recordings, meeting recordings, anything you want transcribed accurately. It also gives word timings, which
-  the speaker-labelling extra needs.
+  the speaker-labeling extra needs.
 - **Needs:** Apple Silicon, `ffmpeg`, Python 3.10+ (uv manages one for you). Model cache about 2.3 GB (author's
   measurement). RAM: not measured.
 - **Intel Macs:** not supported. Use whisper.cpp.
@@ -48,7 +48,7 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
   `~/.local/share/talos/models/hf`. Nothing is installed system-wide.
 - **Talos uses it:** `scripts/stt.sh <audio>` automatically.
 - **Without it:** whisper.cpp, below.
-- **Licence:** NVIDIA's model; the Hugging Face listing for the MLX conversion shows CC-BY-4.0 (checked 2026-10-28). Read the model card before use.
+- **License:** NVIDIA's model; the Hugging Face listing for the MLX conversion shows CC-BY-4.0 (checked 2026-10-28). Read the model card before use.
 
 ### whisper.cpp (fallback, works on Intel too)
 
@@ -57,7 +57,7 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
 - **Talos uses it:** `scripts/stt.sh <audio> [model]`. It can silently drop words on a long file: for long recordings
   prefer Parakeet or split the file yourself.
 - **Without it:** `stt.sh` prints the "no engine installed" message.
-- **Licence:** MIT for whisper.cpp; check the model page for the weights.
+- **License:** MIT for whisper.cpp; check the model page for the weights.
 
 ### Speaker labels: sherpa-onnx diarization (extra)
 
@@ -72,7 +72,7 @@ Order tried by `scripts/stt.sh`: Parakeet if installed, then whisper.cpp. Force 
 - **Install (opt-in):** `bash scripts/voice/setup.sh --parakeet --diarize`. Adds `sherpa-onnx==1.13.8` and `soundfile` to the
   same `venv-stt`, and downloads two small models into `~/.local/share/talos/models/diarization`.
 - **Without it:** the script lists what is missing and exits. `stt.sh` is unaffected.
-- **Licence and consent:** read each model page. Recording and labelling people is a consent question as well as a
+- **License and consent:** read each model page. Recording and labeling people is a consent question as well as a
   technical one.
 
 ## Text to speech
@@ -88,7 +88,7 @@ a failing engine falls through to the next. `play` and `file out.m4a "text"` wor
   from message to message.
 - **Your voice, your responsibility:** Talos ships no voice files and no reference audio, and never will. You must supply
   your OWN reference clip, of a voice you have the right to clone (your own, or someone who agreed in writing). Cloning
-  a voice without permission can be illegal and is unkind. Also read the model card's licence yourself before use.
+  a voice without permission can be illegal and is unkind. Also read the model card's license yourself before use.
 - **Where the clip goes:** `${XDG_CONFIG_HOME:-~/.config}/talos/voice/ref.wav` (a short, clean, single-speaker recording)
   and `ref.txt` (exactly the words spoken in it). With no clip, Qwen is skipped with a one-line note on stderr.
 - **Needs:** Apple Silicon (MLX), Python 3.10+. RAM and disk: not measured; check the model page.
@@ -106,7 +106,7 @@ a failing engine falls through to the next. `play` and `file out.m4a "text"` wor
 - **Needs:** Python 3.10+ (the shared Talos venv). Works on Intel Macs.
 - **Install (opt-in):** `bash scripts/voice/setup.sh --kokoro`, or `./install.sh --with-voice`.
 - **Without it:** `say`.
-- **Licence:** check the model page.
+- **License:** check the model page.
 
 ### macOS `say` (last resort)
 
@@ -115,7 +115,7 @@ Ships with macOS; no setup. `TALOS_SAY_VOICE` picks a system voice.
 ## Semantic memory search
 
 `bge-base-en-v1.5` or `bge-small-en-v1.5`, run by `fastembed`, and the bge-reranker-v2-m3 reranker: install, flags, costs and removal are in
-[`memory-search.md`](memory-search.md). Licences: check the model pages (the reranker is the community export `onnx-community/bge-reranker-v2-m3-ONNX`).
+[`memory-search.md`](memory-search.md). Licenses: check the model pages (the reranker is the community export `onnx-community/bge-reranker-v2-m3-ONNX`).
 
 ## Removing things
 

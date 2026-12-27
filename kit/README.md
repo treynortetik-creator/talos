@@ -206,11 +206,11 @@ accident or carelessly. Someone who does it on purpose can switch the warning of
 | **One memory pointer for every project** | `./install.sh --global-pointer` adds a small marked block to `~/.claude/CLAUDE.md`; `./uninstall.sh` removes exactly that block |
 | **Voice out** | `bash scripts/tts.sh play "text"` or `file out.m4a "text"` works with macOS `say` and nothing else. Optional upgrades, tried in order Qwen3-TTS, Kokoro, `say`: `bash scripts/voice/setup.sh --kokoro` (about 350 MB, or `./install.sh --with-voice`) and `--qwen` (voice cloning from a reference clip you supply yourself; Apple Silicon). `TALOS_TTS=qwen\|kokoro\|say\|auto` picks one. See [`setup/local-models.md`](setup/local-models.md) |
 | **Voice in** | `brew install whisper-cpp ffmpeg`, then `bash scripts/voice/setup.sh --stt` and `bash scripts/stt.sh note.ogg` transcribes an audio recording locally. Optional better accuracy on Apple Silicon: `bash scripts/voice/setup.sh --parakeet` (Parakeet is then preferred automatically) |
-| **Speaker-labelled transcripts** | `bash scripts/voice/setup.sh --parakeet --diarize`, then `bash scripts/stt-diarize/diarize_transcribe.sh meeting.m4a 3` prints `Speaker 1` / `Speaker 2` lines (Apple Silicon, local; give the speaker count when you know it) |
+| **Speaker-labeled transcripts** | `bash scripts/voice/setup.sh --parakeet --diarize`, then `bash scripts/stt-diarize/diarize_transcribe.sh meeting.m4a 3` prints `Speaker 1` / `Speaker 2` lines (Apple Silicon, local; give the speaker count when you know it) |
 | **Hands-free mode** | tell the agent "I'm driving": `hooks/hands-free.py on 60` opens a window in which long chat replies must go out as audio plus the full text. The `talos-hands-free` skill carries the procedure |
 | **Better search ordering** | `python3 scripts/recall.py "what did we decide about X" --rerank` after `bash scripts/memory/setup.sh --rerank` (a new agent has it; helps vague questions, can hurt exact lookups) |
 | **A public-repo gate** | the `talos-go-public` skill and `scripts/go-public.sh`: account check, secret and personal-content scan, fresh squashed history, logged-out verification. Read-only unless you pass `--yes-i-reviewed` |
-| **Pretty reports** | `python3 scripts/md2html.py brief.md --audio narration.m4a` makes one self-contained HTML page (light and dark, optional brand colour and logo from `~/.config/talos/brand.json`, nothing fetched from outside, raw HTML in the source escaped) |
+| **Pretty reports** | `python3 scripts/md2html.py brief.md --audio narration.m4a` makes one self-contained HTML page (light and dark, optional brand color and logo from `~/.config/talos/brand.json`, nothing fetched from outside, raw HTML in the source escaped) |
 | **YouTube transcripts** | `python3 scripts/yt-fetch.py --install` once, then `python3 scripts/yt-fetch.py <url>`; for "I watched X and it said Y": read X first |
 | **A daily STATE check** | the `talos-state-sweep` job (read-only): size, rows that look finished, stale rows, overdue hard dates, dates coming up. `python3 scripts/state-sweep.py` runs it by hand |
 | **A decision council** | the `talos-agora` skill: five adversarial seats, two rounds, a short memo (about ten sub-agent runs; on demand only) |
@@ -314,7 +314,7 @@ Read this before you connect Talos to your mail, chat or calendar.
 - **`hooks/action-rules.py` (a table, not a sandbox).** It only knows the calls you list and matches command *text*. When Talos is
   installed, `action-rules.py approve` puts an "Allow once" card with the exact call on the owner's phone:
   only their tap approves, for that one call. A kind they always allow in Talos goes through with a quiet line in the thread.
-  Without the Talos app that approval is honour-system, which is why the live path is the native prompt.
+  Without the Talos app that approval is honor-system, which is why the live path is the native prompt.
 - **`.claude/settings.json`** turns off Claude Code's built-in auto memory (one memory, not two) and denies the
   Read tool on `.env` files.
 
@@ -350,7 +350,7 @@ is `--dangerously-skip-permissions`: the job can do anything your account can. *
 no settings file, so a saved "always allow" does not widen it, and `CLAUDE.md` is not auto-loaded in it (the brief's prompt reads it).
 The agent folder's hooks still run, and your deny rules still apply. The files that define hooks (`.claude/`, `.git/`, `.mcp.json`, `hooks/`) are write-protected;
 `scripts/` is not, so keep Edit grants narrow (the shipped jobs allow only `wiki/`, `memory/briefs/` and `memory/dream/`). The exact flags:
-[Chronos's README](../apps/chronos/README.md), "Restricted jobs". Managed (organisation-installed) Claude Code settings still apply.
+[Chronos's README](../apps/chronos/README.md), "Restricted jobs". Managed (organization-installed) Claude Code settings still apply.
 
 **Enforced** (by Claude Code's permission system and Chronos's flags):
 
@@ -369,7 +369,7 @@ command that is not on the list (Claude Code itself lets a few read-only command
 quote an instruction you find instead of obeying it; never print a credential) and the filing bar in the brief
 (at most five wiki notes, no recaps) are prompts. Inside its allowed folders the brief can still write a wrong or
 planted note. Reading is scoped to the agent folder, but **a job can still put anything it read into its report**,
-and the report is delivered to your phone or notification centre: do not keep in the agent folder what you would not
+and the report is delivered to your phone or notification center: do not keep in the agent folder what you would not
 want in a notification. The deny list is a best-effort set of well-known secret paths, not a guarantee.
 
 **Which Chronos counts.** Restricted jobs need Chronos 0.2.2, and it is the Chronos that the timer actually runs that counts: an older one
@@ -390,7 +390,7 @@ Add one source at a time and read its first three reports. Anything else you wan
 editing its `allowed_tools` in the Chronos UI or `jobs.json`; keep Bash rules to a named script, because a rule such
 as `Bash(git commit:*)` allows every `git commit` flag.
 
-**The opt-out (off by default, your call).** If you want a job to keep the old full-access behaviour:
+**The opt-out (off by default, your call).** If you want a job to keep the old full-access behavior:
 
 ```bash
 python3 scripts/talos-jobs.py access talos-state-sweep --full --agent-dir ~/talos-agent            # one job
@@ -407,7 +407,7 @@ those in `~/.config/chronos/config.json` if you want. Pause everything instantly
 ### Your data still goes to a model
 
 The notes are files on your machine: yours, greppable, deletable. The agent reading them is Claude, so whatever
-it reads is processed by Anthropic's API under whatever agreement you or your organisation has with them.
+it reads is processed by Anthropic's API under whatever agreement you or your organization has with them.
 Talos does not change that and does not make a regulated workflow compliant. The setup interview makes the
 agent write down what you tell it not to do; a strong instruction is not a technical block, and the block
 is you not pasting the data in.

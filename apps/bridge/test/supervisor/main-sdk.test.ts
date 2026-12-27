@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
@@ -15,10 +15,20 @@ import {
   resolveConfigChanges,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { buildCard, FakeRelay, fakeClock, fakeSdkQuery, loadExampleConfig, t, waitFor } from '@talos-app/testkit'
+import {
+  buildCard,
+  FakeRelay,
+  fakeClock,
+  fakeSdkQuery,
+  loadExampleConfig,
+  ownProgram,
+  t,
+  waitFor,
+} from '@talos-app/testkit'
 import { appPaths } from '../../src/apps/paths.ts'
 import { CardLedger } from '../../src/cards-ledger.ts'
 import { runCli } from '../../src/cli.ts'
+import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
@@ -538,6 +548,32 @@ it('starts the SDK with Main settings, coalesces wakes and resumes the saved ses
   expect(w.sdk.last().options.resume).toBe(w.id)
   await w.host.stop()
 })
+it('a new agent gets Talos’s skills: its folder is trusted at the first start, and a start without them is made again with the kit’s path', async () => {
+  const w = world()
+  const agent = join(realpathSync(w.home), 'agent')
+  const kit = join(w.home, '.local/share/talos/kit/current/talos-kit')
+  for (const d of [`${agent}/.claude`, `${kit}/.claude-plugin`, `${w.home}/talos`]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(agent, '.talos-version'), 'version=1\n')
+  writeFileSync(join(agent, '.claude/settings.json'), '{"enabledPlugins":{"talos@talos-local":true}}')
+  writeFileSync(join(kit, '.claude-plugin/plugin.json'), '{}')
+  writeFileSync(join(w.home, '.claude.json'), '{}')
+  w.cfg.agent_dir = agent
+  w.save()
+  w.deps.loginEnv = () => ({ HOME: w.home, TALOS_APP_HOME: join(w.home, 'talos') })
+  const host = new MainSdkHost(w.deps, w.home, (a) => {
+    const q = w.sdk.queryFn(a)
+    const init = q.initializationResult.bind(q)
+    return Object.assign(q, {
+      initializationResult: async () => ({ ...(await init()), commands: [{ name: 'compact' }] }),
+    })
+  })
+  await host.attachOrStart(true)
+  const { projects } = JSON.parse(readFileSync(join(w.home, '.claude.json'), 'utf8'))
+  expect(projects).toEqual({ [agent]: { hasTrustDialogAccepted: true } })
+  expect(w.audit).toContain('main_skills_missing')
+  await host.tick()
+  expect(w.sdk.children.map((c) => c.options.plugins)).toEqual([undefined, [{ type: 'local', path: kit }]])
+})
 it('continues three cut turns and refuses the fourth while preserving crash backoff', async () => {
   const w = world()
   await w.host.start()
@@ -595,6 +631,25 @@ it('refuses Main before querying when its selected managed settings configure a 
   expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
   expect(w.sdk.children).toHaveLength(0)
   expect(events.find((e) => e.kind === 'sdk_line')?.text).toContain('managed: env.ANTHROPIC_BASE_URL')
+})
+
+it('a company rule that turns off the protection hooks holds Main (never a failed start), says which rule once, and lets go', async () => {
+  const w = world()
+  const said: string[] = []
+  w.deps.tell = (e) => e.kind === 'sdk_line' && said.push(e.text)
+  let managed: ManagedRules['managed'] = { allowManagedHooksOnly: true }
+  w.deps.companyRule = async (o) => companyRuleSentence({ managed, allowed: [], onlyServers: null }, o.how)
+  await w.host.start()
+  await w.advance(61)
+  expect(w.sdk.children).toHaveLength(0)
+  expect(w.host.status().phase).toBe('starting') // 'stopped' would make the Mac app start the pane, under the same rule
+  expect(w.host.status().note).toContain('"allowManagedHooksOnly"')
+  expect(said).toEqual([w.host.status().note as string])
+  managed = {}
+  await w.advance(61)
+  expect(w.sdk.children).toHaveLength(1)
+  expect(w.host.status().phase).toBe('running')
+  await w.host.stop()
 })
 
 it('continues a taken owner turn after a supervisor halt, unless it finished during the drain', async () => {
@@ -1032,7 +1087,7 @@ it('SDK Main refused for an API key, another provider or a free plan raises no s
     expect(w.host.status().phase).toBe('stopped')
     expect(published.some((x) => (x as { signin?: boolean }).signin === true)).toBe(false)
     expect(events.find((e) => e.kind === 'sdk_line')?.text).toStartWith(
-      'Talos runs on a Claude Pro or Max subscription.',
+      'Talos runs on a paid Claude plan: Pro, Max, Team or Enterprise.',
     )
     expect(published.at(-1)).toMatchObject({ account: { problem_code: expect.any(String) } })
     await w.host.stop()
@@ -1456,9 +1511,7 @@ it(
     const program = join(w.home, 'claude-stand-in')
     const seen = join(w.home, 'seen')
     const script = (end: string) =>
-      writeFileSync(program, `#!/bin/sh\nprintf '%s|%s|%s' "$2" "$HOME" "$MCP_CLIENT_SECRET" > '${seen}'\n${end}\n`, {
-        mode: 0o755,
-      })
+      ownProgram(program, `#!/bin/sh\nprintf '%s|%s|%s' "$2" "$HOME" "$MCP_CLIENT_SECRET" > '${seen}'\n${end}\n`)
     w.deps.resolveClaude = () => program
     writeJsonAtomic(join(w.home, 'mcp-added.json'), {
       v: 1,

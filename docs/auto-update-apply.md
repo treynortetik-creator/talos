@@ -34,7 +34,8 @@ its arguments, what it answers and why each check is there. "Here" and "below" m
 RUNNING THE ARCHIVE MODES: the app must start them as `/bin/bash -p /path/to/auto-update-apply.sh --prepare-archive ...` (or --swap/--restore
 --archive). Without -p (bash's privileged mode, which ignores exported functions, BASH_ENV, ENV, SHELLOPTS, PS4 and the like) they exit 64
 before doing anything. They then run themselves again through /usr/bin/env -i with only HOME, USER, LOGNAME, TALOS_JS_RUNTIME,
-TALOS_PYTHON and TALOS_APP_HOME (the kit step's python), the TALOS_APPLY_MAX_* caps and the proxy variables (when set), PATH=<the TOOL_DIRS folders>, LC_ALL=C and LANG=C, and use only those folders for tools. pnpm also
+TALOS_PYTHON and TALOS_APP_HOME (the kit step's python), the TALOS_APPLY_MAX_* caps and the proxy variables (when set; TALOS_MAC_PROXY names the one the app took from the Mac's settings: a download that fails
+with it runs once more without it), PATH=<the TOOL_DIRS folders>, LC_ALL=C and LANG=C, and use only those folders for tools. pnpm also
 ignores ~/.npmrc, the global npmrc and its own rc. TALOS_APP_HOME reaches install.sh only when the app's own
 environment names it; otherwise install.sh uses the one in desktop.json or the default.
 The ARCHIVE checkout: a Talos code folder that is an unpacked download (no `.git`, marked with `.talos-source.json` or first setup's

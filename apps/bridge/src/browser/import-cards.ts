@@ -141,7 +141,7 @@ export class ChromeImportCards {
     const offer = this.offers.get(f.card_id)
     if (!offer || offer.done) {
       if (this.ctx.ledger.expire(f.card_id)) this.ctx.expiry?.cancel(f.card_id)
-      return { handled: true, ok: false, code: 'card_not_pending', reason: "This offer isn't waiting any more." }
+      return { handled: true, ok: false, code: 'card_not_pending', reason: "This offer isn't waiting anymore." }
     }
     const bad = (reason: string): ImportPrecheck => ({ handled: true, ok: false, code: 'bad_frame', reason })
     if (f.action !== 'primary' || f.edited !== undefined || f.text !== undefined)

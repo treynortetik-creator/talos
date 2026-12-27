@@ -41,6 +41,7 @@ import { slackReplyTool, slackWhoamiTool } from './slack.ts'
 import { setThreadInstructions } from './thread-instructions.ts'
 import { archiveThread, createThread, listThreads, readThread } from './threads.ts'
 import { wakeMe } from './wake-me.ts'
+import { widgetDelete, widgetList, widgetSave } from './widgets.ts'
 
 /** In the order agents are shown the tools: this order is the order of every list below, and of tools/list. */
 export const TOOL_RECORDS: readonly ToolRecord[] = [
@@ -72,6 +73,9 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   setThreadInstructions,
   retryAttachmentTool,
   publishPage,
+  widgetSave,
+  widgetList,
+  widgetDelete,
   libraryPinned,
   talosHelp,
   ...APP_TOOL_RECORDS,

@@ -1,10 +1,11 @@
 // The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts), split out of cli.ts's runSupervisor:
 // the status and one-line state it publishes, the first-start answers (a Mac's launch is never root-approved), the security notes kept for the
 // owner.
-import { lstatSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
+import { isTalosFolder } from './folder-trust.ts'
 import {
   MAIN_ACCOUNT_FILE,
   MAIN_STATE_FILE,
@@ -15,15 +16,6 @@ import {
 } from './main-state.ts'
 
 type Audit = (event: string, fields?: Record<string, string>) => void
-
-/** The folder holds `.talos-version` as a plain file (the install wrote it), never through a link. */
-function isTalosFolder(dir: string): boolean {
-  try {
-    return lstatSync(join(dir, '.talos-version')).isFile()
-  } catch {
-    return false
-  }
-}
 
 export function firstStartWiring(
   home: string,

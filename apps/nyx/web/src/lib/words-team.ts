@@ -84,7 +84,7 @@ export const NEW_PAGE_WORDS = {
   maybeTitle: 'That may have been sent',
   maybeBody: (kind: Kind): { before: string; link: string; after: string } => ({ before: 'Check ', link: NAME[kind], after: ' before you send it again.' }),
   /** NOT DRAWN: the place went away (or the person left it) while they wrote. */
-  goneTitle: "That place isn't there any more",
+  goneTitle: "That place isn't there anymore",
   goneBody: 'Your words are still below.',
   /** NOT DRAWN: the core has nobody who could decide on a new page here. */
   nobodyDecides: 'Nobody can decide on pages here yet. Ask to be made a curator.',

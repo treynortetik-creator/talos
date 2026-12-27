@@ -7,7 +7,7 @@ import Testing
 @Suite("The pairing sentence")
 struct PairingNoteTests {
   let sentence =
-    "The talos-app server in .mcp.json used its own Talos home (/home/alex/other-home), which holds a phone pairing. It will use this app's home (/home/alex/home) instead, so that pairing is not used any more: pair the phone again from the app."
+    "The talos-app server in .mcp.json used its own Talos home (/home/alex/other-home), which holds a phone pairing. It will use this app's home (/home/alex/home) instead, so that pairing is not used anymore: pair the phone again from the app."
 
   @Test func theAdoptPlansTextLineBecomesTheUpdateCardsNote() {
     let out = "agent folder: /home/alex/agent\nwould write the talos-app server into /home/alex/agent/.mcp.json\n\(sentence)\nCLAUDE.md is not touched.\n"

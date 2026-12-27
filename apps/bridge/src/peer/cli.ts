@@ -486,7 +486,7 @@ async function runPeer(
           : `Removed what could be reached for "${n}".`,
       )
       if (lost > 0)
-        io.out(`${lost} queued message${lost === 1 ? '' : 's'} to it ${lost === 1 ? 'was' : 'were'} cancelled.`)
+        io.out(`${lost} queued message${lost === 1 ? '' : 's'} to it ${lost === 1 ? 'was' : 'were'} canceled.`)
       return code
     }
     case 'rotate': {

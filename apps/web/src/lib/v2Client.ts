@@ -27,6 +27,8 @@ import {
   type SentFileT,
   SHARE_FEATURE,
   type SpeakMark,
+  type WidgetT,
+  type WidgetTickT,
 } from '@talos-app/protocol'
 import { useTalos } from './client.ts'
 
@@ -302,6 +304,12 @@ export interface WaitingClient {
   withdraw(threadId: string, messageId: string): Promise<WaitingAnswer>
   /** New words for the message; its files and what it replies to stay. */
   replace(threadId: string, messageId: string, text: string): Promise<WaitingAnswer>
+}
+/** The lists the agent made (`widget.request` -> `widget.result`). Both reject with `TalosClientError`; null: the agent deleted it. */
+export interface WidgetsClient {
+  read(id: string): Promise<WidgetT | null>
+  /** The list as the Mac has it after these ticks. */
+  tick(id: string, ticks: readonly WidgetTickT[]): Promise<WidgetT | null>
 }
 export interface MemoryFoldersClient {
   list(): Promise<MemoryFolders>

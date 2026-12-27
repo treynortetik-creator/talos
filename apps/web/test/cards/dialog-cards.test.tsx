@@ -94,14 +94,14 @@ describe('dialog card', () => {
       expect(screen.getByTestId('dialog-body').textContent).toMatch(/read, change and run files/)
     })
 
-    it('MCP consent shows all three options as read, including "all future servers"', () => {
+    it('MCP consent shows all three options in the words of its sentence', () => {
       show(dialogCard(mcpDialog()))
       expect(screen.getByRole('heading', { name: 'Use github?' })).toBeTruthy()
       expect(screen.getByTestId('dialog-subject').textContent).toBe('github')
       expect(buttons().map((x) => x.textContent)).toEqual([
-        'Use this and all future MCP servers in this project',
-        'Use this MCP server',
-        'Continue without using this MCP server',
+        'Use this and all future connected tools in this project',
+        'Use this connected tool',
+        'Continue without using this connected tool',
       ])
       expect(screen.getByTestId('dialog-body').textContent).toMatch(/turn on this connected tool/)
     })
@@ -251,10 +251,10 @@ describe('dialog card', () => {
       show(
         dialogCard(trustDialog(), {
           state: 'superseded',
-          result: { ok: true, text: "The session isn't waiting on this any more.", at, ran: false },
+          result: { ok: true, text: "The session isn't waiting on this anymore.", at, ran: false },
         }),
       )
-      expect(screen.getByTestId('dialog-result').textContent).toBe("The session isn't waiting on this any more.")
+      expect(screen.getByTestId('dialog-result').textContent).toBe("The session isn't waiting on this anymore.")
       expect(screen.queryByTestId('dialog-buttons')).toBeNull()
     })
   })

@@ -2,12 +2,13 @@
 // several steps looks here before it goes on (step-jobs/service.ts). A session that was just handed a message counts as
 // working until its turn shows; a state Talos cannot read is "unknown".
 
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { supervisorFresh, ThreadSessionOpts, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from './context.ts'
 import { agentDirFromEnv } from './last-good.ts'
-import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
+import { MAIN_LIVE_FILE, sdkMainState, withSdkMainTurn } from './main-wake.ts'
+import { readSdkWorkersRaw } from './sdk-thread/store.ts'
 import { refuseWhenStopping } from './stopping.ts'
 import { WorkersReader } from './worker/files.ts'
 import { WorkerStore } from './worker/store.ts'
@@ -101,6 +102,23 @@ export function mainActivity(ctx: BridgeContext): SessionActivity {
   if (!st) return { state: 'unknown' }
   if (st.busy || st.compacting) return { state: 'busy', why: `${STOP_FIRST}: the session is working right now.` }
   return { state: 'idle' }
+}
+
+/** No session is in a turn, about to start one, or has work running beside it. What cannot be read counts as working. */
+export function allQuiet(ctx: BridgeContext): boolean {
+  const { home } = ctx.paths
+  const main = mainActivity(ctx).state
+  // the SDK host removes this file only after Main's process is gone
+  const noMain = main === 'unknown' && ctx.env.mainSdk === true && !existsSync(join(home, MAIN_LIVE_FILE))
+  if ((main !== 'idle' && !noMain) || sdkMainState(home, ctx.clock.now())?.tasks) return false
+  const file = new WorkersReader(home).read()
+  if (!file) return true
+  // of a session that is up only: one that is down keeps the names of what its end cut off (sdk-thread/lost-work.ts)
+  const kept = readSdkWorkersRaw(home).threads ?? {}
+  const beside = (id: string) => ((kept[id]?.sdk_background as unknown[] | undefined)?.length ?? 0) > 0
+  const works = ([id, t]: [string, WorkerEntryT | undefined]) =>
+    t && (WORKER_BUSY.has(t.state) || (t.state === 'live' && beside(id)))
+  return !file.unavailable.length && !Object.entries(file.threads).some(works)
 }
 
 export function workerActivity(ctx: BridgeContext, lead: string, handOverIsMains = false): SessionActivity {

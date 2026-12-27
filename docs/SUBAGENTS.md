@@ -97,7 +97,7 @@ Code: `packages/protocol/src/session-agents.ts` (models and helpers), `session.t
   `AGENTS_EMIT_INTERVAL_MS`, and again after `AGENTS_HEARTBEAT_MS` without a send, so a relay that restarted gets it back.
 - When an `agents` member doesn't parse, nothing goes out, but the held snapshot stops backing a Stop until the next good one.
 - It sends `session.agents` only to a relay whose `ready.features` lists `AGENTS_FEATURE`.
-- Mod lapses (no sync for `MOD_LIVE_WINDOW_MS`): live rows go `unknown`; the app greys the panel with "Mod offline". A new `session_id`: nothing of the old session goes out after it.
+- Mod lapses (no sync for `MOD_LIVE_WINDOW_MS`): live rows go `unknown`; the app grays the panel with "Mod offline". A new `session_id`: nothing of the old session goes out after it.
 
 ## 6. Web UI (`apps/web/src/features/agents/`)
 
@@ -123,10 +123,10 @@ device. From 768 px the same chip opens it as a bottom sheet; on a phone the con
 - Ended rows: completed rows dim at once and leave after 10 min; failed and killed rows stay 10 min.
 - **Tap → detail** (inline expand on the rail; push view in the sheet): model, started time, the `recent` lines with
   relative times, and **Stop** when `canStopAgent(snapshot, row.id, state)`. While `presence` says the Mac is offline,
-  grey the panel too (the relay keeps handing out the last rows). Stop sends a signed `session.control {action:
+  gray the panel too (the relay keeps handing out the last rows). Stop sends a signed `session.control {action:
   'agent_stop', agent_id}`; the pending state and the result text reuse the `useSessionController` outcomes. No confirm
   dialog (it's one subagent, and the owner can tell it to restart).
-- Empty, or no snapshot at all: "No agents running." Mod offline: rows greyed, header "Mod offline".
+- Empty, or no snapshot at all: "No agents running." Mod offline: rows grayed, header "Mod offline".
 
 ### 6.2a Main on the SDK
 

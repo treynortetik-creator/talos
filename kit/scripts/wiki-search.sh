@@ -126,7 +126,7 @@ echo "  🔴 It is still a claim about your SEARCH TERMS, not about the world."
 echo "  Before telling anyone there is nothing on this, try:"
 echo "    1. a synonym or the other side of the concept (vendor vs supplier, churn vs retention)"
 echo "    2. a person or project name involved, instead of the topic"
-echo "    3. grep the index for a neighbour:  grep -i \"<related>\" $WIKI/_index.md"
+echo "    3. grep the index for a neighbor:  grep -i \"<related>\" $WIKI/_index.md"
 echo "    4. walk the graph: open the closest note and follow its [[links]]"
 echo
 echo "  If those also come back empty, say so as: \"I searched N notes for X, Y and Z"

@@ -14,7 +14,7 @@ const SECOND_AGENT = 'Getting help from a second agent'
 const PLANNING = 'Planning the next steps'
 const OTHER_AGENT = 'Talking to another agent'
 const MESSAGES = 'Reading messages'
-const THREADS = 'Organising your threads'
+const THREADS = 'Organizing your threads'
 const SCHEDULED_JOB = 'Running a scheduled job'
 const CARD = 'Preparing a card'
 const CHANGE = 'Preparing a settings change'
@@ -68,6 +68,9 @@ const TALOS_TOOLS: Record<string, string> = {
   peer_send: OTHER_AGENT,
   permission_mode: 'Handling a permission setting',
   publish_page: 'Handling a shared page',
+  widget_delete: 'Working on a list for you',
+  widget_list: 'Looking at your lists',
+  widget_save: 'Working on a list for you',
   read_inbound: MESSAGES,
   read_thread: MESSAGES,
   search_messages: MESSAGES,

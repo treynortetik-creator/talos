@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "widget.request",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4WF",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4WG",
+  "widget_id": "wd_01JBF3V7Q8K2M4N6P8R0S2T4WE",
+  "ticks": [
+    {
+      "element": 0,
+      "item": 0,
+      "text": "Passport",
+      "done": true
+    }
+  ],
+  "device_id": "d_rjxnk4xufxem5xago5zd",
+  "osig": "I43f-1mc9ImsaFcTWgZYxN7UKRRX7Cq6boIsnyQxOQ1h7Ft2kQ5dJ09ojDcIPT88biIVjI0S5PdJrgvLEQ_ZTQ"
+}

@@ -37,10 +37,11 @@ extension AutoUpdater {
 
   /// The environment of the archive modes: nothing of git's. The script cleans it again for itself, and keeps these. TALOS_PYTHON and
   /// TALOS_APP_HOME are for the kit step: on a Mac without Apple's tools the python they name is the only one (the script vets it).
-  func archiveEnv() -> [String: String] {
-    let base = hooks.env()
+  /// `download`: with the Mac's own proxy, as in `applyEnv`.
+  func archiveEnv(download: Bool = false) -> [String: String] {
+    let base = download ? MacProxy.adding(to: hooks.env()) : hooks.env()
     var e: [String: String] = ["PATH": BundledTools.appending(toPath: base["PATH"], dir: BundledTools.dir) ?? base["PATH"] ?? "/usr/bin:/bin"]
-    for k in ["HOME", "USER", "LOGNAME", "TMPDIR", "TALOS_PYTHON", "TALOS_APP_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"] {
+    for k in ["HOME", "USER", "LOGNAME", "TMPDIR", "TALOS_PYTHON", "TALOS_APP_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", MacProxy.mark] {
       if let v = base[k] { e[k] = v }
     }
     // the app's own python and the home it stands in, as on the git route: the script takes that python only from inside <TALOS_APP_HOME>/python
@@ -60,7 +61,7 @@ extension AutoUpdater {
 
   /// One run of an archive mode. `-p`: the script refuses these modes without it.
   func runArchive(_ args: [String], timeout: Double) -> RunResult {
-    hooks.run(["/bin/bash", "-p", applyScriptNow()] + args, archiveEnv(), timeout)
+    hooks.run(["/bin/bash", "-p", applyScriptNow()] + args, archiveEnv(download: args.first == "--prepare-archive"), timeout)
   }
 
   /// nil: the folder is a download with no changes of its own. Otherwise why not, as `preflight` says it for a git checkout.

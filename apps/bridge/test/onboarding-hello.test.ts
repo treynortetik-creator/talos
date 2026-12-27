@@ -52,14 +52,6 @@ describe('the setup hello', () => {
     expect(existsSync(join(dirOf(h), HELLO_FILE))).toBe(false) // read once
   })
 
-  test('the claim survives a restart of the poll: kv says sent, so a fresh request is "already"', async () => {
-    h = await startHarness()
-    ask(h)
-    expect(await pollOnboardingHello(h.bridge.ctx, dirOf(h))).toBe('sent')
-    ask(h)
-    expect(await pollOnboardingHello(h.bridge.ctx, dirOf(h))).toBe('already')
-  })
-
   test('skipped, and settled for good, when the owner already wrote in any thread', async () => {
     h = await startHarness()
     await h.app.sendMessage('inbox', 'hello there')

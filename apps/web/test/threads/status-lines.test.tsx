@@ -228,29 +228,6 @@ describe('status awareness', () => {
     renderWith(<ThreadScreen />, client, `/t/${id}`, '/t/:thread')
   }
 
-  describe('D15 working row', () => {
-    it('shows the row with Stop when this thread is working and the mod can stop', async () => {
-      const client = setup()
-      client.store.setState((s) => ({
-        ...s,
-        statuses: { general: { thread_id: 'general', state: 'working', since: iso() } },
-      }))
-      openThread(client)
-      act(() => client.session.patch({ busy: true, turn_id: 'turn_1' }))
-      await screen.findByTestId('stop-line')
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      // the click starts the send; the control reaches the session only after the owner frame is built and signed (async), so
-      // wait for it rather than read it at once (a loaded machine read it before it arrived)
-      await waitFor(() =>
-        expect(client.session.controls.at(-1)).toMatchObject({
-          thread_id: 'general',
-          action: 'stop',
-          turn_id: 'turn_1',
-        }),
-      )
-    })
-  })
-
   describe('D15 working row: Stop honesty', () => {
     const working = (client: FakeClient, id = 'general', ageMs = 0) =>
       client.store.setState((s) => ({

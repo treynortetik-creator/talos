@@ -62,6 +62,8 @@ public enum PermissionModeSetting {
   public static let applies = "Applies now: Talos restarts your agent for you."
   public static let askFirstTitle = "Your agent is working on something"
   public static let askFirstBody = "Changing this restarts your agent and ends what it is doing. Restart it now?"
+  /// Said when a choice that lets the agent ask less was not the person's own press.
+  public static let ownPressNote = "Nothing changed. To let your agent ask less, choose it yourself with this Mac\u{2019}s mouse or keyboard."
   public static let savedNotRunning = "Saved. It applies when your agent starts."
 
   /// When a change the agent asked for takes effect.
@@ -138,10 +140,18 @@ public enum PermissionModeSetting {
 
   /// What the Your agent tab says around the three cards, for the words guard.
   public static var settingsTexts: [String] {
-    [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote]
+    [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote, ownPressNote]
   }
   public static let restartingNote = "Restarting your agent. If Claude asks a question, answer it in the Talos window."
   public static let unsavedNote = "There are changes in Setup that are not saved. Save or undo them first, then choose again."
+
+  /// Whether choosing `mode` lets the agent ask less than it does now, by what is saved or by what it runs in: that takes the person's own press
+  /// (`OwnerPress`). A custom setting may ask about everything, so there only Ask me goes without one.
+  public static func asksLess(_ mode: PermissionMode, saved: Reading, running: PermissionMode?) -> Bool {
+    var now = 0
+    if case .mode(let m) = saved { now = m.freedom }
+    return mode.freedom > min(now, running?.freedom ?? now)
+  }
 
   static let bypassFlag = "--dangerously-skip-permissions"
   static let allowFlag = "--allow-dangerously-skip-permissions"

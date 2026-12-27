@@ -24,12 +24,12 @@ The secret and the URL are shown once when you create the connection. Either hea
 
 If the JSON has `title`, `summary` and `url` they are used as they are (a few common alternatives such as `subject`,
 `message` and `link` are understood too). Otherwise open **Connection → Map fields** and enter JSON pointers, for example
-`/issue/title`. `priority` (`high`, `normal`, `low`) and `ts` are honoured when present; the default priority is `low`, which
+`/issue/title`. `priority` (`high`, `normal`, `low`) and `ts` are honored when present; the default priority is `low`, which
 shows the item under **Other** without a push.
 
 Links must be `http(s)`; anything else (`javascript:`, `data:`) is dropped and the item shows without a link.
 
-## Limits and behaviour
+## Limits and behavior
 
 - 1 MB body at most (413 above). More than 600 deliveries an hour or 120 a minute to one connection are answered 429; send them again later.
 - A wrong secret, bad signature or stale timestamp is a 401 with no explanation in the response; the reason is in

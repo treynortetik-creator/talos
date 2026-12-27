@@ -3,7 +3,6 @@
 // fake `claude` that never answers. No network, no tmux.
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t, waitFor } from '@talos-app/testkit'
+import { ownProgram, t, waitFor } from '@talos-app/testkit'
 import { AGENT_REQUEST_FILE, writeAgentRequest } from '../../src/agent-recover.ts'
 import { cmdSupervise, SUPERVISOR_FILES } from '../../src/supervisor/cli.ts'
 import { replaceControl } from '../../src/supervisor/control-file.ts'
@@ -68,11 +67,10 @@ async function hanging() {
   const pidFile = join(root, 'claude.pids')
   // `agents --json` answers; the SDK's own start never answers initialize. Every start adds its pid.
   const claude = join(bin, 'claude')
-  writeFileSync(
+  ownProgram(
     claude,
     `#!/bin/sh\ncase "$1" in agents) echo '[]'; exit 0;; esac\necho $$ >> "${pidFile}"\nexec /bin/sleep 300\n`,
   )
-  chmodSync(claude, 0o755)
   writeFileSync(
     join(home, SUPERVISOR_FILES.config),
     JSON.stringify({ agent_dir: agent, claude_path: claude, main: { runtime: 'sdk' } }),

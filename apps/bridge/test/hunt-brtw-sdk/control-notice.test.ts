@@ -233,7 +233,7 @@ it('a fresh start that cannot be written down keeps the conversation, and says s
 // ---- a park over a start that waits ----
 
 const CANCELLED = (what: string, why = 'a session control') =>
-  `Talos cancelled this thread's waiting ${what} (${why}). If its session has not started since, send a message to start it.`
+  `Talos canceled this thread's waiting ${what} (${why}). If its session has not started since, send a message to start it.`
 const WAITING_START = { restart: 'restart', fresh: 'fresh start', resume: 'resume' }
 
 for (const action of STARTS)
@@ -270,7 +270,7 @@ for (const action of STARTS)
 // ---- a park during a held start's next try, and on a failed thread ----
 
 const CANCELLED_BOTH = (what: string) =>
-  `Talos cancelled this thread's waiting ${what} (a session control). The start for a message that was already waiting was cancelled too. If its session has not started since, send a message to start it.`
+  `Talos canceled this thread's waiting ${what} (a session control). The start for a message that was already waiting was canceled too. If its session has not started since, send a message to start it.`
 const OTHER: WorkerThread = { ...SDK, id: 'other' }
 
 /** `trip` is down (`from`) with `action` held for the slot of `other`; its next try is under way: it waits for `other` to end. */
@@ -316,7 +316,7 @@ async function midTry(action: Start, from: 'off' | 'parked' | 'failed', message 
   expect(x.w.runner.stateOf('trip')).toBe(from)
   return x
 }
-const tripLines = (posts: string[]) => posts.filter((t) => t.includes('cancelled') || t.includes('parked'))
+const tripLines = (posts: string[]) => posts.filter((t) => t.includes('canceled') || t.includes('parked'))
 
 /** A failed thread with a restart held for a slot. */
 async function failedHeld() {

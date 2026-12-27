@@ -30,7 +30,7 @@ export function createSocketSecret(d: SocketSecretDeps): SecretClient {
   const prepared = (f: Record<string, unknown>): SecretPrepared => {
     const p = f.prepared as Record<string, unknown> | undefined
     if (f.ok !== true || !p || typeof p.card_id !== 'string' || typeof p.pub !== 'string')
-      throw new TalosClientError('internal', words(f.text, 300, "That key isn't saved any more."))
+      throw new TalosClientError('internal', words(f.text, 300, "That key isn't saved anymore."))
     return {
       cardId: p.card_id,
       pub: p.pub,

@@ -7,7 +7,8 @@
 // What it will write is narrow, and every rule is checked here, whoever calls:
 //   - only the thread's own folder, as its resolved real path, and only when that folder is one the owner set for a thread
 //     (`chosen`), never a parent of it, the home folder, `/`, or a folder that holds the Talos data or the agent folder;
-//   - never the agent folder itself: Main's trust is first-start's (it proves the folder holds `.talos-version` first);
+//   - for a thread never the agent folder itself. Main's own start may write that one (`main`, main-kit.ts): only the configured agent
+//     folder, and only when it holds `.talos-version`, as first-start.ts asks before it answers the same question on a screen;
 //   - never through a link: a configured folder that is a link leading up into its own parent is refused, and a path that is not
 //     already its own real path is refused;
 //   - only the one key: the file is read, that key is set, every other key is written back as it was read, in a temp file beside
@@ -24,6 +25,7 @@ import {
   closeSync,
   fchmodSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -49,6 +51,8 @@ export type FolderTrustInput = {
   home: string
   talosHome: string
   agentDir: string
+  /** Main's own start: the folder is the agent folder, and nothing else. */
+  main?: boolean
 }
 
 /** The tries the write makes while another writer keeps changing the file (each one starts over on what is there). */
@@ -66,6 +70,15 @@ const real = (p: string): string | null => {
   }
 }
 const within = (p: string, root: string) => p === root || p.startsWith(root === '/' ? '/' : `${root}/`)
+
+/** The folder holds `.talos-version` as a plain file (the install wrote it), never through a link. */
+export function isTalosFolder(dir: string): boolean {
+  try {
+    return lstatSync(join(dir, '.talos-version')).isFile()
+  } catch {
+    return false
+  }
+}
 
 /** Why `folder` may not be trusted for the owner's choice, or null. Pure but for realpath. */
 export function trustRefusal(i: FolderTrustInput): string | null {
@@ -86,7 +99,10 @@ export function trustRefusal(i: FolderTrustInput): string | null {
   const talos = real(i.talosHome) ?? trim(i.talosHome)
   if (within(r, talos) || within(talos, r)) return 'the folder holds, or is inside, the Talos data folder'
   const agent = real(i.agentDir)
-  if (agent !== null && within(agent, r))
+  if (i.main) {
+    if (agent !== r) return 'the folder is not the agent folder'
+    if (!isTalosFolder(r)) return 'the folder holds no .talos-version'
+  } else if (agent !== null && within(agent, r))
     return "the folder is the agent folder or one that holds it (Main's trust is its own first start's)"
   // a folder the owner set for a thread, by its real path
   const mine = i.chosen.filter((c) => c.startsWith('/') && real(c) === r)

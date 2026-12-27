@@ -156,7 +156,7 @@ export class StepJobs {
   stop(id: string, thread: string): ToolOut {
     if (this.off) return no(UNAVAILABLE)
     const job = this.store.get(id)
-    if (!job || job.thread_id !== thread) return no('That job is not in this thread any more.')
+    if (!job || job.thread_id !== thread) return no('That job is not in this thread anymore.')
     if (job.state !== 'open') return yes(`"${job.name}" had already ended.`)
     this.store.end(id, 'stopped', this.ctx.clock.now())
     this.dropWake(job)

@@ -467,7 +467,7 @@ export class SecretCards {
     const rows = readIndex(home).filter((r) => keyFileExists(home, r.agent_key, r.name))
     if (f.op === 'list') return { ok: true, keys: rows }
     const row = rows.find((r) => r.agent_key === f.agent_key && r.name === f.name)
-    if (!row) return { ok: false, text: "That key isn't saved any more." }
+    if (!row) return { ok: false, text: "That key isn't saved anymore." }
     if (f.op === 'delete') {
       try {
         deleteKeyFile(home, row.agent_key, row.name)

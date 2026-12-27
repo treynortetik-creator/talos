@@ -259,7 +259,7 @@ describe('approval and the catalog', () => {
     const r0 = c.servers[0]?.resources[0]
     if (r0) {
       r0.state = 'needs_reapproval'
-      r0.reapproval_diff = '`read_note` is labelled differently than when you approved it'
+      r0.reapproval_diff = '`read_note` is labeled differently than when you approved it'
     }
     writeFileSync(first.P.catalog, JSON.stringify(c))
     const again = await mk({ home: first.home, secrets: first.sec, answers: { ask: [true] } })
@@ -604,7 +604,7 @@ it('a scan preserves a strict setting turned off while the approval prompt is op
 
 describe('a decision made elsewhere while a scan is open', () => {
   type Mk = Awaited<ReturnType<typeof mk>>
-  const LABELS = '`read_note` is labelled differently than when you approved it'
+  const LABELS = '`read_note` is labeled differently than when you approved it'
   const catalogOf = (home: string) => {
     const c = readCatalog(appPaths(home))
     if (!c.ok || !c.catalog) throw new Error('no catalog')

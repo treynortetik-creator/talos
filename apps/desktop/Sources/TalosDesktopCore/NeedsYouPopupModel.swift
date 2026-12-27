@@ -236,7 +236,7 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
       title = item.startMode.map { "Start with \($0)?" } ?? "Allow Talos's development channel?"
       sentence = isMain
         ? Self.devChannelsSentence(subject: d.subject, launchChanged: d.launch_changed)
-          + (item.startMode.map { " It starts with the permission mode \($0)." } ?? "")
+          + (item.startMode.map { " Your agent starts with the permission mode \($0)." } ?? "")
         : "\(name)'s session was started with a development channel, and Claude Code asks before it loads it."
     }
     let buttons =
@@ -275,7 +275,7 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
     switch why {
     case .screenChanged: return "Nothing pressed: \(name)'s \(screenChangedWords)"
     // not a screen that changed: the question this button belongs to is not on offer now (gone, a newer one, run out of time), and a click on it can press nothing
-    case .notOffered: return "Nothing pressed: \(name)'s question is not on offer any more. A new popup comes if it still needs you."
+    case .notOffered: return "Nothing pressed: \(name)'s question is not on offer anymore. A new popup comes if it still needs you."
     case .alreadyAnswered(let by): return "Already answered on \(by.map(DialogVisibleText.show) ?? "another device")"
     case .noWindow: return "Nothing opened: Talos could not open the sign-in window. Choose Sign in to Claude in the Talos menu."
     case .typing: return "You were typing in \(name)'s session, so Talos left it alone."

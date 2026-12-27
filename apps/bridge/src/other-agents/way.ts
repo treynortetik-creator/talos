@@ -23,6 +23,8 @@ export type SignInWay = {
       }
     | undefined
   missing: string
+  /** Is it there for this owner at all? Absent: it is there for everybody. */
+  offered?(): boolean
   signedIn(): SignedIn | null
   /** The program, or a rejection: there is none that fits. */
   find(): Promise<AgentFound>
@@ -36,8 +38,8 @@ export type SignInWay = {
   ): Promise<void>
   /** Nothing of the sign-in stays on this Mac. `found` null: no program to tell it with. */
   signOut(found: AgentFound | null): Promise<void>
-  /** Away from this Mac's browser the page wants a code typed on it; or it always gives one, which the person brings back to the card. */
-  code: 'typed on the page' | 'brought back'
+  /** Away from this Mac's browser the page wants a code typed on it; or it always gives one, which the person brings back to the card; or there is none, and the page alone does. */
+  code: 'typed on the page' | 'brought back' | 'none'
   /** Another account may have other models. */
   forgetModels(): void
 }

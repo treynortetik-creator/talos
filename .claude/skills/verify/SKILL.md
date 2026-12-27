@@ -60,7 +60,7 @@ The theme list is read from code, not remembered: `STOCK_THEME_IDS` in `packages
 EVERY id in that list (`talos` = default; new ones are picked up with no edit). `--themes talos,paper` narrows it
 (a change that is not visual may use `--themes talos`; say so in the route list). Themes change COLOURS ONLY. For each theme the script:
 
-1. **Sets it the way the owner does**: Settings > Appearance > Colour theme, then opens the route in the same page. (A stored value does not
+1. **Sets it the way the owner does**: Settings > Appearance > Color theme, then opens the route in the same page. (A stored value does not
    stick in fake mode: the in-memory client re-applies its own config. The script checks the theme really applied: inline `--bg` on `<html>`
    is set for a non-default theme, empty for the default; otherwise the capture fails with "the theme did not apply".)
 2. **Fonts are identical across themes.** It reads the computed `font-family` and weight of the body, the wordmark, the first heading and

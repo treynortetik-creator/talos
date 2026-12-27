@@ -521,14 +521,14 @@ export class PeerService {
       if (cfg.fleet !== true) {
         this.ledger.finish(row.id, 'refused', 'not_fleet')
         return void (await this.notice(
-          `A fleet message to ${row.peer} was not sent: that link is not a fleet link any more.`,
+          `A fleet message to ${row.peer} was not sent: that link is not a fleet link anymore.`,
         ))
       }
       // and only the thread that queued it, still the fleet lead, may send it
       if (fleetLeadThread(this.ctx.config.config) !== row.thread) {
         this.ledger.finish(row.id, 'refused', 'not_fleet_lead')
         return void (await this.notice(
-          `A fleet message to ${row.peer} was not sent: the thread that wrote it is not the fleet lead any more.`,
+          `A fleet message to ${row.peer} was not sent: the thread that wrote it is not the fleet lead anymore.`,
         ))
       }
       await this.showFleetSend(row)

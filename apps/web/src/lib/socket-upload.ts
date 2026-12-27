@@ -26,7 +26,7 @@ function xhrUpload(
       resolve(new Response(x.responseText, { status: x.status, headers: { 'Content-Type': 'application/json' } }))
     }
     x.onerror = () => reject(new TypeError('Network error'))
-    x.onabort = () => reject(new TalosClientError('internal', 'Cancelled'))
+    x.onabort = () => reject(new TalosClientError('internal', 'Canceled'))
     signal?.addEventListener('abort', () => x.abort(), { once: true })
     x.send(body as unknown as XMLHttpRequestBodyInit)
   })
@@ -56,7 +56,7 @@ export function createSocketUpload(c: SocketCtx) {
     }
     if (textType) headers['X-Talos-File-Type'] = textType
     if (m.durationMs) headers['X-Talos-Duration-Ms'] = String(Math.round(m.durationMs))
-    if (m.signal?.aborted) throw new TalosClientError('internal', 'Cancelled')
+    if (m.signal?.aborted) throw new TalosClientError('internal', 'Canceled')
     c.uploads++
     let res: Response
     try {

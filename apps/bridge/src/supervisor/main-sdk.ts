@@ -4,6 +4,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type SessionInventoryT } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { type Clock, realClock } from '../clock.ts'
+import { companyRule } from '../company-rules.ts'
 import { loadEnv } from '../config.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
@@ -41,6 +42,7 @@ import { cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
 import { MainFirstRequest } from './main-first-request.ts'
 import { dropHelpersNote, readLostHelpers, restartWords } from './main-helpers-note.ts'
+import { type KitWay, kitLoaded, prepareMainKit } from './main-kit.ts'
 import { MainLastReply } from './main-last-reply.ts'
 import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
@@ -181,6 +183,7 @@ export class MainSdkHost {
   private lastLimit: UsageLimitHit | undefined
   private readonly ownWaits = new MainOwnWaits()
   private clean = false
+  private kitByPath = false // a start had the trust and still not Talos's skills: from then on they are named by their path
   private cancelInit?: () => void
   private pendingStops = 0
   private halted = false
@@ -411,7 +414,31 @@ export class MainSdkHost {
           return
         }
       }
+      // A company rule that turns off Talos's protection: Main waits and never runs without it. Not a failed start: the Mac app would
+      // answer that one with the pane, under the same rule. The bridge stays, so the phone can show why.
+      const rule = await (this.d.companyRule ?? companyRule)({
+        env: options.env ?? {},
+        cwd: cfg.agentDir,
+        how: { via: 'inside' },
+      })
+      if (this.halted) return this.bridge.close()
+      if (rule && !this.pendingStops) {
+        this.bridge.endSession()
+        if (rule !== this.heldWhy) this.d.tell?.({ kind: 'sdk_line', text: rule, stopped: true })
+        this.hold(rule)
+        this.due = this.d.now() + 60
+        return
+      }
       if (this.pendingStops) return
+      const kit: KitWay = prepareMainKit(options, {
+        agentDir: cfg.agentDir,
+        talosHome: bridgeHome,
+        home: env.HOME ?? this.home,
+        claudeDir: mainClaudeDir(env, env.HOME ?? this.home),
+        env,
+        byPath: this.kitByPath,
+        audit: this.d.audit,
+      })
       // Bind status and cleanup to this child. Closing a query alone can leave its bridge running.
       this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode)
       let started: SdkQuery | undefined
@@ -477,7 +504,7 @@ export class MainSdkHost {
       this.publish() // still starting, and again while it loads: Health expires run/main-state after 15 s, and the phone would take Main for back
       const loading = beatWhile(clock, 5_000, () => this.publish(), init)
       const info = (await beatWhile(clock, MAIN_LIVE_REFRESH_MS, () => this.writeLive(), loading)) as
-        | { account?: unknown }
+        | { account?: unknown; commands?: unknown }
         | undefined
       if (child !== this.child || this.halted || this.pendingStops) return
       const problem = accountProblem(info?.account, { fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN })
@@ -492,10 +519,23 @@ export class MainSdkHost {
           this.state.needsYou = { kind: 'dialog', dialog: 'login' }
         throw new Error(accountSentence(problem))
       }
+      if (kit && !kitLoaded(info?.commands)) {
+        this.d.audit('main_skills_missing', { way: kit })
+        if (kit === 'trust') {
+          // nothing was sent yet: one more start, with the kit named by its path
+          this.kitByPath = true
+          if (!(await this.close())) return this.finish('start_failed')
+          this.clean = true
+          this.due = this.d.now()
+          this.state.phase = 'waiting_to_restart'
+          this.publish()
+          return
+        }
+      }
       this.state.phase = 'running'
       this.newTurnState()
       this.releaseHold()
-      void this.shareCommands(child, { commands: (info as { commands?: unknown } | undefined)?.commands }) // the list is there before the first turn
+      void this.shareCommands(child, { commands: info?.commands }) // the list is there before the first turn
       if (launch.limitedConnections) this.state.note = MAIN_CONNECTION_WARNING
       this.publish()
       void this.pump(child, cfg.agentDir, bridgeHome)

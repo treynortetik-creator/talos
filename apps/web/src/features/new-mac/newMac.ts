@@ -24,7 +24,7 @@ export function newMacTrouble(e: unknown): string {
     return 'Another Mac is asking already. Say No to it on a connected device, or wait ten minutes. Then start again.'
   if (code === 'too_many') return 'A new Mac asked three times in the last hour. Wait an hour, then start again.'
   if (code === 'no_device')
-    return 'No phone or browser is connected to your agent any more, so none can say yes. Talos on this Mac says what you can do.'
+    return 'No phone or browser is connected to your agent anymore, so none can say yes. Talos on this Mac says what you can do.'
   // the iPhone app without Apple's passkey right refuses before it asks anybody, with the same error as a tap on Cancel
   if (code === 'no_passkey' || (inShell() && !(e instanceof HttpError))) return NO_PASSKEY_HERE
   if (code === 'passkey_failed' || code === 'device_proof_invalid') return NOT_CONFIRMED

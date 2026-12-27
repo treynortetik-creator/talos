@@ -50,7 +50,7 @@ export function OpenSourceLicenses() {
         {failed
           ? 'The notices could not be loaded.'
           : notices
-            ? `${n} licence ${n === 1 ? 'text' : 'texts'} for the software Talos is built on, kept in this app so you can read them offline.`
+            ? `${n} license ${n === 1 ? 'text' : 'texts'} for the software Talos is built on, kept in this app so you can read them offline.`
             : 'Loading…'}
       </p>
       <div>

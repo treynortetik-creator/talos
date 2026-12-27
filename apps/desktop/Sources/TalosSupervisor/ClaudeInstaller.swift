@@ -62,9 +62,12 @@ public struct ClaudeInstaller: Sendable {
       return "Talos couldn't make a folder to run the Claude Code installer in. Press Retry. \(last)"
     }
     defer { try? FileManager.default.removeItem(atPath: dir) }
-    var e = Self.minimalEnv(env)
-    if let tools = zstdStandIn(in: dir) { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
-    let r = ProcessRunner.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout, killGroup: true)
+    let tools = zstdStandIn(in: dir)
+    let r = MacProxy.eitherWay(env) {
+      var e = Self.minimalEnv($0)
+      if let tools { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
+      return ProcessRunner.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout, killGroup: true)
+    }
     if r.timedOut {
       log("claude installer: stopped after \(Int(timeout)) s")
       return "Installing Claude Code took too long and was stopped. Press Retry. \(last)"

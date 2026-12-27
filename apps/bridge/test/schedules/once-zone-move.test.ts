@@ -2,9 +2,9 @@
 // one-time job in the Mac's zone. A job proposed for "in one hour" must run in one hour, or be refused with a way to put it right.
 // The move is simulated with the `TZ` that Chronos runs with; a real Mac changes /etc/localtime.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'
 import { ChronosBox, type draft, REPO, SCHED_START_MS, type SchedHarness, startSched, TZ } from './harness.ts'
 
@@ -26,10 +26,10 @@ async function start(settingsZone: string, now = NOW, jobs: Array<ReturnType<typ
 }
 /** What macOS does when the Mac lands: every later Chronos process reads the new zone. */
 function moveTo(zone: string) {
-  const s = readFileSync(h.box.bin, 'utf8')
+  const s = readFileSync(`${h.box.bin}-body`, 'utf8')
   const next = s.replace("TZ='America/New_York'", `TZ='${zone}'`)
   expect(next).not.toBe(s)
-  writeFileSync(h.box.bin, next, { mode: 0o755 })
+  fakeProgram(h.box.bin, next)
 }
 async function propose(args: Record<string, unknown>) {
   const r = await h.bridge.callTool('schedule_propose', {

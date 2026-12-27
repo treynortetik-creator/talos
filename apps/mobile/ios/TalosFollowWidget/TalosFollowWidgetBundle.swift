@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-/// The widget extension holds only the Lock Screen box: no Home Screen widget, no control.
+/// The widget extension of the Lock Screen box. The Home Screen has one of its own (TalosHomeWidget), closed on a locked phone.
 @main
 struct TalosFollowWidgetBundle: WidgetBundle {
     var body: some Widget {

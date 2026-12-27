@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import TalosDesktopCore
 import TalosSupervisor
@@ -193,4 +194,29 @@ struct OwnerPressGuiTests {
     #expect(SuperviseAgent.hasLine(out.note, startingWith: SuperviseAgent.ownerStoppedRefusal), "the note kept only the warning")
   }
 
+}
+
+/// The window is never shown, so this runs without TALOS_GUI_TESTS too. In the page's part and in the Mac's own Settings window.
+@Suite("Owner press, on the block itself", .guiExclusive) @MainActor struct OwnerPressBlockTests {
+  @Test(arguments: [PressSite.agentNow, .permissionMode], [true, false]) func aPressOnTheBlockCountsAndOneBesideItDoesNot(site: PressSite, inPage: Bool) throws {
+    _ = NSApplication.shared
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    let block = NSHostingView(rootView: PressWindowReader(site: site)), part = MacSettingsPartView(takesPress: { true }), host = SuperviseAgentHost.shared
+    let lower: NSView = inPage ? part : block, on = NSTextField(), beside = NSTextField()
+    w.isReleasedWhenClosed = false
+    lower.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+    if inPage { part.hold(block) }
+    w.contentView?.addSubview(lower)
+    block.addSubview(on)
+    w.contentView?.addSubview(beside)
+    block.layoutSubtreeIfNeeded()
+    func counts(_ e: NSEvent) -> Bool { host.notePress(e, site: site); return host.takeOwnerPress() }
+    #expect(try counts(guiMouse(.leftMouseUp, in: w, at: NSPoint(x: 150, y: 50))))
+    #expect(try !counts(guiMouse(.leftMouseUp, in: w, at: NSPoint(x: 150, y: 150))) && !counts(guiMouse(.leftMouseUp, in: w, at: NSPoint(x: 150, y: 50), pid: 4242)))
+    for (chars, code) in [("\r", UInt16(36)), (" ", 49)] {
+      #expect(try w.makeFirstResponder(on) && counts(guiKey(.keyDown, in: w, chars: chars, code: code)))
+      #expect(try w.makeFirstResponder(beside) && counts(guiKey(.keyDown, in: w, chars: chars, code: code)) == !inPage, "the Mac's own window has no page")
+    }
+    #expect(!w.isVisible)
+  }
 }

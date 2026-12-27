@@ -34,6 +34,7 @@ import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
 import { NewThreadScreen } from './features/threads/NewThreadScreen.tsx'
 import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
+import { startWidgetsOnOpen } from './features/widgets/homeScreen.ts'
 import { ClientProvider, initialClientState, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
 import { useHasMacList } from './lib/macInfo.ts'
@@ -183,6 +184,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       if (nativeRefreshedFor.current !== client) {
         nativeRefreshedFor.current = client
         void refreshNativeOnOpen({ client })
+        void startWidgetsOnOpen() // the lists on the Home Screen (iPhone app only; a no-op anywhere else)
         void startFollowOnOpen({ client }) // the Lock Screen box (iPhone app only; a no-op anywhere else)
         // Also once per page load: an open browser proves its device key in place (it never signs in again to do it).
         if (me?.device_pinned) void proveDeviceInPlace(storage)

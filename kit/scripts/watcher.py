@@ -735,7 +735,7 @@ def compose_message(job, soon, deadlines, changes, errors, tz, now):
         elif kind == "new":
             parts.append((("change", c), "New: %s %s %s." % (clip_title(e["title"], 4), fmt_day(e["start"], tz, now), fmt_clock(e["start"], tz))))
         else:
-            parts.append((("change", c), "Cancelled: %s." % clip_title(e["title"], 4)))
+            parts.append((("change", c), "Canceled: %s." % clip_title(e["title"], 4)))
     for er in errors[:1]:
         parts.append((("error", er), "Calendar source problem: %s." % er.rstrip(".")))
     head = "Talos %s check-in." % job if job else "Talos check-in."

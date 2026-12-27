@@ -71,12 +71,12 @@ async function cancelWake(ctx: BridgeContext, f: Of<'thread.session.control'>) {
   try {
     const r = ctx.schedules
       ? await ctx.schedules.wakeMe.cancel(f.wake_id, 'owner')
-      : { ok: false, text: 'Schedules are not running on the main bridge, so the wake could not be cancelled.' }
+      : { ok: false, text: 'Schedules are not running on the main bridge, so the wake could not be canceled.' }
     ctx.session.recordResult(f.control_id, { ok: r.ok, text: r.text })
   } catch (e) {
     ctx.session.recordResult(f.control_id, {
       ok: false,
-      text: `The wake could not be cancelled: ${(e as Error).message}`.slice(0, 300),
+      text: `The wake could not be canceled: ${(e as Error).message}`.slice(0, 300),
     })
   } finally {
     cancelling.delete(f.control_id)

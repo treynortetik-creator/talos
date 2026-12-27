@@ -782,6 +782,10 @@ export class Inbound {
         return this.onProblemItem(it, f)
       case 'peer.message':
         return this.onPeerMessage(it, f)
+      case 'widget.ticks':
+        // from the narrow key of a phone's Home Screen, not signed: it can mark an item in a list and nothing else (widgets/service.ts)
+        this.ctx.widgets?.landed(f)
+        return this.done(it)
       case 'device.enrolled':
         await this.enroll.onEnrolled(f)
         return this.done(it)

@@ -4,9 +4,9 @@
 
 import { beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { type CliIO, runCli } from '../src/cli-main.ts'
 import { loadEnv } from '../src/config.ts'
 import { entryProblem, repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
@@ -215,11 +215,10 @@ const withEnv = async <T>(vars: Record<string, string | undefined>, fn: () => Pr
 
 function fakeBun(version: string, exit = 0): string {
   const bin = tmp('repair-fakebun-')
-  writeFileSync(
+  fakeProgram(
     join(bin, 'bun'),
     `#!/bin/sh\nif [ "$1" = --version ]; then echo ${version}; exit ${exit}; fi\necho "cannot run the clone" >&2\nexit 1\n`,
   )
-  chmodSync(join(bin, 'bun'), 0o755)
   return bin
 }
 

@@ -58,10 +58,12 @@ struct RelayRuntime {
     /// are not cleared here: they stay with their own pairing.
     var onSwitch: () -> Void = RelayRuntime.clearRelayBoundNativeState
     /// Deletes one pairing's notification keys, grant, share token and opened words on the lock screen, by key id (the relay was removed or
-    /// replaced). Its Lock Screen box ends at once and its mark goes too.
+    /// replaced). Its Lock Screen box ends at once and its mark goes too, and
+    /// so do its lists on the Home Screen.
     var clearKeys: (String) -> Void = {
         _ = NativeKeyStore.clearAll(keyId: $0)
         try? KeychainTokenStore.clear(keyId: $0)
+        HomeListKeys.clear(keyId: $0)
         TalosPushCenter.removeWords(ofKeyId: $0)
         if #available(iOS 17.2, *) { let id = $0; Task { await FollowCleanup.forget(keyId: id) } }
     }
@@ -71,6 +73,7 @@ struct RelayRuntime {
     var pruneKeys: (Set<String>) -> Void = {
         NativeKeyStore.removeKeys(exceptKeyIds: $0)
         KeychainTokenStore.removeTokens(exceptKeyIds: $0)
+        HomeListKeys.clear(exceptKeyIds: $0)
         if #available(iOS 17.2, *) { let kept = $0; Task { await FollowCleanup.forgetAll(exceptKeyIds: kept) } }
     }
     /// Gives the one share token older builds kept to the pairing it came from.

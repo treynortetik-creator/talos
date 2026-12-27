@@ -1,12 +1,12 @@
 ---
 name: talos-agora
-description: Convene a five-seat adversarial council (Bull, Bear, Customer, Operator, Contrarian) in two rounds on one decision and synthesise a short memo. On demand only, never scheduled. Use when the user asks to "run the council", "pressure-test this", or faces a costly-if-wrong decision.
+description: Convene a five-seat adversarial council (Bull, Bear, Customer, Operator, Contrarian) in two rounds on one decision and synthesize a short memo. On demand only, never scheduled. Use when the user asks to "run the council", "pressure-test this", or faces a costly-if-wrong decision.
 ---
 
 # Agora: a five-seat decision council
 
 Five independent sub-agents argue one decision from different angles, then cross-examine each other, and you
-synthesise a memo with the consensus, the dissent and one recommended call. It exists to find the hole in an idea
+synthesize a memo with the consensus, the dissent and one recommended call. It exists to find the hole in an idea
 before the user commits. **It costs real usage** (about ten sub-agent runs): say so and get a yes first. **Never run it
 from a scheduled job.**
 

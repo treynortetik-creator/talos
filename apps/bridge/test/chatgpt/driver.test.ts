@@ -2,10 +2,9 @@
 // once, Stop and a second message reach the turn, only the owner's yes on a card is a yes, and a Codex that is missing, too old, signed out
 // or cannot keep the keys closed starts nothing. Claude is never started for it.
 import { afterEach, beforeEach, expect, it, setDefaultTimeout } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bridgeChildEnv, t } from '@talos-app/testkit'
+import { bridgeChildEnv, fakeProgram, t } from '@talos-app/testkit'
 import { CHATGPT_LINES, chatgpt } from '../../src/chatgpt/driver.ts'
 import { chooseAgent, type SaidAgent } from '../../src/other-agents/agents.ts'
 import { notSignedInLine, outOfPanes, whoseThreads } from '../../src/other-agents/whose.ts'
@@ -25,9 +24,6 @@ import { THREAD } from '../sdk-thread/rig.ts'
 import type { Heard, Play } from './fake-app-server.ts'
 
 setDefaultTimeout(t(100_000))
-// Started from the repo's root these tests have no preload.ts; a bridge would then look at the Claude session they run under, and post about it.
-process.env.TALOS_TEST_SANDBOX ??= realpathSync(tmpdir())
-process.env.TALOS_TEST_CHANNEL = 'unknown'
 const GOOD: Play = { version: '0.179.0', signedIn: true, turn: 'words' }
 let runner: SdkThreadRunner | undefined
 let h: Harness | undefined
@@ -66,8 +62,7 @@ function start(play: Play | null, more: Partial<SdkThreadPort> = {}): SdkThreadR
   if (play) {
     writeFileSync(join(bin, 'play.json'), JSON.stringify(play))
     const fake = join(import.meta.dir, 'fake-app-server.ts')
-    writeFileSync(join(bin, 'codex'), `#!/bin/sh\nexec '${process.execPath}' '${fake}' '${bin}' "$@"\n`)
-    chmodSync(join(bin, 'codex'), 0o755)
+    fakeProgram(join(bin, 'codex'), `#!/bin/sh\nexec '${process.execPath}' '${fake}' '${bin}' "$@"\n`)
   }
   const server = join(import.meta.dir, '..', '..', 'src', 'server.ts')
   const argv = [process.execPath, '--no-env-file', server]

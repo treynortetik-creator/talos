@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fakeProgram } from '@talos-app/testkit'
 import type { BridgeEnv } from '../../src/config.ts'
 import { discover } from '../../src/schedules/discovery.ts'
 
@@ -29,10 +30,9 @@ const VERSION = '{"api":1,"chronos":"0.5.1","session_runner":"talos","approval_r
 function fakeChronos(dir: string): string {
   mkdirSync(join(dir, 'bin'), { recursive: true })
   const bin = join(dir, 'bin', 'chronos')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!/bin/sh\ncase "$1 $2" in\n  "api version") echo '${VERSION}' ;;\n  "version "*) echo 'chronos 0.5.1' ;;\n  *) echo '{}' ;;\nesac\n`,
-    { mode: 0o755 },
   )
   return bin
 }

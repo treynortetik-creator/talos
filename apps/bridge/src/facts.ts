@@ -35,6 +35,7 @@ import {
   within,
 } from './facts-parts.ts'
 import { readJsonFile } from './fsutil.ts'
+import { proxyFor } from './mac-network.ts'
 import { connectionFileBroken, readConnection, readState } from './relay/files.ts'
 import { type FetchFn, RelayHttp, RelayHttpError } from './relay-http.ts'
 import { compareSemver, FEED_FRESH_MS, loadReleases, relayReleaseState, releaseFeedTestSeam } from './release-feed.ts'
@@ -118,22 +119,30 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
     }`
   }
   const health: Promise<HealthRes> | undefined = env.relayUrl
-    ? within(clock, () =>
-        new RelayHttp(
-          env.relayUrl as string,
-          () => {
-            throw new Error('no key needed')
-          },
-          deps.fetch,
-          DEADLINE_MS,
-        ).healthz(),
-      ).then(
-        (r): HealthRes => (r.late ? { late: true } : { late: false, h: r.value }),
-        (e): HealthRes => ({
-          late: false,
-          error: e instanceof RelayHttpError ? `answered ${e.status}` : 'did not answer',
-        }),
-      )
+    ? // behind a proxy the page is asked two ways, each with its own limit (mac-network.ts)
+      proxyFor(env.relayUrl)
+        .then((proxy) =>
+          within(
+            clock,
+            () =>
+              new RelayHttp(
+                env.relayUrl as string,
+                () => {
+                  throw new Error('no key needed')
+                },
+                deps.fetch,
+                DEADLINE_MS,
+              ).healthz(),
+            proxy ? 2 * DEADLINE_MS : DEADLINE_MS,
+          ),
+        )
+        .then(
+          (r): HealthRes => (r.late ? { late: true } : { late: false, h: r.value }),
+          (e): HealthRes => ({
+            late: false,
+            error: e instanceof RelayHttpError ? `answered ${e.status}` : 'did not answer',
+          }),
+        )
     : undefined
   const history = readHistory(p.historyDb, deps.scratch)
 

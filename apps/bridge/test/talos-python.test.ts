@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fakeProgram } from '@talos-app/testkit'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
 import { appPythonLaunch, gitWord, hasRealGit, isShim, realGit, talosPython } from '../src/talos-python.ts'
 import { tempHome } from './helpers.ts'
@@ -98,7 +99,7 @@ describe('appPythonLaunch', () => {
 
   test('the Chronos adapter starts it that way', async () => {
     const stand = join(root, 'stand-in-python')
-    exe(stand, '#!/bin/sh\nprintf \'{"ran":"%s","python":"%s"}\' "$1" "$TALOS_PYTHON"\n')
+    fakeProgram(stand, '#!/bin/sh\nprintf \'{"ran":"%s","python":"%s"}\' "$1" "$TALOS_PYTHON"\n')
     const adapter = new ChronosAdapter({ bin: script, timeoutMs: 5000, inherit: { TALOS_PYTHON: stand } })
     expect(await adapter.raw(['version'])).toEqual({ ran: script, python: stand })
   })

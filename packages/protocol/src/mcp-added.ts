@@ -174,11 +174,11 @@ export const MCP_ADDED_WORDING = {
   invalid: 'That tool is not complete. Check its name and its web address or command.',
   taken: 'A tool with that name is already added.',
   full: `You can add up to ${MCP_ADDED_MAX} tools.`,
-  gone: 'That tool is not in the list any more.',
+  gone: 'That tool is not in the list anymore.',
   saveFailed: "Your Mac couldn't save the list of tools.",
   unreadable: "Your Mac couldn't read the list of tools it had saved.",
   importFailed: "Your Mac couldn't read your Claude setup.",
-  importGone: 'That tool is not in your Claude setup any more.',
+  importGone: 'That tool is not in your Claude setup anymore.',
   importNoClient:
     'Nothing was added: your Claude setup has no sign-in client id for this tool, so a client secret cannot be used. Show your Claude tools again, then add it.',
   importValues: 'Type the values Claude had written for this tool, then add it.',

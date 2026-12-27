@@ -42,7 +42,7 @@ apps/desktop/scripts/install.sh                 # copies it to ~/Applications an
   certificate `build-app.sh` stops before building and says how to make one; `TALOS_SIGN_ID=-` builds ad hoc on purpose. Set `TALOS_SIGN_ID` to use a different identity (a
   certificate's name, part of it, or its SHA-1; one that is not on this Mac, or that fits several, is refused before the build); with `TALOS_REQUIRE_SIGN_ID=1` only that one is used.
 - `build-app.sh` ends by verifying the signature and running the app's self-test; if either fails, so does the script.
-  `--release` builds the optimised version.
+  `--release` builds the optimized version.
 - `install.sh` installs for you only (it refuses `/Applications`, `/System` and the other system folders). It replaces an
   existing Talos, and refuses to touch any other app called `Talos.app`. If Talos is running it asks it to quit first (a
   tmux agent keeps running) and reopens the new copy. `--dest <folder>` picks another folder, `--no-open` and `--no-quit`
@@ -265,6 +265,7 @@ replaces the permission flag in your saved launch command (`--permission-mode au
 `--dangerously-skip-permissions`; never two) and restarts the agent for you, a cold start: Talos stops the old claude process
 and starts it again with the saved command and the same conversation; an agent on the Claude Code CLI then asks you to confirm the
 development-channel dialog once.
+A choice that lets the agent ask less than now counts only as your own press, with this Mac's mouse or keyboard; one that a program makes changes nothing.
 While a turn is running it asks first. A command with no permission flag shows Auto (Claude Code's own default since 2.1.283);
 an imported command with `--dangerously-skip-permissions` shows Bypass all; any other combination (plan, accept edits, two
 flags that disagree) shows "Custom (set in Setup)" and is left alone until you choose a mode. Under Bypass all

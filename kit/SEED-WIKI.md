@@ -6,13 +6,13 @@ Their tools (MCP servers, see `/mcp` inside a session) are assumed to be connect
 
 ## Before anything: three gates
 
-**1. Their organisation may not permit this.** Say so plainly:
+**1. Their organization may not permit this.** Say so plainly:
 
 > "This reads your email, chats and meeting transcripts. If any of that is your employer's
-> data, it is not yours to hand over. If you are unsure whether your organisation allows an AI
+> data, it is not yours to hand over. If you are unsure whether your organization allows an AI
 > agent to process it in bulk, stop and check first — I will still be useful without it."
 
-**2. It catalogues other people.** The output includes notes about named colleagues.
+**2. It catalogs other people.** The output includes notes about named colleagues.
 Say that out loud, because they have not thought about it:
 
 > "This writes notes about your coworkers — role, what they own, what they said.
@@ -38,7 +38,7 @@ see your own MCP tools directly, and the user can check with `/mcp` inside a ses
 Do not run `claude mcp list` while a channel session is open: its health check starts every server, including a second copy of the channel server.
 Connectors added through a claude.ai account show up there too. If none are configured, this step
 no-ops — say so plainly rather than hunting, and do not leave them at a dead end: adding tools is a
-separate job outside this kit, the catalogue is `claude.ai/directory`, and on a managed machine it
+separate job outside this kit, the catalog is `claude.ai/directory`, and on a managed machine it
 is a conversation with whoever owns the data before it is a technical one. Then continue to Step 7.6 of `BOOTSTRAP.md`.
 
 Then **probe each named source with a real call** (list ~5 recent items).
@@ -55,7 +55,7 @@ If they push back, point them at `HOMEWORK.md`: a document they name themselves 
 
 ⭐ **One local source sits OUTSIDE that closure: Apple Notes, macOS only. See `APPLE-NOTES.md`.**
 It is not a connector and not a shared store. It has its own three-step gate. Offer it, run it from `APPLE-NOTES.md`, and
-do **not** read it as licence to re-open Drive or Notion.
+do **not** read it as license to re-open Drive or Notion.
 
 ⚠️ **A connector signed into the wrong account does not error. It returns clean, empty,
 confident results.** So do not treat "it responded" as success — check that what came
@@ -169,7 +169,7 @@ tools: Write, mcp__<the exact READ tool names for this ONE source, from Step 1>
    directory is just words in its brief: `Write` can reach further, so look at `git status` when it is done.
 
 **Delete these generated cards in Step 6.** They name a specific install's tools and are
-worthless — and quietly misleading — afterwards.
+worthless — and quietly misleading — afterward.
 
 ### Briefing each puller
 
@@ -178,7 +178,7 @@ It inherits none of your config, so state all of it:
 - **who the user is** — name, work email, chat handle
 - **the source, the window (30 days), and its caps from the Step 2 table**, as numbers
 - **write raw items straight to `.seed-staging/<source>/`** (kit root, **outside `wiki/`**,
-  gitignored), one file per item, **no summarising, no interpreting** — extraction is
+  gitignored), one file per item, **no summarizing, no interpreting** — extraction is
   Step 4's job and staging is deliberately dumb
 - 🔴 **whatever the owner said must not be saved, verbatim** (`CLAUDE.md`, "What else they told you"), if anything. Copy the
   text. **Do not paraphrase.**
@@ -296,7 +296,7 @@ For each merged entity:
    | person | `wiki/people/` | `person` |
    | project | `wiki/projects/` | `project` |
    | recurring meeting | `wiki/meetings/` | `meeting` |
-   | vendor or partner **organisation** | `wiki/partners/` | `vendor` or `partner`; a person at one is `person` |
+   | vendor or partner **organization** | `wiki/partners/` | `vendor` or `partner`; a person at one is `person` |
    | the user's own employer | `wiki/` root | `org` |
    | topic | `wiki/concepts/` | `concept` |
 3. **Frontmatter: `title`, `type`, `created`, `updated`, `description`.** `description:` is one line saying what the note is and why you would open it; quote it if it holds `:` or `#`.

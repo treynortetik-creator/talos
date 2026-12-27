@@ -577,7 +577,7 @@ describe('a pairing code from a card goes to the approving app and nowhere else 
       ['peer', 'remove', NAME],
     ])
     expect(r.ok).toBe(false)
-    expect(r.text).toBe("The code couldn't reach your device, so it was cancelled.")
+    expect(r.text).toBe("The code couldn't reach your device, so it was canceled.")
     expect(JSON.stringify(r)).not.toContain('talos-link:')
   })
 

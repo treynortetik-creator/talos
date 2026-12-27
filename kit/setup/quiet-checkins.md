@@ -12,7 +12,7 @@ bar is crossed. Otherwise it prints nothing and exits 0.
 |---|---|
 | Soon | a timed calendar event starts in the next 150 minutes (`soon_minutes`) |
 | Deadline | a dated row in `memory/STATE.md` (and any `deadline_files` you list) falls in the next 48 hours (`deadline_hours`) |
-| Changed | an event starting in the next 24 hours (`changes_hours`) is new, moved or cancelled since the previous run |
+| Changed | an event starting in the next 24 hours (`changes_hours`) is new, moved or canceled since the previous run |
 
 Each thing is announced once (the same event does not ping at 09:45 and again at 12:15). The message goes to your own
 notify channel, the same wrapper your other Talos jobs use (`TALOS_NOTIFY_CMD`, else the `notify` path in your Chronos
@@ -105,10 +105,10 @@ Any other command works if it prints either an ICS document or a JSON list such 
 `[{"title": "Dentist", "start": "2026-10-28T17:30:00+00:00", "uid": "optional-stable-id", "all_day": false}]`.
 `start` without an offset is read in your timezone; a bare date (`2026-10-30`) is an all-day event. The range is in the
 environment as `WATCHER_FROM` and `WATCHER_TO` (YYYY-MM-DD, local dates in your timezone); it starts a day or two before today, so
-that an event that has begun is still recognised after a flight. A 60-second limit applies.
+that an event that has begun is still recognized after a flight. A 60-second limit applies.
 
 If a command fails, the next check-in says so once ("Calendar source problem: ...") and stays quiet about that same
-failure afterwards. It does not repeat until the failure text changes or the source recovers.
+failure afterward. It does not repeat until the failure text changes or the source recovers.
 
 ## Limits
 
@@ -119,9 +119,9 @@ failure afterwards. It does not repeat until the failure text changes or the sou
   than daily, Windows time-zone names (those events are read as local time, with a warning), and `VTIMEZONE` blocks (the
   IANA name in `TZID` is trusted). An unsupported rule yields only its first occurrence and a warning on stderr.
 - The first run only records a baseline; change alerts begin with the second.
-- A source with no stable event id (some command adapters) cannot tell "moved" from "one cancelled, one new"; it
+- A source with no stable event id (some command adapters) cannot tell "moved" from "one canceled, one new"; it
   pairs them by identical title as a move.
-- After a flight, an event with no time zone, or a command's `start` with no offset, can be called moved or cancelled. Print an offset to avoid it.
+- After a flight, an event with no time zone, or a command's `start` with no offset, can be called moved or canceled. Print an offset to avoid it.
 - Events more than `track_days` (7) and about a day away are not tracked.
 - The deadline check reads dates written `YYYY-MM-DD` in table rows and bullets, skips rows that say done, closed,
   shipped and the like, and skips any section whose heading contains "closed", "done" or "archive".

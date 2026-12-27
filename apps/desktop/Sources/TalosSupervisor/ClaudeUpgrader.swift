@@ -17,7 +17,7 @@ public struct ClaudeUpgrader: Sendable {
   /// Runs the installer: nil result = installed, else what to tell the owner (plain). nil when this build has none.
   public var install: (@Sendable () -> String?)?
   public var log: @Sendable (String) -> Void = { _ in }
-  /// The update's own limit; with the installer's 600 s the worst case is 15 minutes.
+  /// The update's own limit; with the installer's 600 s the worst case is 15 minutes, twice that behind a Mac's proxy that never answers.
   public var updateTimeout: Double = 300
   /// The program desktop.json names when it is neither "auto" nor a spelling the installer can reach (`~/.local/bin/claude`): the app
   /// checks that program and changes nothing, since an install into ~/.local/bin would never be the one that is checked. nil = Talos looks
@@ -27,7 +27,7 @@ public struct ClaudeUpgrader: Sendable {
   /// (a Retry, another window, another copy of the app) waits, then checks again and finds the first one's result. nil: no lock (tests).
   public var lockPath: String?
   /// How long a second caller waits for the lock: the update's and the installer's limits and a little more.
-  public var lockWait: Double = 1000
+  public var lockWait: Double = 1900
   /// `flock(fd, operation)`'s result: 0, or the errno it set (a test hands in a fake).
   public var tryFlock: @Sendable (Int32, Int32) -> Int32 = { fd, op in flock(fd, op) == 0 ? 0 : errno }
 
@@ -53,7 +53,7 @@ public struct ClaudeUpgrader: Sendable {
       let r = ProcessRunner.run([path, "--version"], env: env, timeout: 15, killGroup: true)
       return r.ok ? PrereqPlan.version("claude", output: r.out) : nil
     }
-    run = { argv, limit in ProcessRunner.run(argv, env: ClaudeInstaller.minimalEnv(env), timeout: limit, killGroup: true) }
+    run = { argv, limit in MacProxy.eitherWay(env) { ProcessRunner.run(argv, env: ClaudeInstaller.minimalEnv($0), timeout: limit, killGroup: true) } }
   }
 
   /// Built from the supervisor's own start environment and config (the same `launchEnv` and `claude_path` a start of Main uses).

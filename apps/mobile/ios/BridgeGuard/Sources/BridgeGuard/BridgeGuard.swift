@@ -70,6 +70,7 @@ public struct BridgeGuard: Sendable {
         "TalosRelay": ["macInfo", "macsShown", "macsHidden"],
         "TalosPush": ["getStatus", "register", "setBadge", "setViewing"],
         "TalosFollow": ["getStatus"],
+        "TalosWidgets": ["getStatus"],
         "TalosCrash": ["drain"],
     ]
 
@@ -114,6 +115,7 @@ public struct BridgeGuard: Sendable {
     /// runs only the methods it declares, so they are allowed whole.
     public static let appPluginIds: Set<String> = [
         "TalosAudio", "TalosCrash", "TalosFollow", "TalosPicker", "TalosPush", "TalosRelay", "TalosShare", "TalosSnapshot",
+        "TalosWidgets",
     ]
 
     /// The only calls to Capacitor's own plugins that anything makes: the web app's taps (Haptics), and Capacitor's injected script, which

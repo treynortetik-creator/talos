@@ -122,7 +122,7 @@ public enum TerminalSessions {
     case gone
   }
 
-  public static let goneNote = "That session isn't in the list any more."
+  public static let goneNote = "That session isn't in the list anymore."
 
   /// The target for a session id the page named. The tmux session comes from the list (`WorkerSpec.tmuxName(id)`), never from
   /// anything the page sent beyond the id; an id that is not in the list (or names Main) is `gone`.

@@ -44,7 +44,7 @@
   {
     "id": "pdf-digest",
     "name": "PDF Digest (event)",
-    "description": "Event example: when a new PDF lands in your Downloads folder, Chronos starts a read-only run that summarises it. Edit the folder before enabling.",
+    "description": "Event example: when a new PDF lands in your Downloads folder, Chronos starts a read-only run that summarizes it. Edit the folder before enabling.",
     "time": "09:00",
     "days": "daily",
     "catchup_min": 180,

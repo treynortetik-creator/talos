@@ -2,7 +2,7 @@
 // fits, then signs in; and Sign out. inbound.ts has checked that the owner's own device signed the frame before this runs, and there is no
 // other way in: no tool, no setting, no command. The page's address and the code are in this object while the sign-in waits, and go out only
 // in the answer to such a frame.
-import { type FrameOf, signAgentSignIn } from '@talos-app/protocol'
+import { AGENT_UNKNOWN_HERE, type FrameOf, signAgentSignIn } from '@talos-app/protocol'
 import type { KeyMaterial } from '../keys.ts'
 import type { Logger } from '../log.ts'
 import type { AgentSignInBody } from '../v2-seams.ts'
@@ -47,7 +47,7 @@ export class AgentSignIn {
   ): Promise<AgentSignInBody> {
     const { agent } = f
     const one = this.agents.find((a) => a.way.id === agent)
-    if (!one) return { agent, phase: 'failed', message: 'This Talos does not know that agent.' }
+    if (!one || one.way.offered?.() === false) return { agent, phase: 'failed', message: AGENT_UNKNOWN_HERE }
     if (f.op === 'start') await one.start(f.here === true)
     else if (f.op === 'code') one.type(f.code)
     else if (f.op === 'cancel') await one.cancel()
@@ -159,7 +159,8 @@ class OneSignIn {
       shown: (page) => {
         job.page = page
         const back = this.way.code === 'brought back'
-        job.phase = back ? 'paste' : here ? 'browser' : 'code'
+        job.phase = back ? 'paste' : here || this.way.code === 'none' ? 'browser' : 'code'
+        if (!here) job.unopened = true // the person opens it where they are
         if (here) this.open(job)
       },
     })

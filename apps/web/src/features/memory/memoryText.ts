@@ -29,7 +29,7 @@ export const MEMORY_TEXT = {
   off: 'Memory is off.',
   turnOn: 'Choose folders in Settings',
   update: 'Update Talos on your Mac to see your notes here.',
-  gone: 'This note is not there any more.',
+  gone: 'This note is not there anymore.',
   busy: 'Too many requests. Wait a moment.',
   failed: "Your notes couldn't be loaded.",
   again: 'Try again',

@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -16,6 +15,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fakeProgram } from '@talos-app/testkit'
 import { ACCOUNT_HOME_TEST, COMMANDS, runTalos } from '../src/talos.ts'
 import { type Harness, startHarness } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
@@ -235,8 +235,7 @@ describe('talos update, rollback and restore', () => {
     const vendor = mkdtempSync(join(tmpdir(), 'talos-fakekit-'))
     const bin = join(vendor, 'current', 'talos-kit', 'bin')
     mkdirSync(bin, { recursive: true })
-    writeFileSync(join(bin, 'talos-update'), `#!/bin/sh\necho "$@" > "${marker}"\n`)
-    chmodSync(join(bin, 'talos-update'), 0o755)
+    fakeProgram(join(bin, 'talos-update'), `#!/bin/sh\necho "$@" > "${marker}"\n`)
     return vendor
   }
 
@@ -267,8 +266,7 @@ describe('talos update, rollback and restore', () => {
     ACCOUNT_HOME_TEST.home = home
     const installed = join(home, '.local', 'share', 'talos', 'kit', 'current', 'talos-kit', 'bin')
     mkdirSync(installed, { recursive: true })
-    writeFileSync(join(installed, 'talos-update'), `#!/bin/sh\necho "$@" > "${marker}"\n`)
-    chmodSync(join(installed, 'talos-update'), 0o755)
+    fakeProgram(join(installed, 'talos-update'), `#!/bin/sh\necho "$@" > "${marker}"\n`)
     const { io } = cliIO()
     expect(await runTalos(['update', '--dry-run'], { ...io, isTerminal: false }, { HOME: home })).toBe(0)
     expect(readFileSync(marker, 'utf8').trim()).toBe('update --dry-run')

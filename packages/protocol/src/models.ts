@@ -25,6 +25,7 @@ import { ShareContent } from './share.ts'
 import { ReplyTo } from './slack-reply.ts'
 import { ThreadAgent } from './thread-agent.ts'
 import { ThreadRuntime, ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
+import { WidgetRef } from './widgets.ts'
 
 /** Thread colour palette keys the app ships (docs/THREADS.md). The schema accepts any short key; see `Thread.color`. */
 export const THREAD_COLORS = [
@@ -235,6 +236,11 @@ export const Message = z
      * text, and an older app that does not know the field shows the text too.
      */
     page: PageRef.optional().catch(undefined),
+    /**
+     * A list or note widget_save put in the thread (widgets.ts): an ordinary agent text message that an app which knows them draws as a
+     * list to tick. A value that fails to parse reads as absent, so the row stays its text.
+     */
+    widget: WidgetRef.optional().catch(undefined),
     /**
      * A hand-off between Talos sessions (system rows the live bridge writes). The label ("Talos → Trip lead: TASK") is data
      * here, not part of `text`, so the body cannot imitate it. An unreadable value reads as absent.

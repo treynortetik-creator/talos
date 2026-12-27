@@ -343,7 +343,7 @@ Settings → Help & updates → Connection details no longer says "Voice replies
 ### 9.3 Local speech and voice models
 
 `./install.sh --yes --no-app --with-parakeet --with-diarize` (and `--with-voice`, `--with-qwen-voice`, `--with-memory-search`,
-`--with-reranker`) install the optional models into the existing agent. Sizes, licences and what each needs are in
+`--with-reranker`) install the optional models into the existing agent. Sizes, licenses and what each needs are in
 [`kit/setup/local-models.md`](kit/setup/local-models.md). Read it before enabling any: some are hundreds of megabytes, and the
 voice-cloning one needs a recording of a voice you have the right to clone.
 
@@ -410,7 +410,7 @@ Everything is in [`docs/ios.md`](docs/ios.md); push needs [`docs/IOS-PUSH.md`](d
 In the app: Settings, Privacy & sharing, Integrations, **Add an integration**. Each service (GitHub, Slack, Zapier and more) has a guided setup; for Gmail and Google Calendar, pick Zapier, Make or n8n. Everything that arrives is
 treated as data, not as instructions. [`docs/integrations/`](docs/integrations), [`docs/SETUP.md`](docs/SETUP.md), "Webhooks".
 
-**CHECKPOINT 9.8:** a test event from the service shows up in the app, wrapped and labelled as outside text.
+**CHECKPOINT 9.8:** a test event from the service shows up in the app, wrapped and labeled as outside text.
 
 ### 9.9 A signing identity for the Mac app
 

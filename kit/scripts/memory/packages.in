@@ -1,0 +1,10 @@
+# The packages of the search by meaning. What is installed is packages.txt: every version with its checksum, so a changed package is refused.
+# To renew it, change a version here, then in this folder:
+#   uv pip compile --universal --generate-hashes --python-version 3.10 --upgrade --no-annotate packages.in -o packages.txt
+fastembed==0.8.0
+sqlite-vec==0.1.9
+apsw==3.53.1.0
+pip
+# 1.23.2 is the last one for Intel Macs; Python 3.14 needs a newer one
+onnxruntime==1.23.2 ; sys_platform == 'darwin' and python_full_version < '3.14'
+onnxruntime>=1.24.2 ; sys_platform != 'darwin' and python_full_version >= '3.11' or python_full_version >= '3.14'

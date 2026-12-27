@@ -2,6 +2,7 @@
 // wiring, step S2, fills them with the real ones). The runner never reads config, files or the clock any other way.
 import type { Options, SDKControlGetUsageResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { SdkHostPort, WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import type { CompanyRuleCheck } from '../company-rules.ts'
 import type { SaidAgent } from '../other-agents/agents.ts'
 import type { Handoff, WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAskSink } from './can-use-tool.ts'
@@ -207,6 +208,8 @@ export interface SdkThreadPort extends SdkHostPort {
   store: SdkStore
   /** Every event a session gives off, in order (the same shape as the lifecycle's events()). */
   onEvent?(e: WorkerEvent): void
+  /** The company rule that stops this session, as one sentence (default: the managed settings on this computer). */
+  companyRule?: CompanyRuleCheck
   /** What buildSdkThreadOptions reads besides the plan (the claude's real file, MCP files). */
   options?: Omit<SdkOptionDeps, 'audit'>
   /** The claude version the pinned SDK was built with (default: its package.json); null: unknown, no warning. */

@@ -61,7 +61,7 @@ export function RestoreDeviceDefaults() {
         >
           <DialogTitle>Restore this device's defaults?</DialogTitle>
           <DialogDescription>
-            These go back to how they were at the start. Settings kept on your Mac, like the colour theme, stay as they
+            These go back to how they were at the start. Settings kept on your Mac, like the color theme, stay as they
             are.
           </DialogDescription>
           {listed.length === 0 ? (

@@ -55,7 +55,7 @@ function clearSteps(where: Where): string[] {
   if (where === 'iphone') return ['Delete the Talos app from your iPhone, then install it again.', DELETES]
   if (where === 'mac')
     return [
-      `On your Mac, open ${macPlace('accounts')} and choose Disconnect this Mac. It also revokes this Mac, so you need a new setup code afterwards.`,
+      `On your Mac, open ${macPlace('accounts')} and choose Disconnect this Mac. It also revokes this Mac, so you need a new setup code afterward.`,
       DELETES,
     ]
   return [

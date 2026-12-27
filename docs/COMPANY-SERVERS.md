@@ -19,7 +19,7 @@ all of them.
    **[untried]** The script refuses a key that opens more than one workspace.
 3. **A computer with Node 24 or newer and this repository**, with `pnpm install` done once.
 4. **A private folder for key files**, for example `~/talos-keys`. The script refuses a folder inside a git project and the
-   synced folders it recognises: iCloud, Dropbox, OneDrive, Google Drive, and a Mac's Desktop and Documents. It can't know every
+   synced folders it recognizes: iCloud, Dropbox, OneDrive, Google Drive, and a Mac's Desktop and Documents. It can't know every
    sync or backup program, so choose one that nothing copies.
 5. **Decide the web address now.** An address like `p01.talos.example.com` is better than Railway's own, because changing it
    later means pairing every phone again. You need someone who can add entries to the company's web addresses.
@@ -91,7 +91,7 @@ node scripts/company-servers.ts keep p07
 ```
 
 `remove` shows what goes and asks you to type the number twice. Then the server is off at once, and Railway deletes it, with its
-messages, files and backups, 48 hours later. Until then `keep` takes it back and the server starts again. Afterwards nobody can
+messages, files and backups, 48 hours later. Until then `keep` takes it back and the server starts again. Afterward nobody can
 bring it back, Railway included. The number stays used for those 48 hours. The person's Mac is not touched. **[untried]**
 
 When somebody has left the company and the data must go now, use `remove p07 --now`. It asks the same two questions, and there is

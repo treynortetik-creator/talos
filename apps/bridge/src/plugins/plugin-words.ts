@@ -68,7 +68,7 @@ export const PLUGIN_WORDS = {
   stillOn: (key: string) =>
     `${key} was installed, but it is still switched on for every thread and could not be switched off, so it was not limited to one thread. Nothing was added to any thread. Switch it off in Claude Code on the computer where Talos runs (claude plugin disable ${key} --scope user); the app cannot do that yet.`,
   threadGone: (thread: string) =>
-    `${thread} is not there any more. The plugin was installed but not added to any thread.`,
+    `${thread} is not there anymore. The plugin was installed but not added to any thread.`,
   /** In the answer to a proposal for a thread's plugin list: some listed plugins are not installed. No full stop: it goes after 'Warning:' in a list. */
   notInstalledYet: (keys: readonly string[]) =>
     keys.length === 1

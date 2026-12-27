@@ -1,6 +1,7 @@
 // What MainSupervisor (main.ts) is given: the host, the clock, the settings and every outside effect, so tests can stand in for each.
 
 import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
+import type { CompanyRuleCheck } from '../company-rules.ts'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import type { ConnectFn } from './api-reach.ts'
 import type { MacMainHost } from './main-mac-host.ts'
@@ -41,6 +42,8 @@ export type MainDeps = {
   audit: (event: string, fields?: Record<string, string>) => void
   /** Tells the owner (a desktop notice, a phone line for a stop): notices.ts decides how. Never throws back into the queue. */
   tell?: (e: MainEvent) => void
+  /** The company rule that stops Main, as one sentence (default: the managed settings on this computer). */
+  companyRule?: CompanyRuleCheck
   /** Opens and closes one connection to Claude's API host (api-reach.ts); absent: Main never checks the connection itself. */
   reachConnect?: ConnectFn
   /** Main (SDK) read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */

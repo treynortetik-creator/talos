@@ -483,10 +483,10 @@ describe('talos tool permission', () => {
     it('config_propose: a plain title and summary, no tool id and no raw JSON on the card face', () => {
       const c = make('mcp__talos-app__config_propose', propose)
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      expect(screen.getByRole('heading').textContent).toBe('Change a Talos setting: Colour theme to \u201cdark\u201d')
+      expect(screen.getByRole('heading').textContent).toBe('Change a Talos setting: Color theme to \u201cdark\u201d')
       const face = screen.getAllByTestId('permission-preview').map((p) => p.textContent)
       expect(face).toEqual([
-        'Colour theme: \u201cdark\u201d',
+        'Color theme: \u201cdark\u201d',
         "Why, in your agent's words: \u201cYou asked\u201d",
         'There is a little more to this in Details.',
       ])
@@ -522,7 +522,7 @@ describe('talos tool permission', () => {
       const two = { ...propose, changes: [...propose.changes, { path: 'alerts', value: true }] }
       expect(words('config_propose', two)).toEqual({
         title: 'Change 2 Talos settings',
-        lines: ['Colour theme → "dark"', 'alerts → true', 'Why: "You asked"', 'In thread: "general"'],
+        lines: ['Color theme → "dark"', 'alerts → true', 'Why: "You asked"', 'In thread: "general"'],
       })
     })
 

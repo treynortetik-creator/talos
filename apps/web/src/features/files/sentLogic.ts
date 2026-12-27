@@ -44,7 +44,7 @@ export const SENT_TEXT = {
   get offline() {
     return macWords("Your Mac is offline, so the files sent in Talos can't be listed.")
   },
-  removed: 'Greyed files were removed from your Mac (Settings, Chats and attachments) and can no longer be opened.',
+  removed: 'Grayed files were removed from your Mac (Settings, Chats and attachments) and can no longer be opened.',
   gone: 'On your Mac: tap to get it',
   fetching: 'Getting it from your Mac…',
   removedForever: 'Removed from your Mac. It can no longer be opened.',

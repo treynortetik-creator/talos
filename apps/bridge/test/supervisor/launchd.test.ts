@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ownProgram } from '@talos-app/testkit'
 import { desktopJsonPath } from '../../src/app-managed.ts'
 import type { CliIO } from '../../src/cli-main.ts'
 import { newStoredKey, readKeyPublic, writeKeyFile } from '../../src/keys.ts'
@@ -231,7 +232,7 @@ describe('install', () => {
     const appBundle = join(s.userHome, 'Applications/Talos.app')
     const own = join(appBundle, 'Contents/Helpers/bun')
     mkdirSync(join(own, '..'), { recursive: true })
-    writeFileSync(own, `#!/bin/sh\necho ${Bun.version}\n`, { mode: 0o755 })
+    ownProgram(own, `#!/bin/sh\necho ${Bun.version}\n`)
     Object.assign(s.env, { appBundle })
     expect(await s.run('install', '--app')).toBe(0)
     expect(readFileSync(s.plistPath, 'utf8')).toBe(text)

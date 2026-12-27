@@ -136,7 +136,7 @@ public enum AgentRestore {
   public static let chooseAnother = "Choose another file"
   public static let bringBack = "Bring my agent back"
   public static let putAside = "Put the old ones aside and go on"
-  public static let putAsideBody = "Talos can put them aside under a name with today\u{2019}s date and stop the old schedules. Nothing is deleted. Keys and devices from then are not used any more."
+  public static let putAsideBody = "Talos can put them aside under a name with today\u{2019}s date and stop the old schedules. Nothing is deleted. Keys and devices from then are not used anymore."
 
   public static let troubleTitle = "Talos can\u{2019}t use this copy"
   public static let notMovedTitle = "Your agent is not back yet"
@@ -153,7 +153,7 @@ public enum AgentRestore {
     case .damaged: return "This copy is damaged or not whole. Nothing on this Mac was changed. Choose another copy if you have one."
     case .full: return "There is not enough free space on this Mac. Make room, then try again."
     case .denied: return "macOS did not let Talos use the file or a folder. Try again and press Allow when macOS asks."
-    case .gone: return "Talos can\u{2019}t read the file any more. Plug the drive in again, then try again."
+    case .gone: return "Talos can\u{2019}t read the file anymore. Plug the drive in again, then try again."
     case .noTools: return "Talos is not ready for this yet. Wait a minute, then try again."
     case .exists(let name): return words(.existsInside(name)) + " Rename or move it, then try again."
     case .link(let name):
@@ -180,13 +180,13 @@ public enum AgentRestore {
   public static let askFailedTitle = "This Mac has not taken over yet"
 
   public static let backTitle = "Your agent is back"
-  public static let devicesBody = "These phones and browsers are still connected. Remove any that you don\u{2019}t have any more."
+  public static let devicesBody = "These phones and browsers are still connected. Remove any that you don\u{2019}t have anymore."
   public static let devicesUnread = "Talos can\u{2019}t show your phones and browsers right now. You find them in Settings, Account & devices."
   public static let devicesIphone = "If your iPhone says \u{201C}This is not your Mac\u{201D}, connect it again."
   public static let remove = "Remove"
   public static let removing = "Removing\u{2026}"
   public static let keep = "Keep"
-  public static func removeQuestion(_ name: String) -> String { "Remove \u{201C}\(name)\u{201D}? It can\u{2019}t reach your agent any more." }
+  public static func removeQuestion(_ name: String) -> String { "Remove \u{201C}\(name)\u{201D}? It can\u{2019}t reach your agent anymore." }
   public static let removeFailed = "That did not work. Try again in a moment."
   public static func schedules(_ n: Int) -> String? {
     switch n {

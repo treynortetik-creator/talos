@@ -66,7 +66,7 @@ enum HardenedGit {
     }
     var e: [String: String] = ["PATH": path.joined(separator: ":"), "HOME": base["HOME"] ?? NSHomeDirectory()]
     var keep = ["LANG", "LC_ALL", "TMPDIR"]
-    if deps { keep += proxyKeys + ["http_proxy", "HTTP_PROXY", "TALOS_JS_RUNTIME", "TALOS_NO_HOOKS"] }
+    if deps { keep += proxyKeys + ["http_proxy", "HTTP_PROXY", MacProxy.mark, "TALOS_JS_RUNTIME", "TALOS_NO_HOOKS"] }
     for k in keep { if let v = base[k] { e[k] = v } }
     return e
   }

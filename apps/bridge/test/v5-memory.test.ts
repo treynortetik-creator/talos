@@ -410,7 +410,7 @@ describe('refs ([Ask agent])', () => {
     await x.app.sendMessage('general', 'and now', { refs: [ref] })
     await x.waitNotes(3)
     expect((x.notes[2]!.meta as unknown as Record<string, string>).memory_path).toBeUndefined()
-    expect(x.notes[2]?.content).toContain("That note isn't shared any more.")
+    expect(x.notes[2]?.content).toContain("That note isn't shared anymore.")
   })
 })
 

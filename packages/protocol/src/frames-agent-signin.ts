@@ -8,7 +8,13 @@ import { Ulid } from './ids.ts'
 import { ThreadAgentStrict } from './thread-agent.ts'
 
 /** The pages an answer may name, by origin: the app opens no other, whatever the relay wrote into it. */
-export const AGENT_SIGNIN_ORIGINS: readonly string[] = ['https://auth.openai.com', 'https://accounts.google.com']
+export const AGENT_SIGNIN_ORIGINS: readonly string[] = [
+  'https://auth.openai.com',
+  'https://accounts.google.com',
+  'https://cursor.com', // where xAI's own program sends the person to sign in to Grok
+]
+/** The Mac has no such agent, or its owner has not switched it on there: the app then shows no card for one it keeps back. */
+export const AGENT_UNKNOWN_HERE = 'This Talos does not know that agent.'
 
 export const AgentSignInFrame = ownerFrame('agent.signin', {
   request_id: Ulid,

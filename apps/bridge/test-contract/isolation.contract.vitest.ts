@@ -1,5 +1,4 @@
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,7 +11,7 @@ import {
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { FakeApp, FakeClaude, FakeRelay, loadExampleConfig, sleep, t, waitFor } from '@talos-app/testkit'
+import { FakeApp, FakeClaude, FakeRelay, loadExampleConfig, ownProgram, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChronosBox, draft, TZ } from '../test/schedules/chronos-box.ts'
 import { bridgeEnv, makeRoot } from './bridge-env.ts'
@@ -85,11 +84,10 @@ describe('the contract harness keeps the bridge out of the owner’s real home',
     mkdirSync(join(where, 'bin'), { recursive: true })
     const bin = join(where, 'bin', 'chronos')
     const calls = join(where, 'chronos-calls')
-    writeFileSync(
+    ownProgram(
       bin,
       `#!/bin/sh\necho "$@" >> '${calls}'\ncase "$1 $2" in\n  "api version") echo '{"api":1,"chronos":"0.5.1","session_runner":"talos","approval_required":true}' ;;\n  *) echo '{}' ;;\nesac\n`,
     )
-    chmodSync(bin, 0o755)
     return { bin, calls }
   }
 
@@ -115,8 +113,7 @@ describe('the contract harness keeps the bridge out of the owner’s real home',
     const calls = join(fakeHome, 'chronos-calls')
     const realBin = join(fakeHome, '.local', 'share', 'chronos', 'bin', 'chronos')
     mkdirSync(dirname(realBin), { recursive: true })
-    writeFileSync(realBin, `#!/bin/sh\necho "$@" >> '${calls}'\nexec '${box.bin}' "$@"\n`)
-    chmodSync(realBin, 0o755)
+    ownProgram(realBin, `#!/bin/sh\necho "$@" >> '${calls}'\nexec '${box.bin}' "$@"\n`)
     const inbox = join(fakeHome, '.talos-inbox')
     mkdirSync(inbox, { recursive: true })
     writeFileSync(join(inbox, 'marker.txt'), 'owner inbox')

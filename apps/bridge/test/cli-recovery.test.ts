@@ -3,19 +3,9 @@
 // bridge on FakeRelay; FakeRelay refuses an unknown bridge key with a 401 exactly as the real relay does.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { renderUnicodeCompact } from 'uqr'
 import { type CliDeps, runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
@@ -297,11 +287,7 @@ describe('D54 talos-app start', () => {
     const bin = tempHome('talos-bin-')
     const outFile = join(bin, 'seen.txt')
     const fake = join(bin, 'claude')
-    writeFileSync(
-      fake,
-      `#!/bin/sh\necho "$TALOS_APP_BRIDGE|$MCP_PROTOCOL_NEGOTIATION|$PWD|$*" > '${outFile}'\nexit 3\n`,
-    )
-    chmodSync(fake, 0o755)
+    fakeProgram(fake, `#!/bin/sh\necho "$TALOS_APP_BRIDGE|$MCP_PROTOCOL_NEGOTIATION|$PWD|$*" > '${outFile}'\nexit 3\n`)
     const c = cliIO()
     const code = await runCli(['start', '--agent-dir', dir, '--', '--x'], c.io, envOf(tempHome()), {
       which: () => fake,

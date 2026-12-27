@@ -2,9 +2,9 @@
 // shapes checked against real `gh api` output for pulls, commit status, check-runs and notifications on 2026-11-04) and
 // refuses like `gh` does (a path it has no answer for is a 404 and exit 1; signed out is exit 4 with the login hint).
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, fakeProgram } from '@talos-app/testkit'
 import type { RunNote } from '../../src/schedules/sidecar.ts'
 import { fileShare } from '../../src/share/inbox-file.ts'
 import { type Harness, startHarness } from '../helpers.ts'
@@ -73,7 +73,7 @@ function fakeGh(
   writeFileSync(join(dir, 'notifications.json'), JSON.stringify(notifications ?? []))
   if (opts.shift) writeFileSync(join(dir, 'shift.json'), JSON.stringify(opts.shift))
   const bin = join(dir, 'gh')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!${process.execPath}
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -116,7 +116,6 @@ if (existsSync(f)) process.stdout.write(readFileSync(f, 'utf8'))
 else { console.error('gh: Not Found (HTTP 404)'); process.exit(1) }
 `,
   )
-  chmodSync(bin, 0o755)
   return bin
 }
 const calls = () => {

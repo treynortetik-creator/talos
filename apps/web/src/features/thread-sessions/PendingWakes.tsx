@@ -89,7 +89,7 @@ export function PendingWakes({ threadId }: { threadId: string }) {
                 aria-label={`Cancel the wake-up at ${wakeWhen(w.at)}`}
                 onClick={() => void cancel(w)}
               >
-                {busy === w.id ? 'Cancelling…' : 'Cancel'}
+                {busy === w.id ? 'Canceling…' : 'Cancel'}
               </Button>
             </li>
           ))}
@@ -101,7 +101,7 @@ export function PendingWakes({ threadId }: { threadId: string }) {
           {placeWords(
             blocked === 'link'
               ? 'Connecting… You can cancel once connected.'
-              : 'Your Mac is offline, so a wake-up can’t be cancelled right now.',
+              : 'Your Mac is offline, so a wake-up can’t be canceled right now.',
             host,
           )}
         </p>

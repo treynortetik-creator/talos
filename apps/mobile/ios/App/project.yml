@@ -55,6 +55,7 @@ targets:
       - path: ../TalosShareShared
       - path: ../TalosPushShared
       - path: ../TalosFollowShared
+      - path: ../TalosHomeShared
       - path: App/public
         type: folder
         buildPhase: resources
@@ -84,6 +85,8 @@ targets:
       - target: TalosPushExtension
         embed: true
       - target: TalosFollowWidget
+        embed: true
+      - target: TalosHomeWidget
         embed: true
     # The entitlements file is NOT generated for this target (a generated one would pin CODE_SIGN_ENTITLEMENTS and a
     # paid-program build could not swap it): App/App.entitlements (default, Keychain sharing only, free-tier) and
@@ -269,7 +272,7 @@ targets:
         SKIP_INSTALL: YES
   # The Lock Screen box and the Dynamic Island mark (#1713): a Live Activity the relay starts and updates by push. It opens each row's
   # sealed name itself, with the notification keys in the shared Keychain group (no App Group, no new capability beyond a bundle id of
-  # its own: docs/IOS-PUSH.md "Lock Screen box"). No sound, no network of its own.
+  # its own: docs/IOS-PUSH.md "Lock Screen box"). No sound.
   TalosFollowWidget:
     type: app-extension
     platform: iOS
@@ -310,6 +313,61 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(TALOS_BUNDLE_ID).follow
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+  # The Home Screen's widgets: Talos, Today and the owner's list, which ask the paired Mac's server with a narrow key from the shared
+  # Keychain group (HomeListSync.swift). Not in TalosFollowWidget, because its Data Protection holds for a whole extension.
+  TalosHomeWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../TalosHomeWidget
+        excludes:
+          - Info.plist
+          - TalosHomeWidget.entitlements
+      - path: ../TalosPushShared
+      - path: ../TalosHomeShared
+      - path: ../TalosFollowWidget/Assets.xcassets
+      # the same two font files the Mac app's setup screens use
+      - path: ../../../desktop/Resources/onboarding/Cinzel.ttf
+        buildPhase: resources
+      - path: ../../../desktop/Resources/onboarding/Inter.ttf
+        buildPhase: resources
+    dependencies:
+      - package: TalosPushCore
+        product: TalosPushCore
+      - package: TalosRelayCore
+        product: TalosRelayCore
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+    entitlements:
+      path: ../TalosHomeWidget/TalosHomeWidget.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)app.talos.shared"]
+        # iOS shows only the placeholder while the phone is locked, whatever its own setting says (TalosHomeWidgetBundle.swift)
+        com.apple.developer.default-data-protection: NSFileProtectionComplete
+    info:
+      path: ../TalosHomeWidget/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Talos
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TalosKeychainGroup: $(AppIdentifierPrefix)app.talos.shared
+        UIAppFonts: [Cinzel.ttf, Inter.ttf]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TALOS_BUNDLE_ID).home
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
       configs:

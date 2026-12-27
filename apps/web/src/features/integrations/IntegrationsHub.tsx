@@ -134,7 +134,7 @@ export function ConnectionDetail({ connectionId, onGone }: { connectionId: strin
   const [override, setOverride] = useState<Conn | null>(null)
   const c = override ?? conn.data
   if (conn.loading || catalog.loading) return <p className="text-text-2">Loading…</p>
-  if (!c) return <p className="text-text-2">This connection isn't here any more.</p>
+  if (!c) return <p className="text-text-2">This connection isn't here anymore.</p>
   return (
     <ConnectionPanel
       conn={c}

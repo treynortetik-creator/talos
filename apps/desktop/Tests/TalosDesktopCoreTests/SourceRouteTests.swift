@@ -7,25 +7,12 @@ import Testing
 /// a stub that opens "install the command line developer tools"; the release's own source tarball needs no git at all.
 @Suite("SourceRoute")
 struct SourceRouteTests {
-  let sha = String(repeating: "a", count: 64)
-
-  @Test func aReleaseWithItsTarballHashNeedsNoGitAndNoDeveloperTools() {
-    let r = SourceRoute.decide(expectedSourceSHA256: sha, safeGit: nil)
-    #expect(r == .archive(git: nil))
-    #expect(!r.needsDeveloperTools)
-  }
-
-  @Test func aGitThatIsAlreadyThereAndNotAStubStillGivesTheUpdaterItsCheckout() {
-    let r = SourceRoute.decide(expectedSourceSHA256: sha, safeGit: "/opt/homebrew/bin/git")
-    #expect(r == .archive(git: "/opt/homebrew/bin/git"))
-    #expect(!r.needsDeveloperTools, "never asked for: it is there")
-  }
-
-  @Test func aBuildWithoutTheTarballHashClonesAndSoNeedsTheToolsForGit() {
-    for g in [nil, "/usr/bin/git"] as [String?] {
-      let r = SourceRoute.decide(expectedSourceSHA256: nil, safeGit: g)
-      #expect(r == .clone)
-      #expect(r.needsDeveloperTools)
+  @Test func onlyABuildWithoutTheTarballHashNeedsTheToolsAndAGitThatIsThereIsKept() {
+    for git in [nil, "/opt/homebrew/bin/git"] as [String?] {
+      let ours = SourceRoute.decide(expectedSourceSHA256: String(repeating: "a", count: 64), safeGit: git)
+      #expect(ours == .archive(git: git) && !ours.needsDeveloperTools)
+      let none = SourceRoute.decide(expectedSourceSHA256: nil, safeGit: git)
+      #expect(none == .clone && none.needsDeveloperTools)
     }
   }
 }

@@ -263,7 +263,7 @@ describe('R1-6: the thread that queued a fleet message must still be the lead wh
       expect(A.h.bridge.ctx.store.db.query('SELECT detail FROM peer_outbox').get() as { detail: string }).toEqual({
         detail: 'not_fleet_lead',
       })
-      expect(rowsOf(A.h).some((r) => r.includes('not the fleet lead any more'))).toBe(true)
+      expect(rowsOf(A.h).some((r) => r.includes('not the fleet lead anymore'))).toBe(true)
     },
     LONG,
   )

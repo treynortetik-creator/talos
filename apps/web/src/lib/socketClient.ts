@@ -53,6 +53,7 @@ import { createSocketTerm } from './socketTerm.ts'
 import { createSocketTrace } from './socketTrace.ts'
 import { createSocketVoiceLocal } from './socketVoiceLocal.ts'
 import { createSocketWaiting } from './socketWaiting.ts'
+import { createSocketWidgets } from './socketWidgets.ts'
 
 export { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from './socket-constants.ts'
 export type { OutboxEntry, SocketClient, SocketClientOptions } from './socket-types.ts'
@@ -193,6 +194,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
   const mcpAdded = createSocketMcpAdded({ ask: (frame) => c.askRead(frame, 'mcp_added.result') })
   const waiting = createSocketWaiting({ ask: (frame) => c.askRead(frame, 'waiting.result') })
+  const widgets = createSocketWidgets({ ask: (frame) => c.askRead(frame, 'widget.result') })
   const agentSignIn = createSocketAgentSignIn({
     ask: (frame) => c.askRead(frame, 'agent.signin_result', 28_000),
     macKey: () => loadMacKey(c.storage),
@@ -264,6 +266,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     memoryFolders,
     mcpAdded,
     waiting,
+    widgets,
     nyxRead,
     agentSignIn,
     voiceLocal,

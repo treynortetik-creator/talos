@@ -208,7 +208,7 @@ struct WorkerTwinsSubParkTests {
     try r.wake("sub")
     #expect(r.wait(10) { r.state("sub") == "failed" }, "\(r.why("sub"))")
     #expect(r.entry("sub")?.error?.code == "start_failed")
-    #expect(r.entry("sub")?.error?.detail?.contains("the parent thread is not there any more") == true, "\(String(describing: r.entry("sub")?.error))")
+    #expect(r.entry("sub")?.error?.detail?.contains("the parent thread is not there anymore") == true, "\(String(describing: r.entry("sub")?.error))")
     #expect(r.starts.count == 1)
   }
 

@@ -178,10 +178,10 @@ E
 cp "$(seenfile)" "$SB/seen.before"
 out=$(run --dry-run 2>/dev/null)
 cmp -s "$SB/seen.before" "$(seenfile)" && ok "--dry-run leaves the seen-state byte-identical" || no "dry-run touched the seen-state"
-<<<"$out" grep -q "Moved: Budget review" && <<<"$out" grep -q "Cancelled: Vendor call" && <<<"$out" grep -q "New: Brand new thing" \
+<<<"$out" grep -q "Moved: Budget review" && <<<"$out" grep -q "Canceled: Vendor call" && <<<"$out" grep -q "New: Brand new thing" \
   && ok "dry-run shows the moved, cancelled and new event" || no "change detection (dry-run)" "$out"
 run >/dev/null 2>&1
-{ [ "$(nlines)" = 1 ] && grep -q "Moved" "$LOG" && grep -q "Cancelled" "$LOG" && grep -q "New" "$LOG"; } && ok "the real run sends ONE message with moved + cancelled + new" || no "change detection (real)" "$(cat "$LOG")"
+{ [ "$(nlines)" = 1 ] && grep -q "Moved" "$LOG" && grep -q "Canceled" "$LOG" && grep -q "New" "$LOG"; } && ok "the real run sends ONE message with moved + cancelled + new" || no "change detection (real)" "$(cat "$LOG")"
 run >/dev/null 2>&1; [ "$(nlines)" = 1 ] && ok "a third run with no further change stays silent" || no "changes repeated" "lines=$(nlines)"
 
 # ---------------------------------------------------------------- 6. deadlines from STATE.md
@@ -296,7 +296,7 @@ run >/dev/null 2>&1
 printf '<!DOCTYPE html><html><body><h1>Sign in to continue</h1></body></html>
 ' > "$ICS"
 run >/dev/null 2>&1
-grep -q "Cancelled" "$LOG" && no "a login page was read as an empty calendar: every meeting reported cancelled" "$(cat "$LOG")" || ok "an HTML answer does not cancel every meeting"
+grep -q "Canceled" "$LOG" && no "a login page was read as an empty calendar: every meeting reported cancelled" "$(cat "$LOG")" || ok "an HTML answer does not cancel every meeting"
 grep -q "Calendar source problem" "$LOG" && ok "...it is reported as a calendar source problem" || no "html answer not reported" "$(cat "$LOG")"
 n=$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1])).get("events",{})))' "$(seenfile)")
 [ "$n" = 3 ] && ok "...and the remembered events are left as they were" || no "snapshot replaced by the bad answer" "events=$n"
@@ -318,7 +318,7 @@ x|Budget review|DTSTART:20261029T020000Z
 y|Vendor call|DTSTART:not-a-date
 E
 run >/dev/null 2>&1
-grep -q "Cancelled" "$LOG" && no "an event whose start could not be read was reported cancelled" "$(cat "$LOG")" || ok "an event with an unreadable start is not reported cancelled"
+grep -q "Canceled" "$LOG" && no "an event whose start could not be read was reported cancelled" "$(cat "$LOG")" || ok "an event with an unreadable start is not reported cancelled"
 
 reset
 printf '{"timezone":"UTC","calendar":{"type":"none"}}
@@ -346,7 +346,7 @@ E
 run >/dev/null 2>&1
 size=$(wc -c < "$ICS"); head -c $((size / 2)) "$ICS" > "$SB/half.ics"; cp "$SB/half.ics" "$ICS"
 run >/dev/null 2>&1
-grep -q "Cancelled" "$LOG" && no "a half file was read as a calendar with fewer meetings: the rest reported cancelled" "$(cat "$LOG")" || ok "a calendar cut short (no END:VCALENDAR) does not cancel the meetings that were cut off"
+grep -q "Canceled" "$LOG" && no "a half file was read as a calendar with fewer meetings: the rest reported cancelled" "$(cat "$LOG")" || ok "a calendar cut short (no END:VCALENDAR) does not cancel the meetings that were cut off"
 grep -q "Calendar source problem" "$LOG" && ok "...it is reported as a calendar source problem" || no "half file not reported" "$(cat "$LOG")"
 
 # only what the message really names counts as announced, after the 60-word cut too
@@ -421,10 +421,10 @@ E
 run >/dev/null 2>&1
 mkics <<'E'
 E
-run >/dev/null 2>&1; c1=$(count 'Cancelled:')
-later >/dev/null 2>&1; c2=$(count 'Cancelled:')
+run >/dev/null 2>&1; c1=$(count 'Canceled:')
+later >/dev/null 2>&1; c2=$(count 'Canceled:')
 { [ "$c1" = 3 ] && [ "$c2" = 5 ]; } && ok "5 cancellations: three in the first message, the other two on the next run" || no "cancellations lost: $c1 in run 1, $c2 in all" "$(cat "$LOG")"
-later >/dev/null 2>&1; [ "$(count 'Cancelled:')" = 5 ] && ok "...and nothing is repeated after that" || no "cancellations repeated" "$(cat "$LOG")"
+later >/dev/null 2>&1; [ "$(count 'Canceled:')" = 5 ] && ok "...and nothing is repeated after that" || no "cancellations repeated" "$(cat "$LOG")"
 
 reset
 mkics <<'E'

@@ -209,7 +209,7 @@ export async function decideCall(c: DecideCtx, r: CallReq): Promise<Decision> {
     if (check === 'changed')
       return fail('approval_changed', 'This app changed how it labels its tools.', {
         revoke: 'server',
-        reapproval: `\`${tool.name}\` is labelled differently than when you approved it`,
+        reapproval: `\`${tool.name}\` is labeled differently than when you approved it`,
       })
     if (check === 'failed') return { kind: 'run', card: true, couldntCheck: true, ...base }
     return { kind: 'run', card: false, ...base }

@@ -323,7 +323,7 @@ const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^copies /i, 'Copy something?'],
   [/^packs /i, 'Pack files into one?'],
   [/^makes the folder /i, 'Make a folder?'],
-  [/^makes the empty file /i, 'Make an empty file?'],
+  [/^makes an empty file/i, 'Make an empty file?'],
   [/^reads /i, 'Read a file?'],
   [/^looks for /i, 'Search your files?'],
   [/^runs the program /i, 'Run a program?'],

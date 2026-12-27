@@ -19,6 +19,7 @@ const CLOSED_IN_HOME = [
   '.config/gh',
   '.config/gcloud',
   '.codex',
+  '.grok',
   '.claude',
   '.claude.json',
   '.config/op',

@@ -127,7 +127,7 @@ export const THREAD_ICONS: readonly GlyphIcon[] = [
   { key: 'gamepad', label: 'Game', words: 'games play', C: Gamepad2 },
   { key: 'palette', label: 'Palette', words: 'art design', C: Palette },
   { key: 'sparkles', label: 'Sparkles', words: 'magic new ai', C: Sparkles },
-  { key: 'star', label: 'Star', words: 'favourite important', C: Star },
+  { key: 'star', label: 'Star', words: 'favorite favourite important', C: Star },
   { key: 'zap', label: 'Lightning', words: 'fast energy urgent', C: Zap },
   { key: 'flame', label: 'Flame', words: 'hot fire urgent', C: Flame },
   { key: 'shield', label: 'Shield', words: 'security safety', C: Shield },

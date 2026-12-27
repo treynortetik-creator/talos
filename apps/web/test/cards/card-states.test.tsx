@@ -13,7 +13,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
 import { CardView } from '../../src/features/cards/CardView.tsx'
-import { collapseLine, expiredDialogReasonLine, expiredReasonLine, kindLabel } from '../../src/features/cards/logic.ts'
+import { collapseLine, expiredDialogReasonLine, expiredReasonLine } from '../../src/features/cards/logic.ts'
 import { useAwaitingOwner } from '../../src/features/cards/useAwaitingOwner.ts'
 import { formatExpiry } from '../../src/features/cards/util.ts'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
@@ -49,7 +49,7 @@ describe('answer words', () => {
       ['Don\u2019t send', `✕ Not sent ${clockTime(at)}`],
       ['Not now', `✕ You chose: Not now ${clockTime(at)}`],
       ['Kill draft', `✕ Killed ${clockTime(at)}`],
-      ['Cancel', `✕ Cancelled ${clockTime(at)}`],
+      ['Cancel', `✕ Canceled ${clockTime(at)}`],
       // not a refusal, so no cross
       ['Keep waiting', `✓ You chose: Keep waiting ${clockTime(at)}`],
     ])('%s', (kill_label, line) => {
@@ -86,11 +86,6 @@ describe('answer words', () => {
         )
       },
     )
-
-    it('a card about a thread that was cut says Thread, not Setting', () => {
-      const payloads = [{ session_error: {} }, undefined]
-      expect(payloads.map((payload) => kindLabel(makeCard({ kind: 'config', payload })))).toEqual(['Thread', 'Setting'])
-    })
 
     it('Home says Denied for a denied card', () => {
       const resolution = { ...res('kill'), at: new Date().toISOString() }

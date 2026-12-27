@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { GUARD_HOOK_GONE_JSON } from './guards/install.ts'
+import { BUN_VARS_OFF, GUARD_HOOK_GONE_JSON } from './guards/install.ts'
 import { KIT_HOOK_COMMAND_HASHES } from './kit-hook-commands.ts'
 import { BUN_CACHE_OFF, mcpProtectedRoots } from './mcp-config.ts'
 import { backupChecked, checkPath, closeChecked, isProblem, openChecked, writeThrough } from './safe-settings.ts'
@@ -37,7 +37,8 @@ const INTERPRETERS = /^(?:python[\d.]*|bash|sh|zsh|node|bun|deno|ruby|perl)$/
  *   8955b282e (11-14)  + [ -f bun ]
  *   9578781fb (11-27)  + BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
  *   9aaf8a68f (11-27)  + [ -f bunfig ], --no-env-file --config=
- *   5c7a36bc3 (11-27)  + unset BUN_OPTIONS (today's)
+ *   5c7a36bc3 (11-27)  + unset BUN_OPTIONS
+ *   0.1.62    (12-26)  every BUN_ variable unset (today's)
  */
 type Quoted = { b: string; cli: string; conf: string; rules: string; sha: string }
 const deny = `printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
@@ -73,6 +74,12 @@ export const GUARD_FORMS: { name: string; usesConf: boolean; build: (q: Quoted) 
     usesConf: true,
     build: (q) =>
       `[ -f ${q.b} ] && [ -x ${q.b} ] && [ -f ${q.cli} ] && [ -f ${q.conf} ] && unset BUN_OPTIONS && ${cache} exec ${q.b} --no-env-file --config=${q.conf} ${q.cli} guard-hook --config ${q.rules} --sha ${q.sha} || ${deny}`,
+  },
+  {
+    name: '0.1.62',
+    usesConf: true,
+    build: (q) =>
+      `[ -f ${q.b} ] && [ -x ${q.b} ] && [ -f ${q.cli} ] && [ -f ${q.conf} ] && ${BUN_VARS_OFF} && ${cache} exec ${q.b} --no-env-file --config=${q.conf} ${q.cli} guard-hook --config ${q.rules} --sha ${q.sha} || ${deny}`,
   },
 ]
 

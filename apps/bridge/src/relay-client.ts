@@ -23,6 +23,7 @@ import { relayWsUrl } from './config.ts'
 import { buildHello, challengeHostOk } from './handshake.ts'
 import type { KeyMaterial } from './keys.ts'
 import type { Logger } from './log.ts'
+import { type NetworkOptions, networkOptions, socketOpened, startingWay } from './mac-network.ts'
 import type { RelayFeaturesMemo } from './relay-features-memo.ts'
 import { RelayHttpError } from './relay-http.ts'
 import { networkAddresses } from './relay-reachability.ts'
@@ -122,6 +123,10 @@ export type RelayClientOptions = {
    * one this relay takes, and a start does not dial twice. Absent: the first hello is the one any relay takes.
    */
   featuresMemo?: RelayFeaturesMemo
+  /** What a dial needs on this network (mac-network.ts). */
+  network?: (url: string) => Promise<NetworkOptions>
+  /** Which way the first dial takes when there is a proxy. */
+  way?: (url: string, network: NetworkOptions) => Promise<boolean>
   /** The highest event number seen from this relay, kept across restarts (relay-seq-memo.ts). Absent: the hello names none. */
   seqMemo?: RelaySeqMemo
 }
@@ -162,6 +167,12 @@ export class RelayClient {
   private lastRx = 0
   private closeWaiters: Array<() => void> = []
   private restarting = false
+  /** The next dial goes through the Mac's proxy. Direct first; a dial that never opens switches to the other way. */
+  private viaProxy = false
+  private wayAsked = false
+  /** The current dial had a proxy to switch to, and whether its socket opened. */
+  private proxyKnown = false
+  private opened = false
   /** Why this bridge hung up on the current dial, if it did. */
   private refused: DialRefusal | undefined
   /** Bumped by every connect(); a connect that finds it changed while loading keys is stale and gives up. */
@@ -303,6 +314,8 @@ export class RelayClient {
     this.authed = false
     this.helloWide = false
     this.refused = undefined
+    this.opened = false
+    this.proxyKnown = false
     let keys: KeyMaterial[]
     try {
       keys = await this.o.loadKeys()
@@ -334,9 +347,27 @@ export class RelayClient {
     if (gen !== this.connectGen || this.stopped) return
     let ws: WebSocket
     try {
-      ws = new WebSocket(relayWsUrl(this.o.relayUrl))
+      const url = relayWsUrl(this.o.relayUrl)
+      // a server on this computer needs none of it, and is dialled without the wait
+      let network: NetworkOptions = {}
+      if (url.startsWith('wss:')) {
+        network = await (this.o.network ?? networkOptions)(url)
+        if (gen !== this.connectGen || this.stopped) return
+      }
+      const { proxy, ...direct } = network
+      this.proxyKnown = !!proxy
+      if (proxy && !this.wayAsked) {
+        const way = await (this.o.way ?? startingWay)(url, network)
+        if (gen !== this.connectGen || this.stopped) return
+        this.wayAsked = true
+        this.viaProxy = way
+      }
+      this.viaProxy &&= this.proxyKnown
+      if (!this.viaProxy) network = direct
+      ws = new WebSocket(url, network as never) // Bun's own second argument; the DOM's type has only protocols
     } catch (e) {
       this.o.log.error('websocket construction failed', { error: (e as Error).message })
+      this.viaProxy = this.proxyKnown && !this.viaProxy
       this.o.events.onNoDial?.('other')
       return this.scheduleReconnect()
     }
@@ -345,6 +376,8 @@ export class RelayClient {
     let sentHello = false
     ws.onopen = () => {
       if (this.ws !== ws) return
+      this.opened = true
+      socketOpened(this.viaProxy)
       this.openedAt = this.o.clock.now()
       this.o.log.info('relay socket open', { attempt: this.attempt }) // the dial's backoff step; no address
     }
@@ -425,6 +458,9 @@ export class RelayClient {
     })
     if (this.stopped) return
     if (wasAuthed) this.network = this.readNetwork()
+    // no hello went out on a dial that never opened: it is the way that changes, not the features list
+    const switching = !this.opened && this.proxyKnown
+    if (switching) this.viaProxy = !this.viaProxy
     if (code === WS_CLOSE.SUPERSEDED) {
       const first = !this.superseded
       this.superseded = true
@@ -445,6 +481,7 @@ export class RelayClient {
       this.keyIndex++ // the next candidate key (prev, next), then back to the first
       this.o.log.warn('bridge auth rejected (4401)', { key_index: this.keyIndex })
     } else if (
+      !switching &&
       !wasAuthed &&
       this.helloWide &&
       !this.everReady &&
@@ -506,6 +543,7 @@ export class RelayClient {
       else if (network !== this.network && this.o.clock.now() - this.networkRedialAt >= NETWORK_REDIAL_GAP_MS) {
         this.networkRedialAt = this.o.clock.now()
         this.attempt = 0
+        this.wayAsked = false // dials that failed offline switched ways: start with the one that last opened
         this.o.log.info('network is back or changed: reconnecting now', {})
         this.dial()
         return

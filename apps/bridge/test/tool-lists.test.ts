@@ -32,6 +32,8 @@ describe('which tools a headless process may run', () => {
       'schedules_list',
       'settings_read',
       'publish_page',
+      'widget_save',
+      'widget_list',
       'library_pinned',
       'talos_help',
     ])

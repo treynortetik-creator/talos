@@ -9,6 +9,7 @@ import { removeFile } from './fsutil.ts'
 import type { HistoryStore } from './history-store.ts'
 import { liveReplyPath } from './sdk-thread/live-reply.ts'
 import { threadLane } from './session-lane.ts'
+import { WidgetStore } from './widgets/store.ts'
 import { workerDir } from './worker/files.ts'
 
 /** The ids that `before` has and `after` has not. */
@@ -27,7 +28,7 @@ export function removedThreadIds(
  */
 export function forgetThreads(
   home: string,
-  store: Pick<HistoryStore, 'deleteThread' | 'db' | 'kvDelete'>,
+  store: Pick<HistoryStore, 'deleteThread' | 'db' | 'kvDelete' | 'kvGet' | 'kvKeys' | 'kvSet'>,
   ids: readonly string[],
 ): Array<{ id: string; why: string }> {
   const left: Array<{ id: string; why: string }> = []
@@ -60,7 +61,7 @@ export function forgetThreads(
 }
 
 /** Every table and key the bridge keeps by thread id. `outside_text_at:<id>` stays on purpose: it is only a timestamp of prompt-injection exposure that the trust quiet window reads (trust.ts quietSince), so erasing it could shorten that window. Not touched: the peer ledger's audit rows (their own retention). */
-function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete'>, id: string): void {
+function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete' | 'kvGet' | 'kvKeys' | 'kvSet'>, id: string): void {
   // a store that was never opened on this bridge has no table yet: nothing to forget there
   const run = (sql: string, ...args: string[]) => {
     try {
@@ -76,5 +77,6 @@ function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete'>, id: string): 
   run('DELETE FROM offer_rewake WHERE thread_id = ?', id)
   run('DELETE FROM card_raisers WHERE thread_id = ?', id)
   run('DELETE FROM main_restarts WHERE thread_id = ?', id)
+  new WidgetStore(store).forgetThread(id)
   for (const k of [`${OWNER_AT_PREFIX}${id}`, `needs_notice:ask:${id}`]) store.kvDelete(k)
 }

@@ -275,6 +275,12 @@ export const FRAME_TABLE = {
   'voice.local_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'waiting.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'waiting.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // one list the agent made (widgets.ts): asked for or ticked, answered by the Mac, never stored here
+  'widget.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'widget.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  'widget.state': row({ dirs: [R2A, B2R], toApps: true }),
+  // ticks from a phone's Home Screen: the relay keeps them by item (core/widgets.ts), so they are never a queued message
+  'widget.ticks': row({ dirs: [R2B] }),
   'files.sent_list': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'share.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),
   'problem.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),

@@ -895,7 +895,7 @@ export class MemoryBrowser implements MemoryService {
     for (const ref of refs) {
       const hit = scope && this.enabled() ? this.loadFile(scope, ref.root_id, ref.path) : null
       if (!hit) {
-        notes.push("That note isn't shared any more.")
+        notes.push("That note isn't shared anymore.")
         continue
       }
       const changed = hit.sha !== ref.sha256

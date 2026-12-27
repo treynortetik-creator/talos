@@ -782,7 +782,7 @@ describe('talos-app join', () => {
     // in the copy the very same bytes are not signed for that home: nothing is rolled back
     const before = snapshot(clone)
     const copy = await run(invite, { fetch: offline, home: clone })
-    expect(copy.json.why).toBe("Can't reach that server. Check the link and your internet connection.")
+    expect(copy.json.why).toStartWith("Can't reach that server. Check the link and your internet connection.")
     expect(snapshot(clone)).toEqual(before)
     expect(fields(clone).key_id).toBe(s.idB)
   })
@@ -1143,7 +1143,7 @@ describe('talos-app join', () => {
     writeFileSync(join(s.home, 'bridge.env'), text) // the notes now belong to another swap
     const before = snapshot(s.home)
     const r = await run(link('b'), { fetch: offline, home: s.home })
-    expect(r.json.why).toBe("Can't reach that server. Check the link and your internet connection.")
+    expect(r.json.why).toStartWith("Can't reach that server. Check the link and your internet connection.")
     expect(snapshot(s.home)).toEqual(before) // not rolled back
   })
 

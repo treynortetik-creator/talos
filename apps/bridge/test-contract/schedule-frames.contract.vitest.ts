@@ -1,6 +1,6 @@
 // defineScheduleFramesContract against the REAL bridge process (bun, stdio) with FakeRelay + FakeApp at the far end and the
 // real Chronos CLI behind it (docs/SCHEDULES.md S9, WP-S1).
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -10,6 +10,7 @@ import {
   FakeRelay,
   loadExampleConfig,
   mkFrame,
+  ownProgram,
 } from '@talos-app/testkit'
 import { ChronosBox, draft } from '../test/schedules/chronos-box.ts'
 import { bridgeEnv, sweepAtEnd } from './bridge-env.ts'
@@ -22,6 +23,7 @@ defineScheduleFramesContract('real bridge (bun, stdio) + real Chronos', {
     const app = new FakeApp({ relayWs: relay.wsBase })
     await app.connect()
     const box = new ChronosBox(new Date().toISOString())
+    ownProgram(box.bin, readFileSync(`${box.bin}-body`, 'utf8')) // a real file in the test root: a link's real path is outside, refused
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
     // created three days ago, so that whatever the hour one of yesterday's and today's 07:30 runs counts as missed
     box.create(draft(), new Date(Date.now() - 3 * 86_400_000).toISOString())

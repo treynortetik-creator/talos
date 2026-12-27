@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "type": "widget.result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4WH",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4WG",
+  "widget": {
+    "id": "wd_01JBF3V7Q8K2M4N6P8R0S2T4WE",
+    "title": "Packing for Friday",
+    "elements": [
+      {
+        "type": "list",
+        "items": [
+          {
+            "text": "Passport",
+            "done": true,
+            "at": "2026-11-01T18:01:00.000Z"
+          }
+        ]
+      }
+    ],
+    "thread_id": "general",
+    "created_at": "2026-11-01T18:00:00.000Z",
+    "updated_at": "2026-11-01T18:01:00.000Z"
+  }
+}

@@ -467,6 +467,20 @@ extension UpdaterGitHardeningTests {
       ], "packages are found after every system folder; nothing else of the login environment comes along")
   }
 
+  /// Through the Mac's own proxy first, then once without it; a proxy somebody named is never left out.
+  @Test func aDownloadTheMacsProxyStopsIsTriedDirectly() {
+    let mac: [String: Any] = ["HTTPSEnable": 1, "HTTPSProxy": "proxy.example", "HTTPSPort": 3128]
+    let ours = "http://proxy.example:3128", own = "http://own.example:1"
+    for (named, directWorks, tries) in [(nil, true, [ours, "none"]), (nil, false, [ours, "none"]), (own, true, [own])] as [(String?, Bool, [String])] {
+      var tried: [String] = []
+      let r = MacProxy.eitherWay(MacProxy.adding(to: named.map { ["HTTPS_PROXY": $0] } ?? [:], settings: mac)) {
+        tried.append($0["HTTPS_PROXY"] ?? "none")
+        return RunResult(status: tried.last == "none" && directWorks ? 0 : 56, stdout: Data(), stderr: Data(tried.last!.utf8), timedOut: false)
+      }
+      #expect(tried == tries && r.err == (r.ok ? "none" : tries[0]) && r.ok == (named == nil && directWorks))
+    }
+  }
+
   // MARK: R1-2: alternates, maintenance and gc
 
   /// `p` as one shell word (single quotes, an embedded quote closed and reopened).

@@ -18,6 +18,7 @@ import {
   type DialogTabAnswerT,
   dialogAnswerText,
   dialogOf,
+  dialogShownLabel,
   dialogVisibleText,
   isChromeImportDialog,
   SIGNIN_CLOSED_TEXT,
@@ -76,7 +77,11 @@ function foldedWords(d: DialogCardPayloadT, result: string): string {
   const saysOutcome = d.dialog_kind === 'login' || d.dialog_kind === 'usage_limit' || importCard
   const named =
     !saysOutcome &&
-    d.options.some((o, i) => i !== d.free_text && dialogAnswerText(d.dialog_kind, d.subject, o) === result)
+    d.options.some(
+      // an older Mac wrote the screen's own words
+      (o, i) =>
+        i !== d.free_text && [dialogAnswerText(d.dialog_kind, d.subject, o), dialogVisibleText(o)].includes(result),
+    )
   const words = revealHidden(result.replace(/\.$/, ''))
   if (named) return `You answered: ${words}`
   return words === '' || (d.dialog_kind === 'agent_question' && !importCard) ? 'You answered' : words
@@ -296,7 +301,7 @@ export function DialogCard({
                       className="h-auto whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
                       onClick={() => onChoose(i)}
                     >
-                      {dialogVisibleText(label)}
+                      {dialogShownLabel(d.dialog_kind, label)}
                     </AnswerButton>
                   ),
                 )

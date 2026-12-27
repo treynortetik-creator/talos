@@ -4,7 +4,7 @@ New connections no longer use a pasted script. To bring calendar events in, add 
 integration in **Settings, Integrations** and let that service sign in to Google:
 
 1. Create the integration in the app. It shows a URL and an `Authorization` header.
-2. In the service, start with its Google Calendar trigger (new, changed, cancelled or starting soon, one flow for each
+2. In the service, start with its Google Calendar trigger (new, changed, canceled or starting soon, one flow for each
    you want), then add its step that sends a web request (the app says which).
 3. Send JSON with `title` (the event name and what happened), `summary` (time and place), `url` (a link to the event)
    and `priority`. Set `priority` to `high` or `normal`; without it the item lands under **Other** without an alert.

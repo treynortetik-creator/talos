@@ -529,6 +529,7 @@ export class FakeRelay {
       case 'agent.signin_result':
       case 'mcp_added.result':
       case 'waiting.result':
+      case 'widget.result':
       case 'readiness.response':
       case 'mcp_sign_in_started':
       case 'mcp_sign_in_completed':

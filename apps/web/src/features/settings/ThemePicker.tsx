@@ -80,9 +80,9 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="m-0 mt-2 text-base font-medium">Colour theme</h3>
+      <h3 className="m-0 mt-2 text-base font-medium">Color theme</h3>
       {notConnected && <p className="m-0 text-sm text-text-2">{NOT_CONNECTED_LINE}</p>}
-      <div id="colour-theme" role="radiogroup" aria-label="Colour theme" className="flex flex-wrap gap-2">
+      <div id="colour-theme" role="radiogroup" aria-label="Color theme" className="flex flex-wrap gap-2">
         {ids.map((id) => (
           <Button
             key={id}

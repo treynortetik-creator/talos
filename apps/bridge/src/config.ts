@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { homeFor } from './test-run.ts'
 import { NONCE_IN_FILE, readNonce } from './worker/nonce.ts'
 
 export type BridgeEnv = {
@@ -83,7 +84,7 @@ export type BridgeEnv = {
 }
 
 export function defaultHome(): string {
-  return join(homedir(), '.config', 'talos', 'app')
+  return join(homeFor('Talos folder'), '.config', 'talos', 'app')
 }
 
 /** KEY=VALUE lines; `#` comments; optional single or double quotes; no interpolation. */
@@ -190,7 +191,9 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     claudeConfigDir: merged.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || undefined,
     // read from the process too, like the Chronos switch above: a test's hand-built env still gets the test root (test/preload.ts)
     inboxRoot:
-      merged.TALOS_INBOX_ROOT || process.env.TALOS_INBOX_ROOT || join(merged.HOME || homedir(), '.talos-inbox'),
+      merged.TALOS_INBOX_ROOT ||
+      process.env.TALOS_INBOX_ROOT ||
+      join(homeFor('inbox folders', merged.HOME || homedir()), '.talos-inbox'),
     nodeEnv: merged.NODE_ENV || undefined,
     historyDays: historyDays(merged.TALOS_APP_HISTORY_DAYS),
     chronosJob: merged.CHRONOS_JOB || undefined,
@@ -221,7 +224,7 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
 }
 
 /** Paths under $TALOS_APP_HOME. */
-export function paths(home: string, inboxRoot: string = join(homedir(), '.talos-inbox')) {
+export function paths(home: string, inboxRoot: string = join(homeFor('inbox folders'), '.talos-inbox')) {
   return {
     home,
     /** The threads' inbox folders (see BridgeEnv.inboxRoot): outside the Talos home on purpose. */

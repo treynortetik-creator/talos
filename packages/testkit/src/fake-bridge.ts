@@ -121,6 +121,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'mcp_added.request': () => ({ ok: true, servers: [] }),
   'nyx.read': () => ({ state: 'signed_out' }),
   'agent.signin': (f) => ({ agent: f.agent, phase: 'out' }),
+  'widget.request': () => ({ widget: null }),
   'waiting.request': (f) => ({ thread_id: f.thread_id, items: [], ...(f.op === 'list' ? {} : { outcome: 'gone' }) }),
   'secret.keys': () => ({ ok: true, keys: [] }),
   'secret.give': (f) => ({ card_id: f.card_id, state: 'refused', text: 'Not saved.' }),

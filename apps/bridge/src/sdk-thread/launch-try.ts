@@ -2,6 +2,7 @@
 // wait for the child's init. The runner's start calls it up to twice for one start (mcp-stall.ts: the plan, then talos-app
 // alone); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
 import type { WorkerThread } from '@talos-app/protocol'
+import { companyRule } from '../company-rules.ts'
 import { launchOffOf } from '../mcp-off-list.ts'
 import type { AgentDriver } from '../other-agents/agent.ts'
 import { launchAgent } from '../other-agents/launch.ts'
@@ -18,7 +19,7 @@ import { forgetChild, type Rec } from './rec.ts'
 import { applySavedResumeBoundary } from './resume-at.ts'
 import { bounded, type NotifyResult, TimedOut } from './runner-util.ts'
 import { reapChild, sayStartFailed, spawnChild } from './session-child.ts'
-import { checkedSessionOptions } from './session-launch.ts'
+import { checkedSessionOptions, talosServerOf } from './session-launch.ts'
 import type { StartFailCause } from './start-retry.ts'
 import { noSteer } from './steer.ts'
 import { tellLaunch, tellSkipped } from './warm.ts'
@@ -160,6 +161,19 @@ export async function launchTry(
   } catch (e) {
     if (!(e instanceof SdkOptionsRefused)) throw e
     h.fail(rec, 'start_failed', e.message)
+    return { result: 'failed' }
+  }
+  // a company rule that turns off Talos's protection or keeps its server out: nothing starts, and the thread says which rule
+  const rule = await (p.companyRule ?? companyRule)({
+    env: options.env ?? {},
+    cwd: plan.cwd,
+    how: { via: 'flag', server: talosServerOf(options, p.options?.readFile) },
+  })
+  if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
+  if (rule !== null) {
+    p.audit('sdk_company_rule_refused', { thread: rec.id })
+    if (!rec.warm) h.say(rec.id, rule) // a warm start says nothing: the next message's start does
+    h.fail(rec, 'start_failed', rule)
     return { result: 'failed' }
   }
   const boundary = applySavedResumeBoundary(options, plan.cwd, p, rec.id)

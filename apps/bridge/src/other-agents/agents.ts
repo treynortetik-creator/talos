@@ -6,13 +6,14 @@
 
 import { chatgpt } from '../chatgpt/driver.ts'
 import { gemini } from '../gemini/driver.ts'
+import { grok } from '../grok/driver.ts'
 import type { AgentDriver } from './agent.ts'
 import { AGENT_UNREAD_LINE, type SaidAgent, saidAgent } from './whose.ts'
 
 export { type SaidAgent, saidAgent }
 
 /** The agents this build has, besides Claude. */
-export const AGENTS: readonly AgentDriver[] = [chatgpt, gemini]
+export const AGENTS: readonly AgentDriver[] = [chatgpt, gemini, grok]
 
 /**
  * The driver for a start, null for Claude, or the sentence that says why nothing starts. `recorded`: who answered in this thread last (null:
@@ -28,7 +29,7 @@ export function chooseAgent(
   if (said === null) {
     if (recorded === null) return null
     const name = agentName(recorded)
-    return { refused: `${name} answered in this thread and is not switched on for it any more, so it did not start.` }
+    return { refused: `${name} answered in this thread and is not switched on for it anymore, so it did not start.` }
   }
   const found = agents.find((a) => a.id === said)
   return found ?? { refused: 'This Talos does not know the agent chosen for this thread, so it did not start.' }

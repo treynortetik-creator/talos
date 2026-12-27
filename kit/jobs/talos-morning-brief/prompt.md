@@ -63,6 +63,6 @@ you write a file, and do not `cd`.
    brief.
 
 7. Your final message IS the Chronos report (Chronos writes the report file for you; you cannot, and need not).
-   It is what gets delivered to the owner's phone or notification centre, and only its first few hundred
+   It is what gets delivered to the owner's phone or notification center, and only its first few hundred
    characters survive. Start it with the three most important things from the brief as plain text (no tables,
    no markdown headings), then the path to the full brief, then anything that failed or was skipped.

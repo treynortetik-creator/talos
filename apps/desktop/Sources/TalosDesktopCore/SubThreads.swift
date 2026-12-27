@@ -111,7 +111,7 @@ public enum SubThreads {
     if pid == t["id"] as? String { return .broken }
     // the first thread with that id; it is gone if it is archived (anything but false or absent counts, as in the protocol)
     guard let p = threads.first(where: { $0["id"] as? String == pid }), !isArchived(p["archived"]) else {
-      return .orphan(why: "the parent thread is not there any more")
+      return .orphan(why: "the parent thread is not there anymore")
     }
     if let up = p["parent_id"], !(up is NSNull) { return .orphan(why: "the parent thread is itself a sub-thread") }
     return .live(p)

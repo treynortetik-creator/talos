@@ -44,11 +44,13 @@ import { HubServer } from './hub/server.ts'
 import { Inbound } from './inbound.ts'
 import { peerFrames } from './inbound-peer.ts'
 import { INSTRUCTIONS as INSTRUCTIONS_TEXT } from './instructions.ts'
+import { restartForCertificates } from './join-restart.ts'
 import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { startLocalOnly } from './local-only.ts'
 import { createLogger, type Logger } from './log.ts'
+import { macCertificatesRead } from './mac-network.ts'
 import { startMainCards } from './main-cards-wiring.ts'
 import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
 import { bugReportWake, makeMainWake, noticeRef, retryMainWake } from './main-wake/wiring.ts'
@@ -61,6 +63,7 @@ import { installMemory } from './memory/install.ts'
 import { memoryRootsFor } from './memory/roots.ts'
 import { installSearchLater } from './memory/search-later.ts'
 import { fileKeyStore, ModLink } from './mod/link.ts'
+import { NewCertificates } from './new-certificates.ts'
 import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
 import { AgentSignIn } from './other-agents/signin.ts'
@@ -87,7 +90,7 @@ import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
 import { tickOptionC } from './session/option-c-tick.ts'
-import { mainSession } from './session-activity.ts'
+import { allQuiet, mainSession } from './session-activity.ts'
 import { loudCreate, loudStart } from './start-failure.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { stepJobsOf } from './step-jobs/service.ts'
@@ -109,6 +112,8 @@ import { WorkerTransport } from './worker/transport.ts'
 export { agentInstructions, WORKER_INSTRUCTIONS } from './instructions.ts'
 
 import { WaitingMessages } from './waiting-messages.ts'
+import { WidgetService } from './widgets/service.ts'
+import { WidgetStore } from './widgets/store.ts'
 
 export type { BridgeOptions }
 // The text itself lives in instructions.ts.
@@ -145,6 +150,7 @@ export class Bridge {
   private stopMemory: () => void = () => {}
   private stopSearchLater: () => void = () => {}
   private tripwire?: Tripwire
+  private newCertificates?: NewCertificates
   private debounce: unknown = null
   /** Test seam: how many file-watch events each watched folder has delivered. Throws on a bridge with the home watch off (it can never see one). */
   private readonly hits: Record<string, number> = {}
@@ -415,6 +421,14 @@ export class Bridge {
     if (live && !worker) installFiles(this.ctx, { talosHome: env.home, now: () => this.clock.now() }, opts)
     // messages nobody has read yet: the owner's signed device edits or withdraws them
     if (live && !worker) this.ctx.waiting = new WaitingMessages(this.ctx, workerStoreOf(this.ctx))
+    // the lists the agent made: the owner's signed device reads and ticks them
+    if (live && !worker)
+      this.ctx.widgets = new WidgetService(
+        new WidgetStore(store),
+        this.clock,
+        (news) => this.ctx.transport.sendEphemeral(frames.widgetStateFrame(this.clock.now(), news)),
+        () => this.ctx.schedules?.lastGood ?? null,
+      )
     // the bug reporter's read: versions, filed errors and the cleaned log tail, for the owner's signed device only
     if (live && !worker) this.ctx.bugContext = bugContextFor(p, () => this.claudeCodeVersion())
     // Wakes Main on the bridge's own account (a bug report, a failed job): written down first, so a restart keeps them
@@ -450,6 +464,14 @@ export class Bridge {
         ...opts.inbound,
       })
       const reach = new RelayReachability(env.relayUrl as string, () => ({ client, status: this.statusWriter }))
+      this.newCertificates = new NewCertificates({
+        now: () => this.clock.now(),
+        blocked: () => reach.certificateBlocks,
+        quiet: () => allQuiet(this.ctx),
+        ours: macCertificatesRead,
+        store,
+        restart: () => restartForCertificates(this.ctx, this.log),
+      })
       client = clientAfterRemovals(this.ctx, http, {
         relayUrl: env.relayUrl as string,
         loadKeys: () => this.loadKeyCandidates(),
@@ -772,6 +794,7 @@ export class Bridge {
       void tellOwnerHistoryKeptAside(ctx)
     }
     this.health?.onReady()
+    ctx.widgets?.onReady(ready?.features ?? [])
     ctx.schedules?.onReady(ready?.features ?? [])
     ctx.configProposals?.setRelayFeatures(ready?.features ?? [])
     ctx.slackBots?.onReady(ready?.features ?? [])
@@ -888,6 +911,9 @@ export class Bridge {
       if (this.statusWriter) await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
       await retryMainWake(this.ctx, this.log) // a wake Main's channel refused is sent again
       this.tellRelayNeedsRestart()
+      void this.newCertificates
+        ?.look()
+        .catch((e) => this.log.warn('certificates not read', { error: (e as Error).message }))
       // A row the relay never acked stays queued; on a link that stayed up nothing else would send it again.
       if (this.client?.connected) (this.ctx.transport as LiveTransport).flushOutbox({ idleOnly: true })
       await this.checkKeyFile()

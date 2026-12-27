@@ -66,7 +66,7 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
   const said = changes.map((c) => {
     if (c.path === 'agent.name') return `Your agent is called ${c.new} now.`
     if (c.path === 'owner.display_name')
-      return c.new === NO_NAME ? 'Your agent has no name for you any more.' : `Your agent calls you ${c.new} now.`
+      return c.new === NO_NAME ? 'Your agent has no name for you anymore.' : `Your agent calls you ${c.new} now.`
     const [, id, field] = THREAD_CHANGE.exec(c.path) ?? []
     const value = field === 'model' && c.new === 'inherit' ? MAIN_MODEL : describeValue(c.path, c.new, config)
     if (!id) return ended(`${labelOfPath(c.path)}: now ${value}`)
@@ -78,7 +78,7 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
     if (setupLines([c], config).length > 0) return ''
     const name = config.threads.find((t) => t.id === id)?.name ?? id
     if (field === 'archived') return c.new === true ? `${name} is archived now.` : `${name} is back from the archive.`
-    if (field === 'session') return `${name} has no session of its own any more; your main agent answers there.`
+    if (field === 'session') return `${name} has no session of its own anymore; your main agent answers there.`
     if (field === 'parent' && c.new === null) return `${name} is no longer under another thread.`
     return ended(`${name}, ${labelOfPath(c.path).slice(`Thread ${id} `.length)}: now ${value}`)
   })

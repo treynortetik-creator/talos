@@ -11,6 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { defaultHome } from '../config.ts'
 import { ensureDir } from '../fsutil.ts'
 import { real } from '../guards/rules.ts'
+import { programProxy } from '../mac-network.ts'
 import { type AcpAgent, type AcpAnswer, firstOptions, startAcp } from '../other-agents/acp.ts'
 import {
   type AgentDriver,
@@ -38,6 +39,8 @@ const SERVER = 'talos-app'
 /** Our tools, by the names they have in Google's program. */
 const ours = (project = false) =>
   [...CHANNEL_TOOLS, ...(project ? [LOOKUP_TOOL] : [])].map((t) => t.slice(`mcp__${SERVER}__`.length))
+/** Where the program asks its models. */
+const GOOGLE_SERVER = 'https://daily-cloudcode-pa.googleapis.com/'
 const toolName = (t: string): string => `mcp_${SERVER}_${t}`
 
 export const GEMINI_LINES = {
@@ -74,7 +77,8 @@ export async function check(login: Record<string, string>, talosHome: string): P
   }
   const command = await findProgram(env)
   if (!command) throw new AgentNotReady(GEMINI_LINES.missing)
-  return { command, env, closed: closedPlaces(login, talosHome), dir: geminiHome(talosHome) }
+  const closed = closedPlaces(login, talosHome)
+  return { command, env, closed, dir: geminiHome(talosHome), ...(await programProxy(env, GOOGLE_SERVER)) }
 }
 
 /** Google's own rules, inside the Mac's lock: written anew at every start, and closed for writing to the program. */
@@ -96,11 +100,11 @@ function writeSettings(dir: string, closed: readonly string[], project?: boolean
   return file
 }
 
-/** With a temporary folder of its own: commands may use it, and those of another thread may not. */
-function withOwnTmp<T extends AgentFound>(found: T, name: string): T {
+/** With the Mac's proxy where needed, and a temporary folder of its own: commands may use it, and those of another thread may not. */
+export function withOwnTmp<T extends AgentFound>(found: T, name: string): T {
   const TMPDIR = join(found.env.TMPDIR ?? '', name)
   ensureDir(TMPDIR)
-  return { ...found, env: { ...found.env, TMPDIR } }
+  return { ...found, env: { ...found.env, ...found.proxy?.env, TMPDIR } }
 }
 
 /** For the program where it works for no thread: a folder with nothing in it, and nothing it may start. */
@@ -127,6 +131,7 @@ async function locked(
       fixed: [writeSettings(own, found.closed, found.project)],
       closed: found.closed,
       ...(server ? { server } : {}),
+      ...(found.proxy ? { proxyPort: found.proxy.port } : {}),
     },
   }
   if (!found.dir || !(await fenceHolds(fence, found.env))) throw new AgentNotReady(GEMINI_LINES.lockOpen)
@@ -136,7 +141,7 @@ async function locked(
   }
 }
 
-const NO = {
+export const NO = {
   elsewhere:
     'Only files in this folder are open to you. Do the work without it, or ask the owner to put the file here.',
   closed: 'Files with keys, git’s own folder and the settings of agents stay closed. Do the work without them.',
@@ -144,12 +149,18 @@ const NO = {
 } as const
 
 /** Does this place lie in the thread's folder, and is it none that stays closed there? By where a link in it leads. */
-function whyNot(path: unknown, folder: string, closed: readonly string[], write: boolean): string | null {
+export function whyNot(
+  path: unknown,
+  folder: string,
+  closed: readonly string[],
+  write: boolean,
+  names: readonly string[] = [],
+): string | null {
   if (typeof path !== 'string') return NO.unknown
   const at = isAbsolute(path) ? path : resolve(folder, path)
   const to = join(real(dirname(real(at))), basename(real(at)))
   if (!under(to, real(folder))) return NO.elsewhere
-  if ([at, to].some((p) => under(p, folder) && nameCloses(p, folder, write))) return NO.closed
+  if ([at, to].some((p) => under(p, folder) && nameCloses(p, folder, write, names))) return NO.closed
   return placeClosed(at, closed) || (write && guardedIn(folder).some((g) => under(to, g))) ? NO.closed : null
 }
 

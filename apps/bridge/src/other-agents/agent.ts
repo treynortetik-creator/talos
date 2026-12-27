@@ -30,6 +30,8 @@ export type AgentFound = {
   closed: string[]
   /** The folder of ours its program keeps its things in, where its environment doesn't say it. */
   dir?: string
+  /** The proxy set by hand on this Mac, where the program finds no direct way: its port, and the program's environment with it (mac-network.ts). */
+  proxy?: { port: number; env: Record<string, string> }
   /** The thread is a project: it has `memory_lookup` too. */
   project?: boolean
 }

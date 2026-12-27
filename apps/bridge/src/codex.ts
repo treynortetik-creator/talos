@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import {
   CODEX_SANDBOXES,
@@ -22,6 +22,7 @@ import {
   wrapExternal,
 } from '@talos-app/protocol'
 import { gitWord } from './talos-python.ts'
+import { homeFor } from './test-run.ts'
 
 const MAX_FILES = 10
 const MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -120,7 +121,7 @@ export function parseCodexLine(line: string): CodexEvent {
 }
 
 function codexHome(): string {
-  return process.env.CODEX_HOME || join(homedir(), '.codex')
+  return process.env.CODEX_HOME || join(homeFor('Codex folder'), '.codex')
 }
 
 function walk(dir: string, depth: number, out: string[]) {

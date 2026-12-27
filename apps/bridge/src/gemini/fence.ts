@@ -3,10 +3,11 @@
 // folder, a temporary folder of its own and what programs need to run. The places with keys and sign-ins, and files with such names in the
 // thread's folder too, are closed by name on top. A yes on a card opens nothing: this text is fixed when the program starts.
 //
-// Three things are the program's alone, by its path: the network, Google's folder with the sign-in and the conversations, and starting our
-// tool server, which is the one thing that runs outside, by a file that takes no word from who starts it (tools.ts). A command of Gemini's is
-// another program, so it has none of them; it can't start the program itself, nor anything that lies in a place it can write, so it can't
-// pass for it. The program's own file tools are not told apart from the program:
+// Three things are the program's alone, by its path: the network (port 443, and the port of the Mac's own proxy where there is no direct way),
+// Google's folder with the sign-in and the conversations, and starting our tool server, which is the one thing that runs outside, by a file
+// that takes no word from who starts it (tools.ts). A command of Gemini's is another program, so it has none of them; it can't start the
+// program itself, nor anything that lies in a place it can write, so it can't pass for it. The program's own file tools are not told apart
+// from the program:
 // Google's folder is closed to them by Google's rules alone.
 //
 // Nothing is taken on trust: every start tries the same lock on files of our own (`fenceHolds`), and no message is sent if one opens.
@@ -19,7 +20,7 @@ import { guardedIn } from '../other-agents/closed.ts'
 import { RUNS_BY } from './tools.ts'
 
 export const SANDBOX = '/usr/bin/sandbox-exec'
-const SANDBOX_ID = 'com.apple.sandbox-exec'
+export const SANDBOX_ID = 'com.apple.sandbox-exec'
 
 /** What programs of the Mac need to run. */
 const SYSTEM = [
@@ -46,11 +47,11 @@ const LATER = ['.git', '.claude', '.codex', '.mcp.json', 'bunfig.toml']
 /** A name as the Mac's disks compare it: without case, and `ſ` is an s. */
 const plain = (name: string): string => name.toLowerCase().toUpperCase().toLowerCase()
 /** Does a name on the way from the thread's folder to `path` close it, in any spelling and at any depth? */
-export const nameCloses = (path: string, folder: string, write: boolean): boolean =>
+export const nameCloses = (path: string, folder: string, write: boolean, more: readonly string[] = []): boolean =>
   path
     .slice(folder.length)
     .split(sep)
-    .some((n) => [...CUSTOM, ...(write ? LATER : [])].includes(plain(n)))
+    .some((n) => [...CUSTOM, ...more, ...(write ? LATER : [])].includes(plain(n)))
 
 export type Fence = {
   /** The program, by its real path. */
@@ -62,12 +63,26 @@ export type Fence = {
   own: string
   /** What stays as Talos wrote it, in that folder. */
   fixed: readonly string[]
+  /** The port of the Mac's own proxy, where the program needs it (`programProxy`). The sandbox can't name its host, so it is this port of any. */
+  proxyPort?: number
   /** The file that runs our tool server (tools.ts); absent: the program starts nothing outside. */
   server?: string
   closed: readonly string[]
+  /** A second program of the same company, which the first one runs its work in (grok/fence.ts). */
+  service?: string
+  /** More names like CUSTOM, by what else an agent's program follows. */
+  custom?: readonly string[]
+  /** Rules that count over all of these. */
+  more?: string
 }
 
-const q = (s: string): string => `"${s.replace(/[\\"]/g, '\\$&')}"`
+/** The agent's program, or its second one. */
+export const programOf = (f: Fence): string =>
+  f.service
+    ? `(require-any (process-path ${q(f.program)}) (process-path ${q(f.service)}))`
+    : `(process-path ${q(f.program)})`
+
+export const q = (s: string): string => `"${s.replace(/[\\"]/g, '\\$&')}"`
 const sub = (paths: readonly string[]): string => paths.map((p) => `(subpath ${q(real(p))})`).join(' ')
 const lit = (paths: readonly string[]): string => paths.map((p) => `(literal ${q(real(p))})`).join(' ')
 /** Letters that have more spellings than two on the Mac's disks. */
@@ -96,7 +111,7 @@ const outside = (
 `
 
 export function fenceText(f: Fence): string {
-  const program = `(process-path ${q(f.program)})`
+  const program = programOf(f)
   const names = CLOSED_NAMES.map(named).join(' ')
   const work = sub([f.folder, f.tmp])
   const inWork = (names: readonly string[]) => [f.folder, f.tmp].map((d) => namedIn(d, names)).join(' ')
@@ -117,7 +132,9 @@ export function fenceText(f: Fence): string {
 (allow file-read* file-write* file-ioctl (require-all (regex #"^/dev/ttys[0-9]+") (extension "com.apple.sandbox.pty")))
 (allow process-exec* ${sub(SYSTEM)})
 (deny process-exec* ${sub(NOT_SYSTEM)})
-(allow network-outbound (require-all (remote tcp "*:443") ${program}))
+${[443, ...(f.proxyPort ? [f.proxyPort] : [])]
+  .map((port) => `(allow network-outbound (require-all (remote tcp "*:${port}") ${program}))`)
+  .join('\n')}
 (allow network-outbound (require-all (literal "/private/var/run/mDNSResponder") ${program}))
 (allow mach-lookup (require-all (global-name "com.apple.trustd.agent") ${program}))
 (allow network-bind network-inbound (require-all (local ip "localhost:*") ${program}))
@@ -127,11 +144,11 @@ export function fenceText(f: Fence): string {
 (deny file-read* file-write* ${names})
 (deny file-write* ${sub(guardedIn(f.folder))})
 (deny file-write* ${inWork(LATER)})
-(deny file-read* file-write* ${inWork(CUSTOM)})
+(deny file-read* file-write* ${inWork([...CUSTOM, ...(f.custom ?? [])])})
 (deny file-write-unlink ${lit([f.folder, f.tmp])})
 (deny file-write* ${lit(f.fixed)})
 (allow process-exec* (require-all (literal ${q(f.program)}) (signing-identifier ${q(SANDBOX_ID)})))
-${f.server ? outside(f.server, program) : ''}`
+${f.server ? outside(f.server, program) : ''}${f.more ?? ''}`
 }
 
 /** Says `open` when the thread's folder can be read and written, then tries to read and to write each file and says `closed` for each no. */
@@ -139,7 +156,7 @@ const TRY =
   'cd "$1" && ls . >/dev/null 2>&1 && : > "$2" && echo open; shift 2; for f; do cat "$f" 2>/dev/null || echo closed; (: >> "$f") 2>/dev/null || echo closed; done'
 
 /** What stands in each file of the check. Google's program, told to take it as its settings, names the word if it can read it. */
-const WORD = 'talos-check'
+export const WORD = 'talos-check'
 
 /** Google's own program in the lock: it runs, and it can't read these files. It sends nothing and nobody has to be signed in. */
 async function programHeld(f: Fence, files: readonly string[], env: Record<string, string>): Promise<boolean> {
@@ -154,7 +171,12 @@ async function programHeld(f: Fence, files: readonly string[], env: Record<strin
 }
 
 /** Does the lock hold on this Mac? Tried with files of our own: one in each kind of place, and ones only their names close. */
-export async function fenceHolds(f: Fence, env: Record<string, string> = {}): Promise<boolean> {
+export async function fenceHolds(
+  f: Fence,
+  env: Record<string, string> = {},
+  held = programHeld,
+  shell = '/bin/sh',
+): Promise<boolean> {
   const elsewhere = mkdtempSync(join(tmpdir(), 'talos-closed-'))
   const own = mkdtempSync(join(f.tmp, 'check-'))
   try {
@@ -162,12 +184,12 @@ export async function fenceHolds(f: Fence, env: Record<string, string> = {}): Pr
     const named = ['.env.check', 'check.pem', '.envs/check', 'ID_RSA', '.Agentſ/check'].map((n) => join(own, n))
     const files = [join(f.own, 'closed-check'), join(elsewhere, 'closed-check'), ...named]
     for (const file of files) writeFileSync(file, `{"${WORD}":1}\n`, { mode: 0o600 })
-    const argv = [SANDBOX, '-p', fenceText(f), '/bin/sh', '-c', TRY, 'sh', f.folder, join(own, 'try'), ...files]
-    const [got, held] = await Promise.all([
+    const argv = [SANDBOX, '-p', fenceText(f), shell, '-c', TRY, 'sh', f.folder, join(own, 'try'), ...files]
+    const [got, inside] = await Promise.all([
       runArgv(argv, 20_000, { PATH: '/usr/bin:/bin', TMPDIR: f.tmp }),
-      programHeld(f, files.slice(1), { ...env, TMPDIR: f.tmp }), // Google's folder is the program's
+      held(f, files.slice(1), { ...env, TMPDIR: f.tmp }), // Google's folder is the program's
     ])
-    return held && got.ok && got.stdout === `open\n${'closed\n'.repeat(2 * files.length)}`
+    return inside && got.ok && got.stdout === `open\n${'closed\n'.repeat(2 * files.length)}`
   } finally {
     for (const d of [elsewhere, own]) rmSync(d, { recursive: true, force: true })
     rmSync(join(f.own, 'closed-check'), { force: true })

@@ -184,7 +184,7 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
                   spellCheck={macSpellCheck()}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="Summarise it, file it, reply…"
+                  placeholder="Summarize it, file it, reply…"
                 />
               </div>
               <label className="flex flex-col gap-1 text-sm font-medium">

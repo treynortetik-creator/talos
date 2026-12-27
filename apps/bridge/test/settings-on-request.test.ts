@@ -110,7 +110,7 @@ describe('asked, the lock off (the default): made at once, and the owner is told
     )
     expect(plainChanges(both, c, 'trip')).toContain('The thread General is called Atlas now.')
     const unnamed = [{ path: 'owner.display_name', old: 'Sam', new: 'You' }] as ConfigChange[]
-    expect(plainChanges(unnamed, c, 'general')).toBe('Your agent has no name for you any more.')
+    expect(plainChanges(unnamed, c, 'general')).toBe('Your agent has no name for you anymore.')
   })
 
   test('shortening attachment keeping: the line says what the hour will remove and that undo before then keeps it', async () => {

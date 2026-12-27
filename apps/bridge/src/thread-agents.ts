@@ -10,6 +10,8 @@ const SHOWN: Readonly<Record<string, Omit<OfferedAgentT, 'id' | 'name' | 'ready'
   chatgpt: { commands: false, limits: false, terminal: false, jobs: false, agent_folder: true },
   // gemini/driver.ts keeps it in its thread's folder, whatever a project's settings say
   gemini: { commands: false, limits: false, terminal: false, jobs: false, agent_folder: false },
+  // held as Gemini is (grok/fence.ts); offered only where the owner's switch is on (grok/account.ts)
+  grok: { commands: false, limits: false, terminal: false, jobs: false, agent_folder: false },
 }
 const CLAUDE: Omit<OfferedAgentT, 'models'> = {
   id: 'claude',

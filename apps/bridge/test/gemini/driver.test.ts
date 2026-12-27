@@ -25,7 +25,7 @@ import type { Heard, Play } from './fake-agy.ts'
 setDefaultTimeout(t(100_000))
 const it = process.platform === 'darwin' ? test : test.skip // skip: the lock is the Mac's own sandbox
 const signed = trust.signed
-let built = ''
+let program = '' // one real copy for the file, started once: it moves along to each test's home (grok/rig.ts says why)
 let home = ''
 let own = ''
 let work = ''
@@ -35,11 +35,12 @@ let posts: string[] = []
 let cards: ToolAsk[] = []
 
 beforeAll(() => {
-  built = join(realpathSync(tempHome()), 'agy')
+  program = join(realpathSync(tempHome()), 'agy')
   // by itself a program made by bun reads the folder's .env first, which the lock refuses
   const make = ['build', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig']
   const from = join(import.meta.dir, 'fake-agy.ts')
-  Bun.spawnSync([process.execPath, ...make, from, '--outfile', built], { cwd: dirname(built) }) // it leaves files where it runs
+  Bun.spawnSync([process.execPath, ...make, from, '--outfile', program], { cwd: dirname(program) }) // it leaves files where it runs
+  Bun.spawnSync([program, '--version'])
   trust.signed = async () => true
 })
 afterAll(() => {
@@ -51,7 +52,9 @@ beforeEach(() => {
   own = join(home, 'secrets', 'gemini')
   mkdirSync(join(own, 'antigravity-cli'), { recursive: true })
   mkdirSync(join(home, '.local', 'bin'), { recursive: true })
-  Bun.spawnSync(['/bin/cp', '-c', built, join(home, '.local', 'bin', 'agy')])
+  const to = join(home, '.local', 'bin', 'agy')
+  renameSync(program, to)
+  program = to
   writeFileSync(join(own, 'antigravity-cli', 'antigravity-oauth-token'), '{}')
   posts = []
   cards = []
@@ -216,7 +219,8 @@ it('a lock that does not hold starts nothing; nobody signed in is told as that',
   rmSync(join(own, 'antigravity-cli', 'antigravity-oauth-token'))
   await start({ turn: 'words' }).notify('trip')
   expect(posts).toEqual([notSignedInLine('Gemini')])
-  renameSync(join(home, '.local', 'bin', 'agy'), join(home, 'agy'))
+  program = join(home, 'agy')
+  renameSync(join(home, '.local', 'bin', 'agy'), program)
   posts = []
   await start({ turn: 'words' }).notify('trip')
   expect(posts).toEqual([GEMINI_LINES.missing])

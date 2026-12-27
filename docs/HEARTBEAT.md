@@ -144,7 +144,7 @@ unlocked device (no passkey is asked). The tripwire notices a hand edit and tell
 every work integration.
 
 A source can be marked `class: "work"` in its config (the approval card shows `[work content]`). Every item from such a
-source is work, whatever the item says about itself, so a work repo cannot skip the gate by labelling its items `own`.
+source is work, whatever the item says about itself, so a work repo cannot skip the gate by labeling its items `own`.
 
 A refused item is never stored and its words never leave the Mac. The thread gets one line saying how many were refused and
 from which source (once per key and sig).
@@ -203,7 +203,7 @@ Deleting a store re-baselines: items show once more, sources start over. A store
 
 Digest rows carry text from outside (an issue title, a subject), so the app draws them under a fixed "Heartbeat" label, the
 text quoted, never as a Talos notice. The agent's `read_thread` returns these rows
-wrapped as outside text and labelled "heartbeat (outside text)", never as `system:`.
+wrapped as outside text and labeled "heartbeat (outside text)", never as `system:`.
 
 ## Which jobs can be heartbeats
 
@@ -216,7 +216,7 @@ The Schedules tab draws a heartbeat job (a job whose `meta` has `talos.heartbeat
 
 | Where                      | What it shows or does                                                                                                                                                                                                                                                                    |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pinned "Heartbeat" section | One row above the groups: the last check's outcome in words and colour, the next slot, the wake cap, and the pause switch. Offline, the cached row stays and its switch is disabled.                                                                                                     |
+| Pinned "Heartbeat" section | One row above the groups: the last check's outcome in words and color, the next slot, the wake cap, and the pause switch. Offline, the cached row stays and its switch is disabled.                                                                                                      |
 | [+ New] > Heartbeat        | Shown only when no heartbeat exists and the Mac lists `schedules/2`. Opens the setup form.                                                                                                                                                                                               |
 | Setup                      | Cadence, first and last check, days, sources, wake cap and a thread of its own. It builds a `talos.heartbeat` config in shadow mode and a `times` job around it. Nothing is saved by the form.                                                                                           |
 | Test sheet                 | Sends `heartbeat.test`, waits up to 200 s for `heartbeat.test_result`, and shows each source, what would wake the agent, what would post, and the estimate. 8, 24 or 72 hours of look-back.                                                                                              |

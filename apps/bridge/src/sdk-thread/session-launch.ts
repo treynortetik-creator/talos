@@ -1,4 +1,5 @@
 import type { WorkerThread } from '@talos-app/protocol'
+import { smallText } from '../fsutil.ts'
 import { agentChanged } from '../other-agents/agents.ts'
 import {
   compareLaunch,
@@ -13,7 +14,7 @@ import {
   unreadFolder,
   wantedLaunch,
 } from '../worker-lifecycle/index.ts'
-import { billingSettingLine, loadedBillingSettings } from './checks.ts'
+import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from './checks.ts'
 import { hadTurn } from './conversation-gone.ts'
 import { buildSdkThreadOptions, type LaunchPlan, SdkOptionsRefused } from './options.ts'
 import type { SdkThreadPort } from './port.ts'
@@ -120,4 +121,17 @@ export function checkedSessionOptions(plan: LaunchPlan, thread: WorkerThread, re
     throw new SdkOptionsRefused(`a key or provider setting is loaded (${billing.join(', ')})`)
   }
   return options
+}
+
+/** The talos-app server as the session's own MCP file starts it (what a company's server rules are matched against). */
+export function talosServerOf(
+  options: { extraArgs?: Record<string, string | null> },
+  readFile: (p: string) => string | null = (p) => smallText(p, SDK_SETTINGS_MAX_BYTES),
+): { command?: unknown; args?: unknown } | undefined {
+  try {
+    const file = options.extraArgs?.['mcp-config']
+    return file ? JSON.parse(readFile(file) ?? '{}').mcpServers?.['talos-app'] : undefined
+  } catch {
+    return undefined
+  }
 }

@@ -36,9 +36,10 @@ extension AutoUpdater {
 
   /// The fixed environment of the apply script and of install.sh (`HardenedGit.scriptEnv`), from the login environment with the app's own
   /// bun last on its PATH. `testScriptEnv` adds what a test's stand-ins need. nil when there is no git.
-  func applyEnv(deps: Bool) -> [String: String]? {
+  /// `download`: with the Mac's own proxy (`MacProxy`). Never for a run that opens the app again: the app would keep that proxy.
+  func applyEnv(deps: Bool, download: Bool = false) -> [String: String]? {
     guard let g = resolvedGit else { return nil }
-    var base = hooks.env()
+    var base = download ? MacProxy.adding(to: hooks.env()) : hooks.env()
     if let p = BundledTools.appending(toPath: base["PATH"], dir: BundledTools.dir) { base["PATH"] = p }
     var env = HardenedGit.scriptEnv(from: base, git: g, deps: deps)
     // the modes that run install.sh (--prepare, --restore) get the app's own python the way every launch does, never one the login
@@ -53,7 +54,7 @@ extension AutoUpdater {
   /// One run of the apply script with a fixed environment (`HardenedGit.scriptEnv`) and the resolved git by full path (`--git`).
   /// `deps`: the mode installs packages (--prepare, --restore), so pnpm or bun are found after the system folders.
   func runApply(_ args: [String], deps: Bool, timeout: Double) -> RunResult {
-    guard let g = resolvedGit, let env = applyEnv(deps: deps) else { return RunResult(status: 127, stdout: Data(), stderr: Data("no git".utf8), timedOut: false) }
+    guard let g = resolvedGit, let env = applyEnv(deps: deps, download: ["--prepare", "--restore"].contains(args.first ?? "")) else { return RunResult(status: 127, stdout: Data(), stderr: Data("no git".utf8), timedOut: false) }
     return hooks.run(["/bin/bash", applyScriptNow()] + args + ["--git", g], env, timeout)
   }
 
@@ -149,11 +150,13 @@ extension AutoUpdater {
       audit("fetch_refused_address")
       return false
     }
-    let env = HardenedGit.env(from: hooks.env())
+    let env = MacProxy.adding(to: hooks.env())
     for (opts, what) in [(["--quiet"], [sha]), (["--quiet", "--tags"], [])] as [([String], [String])] {
-      _ = hooks.run(
-        HardenedGit.fetchArgv(git: g, checkout: co, url: options.repoURL, schemes: schemes, options: opts, refspecs: what), env,
-        options.gitTimeout)
+      _ = MacProxy.eitherWay(env) {
+        hooks.run(
+          HardenedGit.fetchArgv(git: g, checkout: co, url: options.repoURL, schemes: schemes, options: opts, refspecs: what),
+          HardenedGit.env(from: $0), options.gitTimeout)
+      }
       if has() { return true }
     }
     return false

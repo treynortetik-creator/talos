@@ -30,6 +30,7 @@ import {
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
 import { ensureDir, mtimeMs, removeFile, writeFileAtomic } from './fsutil.ts'
+import { withMacProxy } from './mac-network.ts'
 import { readReadiness } from './readiness.ts'
 import type { ProbeQuery } from './readiness-account.ts'
 
@@ -285,6 +286,25 @@ export async function spawnInstaller(o: {
 }
 
 /**
+ * The installer with the Mac's proxy, when one is set by hand; if it fails that way, once more without it, in the time that is left
+ * (the proxy may want a password, or be out of reach, where a direct connection works). A proxy `raw` names itself always stays.
+ */
+export async function installEitherWay(
+  o: Parameters<InstallRunner>[0],
+  raw: NodeJS.ProcessEnv,
+  proxied = withMacProxy,
+  spawnIt = spawnInstaller,
+): Promise<RunResult> {
+  const start = performance.now()
+  const env = await proxied(raw)
+  const first = await spawnIt({ ...o, env: installerEnv(env) })
+  const left = o.timeoutMs - (performance.now() - start)
+  // no exit code: stopped, out of time or never started; that is no failed download
+  if (env === raw || !first.code || o.signal?.aborted || left <= 0) return first
+  return spawnIt({ ...o, timeoutMs: left, env: installerEnv(raw) })
+}
+
+/**
  * What the installer gets: a small environment (it is a downloaded script). Never the session's or the bridge's own variables, an API
  * key, CLAUDECODE or a token: only the names below.
  */
@@ -348,7 +368,7 @@ export async function cmdClaude(
     r = await installClaude({
       home: env.home,
       signal: abort.signal,
-      run: deps.run ?? ((o) => spawnInstaller({ ...o, env: installerEnv(raw) })),
+      run: deps.run ?? ((o) => installEitherWay(o, raw)),
       probe: async () => {
         const { claude } = await readReadiness(env, raw, deps.query)
         return { found: claude.found, version: claude.version, tooOld: claude.tooOld }

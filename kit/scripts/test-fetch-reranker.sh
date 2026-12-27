@@ -80,6 +80,18 @@ cp "$SB/good-curl" "$FB/curl"; : > "$CALLS"
 (exec 9>>"$M/.lock"; python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; bash "$S" 9>&- >/dev/null 2>&1); rc=$?
 { [ "$rc" = 4 ] && [ ! -s "$CALLS" ]; } && ok "while another run holds the lock: exit 4, nothing fetched" || no "two downloads at once (rc=$rc)"
 
+# the Mac's proxy (as talos_mac_network names it) fails: once more without it, checked as ever; a proxy somebody named is never left out
+P=http://proxy.invalid:1
+{ printf '#!/bin/bash\n[ -z "${HTTPS_PROXY:-}" ] || { echo proxy >> "%s"; exit 56; }\n' "$CALLS"; tail -n +2 "$SB/good-curl"; } > "$FB/curl"
+fresh; HTTPS_PROXY=$P TALOS_MAC_PROXY=$P bash "$S" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 0 ] && [ "$(grep -c '^proxy$' "$CALLS")" = 1 ] && [ -s "$M/onnx/model_int8.onnx" ]; } && ok "the Mac's proxy fails: the download goes on without it" || no "no second way (rc=$rc)" "$(cat "$CALLS")"
+fresh; HTTPS_PROXY=$P bash "$S" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 1 ] && [ "$(cat "$CALLS")" = proxy ]; } && ok "a proxy named by hand is never left out" || no "went around a named proxy (rc=$rc)" "$(cat "$CALLS")"
+sed 's/FAKEMODEL/DAMAGED/' "$FB/curl" > "$SB/bad-curl"; cp "$SB/bad-curl" "$FB/curl"
+fresh; HTTPS_PROXY=$P TALOS_MAC_PROXY=$P bash "$S" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 1 ] && [ ! -e "$M/tokenizer.json" ] && [ ! -e "$M/tokenizer.json.part" ]; } && ok "a damaged file that came without the proxy is thrown away too" || no "damaged download accepted without the proxy (rc=$rc)"
+cp "$SB/good-curl" "$FB/curl"
+
 # the marker of the agent this script belongs to: gone after a successful run by hand, kept after a failed one
 AG="$SB/agent"; mkdir -p "$AG/scripts/memory" "$AG/.index"; : > "$AG/.talos-version"
 cp "$S" "$AG/scripts/memory/"; cp "$KIT/scripts/_agent_root.py" "$AG/scripts/"

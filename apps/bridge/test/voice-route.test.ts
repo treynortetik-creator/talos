@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
 import { synthesize } from '../src/tts.ts'
 import { VoiceRoute } from '../src/voice/route.ts'
@@ -19,7 +19,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const paths = () => ({ media: join(dir, 'media') }) as unknown as BridgePaths
 const sh = (name: string, body: string) => {
   const f = join(dir, name)
-  writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  fakeProgram(f, `#!/bin/sh\n${body}\n`)
   return f
 }
 const env = (cmd?: string[]) =>

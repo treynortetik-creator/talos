@@ -15,6 +15,7 @@ import type { DeviceStore } from './devices.ts'
 import { JOIN_WHY } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import type { KeyMaterial } from './keys.ts'
+import { blockedWhy, timeLimit } from './mac-network.ts'
 
 const POLL_MS = 3000
 const REQUEST_MS = 20_000
@@ -79,6 +80,8 @@ export async function askToTakeOver(
   ask: NewMacAsk,
   fetchFn: typeof fetch,
 ): Promise<string | Connected> {
+  /** The network itself turned the last request away. */
+  let blocked: string | undefined
   const post = async (id: string): Promise<{ status: number; body: Answer | null } | null> => {
     const r = { host: server.host, pubkey: key.publicKeyB64, ts: Math.floor(Date.now() / 1000), id, name: ask.name }
     try {
@@ -87,15 +90,16 @@ export async function askToTakeOver(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ v: 1, ...r, sig: await signNewMac(key.privateKey, r) }),
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_MS),
+        signal: timeLimit(REQUEST_MS),
       })
       return { status: res.status, body: (await readJsonCapped(res)) as Answer | null }
-    } catch {
+    } catch (e) {
+      blocked = blockedWhy(e, server.host)
       return null
     }
   }
   const first = await post('')
-  if (!first) return JOIN_WHY.unreachable
+  if (!first) return blocked ?? JOIN_WHY.noAnswer
   if (first.status === 429) return JOIN_WHY.askTooMany
   const b = first.body
   if (first.status === 404 || first.status === 405) return JOIN_WHY.askOlder

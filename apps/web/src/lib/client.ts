@@ -46,6 +46,7 @@ import type {
   SpeakClient,
   VoiceLocalClient,
   WaitingClient,
+  WidgetsClient,
 } from './v2Client.ts'
 
 /** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
@@ -320,6 +321,8 @@ export interface TalosClient {
   readonly mcpAdded?: McpAddedClient
   /** Edits and withdraws messages the agent has not read (the Mac must list `waiting-messages/1`). Absent on a client that cannot ask the Mac. */
   readonly waiting?: WaitingClient
+  /** The lists the agent made: read one, tick it. Absent on a client that cannot ask the Mac. */
+  readonly widgets?: WidgetsClient
   /** Which folders Memory's Notes show, picked in Settings. Absent on a client that cannot ask the Mac. */
   readonly memoryFolders?: MemoryFoldersClient
   /** Nyx (/memory/nyx): sign-in, search and open through the Mac (the Mac must list `nyx-read/1`). Absent on a client that cannot ask the Mac. */

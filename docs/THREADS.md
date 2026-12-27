@@ -96,7 +96,7 @@ fields. Create, rename, reorder, archive, notifications and default work with an
 - **Setting up thread agents** (owner ruling 2026-11-19). `create_thread` also takes `parent_id`, `session` (its own session), `folder`, `color`, `model`, `effort`, `mcp`, `idle_park_min` and `instructions`: one atomic `threads.<new_id>` proposal creates and configures it. `set_thread_instructions {id, text}` writes a thread's AGENTS.md later.
   - **Who may set what.** Main: any thread, with the owner's own folder rules (no containment check against the parent, the refused roots apply to the real paths). A thread's own session (reaching the same service over the hub, as the thread the connection proved): the low fields of its own thread; threads with `parent_id` = itself (a sub-thread can't make threads); any field of its own sub-threads except their parent; the instructions of its own sub-threads only (its own are the owner's); it archives its own sub-thread with `config_propose` (`threads.<id>.archived`), `archive_thread` stays Main's.
   - **Folders.** The folder must already exist and be a directory (nothing is created for the agent). It is judged on disk at propose and again at apply: not the owner's home itself, `~/.claude`, the Talos data folder or the agent folder, also when a link leads there; for a thread session's sub-thread, the real path must lie inside the parent's real path, by whole path segments (`/a/site2` is not inside `/a/site`). Moving a parent's folder is refused while a sub-thread has its own folder outside the new one ("<child> has its own folder outside the new one; the owner must move <child> first.").
-  - **The gate.** The fields that set a session up (its own session, folder, model, MCP list, and a create that carries any of them) are a card while "Lock Talos settings" is on. With it off they are made straight away when nothing outside reached the agent since the owner last spoke (the one strict check every agent session meets: outside text in any thread, a lead that spoke, the peer taint, `agent-quiet.ts`); otherwise a card. The two-hour "he asked in this thread" window does not apply to them; the low fields (name, topic, icon, colour, alerts, idle time, effort) keep it.
+  - **The gate.** The fields that set a session up (its own session, folder, model, MCP list, and a create that carries any of them) are a card while "Lock Talos settings" is on. With it off they are made straight away when nothing outside reached the agent since the owner last spoke (the one strict check every agent session meets: outside text in any thread, a lead that spoke, the peer taint, `agent-quiet.ts`); otherwise a card. The two-hour "he asked in this thread" window does not apply to them; the low fields (name, topic, icon, color, alerts, idle time, effort) keep it.
   - **Instructions.** Written only into the target thread's own folder (a thread with its own session and a folder that is not the shared agent folder), through the owner's no-follow, rename-over AGENTS.md save; at most 32 KB (the owner's own editor takes up to 64 KB); the text it replaces is kept as `agents-md.prev`. With the lock on, or after outside text, the write is refused (there is no card for a file write; the owner edits it in the thread's settings). On `create_thread` they are written only when the create was made at once; after a card, call `set_thread_instructions` once the thread exists.
   - **What the owner reads.** After a change made at once: a plain sentence ("Your agent is called Atlas now."), with the way back on a last line "To undo: …" that the app keeps behind a tap, plus "<thread> now has its own session (uses your Claude plan)." and "<thread> now works in <folder>." (fixed sentences and validated values only). The agent reads "Changed <field>: old → new. To undo: …".
 - After a `config.patch` that adds, renames, archives or restores a thread, changes a topic, or moves the default, the
@@ -200,6 +200,20 @@ A thread can be answered by ChatGPT, on your own ChatGPT plan, or by Gemini, on 
 - **What leaves the Mac:** what you write there and the files it opens go to OpenAI or to Google. Google may use them to improve its products,
   and people there may read them; in its Antigravity app you can switch that off under Settings, Account, "Enable Telemetry".
 - **After an update of Talos:** the conversation goes on, with the new instructions from its next start.
+
+### Grok, on trial
+
+Grok, on your Grok or X plan, is built and kept back until xAI's terms are clear for everybody. It is there only on a Mac whose
+`$TALOS_APP_HOME/bridge.env` has the line `TALOS_APP_TRY_AGENTS=grok`; no phone, setting or session can write that file. The line counts at
+once: Settings, Other agents then has a Grok card, and with a sign-in there a new thread offers Grok. Without the line there is no card, and a
+Grok thread starts nothing.
+
+- **The program** (Grok Build, xAI's own) comes with the sign-in: 180 MB to download, 700 MB on the Mac, one fixed version, checked by xAI's
+  checksum and signature. It never updates itself, and goes away with the sign-out. Your own `grok`, its settings and its sign-in are not used.
+- **What it can do** is what Gemini can, held by the same lock: files in the thread's folder without a card, each command and each deletion by
+  one, nothing outside the folder. Its commands have no `sh` and no `bash`: that is what keeps them apart from xAI's program.
+- **If Grok acts without asking,** Talos ends it and says so in the thread.
+- What you write there and the files it opens go to xAI.
 
 ## Past chats brought in during setup
 

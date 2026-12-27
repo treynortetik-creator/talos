@@ -152,14 +152,14 @@ public struct CloneProvisioner: Sendable {
 
   /// The environment git runs in: the owner's PATH and proxy settings, nothing else of theirs. No prompt, no user or system git
   /// config (an `insteadOf` there could turn https into something else), and no GIT_* variable that points git at another repo.
-  func gitEnv() -> [String: String] {
+  func gitEnv(_ env: [String: String]) -> [String: String] {
     var e: [String: String] = [
-      "HOME": config.env["HOME"] ?? NSHomeDirectory(), "PATH": config.env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+      "HOME": env["HOME"] ?? NSHomeDirectory(), "PATH": env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
       "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C",
       "GIT_ASKPASS": "/usr/bin/false", "SSH_ASKPASS": "/usr/bin/false",
     ]
     for k in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
-      if let v = config.env[k] { e[k] = v }
+      if let v = env[k] { e[k] = v }
     }
     return e
   }
@@ -345,6 +345,7 @@ public struct CloneProvisioner: Sendable {
     // 5. what the clone's own installer needs on this Mac, read-only: its dry run is the one list of prerequisites. With no pnpm
     // the packages come from bun, and the installer is told so (TALOS_JS_RUNTIME) so it asks for neither node nor pnpm.
     progress(.prerequisites, .running)
+    env["NODE_USE_SYSTEM_CA"] = "1"  // pnpm and bun trust the certificates this Mac trusts too (a company's own, #2506)
     env["TALOS_NO_HOOKS"] = "1"  // the clone's git hook installer runs git; on a Mac without the tools that opens Apple's dialog
     if config.pnpm == nil { env["TALOS_JS_RUNTIME"] = "bun" }
     let check = ProcessRunner.run(
@@ -370,7 +371,7 @@ public struct CloneProvisioner: Sendable {
     } else {
       return fail(.dependencies, "Neither pnpm nor bun was found, and Talos's packages need one. Press Retry; if it keeps failing, reinstall Talos.")
     }
-    let deps = ProcessRunner.run(installer, env: env, cwd: dest, timeout: config.installTimeout)
+    let deps = MacProxy.eitherWay(env) { ProcessRunner.run(installer, env: $0, cwd: dest, timeout: config.installTimeout) }
     guard deps.ok else {
       let why = deps.timedOut ? "Installing the packages took too long and was stopped." : "Installing the packages failed.\n\(Self.said(deps))"
       return fail(.dependencies, "\(why) The download is kept; press Retry.")
@@ -420,9 +421,12 @@ public struct CloneProvisioner: Sendable {
   // MARK: with git (the Command Line Tools are installed)
 
   private func lookupWithGit(_ git: String, tag: String) -> Swift.Result<String, LookupFailure> {
-    let ls = ProcessRunner.run([git] + gitArgs(["ls-remote", "--tags", "--", config.repoURL]), env: gitEnv(), timeout: config.gitTimeout)
+    let ls = MacProxy.eitherWay(config.env) {
+      ProcessRunner.run([git] + gitArgs(["ls-remote", "--tags", "--", config.repoURL]), env: gitEnv($0), timeout: config.gitTimeout)
+    }
     if ls.timedOut { return .failure(.init("GitHub did not answer in time. Check the network connection, then press Retry. Nothing was changed.")) }
     guard ls.status == 0 else {
+      if let why = MacProxy.blocked(ls.err, address: config.repoURL) { return .failure(.init(why)) }
       return .failure(.init("Talos couldn't reach \(config.repoURL) to find \(tag). Check the network connection, then press Retry. Nothing was changed.\n\(Self.said(ls))"))
     }
     var sha: String?
@@ -437,10 +441,14 @@ public struct CloneProvisioner: Sendable {
 
   /// nil: cloned into `staging`, at the commit the tag names.
   private func cloneWithGit(_ git: String, tag: String, want: String, into staging: String) -> String? {
-    let cl = ProcessRunner.run(
-      [git] + gitArgs(["clone", "--quiet", "--branch", tag, "--single-branch", "--", config.repoURL, staging]), env: gitEnv(),
-      timeout: config.gitTimeout)
+    let cl = MacProxy.eitherWay(config.env) {
+      try? FileManager.default.removeItem(atPath: staging)  // what a first try that was stopped left
+      return ProcessRunner.run(
+        [git] + gitArgs(["clone", "--quiet", "--branch", tag, "--single-branch", "--", config.repoURL, staging]), env: gitEnv($0),
+        timeout: config.gitTimeout)
+    }
     guard cl.ok else {
+      if let why = MacProxy.blocked(cl.err, address: config.repoURL) { return why }
       let why = cl.timedOut ? "The download took too long and was stopped." : "The download failed.\n\(Self.said(cl))"
       return "\(why) Nothing was kept. Check the network connection, then press Retry."
     }
@@ -481,11 +489,14 @@ public struct CloneProvisioner: Sendable {
     // from the repository's address itself, over the allowed protocols only, with no helper or ssh command. Whole history, not
     // --depth 1: a shallow checkout is one the apply script's --preflight refuses (a `.git/shallow` file steers git), so the update
     // could never use it, and a second run of this setup would not reuse it either.
-    let f = ProcessRunner.run(
-      HardenedGit.fetchArgv(
-        git: git, checkout: dir, url: config.repoURL, schemes: config.allowedSchemes.sorted(), options: ["--quiet"],
-        refspecs: [commit]),
-      env: hardenedEnv(), timeout: config.gitTimeout)
+    let f = MacProxy.eitherWay(config.env) {
+      ProcessRunner.run(
+        HardenedGit.fetchArgv(
+          git: git, checkout: dir, url: config.repoURL, schemes: config.allowedSchemes.sorted(), options: ["--quiet"],
+          refspecs: [commit]),
+        env: HardenedGit.env(from: $0), timeout: config.gitTimeout)
+    }
+    if !f.ok, let why = MacProxy.blocked(f.err, address: config.repoURL) { return why }
     guard f.ok else { return "Talos couldn't fetch the release's commit to check the download against it.\n\(Self.said(f))\nNothing was kept. Check the network connection, then press Retry." }
     // HEAD and the index to the commit, the files untouched
     let r = g(["reset", "--quiet", commit])
@@ -516,9 +527,13 @@ public struct CloneProvisioner: Sendable {
     let file = staging + "/source.tar.gz"
     var args = [config.curl, "-q", "--proto", "=" + scheme, "-fsSL", "--max-time", String(Int(config.gitTimeout)), "--max-filesize", String(Self.sourceMaxBytes)]
     if scheme == "https" { args += ["--proto-redir", "=https", "--tlsv1.2"] }
-    let dl = ProcessRunner.run(args + ["-o", file, "--", url], env: ClaudeInstaller.minimalEnv(config.env), timeout: config.gitTimeout + 30)
+    args += ["-w", "%{http_connect}"]  // the proxy's own answer: with -f curl's words don't say whose 403 it was
+    let dl = MacProxy.eitherWay(config.env) {
+      ProcessRunner.run(args + ["-o", file, "--", url], env: ClaudeInstaller.minimalEnv($0), timeout: config.gitTimeout + 30)
+    }
     if dl.timedOut { return "The download took too long and was stopped. Nothing was kept. Check the network connection, then press Retry." }
     guard dl.status == 0 else {
+      if let why = MacProxy.blocked(dl.err, proxyAnswer: dl.out.trimmingCharacters(in: .whitespacesAndNewlines), address: url) { return why }
       return "The download of Talos's code failed (\(tag)).\n\(Self.said(dl))\nNothing was kept. Check the network connection, then press Retry."
     }
     let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", file], timeout: 120)

@@ -206,7 +206,8 @@ export function cleanEnv(from: NodeJS.ProcessEnv = process.env): Record<string, 
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(from)) {
     if (v === undefined) continue
-    if (k.startsWith('TALOS_') && k !== 'TALOS_SANDBOX_BASE' && k !== 'TALOS_TEST_WAIT_SCALE') continue
+    if (k.startsWith('TALOS_') && !['TALOS_SANDBOX_BASE', 'TALOS_TEST_WAIT_SCALE', 'TALOS_TEST_RUN'].includes(k))
+      continue
     if (isInheritedClaudeVar(k) || k === 'TMUX_TMPDIR') continue
     if (k === 'TELEGRAM_STATE_DIR' || k === 'IMESSAGE_STATE_DIR' || k === 'TELEGRAM_BOT_TOKEN') continue
     if (k === 'ANTHROPIC_API_KEY' || k === 'ANTHROPIC_AUTH_TOKEN') continue

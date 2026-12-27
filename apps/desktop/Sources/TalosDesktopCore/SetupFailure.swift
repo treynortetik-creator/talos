@@ -242,7 +242,7 @@ public struct SetupFailure: Equatable, Sendable {
     let name = dir.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
     return SetupFailure(
       kind: .folderRefused, dir: dir, log: log, heading: "Talos can\u{2019}t use this folder",
-      sentence: "The folder\(name.map { " \u{201C}\($0)\u{201D}" } ?? "") has files in it that Talos doesn\u{2019}t recognise, so it left them alone. "
+      sentence: "The folder\(name.map { " \u{201C}\($0)\u{201D}" } ?? "") has files in it that Talos doesn\u{2019}t recognize, so it left them alone. "
         + "Nothing was changed. Choose another folder.")
   }
 

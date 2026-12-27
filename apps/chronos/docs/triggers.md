@@ -93,7 +93,7 @@ a trigger, so tag any mail Chronos itself sends and it cannot loop. With `"body"
 reaches the run; leave it off unless the job needs the message text.
 
 The number is the most messages to print, newest first; Chronos calls again with `100` when all 10 are new, so an adapter must
-honour it. When more came in than one check can read, Chronos runs what it has and says through `notify` that older ones were
+honor it. When more came in than one check can read, Chronos runs what it has and says through `notify` that older ones were
 skipped (`total`, how many messages the search found, is optional and lets it say how many).
 
 ### github

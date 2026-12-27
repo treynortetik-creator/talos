@@ -354,7 +354,7 @@ describe('failures (M5.6 table)', () => {
     const cat = readCatalog(a.fx.P)
     expect(cat.ok && cat.catalog?.servers[0]?.resources[0]).toMatchObject({
       state: 'needs_reapproval',
-      reapproval_diff: '`peek` is labelled differently than when you approved it',
+      reapproval_diff: '`peek` is labeled differently than when you approved it',
     })
     await a.waitFor(() => a.updates(v.viewId).some((u) => u.state === 'revoked'), 3000, 'revoked')
     await a.h.relay.expectFrame(

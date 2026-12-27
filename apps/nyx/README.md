@@ -135,7 +135,7 @@ as new; with it, the dry run also reads what is already stored (read only).
   of notes refused for secrets with their reason codes to a NEW file (mode 0600, never overwritten, refused if it lies inside the
   wiki folder or is a symlink); the output shows only `list_refused_written=N`. `--allow` takes paths, one per line (exact, NFC), and
   skips only the secret refusal for them (`allowed_by_owner`). It is by path only: if the file's content changes later it stays allowed; it never overrides unreadable, too-big or bad-name refusals.
-- **It does not catch everything.** Passwords in other languages' words, `alarm code: ABCD`, bare hex, unlabelled words and
+- **It does not catch everything.** Passwords in other languages' words, `alarm code: ABCD`, bare hex, unlabeled words and
   anything that does not look like a credential get through (the list is under "Deliberately NOT caught" in
   `src/import/secrets.ts`). Card, IBAN, US SSN and account numbers are imported, not refused; the report says how many notes look
   like they hold them. Read the dry run's refused counts, and look at your wiki, before `--apply`.
@@ -161,14 +161,14 @@ and sign in as a test person with `GET http://127.0.0.1:3939/auth/dev?user=ana` 
 ## Known limits
 
 - Refused notes (they look like they hold a password or key): only a copy with each secret replaced by `[secret removed on import]` is
-  kept (the original is deleted at once), and it can be brought in while the run is previewed. What the detector does not recognise as a
+  kept (the original is deleted at once), and it can be brought in while the run is previewed. What the detector does not recognize as a
   secret is not taken out, so a released page is only as clean as the detector is.
 - One upload in flight per person; a second one is refused (429, `too_much_staged`).
 - Importing a folder or zip (web form, `POST /api/imports`, or Claude's upload address): **one root per method, so re-import with the same method.**
   A page's source is its path. A picked folder (the form's `files` parts) always loses its own name; a zip is never stripped, so a zip made from
   the folder's parent (Finder's Compress, Windows Send to zip) keeps the folder name in every path, and the same notes zipped from inside do not.
   Importing one set of notes by two methods, or from two folders whose names differ in what stays, makes separate pages.
-  Staged uploads are kept per person (400 MB) and per server (2 GB) until committed, cancelled or 24 hours old.
+  Staged uploads are kept per person (400 MB) and per server (2 GB) until committed, canceled or 24 hours old.
 - `NYX_PUBLIC_URL` is required to start unless `NYX_DEV=1`, and with `NODE_ENV=production` it must be an https address.
 
 ## Sign-in
@@ -184,7 +184,7 @@ Environment (all secrets from the platform, never the repo): `NYX_PUBLIC_URL`, `
 (ignored in production).
 
 A person with no Google account gets a password through the owner: `NYX_PUBLIC_URL=... npm run admin -- set-password-link <handle>` prints a
-one-time, 72-hour link. The common-password list in `data/` stores SHA-256 fingerprints of entries from SecLists (MIT); its licence sits beside it.
+one-time, 72-hour link. The common-password list in `data/` stores SHA-256 fingerprints of entries from SecLists (MIT); its license sits beside it.
 
 `edge/` holds the Caddy config: `Caddyfile.dev` (127.0.0.1:43940 in front of the core on 3939 and the web app on 43941) and `Caddyfile`
 (production). `edge/dev/stub-web.ts` is a stand-in for the web app's two sign-in screens, for local runs and browser tests. Tests need the pinned

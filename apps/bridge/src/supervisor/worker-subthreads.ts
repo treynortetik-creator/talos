@@ -124,7 +124,7 @@ function link(t: Raw, threads: readonly Raw[]): Link {
   if (raw === t.id) return { kind: 'broken' }
   // the first thread with that id; gone if it is archived
   const p = threads.find((x) => isObject(x) && x.id === raw)
-  if (!p || isArchived(p.archived)) return { kind: 'orphan', why: 'the parent thread is not there any more' }
+  if (!p || isArchived(p.archived)) return { kind: 'orphan', why: 'the parent thread is not there anymore' }
   if (present(p.parent_id)) return { kind: 'orphan', why: 'the parent thread is itself a sub-thread' }
   return { kind: 'live', parent: p }
 }

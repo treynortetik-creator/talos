@@ -13,7 +13,7 @@ public enum OnboardingText {
   public static let signInCancel = "Cancel"
   public static let signInRetry = "Try again"
   public static let signInNoClaude = "Claude Code isn't installed yet. Install it first (see claude above), then come back here."
-  public static let signInCancelled = "Cancelled. Nothing was changed."
+  public static let signInCancelled = "Canceled. Nothing was changed."
   public static let signInNotYet = "Claude is not signed in yet."
   /// What a repeating sign-in failure says to do. The sign-in stays in the app: no terminal, no command to type.
   public static let terminalFallback = "If it keeps failing, update Claude Code (the claude row above) and press Try again."

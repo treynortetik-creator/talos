@@ -3,9 +3,10 @@
 // ClaudeEnvScrub (apps/desktop); the two lists are pinned by their own tests.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fakeProgram } from '@talos-app/testkit'
 import { psShowsChildEnv, stripClaudeMarkers } from '../src/claude-env.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
@@ -65,8 +66,7 @@ describe('talos-app start, as a real process', () => {
       }),
     )
     const out = join(dir, 'env.txt')
-    writeFileSync(join(dir, 'claude'), `#!/bin/sh\nenv > ${out}\n`)
-    chmodSync(join(dir, 'claude'), 0o755)
+    fakeProgram(join(dir, 'claude'), `#!/bin/sh\nenv > ${out}\n`)
     const run = Bun.spawnSync(
       [
         process.execPath,

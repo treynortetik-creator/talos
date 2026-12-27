@@ -18,6 +18,8 @@ export class WireError extends Error {
   constructor(
     message: string,
     readonly code: unknown,
+    /** What the program says beside it. */
+    readonly data?: unknown,
   ) {
     super(message)
   }
@@ -89,7 +91,8 @@ export function lineWire(o: {
       stray = 0
       const p = pending.get(String(m.id))
       pending.delete(String(m.id))
-      if (isObject(m.error)) p?.reject(new WireError(String(m.error.message ?? 'the request failed'), m.error.code))
+      if (isObject(m.error))
+        p?.reject(new WireError(String(m.error.message ?? 'the request failed'), m.error.code, m.error.data))
       else p?.resolve(m.result)
     } else if (++stray > MAX_CONSECUTIVE_STRAY_LINES) end(new Error('the agent’s program sent no readable messages'))
   }

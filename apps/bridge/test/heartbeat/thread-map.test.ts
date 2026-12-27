@@ -1,9 +1,10 @@
 // HB4 R2-5: a card never waits long on Chronos, and a heartbeat thread's limits do not fail open when Chronos cannot be read.
 // Real bridge, real Chronos CLI; "unreadable" and "slow" are the Chronos wrapper script swapped for one that fails or sleeps.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'
+import { fakeProgram } from '@talos-app/testkit'
 import { draft, longTimeouts, type SchedHarness, startSched, tempHome } from '../schedules/harness.ts'
 import { cmd, config, ok, printing, tmpDir } from './kit.ts'
 
@@ -72,8 +73,7 @@ const card = (over: Record<string, unknown> = {}) =>
 const pending = (thread = HB) => h.bridge.ctx.ledger.list('pending').filter((r) => r.thread_id === thread)
 const chronosBin = () => h.box.bin
 const breakChronos = (body: string) => {
-  writeFileSync(chronosBin(), `#!/bin/sh\n${body}\n`)
-  chmodSync(chronosBin(), 0o755)
+  fakeProgram(chronosBin(), `#!/bin/sh\n${body}\n`)
 }
 const mapFile = () => join(h.home, 'heartbeat-threads.json')
 

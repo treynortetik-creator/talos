@@ -50,7 +50,7 @@ The first time, it walks you through login in a browser. Run `/status` inside it
 account shown is the one you meant to use**, then `/exit`.
 
 > **If you are setting this up on a work machine or for work data:** which account you sign in with,
-> and what data may go to Anthropic under it, is a question for whoever owns your organisation's
+> and what data may go to Anthropic under it, is a question for whoever owns your organization's
 > security and compliance, not for this kit. Ask before pointing the agent at anything regulated.
 > A personal account is fine while you learn the tooling on your own material.
 

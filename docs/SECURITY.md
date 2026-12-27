@@ -56,6 +56,7 @@ Claude itself judges what is risky enough to ask about.
 | What your agent reads and writes                          | Anthropic, who run Claude                                                                                                                      | Their terms decide, not Talos                              |
 | Messages, cards and files you or your agent send          | Your Talos server, encrypted on its disk                                                                                                       | 7 days, delivered or not                                   |
 | A picture, PDF or Office file you open under Thread files | A copy goes to your Talos server                                                                                                               | 7 days                                                     |
+| Lists your agent makes for you, with your ticks           | Your Talos server, encrypted on its disk. With a list on the Home Screen, that iPhone too                                                      | Until your agent deletes them                              |
 | Web pages your agent publishes                            | Your Talos server                                                                                                                              | Until they are deleted. The app has no button for that yet |
 | Bug reports you send                                      | Your Talos server and your Mac, then the address the form names, if any. "Also post it on GitHub": only your words and the versions, in public | 90 days on the server                                      |
 | Notifications                                             | Apple, Google or your browser's maker                                                                                                          | Their terms decide                                         |
@@ -124,7 +125,7 @@ if you started it and the words match.
   still type and approve. After 24 hours without a check it closes.
 - The optional guards and ask rules catch the usual ways of doing something. An agent that sets out to avoid them can.
 - The extra lock on protected files is experimental. Some newer Claude Code settings and plugins are not covered.
-- Talos refuses most files that are a hidden second name for another file. It can't recognise every one.
+- Talos refuses most files that are a hidden second name for another file. It can't recognize every one.
 - Talos can't take back what your agent already sent to Anthropic or to other people.
 
 ## What you can do yourself
@@ -197,7 +198,7 @@ second bridge with the same key replaces the first.
   The bridge checks it against the devices it trusts before the agent sees it.
 - A card answer is bound to a hash of the card. It counts once, not after the card expires, and for 12 hours at most.
 - What the Mac sends to a device is not signed, neither replies nor history. A hostile relay could change or invent it.
-  One exception: the link and code for signing in to ChatGPT or Gemini. A device that knows the key of its Mac shows them only with that
+  One exception: the link and code for signing in to ChatGPT, Gemini or Grok. A device that knows the key of its Mac shows them only with that
   Mac's signature. A device paired before the key was kept doesn't know it and shows them unchecked, until
   it is paired again.
 - A signed message is accepted for up to 8 days, so a hostile relay could deliver a real one late.
@@ -207,12 +208,19 @@ second bridge with the same key replaces the first.
   unlocked, and iOS must always show previews. Some cards can only be answered in the app. A long card
   can be approved there although only part of it is shown.
 
+- **Widgets on the iPhone's Home Screen.** They have a key of their own, one per phone. With it, they can read the lists your agent made and
+  tick items in them, and read what your agent is doing, the title of what waits for you, and the times and names of your next schedules.
+  Nothing else: no messages, and no answer to a question. A tick is not signed: someone who takes over your server could tick or untick an item, but not change
+  its words. A tick starts no work and approves nothing. The key stops working when that phone signs out or is removed, and then the words kept on
+  the phone cannot be read any more. On a locked phone the widget shows no words.
+
 ## Storage
 
 | Place                 | What                                               | Protection                                                              | Time                                         |
 | --------------------- | -------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------- |
 | Relay volume          | `relay.sqlite`, files                              | AES-256-GCM per item with `DATA_KEY`; the columns named above are plain | `BUFFER_DAYS`, 7                             |
 | Relay volume          | bug reports                                        | the same                                                                | 90 days                                      |
+| Relay volume          | lists                                              | AES-256-GCM per item with `DATA_KEY`; of a phone's key only the hash    | until deleted                                |
 | Relay volume          | published pages                                    | the page is encrypted, its title is plain                               | until deleted                                |
 | Relay volume          | `snapshots/`, copies made before a database change | as in the database                                                      | newest 3 kept, fewer when storage runs short |
 | Mac, `history.sqlite` | messages and cards                                 | not encrypted by Talos                                                  | for good, or the time set in Settings        |

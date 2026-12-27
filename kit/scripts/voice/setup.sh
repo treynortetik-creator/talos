@@ -71,20 +71,20 @@ if [ "$QWEN" = 1 ]; then
   say "== Reminder: Qwen3-TTS voice cloning ($QWEN_MODEL)"
   say "   disk:    not measured for this guide; the model is downloaded from Hugging Face into $DATA/models/hf. Check the model page for the size first."
   say "   RAM:     not measured for this guide; it runs on the GPU/unified memory of your Mac. Close other heavy apps."
-  say "   licence: read the model card yourself before you use it. The author recorded Apache-2.0 from the mlx-audio and Qwen listings, not re-checked here."
+  say "   license: read the model card yourself before you use it. The author recorded Apache-2.0 from the mlx-audio and Qwen listings, not re-checked here."
   say "   voice:   YOU supply the reference clip, and only of a voice you have the right to clone. Talos ships no voice files and no reference audio."
 fi
 if [ "$PARAKEET" = 1 ]; then
   say "== Reminder: Parakeet speech-to-text ($PARAKEET_MODEL)"
   say "   disk:    about 2.3 GB for the model cache (measured by the author for this model), plus the Python packages. Into $DATA/models/hf and $VENV_STT."
   say "   RAM:     not measured for this guide."
-  say "   licence: the model is NVIDIA's; read its model card before you use it (not re-checked here)."
+  say "   license: the model is NVIDIA's; read its model card before you use it (not re-checked here)."
 fi
 if [ "$DIARIZE" = 1 ]; then
-  say "== Reminder: speaker labelling (sherpa-onnx, pyannote segmentation 3.0, a small speaker-embedding model)"
+  say "== Reminder: speaker labeling (sherpa-onnx, pyannote segmentation 3.0, a small speaker-embedding model)"
   say "   disk:    not measured for this guide (the two models are small next to Parakeet), plus the Python packages. Into $DATA/models/diarization and $VENV_STT."
   say "   RAM/time: no RAM figure measured; the author saw about 5-10 minutes of CPU per 10 minutes of audio on an M1 laptop."
-  say "   licence: read the model pages yourself (not re-checked here). Only record people who know and agree."
+  say "   license: read the model pages yourself (not re-checked here). Only record people who know and agree."
 fi
 
 # the uv to use: one on PATH, else the one memory/setup.sh fetched into its Talos-owned folder (same lookup as there; keep in step).
@@ -139,7 +139,7 @@ if [ "$PARAKEET" = 1 ]; then
   fi
 fi
 if [ "$DIARIZE" = 1 ]; then
-  say "== Speaker labelling"
+  say "== Speaker labeling"
   say "   venv:     $VENV_STT   packages: sherpa-onnx==1.13.8 (version the author tested) soundfile"
   say "   models:   $SHERPA_BASE/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
   say "             $SHERPA_BASE/speaker-recongition-models/nemo_en_titanet_small.onnx   -> $DATA/models/diarization"

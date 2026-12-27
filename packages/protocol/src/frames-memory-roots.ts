@@ -25,7 +25,7 @@ export const MemoryFolderName = z
 
 export const MEMORY_ROOTS_WORDING = {
   notSetUp: "Your Mac doesn't have an agent folder for Memory yet.",
-  unknown: "One of those folders isn't in your agent folder any more. Pick again.",
+  unknown: "One of those folders isn't in your agent folder anymore. Pick again.",
   saveFailed: "Your Mac couldn't save the folder choice.",
   saved: 'Saved. Thread sessions can now look up notes in these folders.',
   nestedKept: 'Saved. None of these folders are picked now; a folder set up at your Mac stays on.',

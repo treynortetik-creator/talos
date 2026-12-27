@@ -155,7 +155,7 @@ V() { ( cd "$A" && bash scripts/voice/setup.sh "$@" 2>&1 ); }
 rm -rf "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
 for flag in qwen parakeet diarize; do
   out="$(V --$flag --dry-run)"; rc=$?
-  r_ok=0; <<<"$out" grep -q 'Reminder' && <<<"$out" grep -q 'disk:' && <<<"$out" grep -q 'licence:' && r_ok=1
+  r_ok=0; <<<"$out" grep -q 'Reminder' && <<<"$out" grep -q 'disk:' && <<<"$out" grep -q 'license:' && r_ok=1
   first_reminder=$(printf '%s\n' "$out" | grep -n 'Reminder' | head -1 | cut -d: -f1); first_plan=$(printf '%s\n' "$out" | grep -n '^== [^R]' | head -1 | cut -d: -f1)
   { [ "$rc" = 0 ] && [ "$r_ok" = 1 ] && [ "$first_reminder" -lt "$first_plan" ] && <<<"$out" grep -q 'Dry run: nothing was changed' && [ ! -e "$XDG_DATA_HOME" ] && [ ! -e "$XDG_CONFIG_HOME" ]; } && ok "setup --$flag --dry-run: disk/RAM/licence reminders come before the plan, nothing is created" || no "--$flag dry-run wrong (rc=$rc)" "$out"
 done

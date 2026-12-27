@@ -7,12 +7,12 @@ Nothing enforces the list yet, so it is on you to check it. The file is one path
 exception lives here: `apps/bridge/src/handshake.ts` is listed, but adding a feature flag to its `bridgeFeatures()` list is
 an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT-GUIDE.md`](AGENT-GUIDE.md) for the rules every change follows.
 
-## A theme token (colour, font, radius, spacing)
+## A theme token (color, font, radius, spacing)
 
 - Edit `apps/web/src/theme/tokens.css`. Components use `var(--...)` only.
-- Colours have three blocks: `:root[data-brand="talos"][data-theme="light"]`, the `prefers-color-scheme: dark` block, and
-  `[data-theme="dark"]`. Change a colour in the dark pair together, and check both themes at phone width.
-- tokens.css is not the only place that holds the brand colour. The brand black `#141110` is also in `apps/web/index.html`
+- Colors have three blocks: `:root[data-brand="talos"][data-theme="light"]`, the `prefers-color-scheme: dark` block, and
+  `[data-theme="dark"]`. Change a color in the dark pair together, and check both themes at phone width.
+- tokens.css is not the only place that holds the brand color. The brand black `#141110` is also in `apps/web/index.html`
   (the `theme-color` meta tag and the launch screen), in `apps/web/src/features/launch/BootScreen.tsx` (the same launch screen,
   drawn by the app; both match the iPhone's `LaunchScreen.storyboard`), in the fallback in `apps/web/src/lib/theme.ts` (`applyTheme`), and in
   `apps/mobile/capacitor.config.ts` (`backgroundColor`), `apps/web/public/manifest.webmanifest`, `apps/mobile/www/offline.html`
@@ -21,11 +21,11 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   `apps/web/src/features/settings/sections.tsx`.
 - The stock theme (one of `STOCK_THEME_IDS`, `packages/protocol/src/theme.ts`) is the `theme` setting in the owner's config, so every device follows it. The picker
   is `ThemePicker.tsx`, the sync is `ThemeSync.tsx`, and the stock files are `packages/protocol/themes`. Owner bubbles, the
-  phone top band and the frieze warning read the `--figure-*` tokens (text, surfaces, line, status colours, focus ring, wave)
+  phone top band and the frieze warning read the `--figure-*` tokens (text, surfaces, line, status colors, focus ring, wave)
   and `--frieze-warn`, which every stock theme sets. `?theme=default` in the address always gets back to talos.
   The agent can propose a whole custom theme (skill `talos-theme`): `config_propose` path `theme`, checked by the same
   `validateTheme`, shown on a preview card (`ThemePreview.tsx`), written to `theme` only when the owner taps Apply.
-  A theme changes colours only: fonts, text sizes, corner radii and the logo are always `tokens.css`'s own.
+  A theme changes colors only: fonts, text sizes, corner radii and the logo are always `tokens.css`'s own.
   `talos-app theme reset` removes it, typed on the computer or run by the agent when you ask it to ("reset the theme").
 
 ## A setting

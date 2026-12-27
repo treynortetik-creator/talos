@@ -3,7 +3,6 @@
 // that has a tmux. That tmux is a stub which leaves a mark when anything runs it. The supervisor stops by SIGTERM, as launchd does.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,6 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ownProgram } from '@talos-app/testkit'
 import { desktopJsonPath } from '../../src/app-managed.ts'
 import { cmdSupervise, SUPERVISOR_FILES } from '../../src/supervisor/cli.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
@@ -50,8 +50,7 @@ function world(runtime: 'cli' | 'sdk') {
   writeFileSync(desktopJsonPath(userHome), JSON.stringify({ main: { runtime } }))
   writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: agent, claude_path: 'auto' }))
   const mark = join(root, 'tmux-was-run')
-  writeFileSync(join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> '${mark}'\nexit 1\n`)
-  chmodSync(join(bin, 'tmux'), 0o755)
+  ownProgram(join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> '${mark}'\nexit 1\n`)
   symlinkSync('/bin/ps', join(bin, 'ps'))
   process.env.PATH = bin
   process.env.SHELL = '/usr/bin/false' // no login shell: the PATH above is all it has

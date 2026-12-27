@@ -23,6 +23,7 @@ import { titleNow, useNoteTitle } from '../memory/noteTitle.ts'
 import { PageCard } from '../pages/PageCard.tsx'
 import { AppEchoRow, AppViewCard, CardView, EventRow } from '../registry.ts'
 import { SharedContentBox } from '../share/SharedContentBox.tsx'
+import { WidgetCard } from '../widgets/WidgetCard.tsx'
 import { AttachmentView } from './Attachments.tsx'
 import { ChoiceButtons } from './ChoiceButtons.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -669,6 +670,7 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
         <p className="m-0 text-sm text-text-2">Voice note (uploading…)</p>
       )}
       <PublishedPage m={m} />
+      {m.widget && <WidgetCard widgetRef={m.widget} threadId={m.thread_id} className={cn(m.text && 'mt-2')} />}
     </>
   )
 }

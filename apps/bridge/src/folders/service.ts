@@ -67,6 +67,7 @@ export const FOLDER_EXTRA_REFUSED = [
   '.azure',
   '.codex',
   '.gemini',
+  '.grok',
   '.password-store',
   '.local/share/keyrings',
 ] as const

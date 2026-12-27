@@ -202,7 +202,7 @@ test.describe('the import, end to end', () => {
       await expect(page.getByText(/^\d+ notes? to bring in: .*(new|changed)/)).toBeVisible();
       await expect(page.getByText('Everything here is already in Nyx.')).toHaveCount(0);
       await page.getByRole('button', { name: 'Cancel import' }).click();
-      await expect(page.getByText('Import cancelled.')).toBeVisible();
+      await expect(page.getByText('Import canceled.')).toBeVisible();
     } finally {
       for (const id of ids) await cancelOrUndo(api, id);
       await api.dispose();
@@ -219,7 +219,7 @@ test.describe('the import, end to end', () => {
       await page.goto('/import');
       await expect(page.getByText(/^An import to Mine is waiting/)).toBeVisible();
       await page.getByRole('button', { name: /^Cancel the import to Mine/ }).click();
-      await expect(page.getByText('Import cancelled.')).toBeVisible();
+      await expect(page.getByText('Import canceled.')).toBeVisible();
     } finally {
       if (id) await cancelOrUndo(api, id);
       await api.dispose();

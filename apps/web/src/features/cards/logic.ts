@@ -130,7 +130,7 @@ const FAIL_VERB: Record<CardT['kind'], string> = {
 /** What a refusing button did, by how its label starts (#1623): "Kill draft" reads Killed, "Deny" reads Denied. */
 const REFUSED_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(?:kill\b|$)/i, 'Killed'],
-  [/^cancel/i, 'Cancelled'],
+  [/^cancel/i, 'Canceled'],
   [/^deny\b/i, 'Denied'],
   [/^decline\b/i, 'Declined'],
   [/^reject\b/i, 'Rejected'],

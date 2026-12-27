@@ -156,7 +156,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
         t.layer?.cornerRadius = 10
         t.layer?.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.15).cgColor
         t.translatesAutoresizingMaskIntoConstraints = false
-        t.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        t.widthAnchor.constraint(equalToConstant: max(92, ceil(t.intrinsicContentSize.width) + 20)).isActive = true  // the window grows with it
         t.heightAnchor.constraint(equalToConstant: 36).isActive = true
         return t
       }

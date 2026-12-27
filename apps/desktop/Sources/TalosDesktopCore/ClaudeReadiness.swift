@@ -23,7 +23,7 @@ public struct ReadyFacts: Equatable, Sendable {
     /// nil means unknown, and unknown is not signed out.
     public var signedIn: Bool?
     public var planLabel: String?
-    /// One plain sentence on why Talos will not start on this account; nil for an own Pro or Max login.
+    /// One plain sentence on why Talos will not start on this account; nil for an own login on a paid plan (Pro, Max, Team or Enterprise).
     public var problem: String?
     public init(signedIn: Bool? = nil, planLabel: String? = nil, problem: String? = nil) {
       self.signedIn = signedIn

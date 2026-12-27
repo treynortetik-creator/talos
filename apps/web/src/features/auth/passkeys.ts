@@ -194,7 +194,7 @@ export async function runEnrollment(
         }
       } catch (e) {
         if (isDomError(e, 'NotAllowedError') || isDomError(e, 'AbortError'))
-          throw new EnrollError('cancelled', 'Passkey cancelled.')
+          throw new EnrollError('cancelled', 'Passkey canceled.')
         throw e
       }
       status = await useSession.getState().refresh()

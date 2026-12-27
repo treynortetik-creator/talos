@@ -97,7 +97,7 @@ export function accountReport(account?: AccountInfo, o: { fileToken?: boolean } 
     tokenSource: account?.tokenSource ?? null,
     apiProvider: account?.apiProvider ?? null,
     apiKeySource: account?.apiKeySource ?? null,
-    /** Why Talos won't start on this account, as one plain sentence; null when it is the owner's own Pro or Max login. */
+    /** Why Talos won't start on this account, as one plain sentence; null when it is the owner's own login on a paid plan (Pro, Max, Team or Enterprise). */
     problem: accountProblemSentence(account, o),
   }
 }

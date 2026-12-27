@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -24,7 +24,7 @@ import {
   SignInFile,
   type WorkerEntryT,
 } from '@talos-app/protocol'
-import { t, testTmuxSocket } from '@talos-app/testkit'
+import { fakeProgram, t, testTmuxSocket } from '@talos-app/testkit'
 import { DeviceStore } from '../src/devices.ts'
 import { systemIdentity } from '../src/supervisor/proc.ts'
 import { claudeIsReady, liveDialog } from '../src/supervisor/screen.ts'
@@ -90,7 +90,7 @@ async function rig(
   const signedInFile = join(dir, 'in')
   const typed = join(dir, 'typed')
   const claude = join(dir, 'claude')
-  writeFileSync(
+  fakeProgram(
     claude,
     `#!/bin/sh
 if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
@@ -108,7 +108,6 @@ fi
 exit 2
 `,
   )
-  chmodSync(claude, 0o755)
 
   // the thread's pane, in real tmux: the captured signed-out screen until the sign-in is there, then the captured input box
   const socket = testTmuxSocket(`${process.pid}-signin`)

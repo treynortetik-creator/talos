@@ -211,7 +211,7 @@ export class FleetFollower {
       return
     }
     if (cfg.fleet !== true) {
-      this.end(f.job, `the link to ${f.peer} is not a fleet link any more`, now)
+      this.end(f.job, `the link to ${f.peer} is not a fleet link anymore`, now)
       return
     }
     if (this.d.ledger.isRevoked(f.peer)) {

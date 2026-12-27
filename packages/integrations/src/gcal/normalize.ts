@@ -71,8 +71,8 @@ export function normalizeGcal(raw: RawDelivery, conn: NormalizeConnection): Norm
           makeEvent(conn, 'gcal', {
             ...base,
             kind: 'gcal.cancelled',
-            title: it.title ? `Cancelled: ${title}` : 'An event was cancelled',
-            summary: it.title ? `"${title}" was cancelled.` : 'An event on your calendar was cancelled.',
+            title: it.title ? `Canceled: ${title}` : 'An event was canceled',
+            summary: it.title ? `"${title}" was canceled.` : 'An event on your calendar was canceled.',
             priority: 'low',
             dedup_key: `gcal:${key}:cancelled`,
           }),

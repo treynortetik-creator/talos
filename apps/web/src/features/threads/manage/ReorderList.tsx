@@ -156,7 +156,7 @@ export function ReorderList<T extends Item>({
       e.preventDefault()
       setOrder(grabbed.before)
       setGrabbed(null)
-      setSay(`Move cancelled. ${name(id)} is back at position ${grabbed.before.indexOf(id) + 1}.`)
+      setSay(`Move canceled. ${name(id)} is back at position ${grabbed.before.indexOf(id) + 1}.`)
       return
     }
     if (grabbed && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {

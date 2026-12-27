@@ -376,7 +376,7 @@ export class QuestionAsks {
         handled: true,
         ok: false,
         code: 'card_not_pending',
-        reason: "The session isn't waiting on this any more.",
+        reason: "The session isn't waiting on this anymore.",
       }
     }
     const bad = (reason: string): QuestionPrecheck => ({ handled: true, ok: false, code: 'bad_frame', reason })

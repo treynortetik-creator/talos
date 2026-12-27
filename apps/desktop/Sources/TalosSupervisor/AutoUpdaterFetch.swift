@@ -3,7 +3,8 @@ import Darwin
 import Foundation
 import TalosDesktopCore
 
-/// A GET with a byte cap and a time limit; redirects followed only to https (or, for a local test feed, nowhere else).
+/// A GET with a byte cap and a time limit; redirects followed only to https (or, for a local test feed, nowhere else). macOS sends it through
+/// the proxy set by hand in the Mac's settings; one that fails there is asked for once more without it.
 public enum CappedFetch {
   final class Box: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let max: Int
@@ -53,13 +54,14 @@ public enum CappedFetch {
   }
 
   static func get(
-    _ url: URL, max: Int, timeout: Double, out: FileHandle?, progress: @escaping @Sendable (Int) -> Void = { _ in }
+    _ url: URL, max: Int, timeout: Double, out: FileHandle?, direct: Bool, progress: @escaping @Sendable (Int) -> Void = { _ in }
   ) -> Box? {
     let box = Box(max: max, out: out, progress: progress)
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = min(timeout, 60)
     config.timeoutIntervalForResource = timeout
     config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    if direct { config.connectionProxyDictionary = [:] }
     let session = URLSession(configuration: config, delegate: box, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     session.dataTask(with: url).resume()
@@ -68,20 +70,31 @@ public enum CappedFetch {
     return box
   }
 
+  /// The ways to try, in order: `direct` or not.
+  private static func ways(_ url: URL) -> [Bool] {
+    url.scheme?.lowercased() == "https" && MacProxy.adding(to: [:])[MacProxy.mark] != nil ? [false, true] : [false]
+  }
+
   public static func data(_ url: URL, _ max: Int, _ timeout: Double) -> Data? {
-    get(url, max: max, timeout: timeout, out: nil)?.data
+    for direct in ways(url) {
+      if let box = get(url, max: max, timeout: timeout, out: nil, direct: direct) { return box.data }
+    }
+    return nil
   }
 
   public static func file(
     _ url: URL, _ path: String, _ max: Int, _ timeout: Double, _ progress: @escaping @Sendable (Int) -> Void
   ) -> Bool {
-    guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]),
-      let h = FileHandle(forWritingAtPath: path)
-    else { return false }
-    let ok = get(url, max: max, timeout: timeout, out: h, progress: progress) != nil
-    try? h.close()
-    if !ok { try? FileManager.default.removeItem(atPath: path) }
-    return ok
+    for direct in ways(url) {
+      guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]),
+        let h = FileHandle(forWritingAtPath: path)
+      else { return false }
+      let ok = get(url, max: max, timeout: timeout, out: h, direct: direct, progress: progress) != nil
+      try? h.close()
+      if ok { return true }
+      try? FileManager.default.removeItem(atPath: path)
+    }
+    return false
   }
 }
 

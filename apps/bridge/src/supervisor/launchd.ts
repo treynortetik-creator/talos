@@ -14,6 +14,7 @@ import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
 import { realFileSync } from '../real-file.ts'
 import { BOOTOUT_UNDER_WAY, type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
 import { validAppPath } from '../status-file.ts'
+import { homeFor } from '../test-run.ts'
 import { lockHolder } from './cli.ts'
 import { bunCandidates, type HelperBunState, helperBunState, lastingBun, versionOf } from './helper-bun.ts'
 import { type OffAllDeps, offOthers } from './launchd-off-all.ts'
@@ -338,8 +339,8 @@ export async function cmdSuperviseLaunchd(
     return 1
   }
   const userHome = deps.userHome ?? env.userHome ?? homedir()
-  const unitDir = deps.unitDir ?? join(userHome, 'Library/LaunchAgents')
-  const logs = deps.logDir ?? join(userHome, 'Library/Logs/Talos')
+  const unitDir = deps.unitDir ?? join(homeFor('login items', userHome), 'Library/LaunchAgents')
+  const logs = deps.logDir ?? join(homeFor('logs', userHome), 'Library/Logs/Talos')
   const path = join(unitDir, SUPERVISE_PLIST)
   const standInPath = join(unitDir, `${STAND_IN_LABEL}.plist`)
   // the user database's home, never $HOME (under Bun, userInfo() follows $HOME); unreadable: the old answer, so the guard fails open

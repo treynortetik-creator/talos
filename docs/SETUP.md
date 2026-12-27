@@ -303,7 +303,7 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 - **Letting a new Mac take over without the old one's key.** On the new Mac: `talos-app join --ask --host <your server>`. It prints a page to
   open in that Mac's browser and four words. Sign in there with your passkey; every connected phone and browser then asks, and one yes, with the
   passkey again, moves the agent: the old Mac's key stops at once. It needs a passkey, so a browser or Home Screen app that is paired, and
-  `BRIDGE_PUBKEY_FORCE` must be off. Afterwards change `BRIDGE_PUBKEY` on Railway to the new Mac's key (`talos-app init` prints it), or a relay
+  `BRIDGE_PUBKEY_FORCE` must be off. Afterward change `BRIDGE_PUBKEY` on Railway to the new Mac's key (`talos-app init` prints it), or a relay
   volume that is emptied one day trusts the old Mac again. With no connected device left, use "Setting up a new Mac" above.
 - **Moving a Mac to a new key by invite (#1420).** On a relay that already has a Mac, make an invite and run `talos-app join --link <invite> --replace`
   on the Mac that is connected now. It proves it holds the key the relay trusts, and the relay swaps to the new key in one step; the old key stops at

@@ -6,6 +6,7 @@ import { createHttp, endReasonOf, HttpError, sessionOver } from '../../lib/http.
 import { forgetMacAppFeatures } from '../../lib/macAppFeatures.ts'
 import { clearNativeFollow } from '../../lib/nativeFollow.ts'
 import { clearNativeGrant } from '../../lib/nativePush.ts'
+import { clearNativeWidgets } from '../../lib/nativeWidgets.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { stopUploadRetries } from '../../lib/uploadStall.ts'
@@ -29,6 +30,7 @@ import { useLiveReply } from '../threads/liveReply.ts'
 import { useQuietLines } from '../threads/quietLines.ts'
 import { resetSpeak } from '../threads/speak.ts'
 import { clearThreadDescriptions } from '../threads/threadMeta.ts'
+import { resetWidgets } from '../widgets/widgetsStore.ts'
 
 export type Me = RouteRes<'me'> & { vapid_public_key?: string }
 
@@ -116,6 +118,7 @@ function resetTabMemory(): void {
     resetSearchEntries,
     resetListSearches,
     resetBell,
+    resetWidgets,
     forgetChat,
   ]) {
     try {
@@ -181,6 +184,7 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   useLiveReply.getState().clear() // a reply that was being written
   // The notification keys and grant live in the iPhone Keychain, outside page storage: a signed-out phone must not keep them.
   void clearNativeGrant()
+  void clearNativeWidgets() // ...nor may its Home Screen keep the owner's lists
   void clearNativeFollow() // the Lock Screen box ends on this phone at once, and its mark is deleted
   // ...and the page's record of what the owner chose: applied text ends, and a real sign-out also clears the owner's decision, so the next person to pair this phone gets the
   // default (words on) at their Turn on tap. An expired session (`keepUnsent`) keeps the decision: the same owner is coming back. The server's copy of the grant is taken back on the

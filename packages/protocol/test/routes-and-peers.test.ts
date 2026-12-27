@@ -98,6 +98,8 @@ describe('http', () => {
         '/api/share': 'share-token',
         '/api/native/act': 'native-act',
         '/api/bug-inbox': 'bug-inbox',
+        '/api/widgets': 'widget-key', // an iPhone's Home Screen: reads the owner's lists, and
+        '/api/widgets/ticks': 'widget-key', // ticks them
         '/api/push/activity/box': 'box-ticket', // the Lock Screen box's own token: a one-time ticket, no cookie
       }
       for (const r of ROUTE_LIST) {

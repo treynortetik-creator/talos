@@ -74,7 +74,7 @@ This writes nothing. It prints five lists and you must actually read them:
 | Section | What it means | What to do |
 |---|---|---|
 | **NEW** | files this kit adds | nothing — expected |
-| **UPDATED** | code that changes | skim it. Recognise the fixes they came for. |
+| **UPDATED** | code that changes | skim it. Recognize the fixes they came for. |
 | **PROTECTED** | matched `.upgradeignore`; never written | this is their data. Check their notes are in it. |
 | **ONLY IN YOUR FOLDER** | in their folder, not in the kit | 🔴 read this one properly, see step 3 |
 | **HOOKS TO RECONCILE** | hooks the kit registers that their settings do not | 🔴 step 6 |
@@ -172,7 +172,7 @@ line.
 **One thing this is not:** `verify-install.sh` is a *report*, not the gate. It grades **their
 setup**, which can be legitimately incomplete — an interview that never finished, an empty
 wiki — without anything being wrong with the new code. Read its output to them, do not roll
-back on it, and if it fails, fix the setup afterwards using `BOOTSTRAP.md`.
+back on it, and if it fails, fix the setup afterward using `BOOTSTRAP.md`.
 
 ---
 
@@ -184,7 +184,7 @@ bash "<new kit>/scripts/upgrade.sh" --rollback "<the backup folder>" --into "<ag
 
 It restores every file the upgrade changed and removes every file the upgrade added, using the
 receipt written into the backup. **It does not touch their data at all**, because the upgrade
-never did either. The full pre-upgrade copy stays in the backup folder afterwards; tell them
+never did either. The full pre-upgrade copy stays in the backup folder afterward; tell them
 they can delete it once they are happy.
 
 ---

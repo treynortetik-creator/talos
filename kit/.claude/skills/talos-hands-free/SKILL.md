@@ -26,7 +26,7 @@ Confirm in one short line with the end time, then work normally.
 
 While it is on, `hooks/hands-free.py` blocks a turn from ending when:
 
-1. **a substantial chat reply went out as text only** (320 characters or more). Short acknowledgements stay text: a
+1. **a substantial chat reply went out as text only** (320 characters or more). Short acknowledgments stay text: a
    four-second clip of "on it" is worse than reading two words;
 2. **audio went out with less than about 200 characters of text.** The rule is **audio always travels with the full text**,
    not a caption: the person cannot read right now, but will want to read, search or quote it later, or skim it at a red
@@ -34,12 +34,12 @@ While it is on, `hooks/hands-free.py` blocks a turn from ending when:
 
 Each block happens at most once or twice and then the hook lets go, so it can never trap a session. It fails open: a
 crash or a missing script blocks nothing. Kill switch: `hands-free.off` (state folder), `TALOS_HANDS_FREE_OFF=1`, or the
-Chronos Control Room. The preference alone is not enough; honoured while you are thinking about it, dropped when a turn
+Chronos Control Room. The preference alone is not enough; honored while you are thinking about it, dropped when a turn
 runs long. That is why a hook carries it.
 
 ## How to produce the audio
 
-1. Write an **ear-optimised narration**: conversational, answer first, no markdown, no URLs, no tables, no `[[wikilinks]]`,
+1. Write an **ear-optimized narration**: conversational, answer first, no markdown, no URLs, no tables, no `[[wikilinks]]`,
    dashes turned into commas. **Never read a markdown file aloud verbatim**; a raw read is unlistenable.
 2. In the Talos app, give it as `voice_text` with the reply (up to 1,500 characters), the full text as `text`, and you are
    done. If the reply says that made no audio, or on another channel, render it: `bash scripts/tts.sh file narration.m4a "<the narration>"` (or pipe a file in with `-` as the text).
@@ -49,7 +49,7 @@ runs long. That is why a hook carries it.
 4. If a render matters, play it back through `scripts/stt.sh` once. A transcription that drops a sentence means "transcribe
    that segment again", not "the render failed".
 
-## Judgement that stays yours
+## Judgment that stays yours
 
 - **Batch.** Three clips in five minutes is worse than one good one. Let findings accumulate and send one substantial clip.
 - **Length.** Keep clips under about four minutes. Past that, split, or write a file for later and say so.

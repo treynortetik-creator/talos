@@ -50,7 +50,7 @@ is confirmed; it takes effect on the hook's next run, in every session on the ma
 ]
 ```
 
-| `type` | Shows | Colours |
+| `type` | Shows | Colors |
 |---|---|---|
 | `chars` | characters in a file against an optional `ceiling` (Python `len()` of the decoded text) | warn above 95%, bad over, bad if missing |
 | `age` | age of the newest file matching a glob | warn past `max_age_days` or if none match |

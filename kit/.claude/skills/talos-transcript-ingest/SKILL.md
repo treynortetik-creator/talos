@@ -46,7 +46,7 @@ or contradicted relative to the wiki, because that is what the person actually w
 
 - Sensitive categories (health, finances, family conflict) found in a work document are not filed in the work wiki;
   say so and ask where it belongs.
-- Never paste long verbatim passages of the source into a note; summarise, and keep a short quote only where the
+- Never paste long verbatim passages of the source into a note; summarize, and keep a short quote only where the
   exact words matter.
 - Do not file the recap of a meeting as a note unless it holds decisions, commitments or new facts; most recaps are
   logs, and logs belong in the daily log, not the wiki.

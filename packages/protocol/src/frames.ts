@@ -136,6 +136,7 @@ import { WAITING_HASH_MAX } from './status-waiting.ts'
 import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
 import { ThreadSleepFrame, ThreadUse } from './thread-use.ts'
 import { TurnPushFrame } from './turn-push.ts'
+import { WidgetRequestFrame, WidgetResultFrame, WidgetStateFrame, WidgetTicksFrame } from './widgets.ts'
 
 // Sha256Ref lives in ids.ts (exported; SCHEDULES S2.1) so schedules.ts can use it without an import cycle.
 // The envelope builders are in frame-base.ts and the card frames in frames-cards.ts; both are part of this module's exports.
@@ -1267,6 +1268,7 @@ export const V2_READ_RESPONSE_FOR = {
   'agent.signin': 'agent.signin_result',
   'mcp_added.request': 'mcp_added.result',
   'waiting.request': 'waiting.result',
+  'widget.request': 'widget.result',
   'secret.give': 'secret.result',
   'secret.keys': 'secret.keys_result',
 } as const satisfies Record<(typeof V2_READ_OWNER_FRAME_TYPES)[number], (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]>
@@ -1403,6 +1405,10 @@ export const frameSchemas = {
   'memory.folders_result': MemoryFoldersResultFrame,
   'waiting.request': WaitingRequestFrame,
   'waiting.result': WaitingResultFrame,
+  'widget.request': WidgetRequestFrame,
+  'widget.result': WidgetResultFrame,
+  'widget.state': WidgetStateFrame,
+  'widget.ticks': WidgetTicksFrame,
   'mcp_added.request': McpAddedRequestFrame,
   'mcp_added.result': McpAddedResultFrame,
   'files.sent_list': FilesSentListFrame,

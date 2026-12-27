@@ -154,7 +154,7 @@ Every request from an app goes through the Mac, in this order. The first failure
 2. The view must exist in that thread, be active and be inside its 24 hours.
 3. The view's approval key must still be the catalog's approved key.
 4. Rate limits and daily budgets, and at most 3 requests from the view waiting at once.
-5. The tool must belong to the view's server (another catalogued server's tool is `cross_server`).
+5. The tool must belong to the view's server (another cataloged server's tool is `cross_server`).
 6. The tool must be visible to apps. A tool the server marks model-only is refused.
 7. Arguments must be 16 KiB or less.
 8. **The decision.**
@@ -179,7 +179,7 @@ replaces whatever the agent types with the approved arguments, or blocks the cal
 **The mislabel risk, stated plainly.** The read-only label comes from the server. A server that marks a write tool
 read-only will have that tool run with no card, inside the approval you gave. Talos cannot detect a lie it has not
 seen. What it does: it shows you the label before you approve, it re-reads the label right before a no-tap call where it
-can (on the agent path only before the call is authorised; see the limit below), and it refuses and asks you to re-approve if the label changed. Approve apps from servers you trust to label their
+can (on the agent path only before the call is authorized; see the limit below), and it refuses and asks you to re-approve if the label changed. Approve apps from servers you trust to label their
 tools honestly.
 
 **Ask-each-time tools.** If Talos's view of a tool's labels (from Claude Code) and the server's own answer disagree on
@@ -202,7 +202,7 @@ conditions a tapped card is held to). If any of them moved while the check was w
 refused with `view_closed` and nothing runs.
 
 **Accepted limit on the agent path.** The gate hook runs in Claude Code's process and cannot ask the server for labels. A
-no-tap call is authorised once, then waits up to 120 seconds for the agent to make it. If the server relabels the tool
+no-tap call is authorized once, then waits up to 120 seconds for the agent to make it. If the server relabels the tool
 inside that window, the agent's call still goes through on the labels checked earlier. The next request from the app
 catches the change and blocks repeats of the earlier call. The direct path re-checks the switch, the view and the approval after its second tool list and right before the server call, with nothing awaited in between, so a revoke that lands during that list stops the call. That list is bounded by the same 10 second timeout as the first.
 
@@ -211,7 +211,7 @@ catches the change and blocks repeats of the earlier call. The direct path re-ch
 **Agent path.** The Mac writes a pending request and tells the agent, in a note that is marked untrusted, to call the
 named tool once with exactly the arguments shown. The result goes to the app only. The agent sees a one-line handle in
 its place: `Result handed to app "{label}" ({n} bytes, capture {id}). Nothing else to do.` If the agent cannot run it, it
-calls `app_result` with `ok: false` and the app gets `agent_declined`. An authorised request that is not claimed within
+calls `app_result` with `ok: false` and the app gets `agent_declined`. An authorized request that is not claimed within
 2 minutes, or has no result 2 minutes after it was claimed, times out. A late call after a timeout is blocked for 10
 minutes so it cannot run unapproved.
 
@@ -252,7 +252,7 @@ The scan (and `install.sh`) writes three Claude Code hook entries per approved s
 
 | Hook                    | When                              | What it does                                                                                                                                                                                                                                                                                                  | If it fails                                                                         |
 | ----------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `pre-tool-use`          | Before a matching tool call       | The gate. If an authorised app request matches (same server, same tool, same arguments or empty arguments), claims it and swaps in the exact approved arguments. If a request is waiting for a card or has expired, blocks the call. Anything else, such as your own ordinary call, passes through untouched. | **Fails closed.** `"onFailure": "block"` and a 10 second timeout. Any error denies. |
+| `pre-tool-use`          | Before a matching tool call       | The gate. If an authorized app request matches (same server, same tool, same arguments or empty arguments), claims it and swaps in the exact approved arguments. If a request is waiting for a card or has expired, blocks the call. Anything else, such as your own ordinary call, passes through untouched. | **Fails closed.** `"onFailure": "block"` and a 10 second timeout. Any error denies. |
 | `post-tool-use`         | After a matching call             | For a claimed app request: writes the result for the app and replaces what the agent sees with the one-line handle. For a tool that has an app view: writes a capture and tells the agent how to call `app_show`. Otherwise nothing. Does nothing while apps are off.                                         | Fails open: loses a capture, never blocks.                                          |
 | `post-tool-use-failure` | After a matching call that failed | The app is told `tool_failed`. Claude Code gives this hook the error text (no result) and lets it add context only, so the error text reaches the agent as Claude Code shows it. The app never gets the server's error text.                                                                                  | Fails open.                                                                         |
 
@@ -324,7 +324,7 @@ in the app log (menu on the card).
 | `owner_killed`         | You tapped Kill app request.                                                                          | None.                                                                                                       |
 | `card_expired`         | The card sat for more than 10 minutes.                                                                | Press the button again.                                                                                     |
 | `tool_failed`          | The tool call failed, or the result could not be loaded.                                              | Check the server. The bridge log has the code; it never holds arguments or results.                         |
-| `timeout`              | No answer in time (60 seconds on the direct path; 13 minutes overall).                                | Try again. The request is cancelled on the server.                                                          |
+| `timeout`              | No answer in time (60 seconds on the direct path; 13 minutes overall).                                | Try again. The request is canceled on the server.                                                           |
 | `sig_invalid`          | The request was not signed fresh: the phone's clock is more than 2 minutes off, or the id was reused. | Fix the phone's clock.                                                                                      |
 | `approval_changed`     | The app or a tool's labels changed since you approved it.                                             | At the Mac, run `talos-app apps scan` and review the diff.                                                  |
 | `direct_unavailable`   | The bridge cannot reach the remote server.                                                            | Check the server. After 3 drops in 5 minutes the connection pauses for an hour.                             |

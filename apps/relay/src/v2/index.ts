@@ -11,6 +11,7 @@ import { pageRoutes } from '../core/pages.ts'
 import { problemRoutes } from '../core/problems.ts'
 import { runtimeOf } from '../core/runtime.ts'
 import { shareRoutes } from '../core/share.ts'
+import { widgetRoutes } from '../core/widgets.ts'
 import type { AppEnv } from '../services.ts'
 
 export const routes = new Hono<AppEnv>()
@@ -42,6 +43,9 @@ routes.route('/', bugInboxRoutes)
 
 // Org pages, phase 1 (docs/ORG-PAGES-SPEC.md): core/pages.ts
 routes.route('/', pageRoutes)
+
+// The owner's lists for an iPhone's Home Screen: core/widgets.ts
+routes.route('/', widgetRoutes)
 
 // Restart agent while its bridge is down: core/helper-restart.ts
 routes.route('/', helperRestartRoutes)

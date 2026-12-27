@@ -31,7 +31,7 @@ describe('gcal module', () => {
   it('normalizes the fixture (invite, changed, starting, cancelled; a bad key is skipped)', async () => {
     const events = await gcal.normalize(raw(fixture('gcal/fixtures/batch.json')), conn({ integration: 'gcal' }))
     expect(events.map((e) => e.kind)).toEqual(['gcal.invite', 'gcal.changed', 'gcal.starting', 'gcal.cancelled'])
-    expect(events[3]?.title).toBe('An event was cancelled')
+    expect(events[3]?.title).toBe('An event was canceled')
     expect(stable(events)).toMatchSnapshot()
     for (const e of events) expect(NormalizedEvent.safeParse(e).success).toBe(true)
   })

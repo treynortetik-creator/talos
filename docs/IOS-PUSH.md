@@ -184,7 +184,8 @@ scheme shows the list of Macs. A tap approves nothing. iOS 17.2 or newer.
   name, token or key.
 - **Not tried on a real iPhone:** opening the seal while the phone is locked (the key is readable after the first unlock), whether the start's alert phrase shows a banner on a real phone or the box appears silently, and whether the web view runs long enough in the background to sign the box's token when iOS starts the box while Talos is closed.
   Until that token reaches the relay the box shows what it was started with and turns to No news after 10 minutes.
-- **Apple side.** A bundle id `<app id>.follow` for the widget extension (Automatic signing creates it with the paid team). No new App Group, no
+- **Apple side.** A bundle id `<app id>.follow` for the widget extension (Automatic signing creates it with the paid team). The Home Screen's widgets have
+  one of their own, `<app id>.home`, with the Data Protection capability. No new App Group, no
   new Keychain group, no new capability: the push key already covers Live Activity pushes.
 
 ## Passkeys in the app (WP-I6)

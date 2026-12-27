@@ -46,6 +46,7 @@ extension SettingsView {
         SettingsCaption(modeNote, size: 12).accessibilityIdentifier("permission-mode-note")
       }
     }
+    .background(PressWindowReader(site: .permissionMode))
     // the agent's own file and process say what runs, and nothing announces a change there: looked at while the page is open
     .task {
       while !Task.isCancelled {
@@ -122,9 +123,17 @@ extension SettingsView {
 
   /// A choice among the cards: the mode already in force does nothing; a running agent is restarted for you, and asked about first
   /// only while it is on a turn. The saved mode the running agent does not have yet is not "in force": choosing it again restarts the
-  /// agent the same way ("Restart to apply").
+  /// agent the same way ("Restart to apply"). One that lets the agent ask less counts only as the person's own press.
   func chooseMode(_ mode: PermissionMode) {
     guard loaded else { return }
+    // read inside the press itself; the question about a turn in progress, and the restart, come after it
+    if PermissionModeSetting.asksLess(mode, saved: PermissionModeSetting.read(model.configNow.args), running: model.runningMode?.mode),
+      !SuperviseAgentHost.shared.isOwnerPress(site: .permissionMode)
+    {
+      modeNote = PermissionModeSetting.ownPressNote
+      return
+    }
+    if modeNote == PermissionModeSetting.ownPressNote { modeNote = "" }
     if PermissionModeSetting.evaluate(mode, against: model.configNow) == .unchanged {
       // the saved mode the running agent does not have (known to differ, or not known to match after a relaunch): restart to apply
       let running = model.runningMode?.mode

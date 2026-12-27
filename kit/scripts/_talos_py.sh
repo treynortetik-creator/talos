@@ -72,6 +72,40 @@ talos_use_python() {
   }
 }
 
+# talos_mac_network: for a script that downloads. curl, uv and pip read a proxy from the environment only, and a job that runs later has none:
+# the one set by hand in the Mac's network settings is put there, unless one is named already. uv also trusts what the Mac trusts.
+talos_mac_network() {
+  export UV_SYSTEM_CERTS="${UV_SYSTEM_CERTS:-true}"
+  [ -z "${HTTPS_PROXY:-}${https_proxy:-}${ALL_PROXY:-}${all_proxy:-}" ] && [ -x /usr/sbin/scutil ] || return 0
+  local set url no
+  set="$(/usr/sbin/scutil --proxy 2>/dev/null)" || return 0
+  # two spaces: the top level only; the same names come again, deeper, for each network connection
+  url="$(printf '%s\n' "$set" | awk '/^  HTTPSEnable : 1$/ { on = 1 } /^  HTTPSProxy : / { h = $3 } /^  HTTPSPort : / { p = $3 }
+    END { if (on && h ~ /^[A-Za-z0-9.:_-]+$/) { if (h ~ /:/) h = "[" h "]"; print "http://" h ":" (p ? p : 80) } }')"
+  [ -n "$url" ] || return 0
+  no="$(printf '%s\n' "$set" | awk '/^  ExceptionsList / { l = 1; next } /^  }/ { l = 0 }
+    l { sub(/^ *[0-9]+ : /, ""); sub(/^\*\./, "."); if ($0 !~ /[*\/, ]/) printf ",%s", $0 }')"
+  export HTTPS_PROXY="$url" NO_PROXY="localhost,127.0.0.1$no${no_proxy:+,$no_proxy}${NO_PROXY:+,$NO_PROXY}"
+  export no_proxy="$NO_PROXY" TALOS_MAC_PROXY="$url"
+}
+
+# talos_no_mac_proxy: true when the proxy in use is the one talos_mac_network put there; it goes, and what is downloaded from now on
+# connects directly. ('*': Python and uv would else look the Mac's setting up themselves.) A proxy somebody named stays.
+talos_no_mac_proxy() {
+  [ -n "${TALOS_MAC_PROXY:-}" ] && [ "${HTTPS_PROXY:-}" = "$TALOS_MAC_PROXY" ] || return 1
+  echo "it did not work through the Mac's proxy: once more without it" >&2
+  unset HTTPS_PROXY TALOS_MAC_PROXY
+  export NO_PROXY='*' no_proxy='*'
+}
+
+# talos_net CMD ARGS...: run a download; one that fails with the Mac's proxy runs once more without it.
+talos_net() {
+  local rc=0
+  "$@" || rc=$?
+  { [ "$rc" != 0 ] && talos_no_mac_proxy; } || return "$rc"
+  "$@"
+}
+
 talos_use_git() {
   [ -z "${TALOS_USE_GIT_DONE:-}" ] || return 0
   TALOS_USE_GIT_DONE=1

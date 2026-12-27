@@ -2,27 +2,21 @@ import { expect, it } from 'bun:test'
 import { createServer } from 'node:net'
 import { connectOnce, type ReachTarget, reachTarget } from '../../src/supervisor/api-reach.ts'
 
-const direct: ReachTarget = { host: 'api.anthropic.com', port: 443, tls: true }
+const at = (host: string, port: number, tls: boolean): ReachTarget => ({ host, port, tls })
+const host = (env: Record<string, string>) => reachTarget(env)?.host
+const direct = at('api.anthropic.com', 443, true)
 
 it('judges the host from the base url, the proxy and the provider, and skips what it cannot judge', () => {
   expect(reachTarget({})).toEqual(direct)
-  expect(reachTarget({ ANTHROPIC_BASE_URL: 'https://gateway.example.test:8443/v1' })).toEqual({
-    host: 'gateway.example.test',
-    port: 8443,
-    tls: true,
-  })
+  expect(reachTarget({ ANTHROPIC_BASE_URL: 'https://gateway.example.test:8443/v1' })).toEqual(
+    at('gateway.example.test', 8443, true),
+  )
   // a proxy: the connection goes to the proxy host, plain for an http proxy and with TLS for an https one
-  expect(reachTarget({ HTTPS_PROXY: `http://user:pw${'@'}proxy.example.test:3128` })).toEqual({
-    host: 'proxy.example.test',
-    port: 3128,
-    tls: false,
-  })
-  expect(reachTarget({ https_proxy: 'https://proxy.example.test' })).toEqual({
-    host: 'proxy.example.test',
-    port: 443,
-    tls: true,
-  })
-  expect(reachTarget({ HTTPS_PROXY: 'http://a.example.test:1', https_proxy: 'http://b.example.test:2' })?.host).toBe(
+  expect(reachTarget({ HTTPS_PROXY: `http://user:pw${'@'}proxy.example.test:3128` })).toEqual(
+    at('proxy.example.test', 3128, false),
+  )
+  expect(reachTarget({ https_proxy: 'https://proxy.example.test' })).toEqual(at('proxy.example.test', 443, true))
+  expect(host({ HTTPS_PROXY: 'http://a.example.test:1', https_proxy: 'http://b.example.test:2' })).toBe(
     'a.example.test',
   )
   // a host the proxy rules leave out is reached directly
@@ -44,9 +38,7 @@ it('judges the host from the base url, the proxy and the provider, and skips wha
   ])
     expect(reachTarget(env)).toBeUndefined()
   // an https proxy beside an http one: the https one is Main's route
-  expect(reachTarget({ HTTPS_PROXY: 'http://a.example.test:1', HTTP_PROXY: 'http://b.example.test:2' })?.host).toBe(
-    'a.example.test',
-  )
+  expect(host({ HTTPS_PROXY: 'http://a.example.test:1', HTTP_PROXY: 'http://b.example.test:2' })).toBe('a.example.test')
   // a provider switched off by 0 is not a provider
   expect(reachTarget({ CLAUDE_CODE_USE_BEDROCK: '0' })).toEqual(direct)
 })

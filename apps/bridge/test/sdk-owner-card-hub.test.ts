@@ -517,32 +517,39 @@ describe('the real sink, the real asks and the real hub', () => {
     )
   })
 
-  test("nobody answers: not put down as the owner's no; only the agent's own tool call can be asked again (#1442)", async () => {
-    const { x, can } = await wire({ fake: true })
-    const own = startCanUseTool(can, 'Bash', { command: 'git status' }, { toolUseID: 'toolu_own' })
-    const helper = startCanUseTool(can, 'Bash', { command: 'git log' }, { toolUseID: 'toolu_sub', agentID: 'a1' })
-    // both confirmed too: the bridge looks at expiry then, which must not fall after the jump below
-    await eventually(() => expect([cards(x).length, x.bridge.ctx.store.outboxCount()]).toEqual([2, 0]))
-    await advanceSteps(clk, 3_000, 3_000, x.bridge.client) // the cards' own arming moment
-    clk.set(clk.now() + 3_700_000)
-    await advanceSteps(clk, 11_000, 5_500, x.bridge.client)
-    const refused = async (p: typeof own) => (await p.answer) as { message: string; decisionClassification?: string }
-    for (const r of [await refused(own), await refused(helper)]) {
-      expect(r.message).toStartWith("Talos could not get the owner's answer for this call (timeout).")
-      expect(r.decisionClassification).toBeUndefined()
-    }
-    const reasonOf = (command: string) => {
-      const card = cards(x).find((c) => JSON.stringify(c).includes(command)) as CardT
-      const closed = x.relay.frames.find(
-        (f) => f.frame.type === 'card.update' && f.frame.card_id === card.id && f.frame.state === 'expired',
-      )
-      return { id: card.id, reason: (closed?.frame as { reason?: string } | undefined)?.reason }
-    }
-    await eventually(() => expect(reasonOf('git log').reason).toBe('timeout'))
-    expect(reasonOf('git status').reason).toBe('timeout_ask_again')
-    expect((await refused(own)).message).toContain(`Its card was ${reasonOf('git status').id}.`)
-    expect((await refused(helper)).message).not.toContain('Its card was')
-  })
+  test.each([
+    ['the ask ends first', false],
+    ['the Mac slept, and the look at expiry comes first', true],
+  ])(
+    "nobody answers, %s: not the owner's no; only the agent's own tool call can be asked again (#1442)",
+    async (_, slept) => {
+      const { x, can } = await wire({ fake: true })
+      const own = startCanUseTool(can, 'Bash', { command: 'git status' }, { toolUseID: 'toolu_own' })
+      const helper = startCanUseTool(can, 'Bash', { command: 'git log' }, { toolUseID: 'toolu_sub', agentID: 'a1' })
+      // both confirmed too: the bridge looks at expiry then, which must not fall after the jump below
+      await eventually(() => expect([cards(x).length, x.bridge.ctx.store.outboxCount()]).toEqual([2, 0]))
+      await advanceSteps(clk, 3_000, 3_000, x.bridge.client) // the cards' own arming moment
+      clk.set(clk.now() + 3_700_000)
+      if (slept) x.bridge.expiry.sync()
+      await advanceSteps(clk, 11_000, 5_500, x.bridge.client)
+      const refused = async (p: typeof own) => (await p.answer) as { message: string; decisionClassification?: string }
+      for (const r of [await refused(own), await refused(helper)]) {
+        expect(r.message).toStartWith("Talos could not get the owner's answer for this call (timeout).")
+        expect(r.decisionClassification).toBeUndefined()
+      }
+      const reasonOf = (command: string) => {
+        const card = cards(x).find((c) => JSON.stringify(c).includes(command)) as CardT
+        const closed = x.relay.frames.find(
+          (f) => f.frame.type === 'card.update' && f.frame.card_id === card.id && f.frame.state === 'expired',
+        )
+        return { id: card.id, reason: (closed?.frame as { reason?: string } | undefined)?.reason }
+      }
+      await eventually(() => expect(reasonOf('git log').reason).toBe('timeout'))
+      expect(reasonOf('git status').reason).toBe('timeout_ask_again')
+      expect((await refused(own)).message).toContain(`Its card was ${reasonOf('git status').id}.`)
+      expect((await refused(helper)).message).not.toContain('Its card was')
+    },
+  )
 
   const asking = async (x: Harness, made: number): Promise<CardT[]> => {
     let all: CardT[] = []

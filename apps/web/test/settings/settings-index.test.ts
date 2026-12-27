@@ -84,6 +84,7 @@ it('every setting on a Settings page has an entry, every entry is on a page, and
       .map((e) => e.label)
   expect(finds('sound')).toContain('Chat sounds')
   expect(finds('dark')).toContain('Theme')
+  expect(finds('colour')).toContain('Color theme')
   expect(finds('sign out')).toContain('Sign out of this device')
   expect(finds('phone')).toContain('Connect a phone')
   expect(finds('sourdough')).toEqual([])

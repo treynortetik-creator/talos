@@ -110,7 +110,7 @@ public enum AdoptSession {
     case .unreadable:
       return holder.isLeftoverTelegram
         ? "\(BlockedText.telegramHolderLine(pid: holder.holderPid, command: holder.holderCommand)) There is no Claude to take over: press \u{201C}\(BlockedText.stopItButton)\u{201D} to end it."
-        : "Talos can\u{2019}t read that agent any more (it may have just quit). Press Start Talos."
+        : "Talos can\u{2019}t read that agent anymore (it may have just quit). Press Start Talos."
     }
   }
 }

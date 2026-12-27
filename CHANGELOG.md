@@ -1,5 +1,36 @@
 # Changelog
 
+## The Mac app says version 0.1.62
+
+- The entries below, down to version 0.1.61, are new in this version.
+
+## Talos works on a company's network
+
+- Talos now uses the proxy that is set by hand in your Mac's network settings: for joining a server, staying connected, setup and updates. It is also made to trust a certificate that your company put on your Mac, but nobody has tried that part on a real company Mac yet. If a download fails through that proxy, Talos tries once more without it. There is nothing to set in Talos. Gemini uses that proxy too when it can't connect directly. If your company adds its certificate to your Mac later, Talos notices and connects by itself.
+- If the network still stops Talos, it says what is in the way and what to ask your IT team. "Copy for your IT team" copies the request. A proxy that comes from an automatic file, or that asks for a password, doesn't work yet; Talos says so.
+
+## If a company rule stops Talos, it says which one
+
+- On a company Mac, the rules your company set for Claude can stop Talos. Setup and Connection details now name the rule and say to ask your IT team. If a rule turns off the safety checks Talos needs, your agent waits, and starts by itself once the rule is gone. An agent that runs in the Terminal is not held back yet.
+- The words about plans now name Team and Enterprise too.
+
+## Lists you can tick
+
+- Ask your agent for a list, such as what to pack for Friday. It stands in the thread, and you tick it there, on your phone or your computer. Your ticks stay when your agent adds something. A tick is only a mark: it starts nothing.
+- Three widgets for the iPhone's Home Screen come with the next iPhone app: your list, how your agent is, and your day with its next schedules. You tick items there too. On a locked phone they show no words.
+
+## Repaired
+
+- A new agent has Talos's own skills from its first answer, such as the short interview that sets it up. Before, it could miss them and search your Mac for them. An agent you already have gets them by itself after this update.
+- When your Mac slept past the end of a card that asks for permission, the card can now be asked again with one tap, and your agent hears that nobody answered. Before, it could hear that you had said no.
+- When you compare the four words, long words no longer touch the edges of their boxes on your Mac.
+- In Settings, This Mac, Permissions, letting your agent ask you less now takes your own press, with this Mac's mouse or keyboard. A click that a program makes changes nothing there.
+- On your phone, the buttons of a card about a connected tool now say "connected tool" too, like the sentence above them.
+- The card for making an empty file says it plainly: "Makes an empty file, unless it is already there."
+- Buttons that get a program for you, such as the one for ChatGPT, say its size first.
+- A message to Gemini that starts with "/" arrives as your message and is never taken for one of the program's own commands.
+- The texts in Talos use American spelling, such as "color" and "canceled".
+
 ## The Mac app says version 0.1.61
 
 - The entries below, down to version 0.1.60, are new in this version.
@@ -28,7 +59,7 @@
 
 ## Threads go on after a crash
 
-- When Talos, your agent or your Mac stops in the middle of a thread's work, the thread goes on by itself afterwards, once. It looks first at what is already done.
+- When Talos, your agent or your Mac stops in the middle of a thread's work, the thread goes on by itself afterward, once. It looks first at what is already done.
 - When Talos can't tell whether the last step finished, such as a message being sent, it doesn't try again. The thread says what you had asked for and what is unfinished, with a button "Go on".
 - When a thread doesn't start, your next message tries again, once. Before, only Restart did. Where only Restart helps, the line above the message box says so.
 - Helpers that your agent starts in a thread with its own folder now follow that folder's rules too, and the thread's own.
@@ -123,7 +154,7 @@
 
 ## A message is not worked on twice
 
-- If your Mac goes off in the middle of an answer and your agent's conversation cannot be found afterwards, your main agent no longer starts on the same message a second time. Talos asks you instead whether it arrived.
+- If your Mac goes off in the middle of an answer and your agent's conversation cannot be found afterward, your main agent no longer starts on the same message a second time. Talos asks you instead whether it arrived.
 
 ## The buttons on a card stay as they are
 
@@ -209,7 +240,7 @@
 
 ## Turn on a heartbeat without a test
 
-- On a heartbeat's page, "Turn on anyway" now works without a test, as it already did in the test window. Talos warns you first. Before, the button on the page stayed grey.
+- On a heartbeat's page, "Turn on anyway" now works without a test, as it already did in the test window. Talos warns you first. Before, the button on the page stayed gray.
 
 ## A Talos server on your own Mac is updated too
 
@@ -226,7 +257,7 @@
 - The Tab key goes through Start, Stop and the other settings of your Mac in the order you see them. A setting you can't change right now says why.
 - With large text or in a small window, Settings shows either the list or one page, with an arrow back to the list. So the settings of your Mac have room at every text size.
 - The title bar of the Talos window is dark when Talos is dark.
-- If you change "Keep it working when I quit Talos" while your agent is off, Start is grey and says beside it that Talos has to be quit and opened again first. Change it back and Start works at once.
+- If you change "Keep it working when I quit Talos" while your agent is off, Start is gray and says beside it that Talos has to be quit and opened again first. Change it back and Start works at once.
 - In the boxes you type in, such as the address of your Talos server, press Return to save. Closing the window no longer saves what you typed.
 
 ## An agent you stopped stays stopped

@@ -116,7 +116,7 @@ Uninstall: `./uninstall.sh` removes the two agents and keeps your data (Talos's 
 `./install.sh --reinstall-chronos`); `./uninstall.sh --purge` deletes
 `~/.chronos`, `~/.config/chronos` and any copied runtime (it asks you to type `purge` first; `--yes` skips that).
 
-The agents are labelled `io.github.chronos.tick` and `io.github.chronos.ui`.
+The agents are labeled `io.github.chronos.tick` and `io.github.chronos.ui`.
 
 > **macOS protected folders.** If the folder your jobs work in (the `workspace`) lives in `~/Desktop`,
 > `~/Documents` or `~/Downloads`, every Claude Code auto-update makes macOS ask "would like to access
@@ -311,8 +311,8 @@ it never falls back to the defaults.
 | `agent_files_extra` | `[]` | More markdown the editor may list (globs, categories, size ceilings). |
 | `agent_files_exclude` | `[]` | Globs the editor must never list (for example a private notes folder). |
 | `agent_files_lint` | `""` | Command run after saving the workspace `CLAUDE.md`; its output is shown. |
-| `session_runner` | `"hook"` | Who runs `in_session` jobs. `"hook"` keeps the optional SessionStart hook arming timers (0.2 behaviour). `"talos"` hands them to an external runner: the hook arms nothing and prints one line. See [The API](#the-api). |
-| `approval_required` | `false` | `true` holds any job whose content differs from its approved record (or has none). Off keeps 0.2 behaviour exactly. |
+| `session_runner` | `"hook"` | Who runs `in_session` jobs. `"hook"` keeps the optional SessionStart hook arming timers (0.2 behavior). `"talos"` hands them to an external runner: the hook arms nothing and prints one line. See [The API](#the-api). |
+| `approval_required` | `false` | `true` holds any job whose content differs from its approved record (or has none). Off keeps 0.2 behavior exactly. |
 | `session_wait_notify_min` | `30` | With `session_runner: "talos"`, a session job still waiting this long with no live session notifies once; `0` = off. |
 | `step_deadline_s` | `60` | The tick kills any one of its Python steps with `kill -9`, from outside the process, after this long. |
 | `trigger_deadline_s` | `150` | Same, for the event (trigger) pass. |
@@ -464,7 +464,7 @@ A background run that shows no output and no CPU progress for `launch_timeout_s`
 stalled `(id, ds)` stays stalled until Run now. With `session_runner: "talos"`, a session job that has waited `session_wait_notify_min` with no live
 session notifies once per `(id, ds)`, with `CHRONOS_JOB` exported. Each run keeps `run-<id>-<ds>.json` (status, refreshed every poll). A step of the run script that is killed at `step_deadline_s` is treated the same way as a launch stall (`stalled-`, `headless.blocked`, no automatic retry; rerun it by hand).
 
-**Test-only settings** (`CHRONOS_LAUNCHCTL`, `CHRONOS_TEST_BLOCK_FIFO`, `CHRONOS_TEST_BLOCK_FIFO_TRIGGERS`, `CHRONOS_TEST_BLOCK_FIFO_RUN`) are honoured only when `CHRONOS_TEST_MODE=1` is also set; otherwise they are ignored with a warning on stderr.
+**Test-only settings** (`CHRONOS_LAUNCHCTL`, `CHRONOS_TEST_BLOCK_FIFO`, `CHRONOS_TEST_BLOCK_FIFO_TRIGGERS`, `CHRONOS_TEST_BLOCK_FIFO_RUN`) are honored only when `CHRONOS_TEST_MODE=1` is also set; otherwise they are ignored with a warning on stderr.
 
 **Errors** are `{"error": {"code": "...", "message": "...", "fields": [{"path": "...", "message": "..."}]}}` with exit 1. Codes:
 `schedule_invalid` (the `fields` say which input), `schedule_conflict` (stale etag, the id already exists), `not_found`,
@@ -479,7 +479,7 @@ valid minute; an ambiguous one (fall back) fires at its first occurrence, and on
 ```json
 {"op": "create", "draft": {"id": "daily-digest", "name": "Daily Digest", "description": "...",
   "when": {"type": "weekdays", "time": "07:30"}, "catchup_min": 180, "enabled": true, "runner": "session",
-  "permissions": "full", "allowed_tools": [], "model": null, "notify": "failure", "prompt": "Summarise yesterday.\n"}}
+  "permissions": "full", "allowed_tools": [], "model": null, "notify": "failure", "prompt": "Summarize yesterday.\n"}}
 {"op": "update", "id": "daily-digest", "base_etag": "sha256:...", "set": {"catchup_min": 120}}
 {"op": "delete", "id": "daily-digest", "base_etag": "sha256:..."}
 {"op": "adopt",  "id": "daily-digest", "content_hash": "sha256:..."}

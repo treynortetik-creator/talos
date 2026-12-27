@@ -55,7 +55,7 @@ Use these paths in `config_propose`.
 - `settings_lock` (Lock Talos settings): true; only the owner turns it off. Small change. Only `true` is accepted. Only the owner turns the lock off.
 - `dedicated` (Thread sessions): true to let threads have their own sessions, false to turn them all off. Matters more: its card is marked high. Turning it on lets threads start sessions that use the owner's Claude plan.
 - `dedicated.governor` (Hold back near the plan limit): true (on: when the plan limit is close, sleeping thread agents stay asleep, and closer still all of them are put to sleep) or false (off: they run until Claude says the limit is reached). Small change.
-- `theme` (Colour theme): a whole custom theme object, see the talos-theme skill: only the allowed tokens, typed values and readable contrast; applied at once when the owner asked for it, else a card with a preview. Matters more: its card is marked high. Draft it with the `talos-theme` skill; do not build the value from this list.
+- `theme` (Color theme): a whole custom theme object, see the talos-theme skill: only the allowed tokens, typed values and readable contrast; applied at once when the owner asked for it, else a card with a preview. Matters more: its card is marked high. Draft it with the `talos-theme` skill; do not build the value from this list.
 - `sdk_default` (New threads use the SDK runtime): true or false; the Mac app applies it. Matters more: its card is marked high.
 - `auto_update` (Update the Mac app by itself): true or false; the Mac app applies it. Matters more: its card is marked high.
 - `unstick_main` (Unstick Main by itself): true or false; the Mac app applies it. Small change.
@@ -71,7 +71,7 @@ Use these paths in `config_propose`.
 - `threads.<id>.archived` (archived): true to archive an agent-made thread (never the default thread), false to bring it back. Matters more: its card is marked high.
 - `threads.<id>.parent` (under): the id of a top-level thread to put it under (sub-threads go one level deep), or null to take it out. Matters more: its card is marked high.
 - `threads.<id>.idle_park_min` (idle minutes before parking): 5-720 minutes (default 30). Small change. A thread agent: its own session may change this on its own thread.
-- `threads.<id>.color` (colour): one of red, orange, yellow, lime, mint, cyan, blue, violet, magenta, pink. Small change. A thread agent: its own session may change this on its own thread.
+- `threads.<id>.color` (color): one of red, orange, yellow, lime, mint, cyan, blue, violet, magenta, pink. Small change. A thread agent: its own session may change this on its own thread.
 - `threads.<id>.effort` (effort): one of low, medium, high, xhigh, max. Small change. A thread agent: its own session may change this on its own thread.
 - `threads.<id>.compact_window` (compact at (tokens)): 100000-1000000 tokens, or null to follow the owner's other sessions (the value from their shell or user settings); there is no screen for it yet, so it is set through a settings card. Small change. A thread agent: its own session may change this on its own thread.
 - `threads.<id>.model` (model): one of the models the app offers, or "inherit" for the main session's. Matters more: its card is marked high.
@@ -114,7 +114,7 @@ Change a thread later with `config_propose` and the `threads.<id>.<field>` paths
 A thread's own session (a thread agent) reaches these tools for its own thread only:
 
 - It may set up only its own sub-threads: `create_thread` with `parent_id` set to its own thread id. A sub-thread cannot make threads (one level deep). The sub-thread's folder must be the agent's own folder or inside it.
-- It may change its own thread's low fields: name, topic, icon, colour, notify, parking (`idle_park_min`), effort and compact point (`compact_window`). It may also name the plugins its thread loads (`plugins`: a list written name@marketplace, of plugins the owner already installed; adding one always goes to the owner as a card to tap, whatever the settings; taking one off is made at once. Its thread needs a session of its own, and Telegram and iMessage are never allowed). Everything else about its own thread is the owner's or Main's.
+- It may change its own thread's low fields: name, topic, icon, color, notify, parking (`idle_park_min`), effort and compact point (`compact_window`). It may also name the plugins its thread loads (`plugins`: a list written name@marketplace, of plugins the owner already installed; adding one always goes to the owner as a card to tap, whatever the settings; taking one off is made at once. Its thread needs a session of its own, and Telegram and iMessage are never allowed). Everything else about its own thread is the owner's or Main's.
 - It may change any field of its own sub-threads except moving them under or out of another thread.
 - `set_thread_instructions` writes the AGENTS.md of its own sub-threads only (into a folder inside its own). Its own instructions are the owner's.
 - It changes no global setting and no other thread.

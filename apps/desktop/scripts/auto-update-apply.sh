@@ -35,14 +35,14 @@ TOOL_PATH="${TOOL_DIRS// /:}"
 # told by its first argument, --env-cleaned (why, and what is passed: docs/auto-update-apply.md).
 if [ "$ARCHIVE_ARGS" = 1 ] && [ "${1:-}" != --env-cleaned ]; then
   clean=(PATH="$TOOL_PATH" LC_ALL=C LANG=C)
-  for v in HOME USER LOGNAME TALOS_JS_RUNTIME TALOS_PYTHON TALOS_APP_HOME TALOS_APPLY_MAX_BYTES TALOS_APPLY_MAX_ENTRIES HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+  for v in HOME USER LOGNAME TALOS_JS_RUNTIME TALOS_PYTHON TALOS_APP_HOME TALOS_APPLY_MAX_BYTES TALOS_APPLY_MAX_ENTRIES HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy TALOS_MAC_PROXY; do
     [ -z "${!v+x}" ] || clean+=("$v=${!v}")
   done
   exec /usr/bin/env -i "${clean[@]}" "$BASH" -p "$0" --env-cleaned "$@"
 fi
 if [ "$ARCHIVE_ARGS" = 1 ]; then
   # --env-cleaned is not taken on trust: this run's environment must be exactly the kept list (plus what bash itself adds) and PATH the system folders
-  extra="$(/usr/bin/env | /usr/bin/grep -vE '^(PATH|LC_ALL|LANG|HOME|USER|LOGNAME|TALOS_JS_RUNTIME|TALOS_PYTHON|TALOS_APP_HOME|TALOS_APPLY_MAX_(BYTES|ENTRIES)|(HTTP|HTTPS|NO)_PROXY|(http|https|no)_proxy|PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING)=')"
+  extra="$(/usr/bin/env | /usr/bin/grep -vE '^(PATH|LC_ALL|LANG|HOME|USER|LOGNAME|TALOS_JS_RUNTIME|TALOS_PYTHON|TALOS_APP_HOME|TALOS_MAC_PROXY|TALOS_APPLY_MAX_(BYTES|ENTRIES)|(HTTP|HTTPS|NO)_PROXY|(http|https|no)_proxy|PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING)=')"
   if [ -n "$extra" ] || [ "$PATH" != "$TOOL_PATH" ]; then
     echo "auto-update-apply: --env-cleaned is only for the script's own clean re-run: the environment holds more than the kept variables, or PATH is not the system folders" >&2
     exit 64
@@ -122,6 +122,14 @@ GIT_RUN=(/usr/bin/env -i GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_T
 for v in PATH HOME LANG LC_ALL TMPDIR http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
   [ -z "${!v:-}" ] || GIT_RUN+=("$v=${!v}")
 done
+# net <command>...: a download. One that fails with the proxy the app took from the Mac's settings (TALOS_MAC_PROXY names it; one somebody set
+# has no such mark and stays) runs once more without it, in a subshell: what comes after tries the proxy first again.
+net() {
+  "$@" && return 0
+  local rc=$?
+  [ -n "${TALOS_MAC_PROXY:-}" ] && [ "${HTTPS_PROXY:-}" = "$TALOS_MAC_PROXY" ] || return "$rc"
+  ( unset HTTPS_PROXY TALOS_MAC_PROXY; GIT_RUN+=(HTTPS_PROXY=); "$@" )
+}
 # (--git-dir and --work-tree are given outright, so a core.worktree or a GIT_DIR cannot move them; no commit graph, no replace objects)
 g() {
   "${GIT_RUN[@]}" "$GIT_BIN" -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.commitGraph=false \
@@ -167,7 +175,7 @@ preflight() {
 fetch_release() {  # fetch_release <what to fetch>...
   local scheme=https
   case "$REPO_URL" in https://*) ;; file://*|/*) scheme=file ;; *) return 1 ;; esac
-  g -c protocol.allow=never -c "protocol.$scheme.allow=always" -c credential.helper= -c core.askPass=/bin/false -c core.sshCommand=/bin/false \
+  net g -c protocol.allow=never -c "protocol.$scheme.allow=always" -c credential.helper= -c core.askPass=/bin/false -c core.sshCommand=/bin/false \
     fetch --quiet "$REPO_URL" "$@"
 }
 say() { echo "auto-update-apply: $*"; }
@@ -183,8 +191,11 @@ release_sibling() {  # release_sibling <commit>
   case "$REPO_URL" in https://*) ;; file://*|/*) scheme=file ;; *) return 1 ;; esac
   # NOT through g(): that reads the checkout's .git/config, which an agent can add `url.<x>.insteadOf` to after the preflight. Run from / with
   # no repository (GIT_CEILING_DIRECTORIES), no system or user config (GIT_RUN), and the same protocol hardening.
-  out="$("${GIT_RUN[@]}" GIT_CEILING_DIRECTORIES=/ "$GIT_BIN" -c protocol.allow=never -c "protocol.$scheme.allow=always" -c credential.helper= \
-    -c core.askPass=/bin/false -c core.sshCommand=/bin/false -C / ls-remote --tags -- "$REPO_URL" 'refs/tags/mac-v*' 2>/dev/null </dev/null)" || return 1
+  tags() {
+    "${GIT_RUN[@]}" GIT_CEILING_DIRECTORIES=/ "$GIT_BIN" -c protocol.allow=never -c "protocol.$scheme.allow=always" -c credential.helper= \
+      -c core.askPass=/bin/false -c core.sshCommand=/bin/false -C / ls-remote --tags -- "$REPO_URL" 'refs/tags/mac-v*' 2>/dev/null </dev/null
+  }
+  out="$(net tags)" || return 1
   while IFS=$'\t' read -r sha ref; do
     [ "$sha" = "$c" ] || continue
     v="${ref#refs/tags/mac-v}"; v="${v%^\{\}}"
@@ -228,6 +239,7 @@ BUN_ONLY=--filter=@talos-app/bridge
 [ ! -e "$CHECKOUT/apps/relay/dist/index.js" ] || BUN_ONLY=
 deps() {
   ( cd "$CHECKOUT" || exit 1
+    export NODE_USE_SYSTEM_CA=1   # pnpm and bun trust the certificates this Mac trusts too (a company's own, #2506)
     if [ "${TALOS_JS_RUNTIME:-}" = bun ] || ! command -v pnpm >/dev/null 2>&1; then TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null
     else pnpm install --frozen-lockfile </dev/null; fi )
 }
@@ -315,7 +327,7 @@ move_back() {
   else set_aside "$to" "$to" || return 1; fi
   g checkout --quiet --force $how "$ref" || return 1
   left="$(g -c core.untrackedCache=false status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null)" && [ -z "$left" ] || return 1
-  deps >/dev/null 2>&1 || say "warning: the packages of $ref could not be installed again"
+  net deps >/dev/null 2>&1 || say "warning: the packages of $ref could not be installed again"
   "$RM" -f "$("$DIRNAME" "$RESULT")/packages-due"
   return 0
 }
@@ -479,7 +491,7 @@ if [ "$MODE" = prepare ]; then
   [ "$(g rev-parse HEAD)" = "$COMMIT" ] || undo checkout
   say "the checkout is on $COMMIT (it was on $OLD_REF)"
   release_tag
-  deps || undo deps
+  net deps || undo deps
   DONE=1
   result true
   exit 0

@@ -106,6 +106,7 @@ tree_unsafe() {
 archive_deps() {
   ( cd "$NEXT" || exit 1
     umask 022
+    export NODE_USE_SYSTEM_CA=1   # as in deps()
     if [ "${TALOS_JS_RUNTIME:-}" = bun ] || [ -z "$PNPM_BIN" ]; then
       [ -n "$BUN_BIN" ] || exit 1   # neither given (or bun wanted and not given): no fallback to a PATH
       "$MKDIR" -p "$SNAPDIR/bun-home" && HOME="$SNAPDIR/bun-home" TALOS_NO_HOOKS=1 "$BUN_BIN" install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null
@@ -450,7 +451,7 @@ if [ "$MODE" = prepare-archive ]; then
   ( umask 022; printf '{"v":1,"tag":"%s","version":"%s","gitSha":"%s"}\n' "$TAG" "$NEWV" "$COMMIT" >"$stamp_tmp" ) \
     && "$CHMOD" 644 "$stamp_tmp" && "$MV" -f "$stamp_tmp" "$NEXT/.talos-source.json" || refuse archive "could not write the stamp"
   say "unpacked $TAG into $NEXT"
-  archive_deps || { low_space && refuse no_space "there is not enough free space"; refuse deps "the packages could not be installed"; }
+  net archive_deps || { low_space && refuse no_space "there is not enough free space"; refuse deps "the packages could not be installed"; }
   TREE_NOW="$(tree_digest "$NEXT")" && [[ "$TREE_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the tree"
   DONE=1
   RESULT_EXTRA=",\"tree_sha256\":\"$TREE_NOW\""

@@ -147,6 +147,8 @@ export const bridgeFrames = {
         }
         return this.sendBridge(mkFrame(this.d.clock, 'ack', { ref: frame.id }))
       }
+      case 'widget.state': // a list changed: told to the open apps now, never counted or pushed
+        return this.fanOut(raw)
       case 'quiet.lines': {
         // ephemeral: sent now to the apps that listed the feature, never stored, queued or counted
         const text = JSON.stringify(raw)
@@ -197,6 +199,7 @@ export const bridgeFrames = {
       case 'memory.folders_result':
       case 'mcp_added.result':
       case 'waiting.result':
+      case 'widget.result':
       case 'nyx.read_result':
       case 'agent.signin_result':
       case 'voice.local_result':

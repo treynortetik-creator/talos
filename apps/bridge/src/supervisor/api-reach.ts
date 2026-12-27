@@ -31,7 +31,7 @@ const urlOf = (v: string): URL | undefined => {
   }
 }
 /** NO_PROXY: `*`, a host, or a domain (a leading dot or `*.` is allowed); a port part is ignored. */
-function proxyExcluded(host: string, list: string | undefined): boolean {
+export function proxyExcluded(host: string, list: string | undefined): boolean {
   for (const raw of (list ?? '').split(/[,\s]+/)) {
     const entry = raw
       .trim()

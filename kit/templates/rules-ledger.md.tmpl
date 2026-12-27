@@ -10,7 +10,7 @@ before shortening one. The owner can read it to see what each rule cost to learn
 
 - **Heading:** `## R-nn · short title — RULE | DECISION | OBSERVATION`. The key must match the `[R-nn]` in
   `CLAUDE.md` exactly; `bash scripts/claude-md-lint.sh` fails a key that has no entry here.
-- **RULE** is a standing behaviour. **DECISION** is something the owner ruled, permanent, never re-tested.
+- **RULE** is a standing behavior. **DECISION** is something the owner ruled, permanent, never re-tested.
   **OBSERVATION** is an empirical claim about a capability: dated, and it goes in CLAUDE.md's Observations table.
 - **Body:** when it fires, why (the story, in plain words, with absolute dates when you have them), and what
   enforces it besides reading it.
@@ -321,7 +321,7 @@ name in them; your own promoted rules go after them.
 
 **Fires:** When the user asks for audio replies for a while (driving, walking, training), run `python3 hooks/hands-free.py on <minutes>`.
 
-**Why:** A preference like "send me audio for the next hour" is honoured while it is being thought about and dropped when a turn runs long; the person discovers it mid-run. The trigger is decidable (a mode file with an expiry), the discharge is observable (did the reply carry an audio file) and the action is constant (attach audio), which is when a hook beats a rule. Short acknowledgements stay text: a four-second clip saying "on it" is worse than reading it. Audio always goes out with the FULL text (not a caption): a listener who cannot look now still wants to read, search or quote it later.
+**Why:** A preference like "send me audio for the next hour" is honored while it is being thought about and dropped when a turn runs long; the person discovers it mid-run. The trigger is decidable (a mode file with an expiry), the discharge is observable (did the reply carry an audio file) and the action is constant (attach audio), which is when a hook beats a rule. Short acknowledgments stay text: a four-second clip saying "on it" is worse than reading it. Audio always goes out with the FULL text (not a caption): a listener who cannot look now still wants to read, search or quote it later.
 
 **Enforced by:** `hooks/hands-free.py` blocks a long text-only chat reply while the window is open (at most twice) and audio sent with under about 200 characters of text (once); `scripts/tts.sh` makes the audio.
 

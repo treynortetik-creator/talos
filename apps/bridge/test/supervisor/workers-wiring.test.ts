@@ -139,7 +139,7 @@ describe('the dedicated threads', () => {
     expect(dedicatedThreads(config([{ ...trip, archived: true }]), '/a')).toEqual([])
     // a sub-thread is listed with the Mac's rules: here its parent is not there, so its start is refused (P3d5)
     expect(dedicatedThreads(config([{ ...trip, parent_id: 'work' }]), '/a')?.[0]?.sub?.refusal).toContain(
-      'the parent thread is not there any more',
+      'the parent thread is not there anymore',
     )
     expect(dedicatedThreads(config([{ id: 'x', kind: 'user', session: 'shared' }]), '/a')).toEqual([])
     // session options that are there but cannot be read: the empty MCP list, and marked so their defaults restart nothing

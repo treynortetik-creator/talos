@@ -4,7 +4,7 @@ The relay polls `GET /notifications` with a **classic** personal access token th
 That covers mentions, review requests and assignments in every repository you can see. The token is stored encrypted and
 only ever sent to `api.github.com`.
 
-- **Polling:** every 60 seconds at most. `X-Poll-Interval` from GitHub is honoured, and `If-Modified-Since` makes an
+- **Polling:** every 60 seconds at most. `X-Poll-Interval` from GitHub is honored, and `If-Modified-Since` makes an
   unchanged poll a free `304`.
 - **First poll:** only the last hour, so connecting does not replay old unread notifications.
 - **Nothing is marked read.** Notifications stay unread on GitHub; the relay remembers what it has shown.

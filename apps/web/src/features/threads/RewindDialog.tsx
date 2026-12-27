@@ -45,7 +45,7 @@ export function useRewind(threadId: string) {
       <DialogContent>
         <DialogTitle>Rewind chat?</DialogTitle>
         <DialogDescription>
-          The agent will pick up from this message. Later messages will stay here in grey. Any work the agent already
+          The agent will pick up from this message. Later messages will stay here in gray. Any work the agent already
           did, including changes to files, stays as it is.
         </DialogDescription>
         {error && (

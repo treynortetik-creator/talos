@@ -1,6 +1,6 @@
 # Talos mod
 
-Optional. Without it Talos still works: the app falls back to hook events and the status line, and greys out what needs
+Optional. Without it Talos still works: the app falls back to hook events and the status line, and grays out what needs
 the mod. Design: `docs/CLAUDE-CODE.md` C2.3 and C3.4.
 
 What this package does:

@@ -24,6 +24,7 @@ import {
   cmdClaude,
   type InstallRunner,
   installClaude,
+  installEitherWay,
   installerCommand,
   installerEnv,
   readInstallStatus,
@@ -345,6 +346,22 @@ describe('spawnInstaller', () => {
     const b = await spawnInstaller({ script: 'exit 5', logPath: log, timeoutMs: 20_000, env: e })
     expect(b.code).toBe(5)
   })
+})
+
+test("an install that fails through the Mac's proxy runs once more without it; one that was stopped, or a named proxy, does not", async () => {
+  const via = async (first: { code: number | null; timedOut: boolean }, named = false) => {
+    const seen: unknown[] = []
+    const raw = named ? { HTTPS_PROXY: 'http://named.invalid:1' } : {}
+    const mac = async (e: NodeJS.ProcessEnv) => (named ? e : { ...e, HTTPS_PROXY: 'http://mac.invalid:1' })
+    const r = await installEitherWay({ logPath: '', timeoutMs: 60_000 }, raw, mac, async (o) => {
+      seen.push(o.env.HTTPS_PROXY)
+      return seen.length === 1 ? first : { code: 0, timedOut: false }
+    })
+    return [r.code, ...seen]
+  }
+  expect(await via({ code: 56, timedOut: false })).toEqual([0, 'http://mac.invalid:1', undefined])
+  expect(await via({ code: null, timedOut: true })).toEqual([null, 'http://mac.invalid:1'])
+  expect(await via({ code: 56, timedOut: false }, true)).toEqual([56, 'http://named.invalid:1'])
 })
 
 describe('readInstallStatus and readiness', () => {

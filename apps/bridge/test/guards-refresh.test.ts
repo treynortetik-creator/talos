@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { loadGuardConfig } from '../src/guards/hook.ts'
 import {
+  BUN_VARS_OFF,
   CHECKOUT,
   COLLECT_GRACE_MS,
   currentBun,
@@ -115,14 +116,15 @@ function cellarBun(x: World, version: string): string {
   return p
 }
 /** A hook command run the way Claude Code runs a command hook: by a shell, the call on stdin. */
-function runShell(cmd: string, call: object, home: string) {
+function runShell(cmd: string, call: object, home: string, more: Record<string, string> = {}) {
   const p = Bun.spawnSync(['/bin/sh', '-c', cmd], {
     stdin: new TextEncoder().encode(JSON.stringify(call)),
-    env: { PATH: '/usr/bin:/bin', HOME: home },
+    env: { PATH: '/usr/bin:/bin', HOME: home, ...more },
   })
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
 }
-const runHookAsClaudeCode = (x: World, call: object) => runShell(command(x), call, x.userHome)
+const runHookAsClaudeCode = (x: World, call: object, more?: Record<string, string>) =>
+  runShell(command(x), call, x.userHome, more)
 const writeToGuards = (x: World) => ({
   session_id: 's',
   hook_event_name: 'PreToolUse',
@@ -254,6 +256,19 @@ describe('the hook fails closed when it cannot start, and only then (R1-3)', () 
     expect(GUARD_HOOK_GONE_REASON).toBe(
       "This session's guard hook can't start (its Bun moved). Talos is restarting the session; nothing is lost.",
     )
+  })
+
+  test('whatever the environment of a project or a shell says, a guarded call is denied; the hook of 0.1.61 is read as ours', () => {
+    const x = world({ checkout: CHECKOUT })
+    install(x)
+    const now = readFileSync(x.settings, 'utf8')
+    for (const NODE_ENV of ['test', '', 'odd $x'])
+      expect(decision(runHookAsClaudeCode(x, writeToGuards(x), { NODE_ENV, TMPDIR: '/nope', BUN_INSPECT: 'x' }))).toBe(
+        'deny',
+      )
+    writeFileSync(x.settings, now.replace(JSON.stringify(BUN_VARS_OFF).slice(1, -1), 'unset BUN_OPTIONS'))
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
+    expect(readFileSync(x.settings, 'utf8')).toBe(now)
   })
 
   test('a gone cli.ts denies too; a hook that ran and failed for another reason behaves as before (no fallback)', () => {
@@ -728,12 +743,14 @@ describe('the hook runs bun with neither the session folder’s bunfig.toml nor 
     expect(readFileSync(join(x.w, 'dotenv-seen'), 'utf8')).toBe('unset')
   })
 
-  test('a BUN_OPTIONS in the environment (a preload flag) is not passed to the hook’s bun', () => {
+  test('no BUN_ variable of the environment is passed to the hook’s bun', () => {
     const x = world()
     install(x)
     const session = plantedSession(x)
     rmSync(join(session, 'bunfig.toml'))
-    runInSession(x, cli(x), session, { BUN_OPTIONS: '--preload=./pre.ts' })
+    const more = { BUN_OPTIONS: '--preload=./pre.ts', BUN_INSPECT_PRELOAD: './pre.ts', BUN_JSC_nope: '1' }
+    expect(runInSession(x, cli(x), session, more).code).toBe(0)
+    expect(existsSync(join(x.w, 'dotenv-seen'))).toBe(true)
     expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
   })
 

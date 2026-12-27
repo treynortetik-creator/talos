@@ -131,7 +131,7 @@ describe('the dialog card', () => {
     const c = compose(trust({ subject, options: ['No, exit', 'Yes‮, I trust this folder'] }))
     expect(dialogOf(c)?.subject).toBe(subject)
     expect(dialogAnswerText('trust', subject, 'Yes‮, I trust this folder')).toBe('Trusted ~/proj⟦U+202E⟧gpj.txt⟦U+200B⟧')
-    expect(dialogAnswerText('mcp_consent', 'x', 'Use this‮ MCP server')).toBe('Use this⟦U+202E⟧ MCP server')
+    expect(dialogAnswerText('mcp_consent', 'x', 'Use this‮ MCP server')).toBe('Use this⟦U+202E⟧ connected tool')
   })
 })
 

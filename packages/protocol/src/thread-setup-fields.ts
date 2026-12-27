@@ -69,8 +69,8 @@ export const SETUP_THREAD_FIELD_RULES: Readonly<Record<SetupField, ThreadFieldRo
   color: {
     risk: 'low',
     rule: {
-      label: 'colour',
-      phrase: 'thread colours',
+      label: 'color',
+      phrase: 'thread colors',
       hint: `one of ${THREAD_COLORS.join(', ')}`,
       value: ThreadColorValue,
       show: none,

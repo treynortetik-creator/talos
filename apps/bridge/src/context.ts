@@ -425,6 +425,8 @@ export type BridgeContext = {
   folderDrop?: import('./files/folder-drop.ts').FolderDropService
   /** Edits and withdraws owner messages nobody has read yet (waiting-messages.ts); present on a live main bridge. */
   waiting?: import('./waiting-messages.ts').WaitingMessages
+  /** The owner's lists: answers the app and tells the relay what changed (widgets/service.ts); present on a live main bridge. */
+  widgets?: import('./widgets/service.ts').WidgetService
   /** The files sent in Talos, from history (src/files/sent.ts); absent = `files.sent` answers a fixed error. */
   filesSent?: import('./files/sent.ts').FilesSentService
   /** Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts): a live main bridge. */

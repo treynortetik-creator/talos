@@ -628,7 +628,7 @@ export class DialogCards {
         handled: true,
         ok: false,
         code: 'card_not_pending',
-        reason: "The session isn't waiting on this any more.",
+        reason: "The session isn't waiting on this anymore.",
       }
     }
     return { handled: true, ok: true, choice: f.choice ?? null, by }

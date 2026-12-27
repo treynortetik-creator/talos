@@ -396,12 +396,13 @@ struct MainGuardsRefreshExistingInstallTests {
     #expect(rulesPath.hasSuffix("/guards-\(SpecHash.hex(rules)).json"))
     #expect(after.contains("--sha \(SpecHash.hex(rules))"))
     #expect((try #require(SettingsJSON.object(rules)))["checkout"] as? String == Self.repo)
-    // the whole line, byte for byte as install.ts `hookCommand` writes it (BUN_OPTIONS unset, the cache switch, the bun flags, the fail-closed fallback)
+    // the whole line, byte for byte as install.ts `hookCommand` writes it (the BUN_ variables unset, the cache switch, the bun flags, the fail-closed fallback)
     let cli = Self.repo + "/apps/bridge/src/cli.ts", conf = Self.repo + "/apps/bridge/bunfig.toml"
     let tail = " || printf '%s\\n' '"
     let deny = try #require(after.range(of: tail, options: .backwards).map { String(after[$0.upperBound...].dropLast()) })
     #expect(deny.hasPrefix(#"{"hookSpecificOutput":{"#) && !deny.contains("'") && after.hasSuffix("'"), "\(after)")
-    let line = "[ -f \"\(new)\" ] && [ -x \"\(new)\" ] && [ -f \"\(cli)\" ] && [ -f \"\(conf)\" ] && unset BUN_OPTIONS && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"
+    let line = "[ -f \"\(new)\" ] && [ -x \"\(new)\" ] && [ -f \"\(cli)\" ] && [ -f \"\(conf)\" ] && "
+      + #"unset BUN_OPTIONS $(/usr/bin/env | LC_ALL=C /usr/bin/sed -n 's/^\(BUN_[A-Za-z0-9_]*\)=.*/\1/p')"# + " && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"
       + " exec \"\(new)\" --no-env-file --config=\"\(conf)\" \"\(cli)\" guard-hook --config \"\(rulesPath)\" --sha \(SpecHash.hex(rules))" + tail + deny + "'"
     #expect(after == line, "\(after)")
     // the re-pinned hook runs as Claude Code runs it, and denies a write to the guards

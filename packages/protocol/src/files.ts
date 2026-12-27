@@ -45,7 +45,7 @@ export const FILES_WORDING = {
   noAccess: "macOS hasn't given Talos access to this folder.",
   notReady: 'Your Mac is not ready to show files.',
   slow: 'This folder is slow to open. Try again in a moment.',
-  noFolder: "This thread's folder isn't there any more.",
+  noFolder: "This thread's folder isn't there anymore.",
   hiddenRoot: "This thread's folder is inside a hidden or protected folder, so Talos doesn't show its files.",
   tooBig: 'This image is too big to preview.',
   pdfTooBig: 'This PDF is too big to preview.',

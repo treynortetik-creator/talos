@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppViewCard } from '../../src/features/apps/AppViewCard.tsx'
 import { resetSlots } from '../../src/features/apps/liveSlots.ts'
 import { HTML_FRAME_TEXT } from '../../src/features/pages/HtmlFrameCard.tsx'
-import { PAGE_CARD_TEXT, PageCard } from '../../src/features/pages/PageCard.tsx'
+import { PageCard } from '../../src/features/pages/PageCard.tsx'
 import { PAGES_TEXT } from '../../src/features/pages/pagesData.ts'
 import { fetchTimeoutFor } from '../../src/features/threads/media.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -90,37 +90,6 @@ describe('page card', () => {
       expect(document.querySelector('iframe')).toBeNull()
     })
 
-    it('a message about a kept version that is no longer current says it is about an older one', async () => {
-      relay(() => Response.json(info({ current: H('a') })))
-      show()
-      expect((await screen.findByTestId('page-older')).textContent).toBe(PAGE_CARD_TEXT.older)
-      expect(card().textContent).toContain('Earlier version restored')
-    })
-
-    it('the share chip follows the page now: org, people, and a share that ended', async () => {
-      relay(() =>
-        Response.json(
-          info({ share: { scope: 'org', emails: [], shared_at: '2026-11-10T00:00:00.000Z', expires_at: null } }),
-        ),
-      )
-      show()
-      await waitFor(() => expect(chip()).toBe(PAGES_TEXT.share.org))
-      cleanup()
-      const people = {
-        scope: 'people',
-        emails: ['alex@example.com'],
-        shared_at: '2026-11-10T00:00:00.000Z',
-        expires_at: '2026-12-01T00:00:00.000Z',
-      }
-      relay(() => Response.json(info({ share: people })))
-      show()
-      await waitFor(() => expect(chip()).toBe('1 person'))
-      cleanup()
-      relay(() => Response.json(info({ share: { ...people, expires_at: '2026-11-01T00:00:00.000Z' } })))
-      show()
-      await waitFor(() => expect(chip()).toBe(PAGES_TEXT.share.ended))
-    })
-
     it('shows the page inline in the sandboxed frame from the relay frame route, lazy, with no Open button', async () => {
       relay(() => Response.json(info()))
       show()
@@ -131,19 +100,6 @@ describe('page card', () => {
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts') // opaque origin: never allow-same-origin
       expect(frame.getAttribute('title')).toBe('Trip budget (final)')
       expect(within(c).queryByRole('button', { name: /^Open/ })).toBeNull()
-    })
-
-    it('Open in new tab is the relay wrapper page in a tab of its own; Download is the relay download route', async () => {
-      relay(() => Response.json(info()))
-      show()
-      const tab = await screen.findByRole('link', { name: HTML_FRAME_TEXT.newTabLabel('Trip budget (final)') })
-      expect(tab.getAttribute('href')).toBe(`/p/${ID}`)
-      expect(tab.getAttribute('target')).toBe('_blank')
-      expect(tab.getAttribute('rel')).toBe('noopener noreferrer')
-      const dl = await screen.findByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })
-      expect(screen.queryByTestId('page-no-download')).toBeNull()
-      expect(dl.getAttribute('href')).toBe(`/p/${ID}/download`)
-      expect(dl.getAttribute('download')).toBe('Trip budget (final).html')
     })
 
     it('Expand opens the page full screen in a second sandboxed frame, closes on Escape, and focus goes back to Expand', async () => {

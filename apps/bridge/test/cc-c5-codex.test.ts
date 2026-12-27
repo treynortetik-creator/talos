@@ -3,10 +3,11 @@
 // documented event and item types (https://learn.chatgpt.com/docs/non-interactive-mode.md); the inner fields of their
 // command_execution and file_change items are not verified against a real run. No test calls the real codex.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CODEX_FORBIDDEN_FLAGS } from '@talos-app/protocol'
+import { fakeProgram } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { type CodexRunDeps, runCodex } from '../src/codex.ts'
 import { type Harness, startHarness } from './helpers.ts'
@@ -58,8 +59,7 @@ beforeEach(() => {
   )
   root = mkdtempSync(join(tmpdir(), 'cc-c5-'))
   mkdirSync(join(root, 'bin'))
-  writeFileSync(join(root, 'bin', 'codex'), FAKE)
-  chmodSync(join(root, 'bin', 'codex'), 0o755)
+  fakeProgram(join(root, 'bin', 'codex'), FAKE)
   set('PATH', `${join(root, 'bin')}:${process.env.PATH}`)
   set('CODEX_HOME', join(root, 'codex-home'))
   set('FAKE_ARGV_LOG', join(root, 'argv.log'))

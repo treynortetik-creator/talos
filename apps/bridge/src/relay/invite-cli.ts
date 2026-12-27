@@ -17,6 +17,7 @@ import {
 import { compareSemver } from '@talos-app/protocol/release-manifest'
 import type { CliIO } from '../cli-main.ts'
 import { readJsonCapped } from '../json-capped.ts'
+import { networkFetch, timeLimit } from '../mac-network.ts'
 
 /** A fresh join code: 128 random bits, base64url (22 characters). The one place a code is made. */
 export function mintJoinCode(): string {
@@ -38,7 +39,7 @@ const JOIN_ROUTE_SINCE = '0.1.12'
 /** Called after a missing join route. Only a confirmed older release explains why the invite cannot work. */
 export async function preInviteRelease(origin: string, fetchFn: typeof fetch): Promise<string | undefined> {
   try {
-    const res = await fetchFn(`${origin}/healthz`, { redirect: 'error', signal: AbortSignal.timeout(PROBE_MS) })
+    const res = await fetchFn(`${origin}/healthz`, { redirect: 'error', signal: timeLimit(PROBE_MS) })
     const info = (await readJsonCapped(res)) as { release?: unknown } | null
     const release = info?.release
     if (res.ok && typeof release === 'string' && compareSemver(release, JOIN_ROUTE_SINCE) === -1) return release
@@ -52,7 +53,7 @@ export async function preInviteRelease(origin: string, fetchFn: typeof fetch): P
 export async function probeRelay(origin: string, fetchFn: typeof fetch): Promise<string | undefined> {
   const url = `${origin}${RELAY_DESCRIPTOR_PATH}`
   try {
-    const res = await fetchFn(url, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_MS) })
+    const res = await fetchFn(url, { redirect: 'manual', signal: timeLimit(PROBE_MS) })
     if (res.status >= 300 && res.status < 400) {
       const to = res.headers.get('location') ?? 'another address'
       return `${origin} sends visitors on to ${to.slice(0, 120)}, so a join sent to ${origin} would be refused. Make the invite for the address the relay answers from.`
@@ -75,7 +76,7 @@ export async function makeInvite(
   const code = (o.mint ?? mintJoinCode)()
   if (!JOIN_CODE_RE.test(code)) return { ok: false, why: INVITE_NOT_AN_INVITE }
   const expires = new Date((o.now ?? Date.now()) + INVITE_TTL_MS).toISOString()
-  const warning = await probeRelay(p.origin, o.fetch ?? fetch)
+  const warning = await probeRelay(p.origin, o.fetch ?? networkFetch)
   return {
     ok: true,
     code,

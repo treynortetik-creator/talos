@@ -49,7 +49,27 @@ export type AcpAgent = {
   /** Nobody is signed in any more. */
   signedOut(): void
   /** Why a turn did not complete, where the owner is told more than that it failed. */
-  stopOf(why: { reason?: unknown; error?: string }): AgentStop | undefined
+  stopOf(why: { reason?: unknown; error?: string; data?: unknown }): AgentStop | undefined
+  /** How it takes the sign-in it has, by what it said to `initialize`; absent or null: it needs no word for it. */
+  signIn?(hello: Json): Json | null
+  /** It has asked before each call like this one. One that runs without the yes ends the program (`onUpdate`). Absent: it says none. */
+  asksFirst?(call: Json): boolean
+  /** The conversation to go on with is not there, where it says so in words of its own. */
+  gone?(e: WireError): boolean
+}
+
+/**
+ * A message is never one of the program's own commands: `/always-approve on` would switch Grok's questions off. What a program skips before
+ * the `/` is its own affair, so only a message that starts with a letter or a digit goes as it is.
+ */
+const noCommand = (text: string): string => (/^[^\p{L}\p{N}]/u.test(text) ? `Message: ${text}` : text)
+
+/** The first two requests of every talk. */
+async function hello(wire: Wire, signIn: AcpAgent['signIn']): Promise<void> {
+  const said = obj(await wire.request('initialize', CLIENT))
+  if (said.protocolVersion !== 1) throw new Error('the agent speaks another version of ACP')
+  const how = signIn?.(said)
+  if (how) await wire.request('authenticate', how)
 }
 
 const CLIENT = {
@@ -62,6 +82,7 @@ const CLIENT = {
 export async function firstOptions(
   proc: { stdin: Writable; stdout: Readable },
   cwd: string,
+  signIn?: AcpAgent['signIn'],
 ): Promise<Record<string, unknown>[]> {
   const wire = lineWire({
     ...{ stdin: proc.stdin, stdout: proc.stdout, jsonrpc: true },
@@ -71,7 +92,7 @@ export async function firstOptions(
     },
   })
   try {
-    await wire.request('initialize', CLIENT)
+    await hello(wire, signIn)
     return list(obj(await wire.request('session/new', { cwd, mcpServers: [] })).configOptions)
   } finally {
     wire.close()
@@ -96,6 +117,10 @@ const newTurn = () => ({
   asks: new AbortController(),
   /** The tools that run now. */
   steps: new Set<string>(),
+  /** The calls that got a yes. */
+  allowed: new Set<string>(),
+  /** What each call was said to be: a later word about it may leave that out. */
+  calls: new Map<string, Json>(),
 })
 type Turn = ReturnType<typeof newTurn>
 
@@ -171,6 +196,8 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
   const onUpdate = (u: Json): void => {
     const t = turn
     const kind = String(u.sessionUpdate)
+    if (kind === 'current_mode_update' && u.currentModeId !== a.mode)
+      wire?.request('session/set_mode', { sessionId, modeId: a.mode }).catch(() => stop())
     if (!t || !/^(agent_|tool_call|plan)/.test(kind)) return
     taken(t)
     if (kind === 'agent_message_chunk') {
@@ -183,7 +210,18 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     }
     const id = String(u.toolCallId)
     const over = u.status === 'completed' || u.status === 'failed'
-    if (kind === 'tool_call') begin(t, u) // also one that is over already
+    const call = { ...t.calls.get(id), ...u }
+    t.calls.set(id, call)
+    if (kind === 'tool_call') begin(t, call) // also one that is over already
+    if ((u.status === 'completed' || u.status === 'in_progress') && !t.allowed.has(id) && a.asksFirst?.(call)) {
+      // it acts without the yes it is to wait for: nothing it says of itself counts any more
+      begin(t, call)
+      endTurn('failed', { why: 'unasked' })
+      wire?.close()
+      out.end()
+      void jobs.end().finally(stop)
+      return
+    }
     if (over && t.steps.delete(id)) {
       if (u.status === 'completed' && a.answered(u)) t.answered = true
       say('user', [{ type: 'tool_result', tool_use_id: id, is_error: u.status === 'failed', content: '' }])
@@ -204,12 +242,14 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     if (method !== 'session/request_permission' || !t || t.stopped || p.sessionId !== sessionId)
       throw new Error('not allowed')
     taken(t)
-    const answer = a.answer(obj(p.toolCall))
     const call = obj(p.toolCall)
-    if (answer === 'yes') {
+    const answer = a.answer(call)
+    const yes = () => {
+      t.allowed.add(String(call.toolCallId))
       begin(t, call) // it can go on without another word
       return choose(p.options, true)
     }
+    if (answer === 'yes') return yes()
     if ('no' in answer) {
       t.refused.push(answer.no)
       return choose(p.options, false)
@@ -223,9 +263,7 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     try {
       const got = await askCard(o.asks, t.asks.signal, answer.card, { agent: a.id, reason: answer.reason })
       if (!got.yes) t.refused.push(got.message && got.message !== DECLINED_MESSAGE ? got.message : OWNER_NO)
-      const yes = got.yes && turn === t && !t.stopped
-      if (yes) begin(t, call)
-      return choose(p.options, yes)
+      return got.yes && turn === t && !t.stopped ? yes() : choose(p.options, false)
     } catch {
       return choose(p.options, false)
     } finally {
@@ -235,7 +273,11 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
   }
 
   /** One `session/prompt`. The turn is over when all of them are answered. */
-  const prompt = async (t: Turn, ms: Message[], text = ms.map((m) => m.text).join('\n\n')): Promise<void> => {
+  const prompt = async (
+    t: Turn,
+    ms: Message[],
+    text = noCommand(ms.map((m) => m.text).join('\n\n')),
+  ): Promise<void> => {
     if (!wire) return
     t.open++
     t.sent.push(...ms.map((m) => m.uuid))
@@ -248,7 +290,10 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
       if (out) a.signedOut()
       if (turn !== t) return
       if (first || out || ms.length === 0)
-        return endTurn('failed', out ? { why: 'signed_out' } : a.stopOf({ error: (e as Error).message }))
+        return endTurn(
+          'failed',
+          out ? { why: 'signed_out' } : a.stopOf({ error: (e as Error).message, data: (e as WireError).data }),
+        )
       // it did not go into this turn: it gets one of its own
       const back = ms.filter((m) => t.sent.includes(m.uuid))
       t.sent = t.sent.filter((id) => !back.some((m) => m.uuid === id))
@@ -328,8 +373,6 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
       },
     })
     wire = w
-    const hello = obj(await w.request('initialize', CLIENT))
-    if (hello.protocolVersion !== 1) throw new Error('the agent speaks another version of ACP')
     const { command, args, env } = o.talosTools
     const server = {
       ...{ name: 'talos-app', command, args },
@@ -339,13 +382,14 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
     let resumed = o.savedId !== null
     let got: Json = {}
     try {
+      await hello(w, a.signIn?.bind(a))
       if (o.savedId !== null)
         got = await w
           .request('session/resume', { sessionId: o.savedId, ...about })
           .then(obj)
           .catch((e: WireError) => {
             // only a conversation the agent does not have starts anew; any other failure is a failed start, which keeps it
-            if (e.code !== NOT_FOUND) throw e
+            if (e.code !== NOT_FOUND && !a.gone?.(e)) throw e
             resumed = false
             return {}
           })

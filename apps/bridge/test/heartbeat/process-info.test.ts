@@ -1,10 +1,10 @@
 // HB L7: reading a source's start time with `ps` must not stop the bridge's event loop. A fake `ps` that takes a while stands in
 // for a slow machine; the real `ps` is used for the answer shapes.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { runSource } from '../../src/heartbeat/spawn.ts'
 
 const realPath = process.env.PATH
@@ -19,8 +19,7 @@ function fakePs(body: string) {
   const d = mkdtempSync(join(tmpdir(), 'ps-'))
   dirs.push(d)
   mkdirSync(join(d, 'bin'))
-  writeFileSync(join(d, 'bin', 'ps'), `#!/bin/sh\n${body}\n`)
-  chmodSync(join(d, 'bin', 'ps'), 0o755)
+  fakeProgram(join(d, 'bin', 'ps'), `#!/bin/sh\n${body}\n`)
   process.env.PATH = `${join(d, 'bin')}:${realPath}`
 }
 

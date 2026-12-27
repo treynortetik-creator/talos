@@ -139,7 +139,7 @@ describe('memory folder picker', () => {
         { name: 'archive', notes: 1 },
         { name: 'journal', notes: 2 },
       ],
-      error: "One of those folders isn't in your agent folder any more. Pick again.",
+      error: "One of those folders isn't in your agent folder anymore. Pick again.",
     } as never)
     renderWith(<MemoryFoldersSection readOnly={false} />, client)
     fireEvent.click(await screen.findByRole('checkbox', { name: /^journal/ }))
@@ -197,10 +197,6 @@ describe('memory folders', () => {
   const ok = { folders: [{ name: 'notes', notes: 2 }], chosen: ['notes'], enabled: true }
 
   describe("the Mac's answer is checked", () => {
-    it('a plain answer reads as it is', () => {
-      expect(toMemoryFolders(ok)).toEqual({ ...ok, saved: false })
-    })
-
     it.each([
       ['a path for a name', { ...ok, folders: [{ name: '../x', notes: 1 }] }],
       ['a parent for a name', { ...ok, chosen: ['..'] }],

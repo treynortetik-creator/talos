@@ -177,7 +177,7 @@ Rules as built:
 - **Parked means gone**: `parked` waits for the whole process group, with SIGKILL after the grace, so a child that ignored
   SIGTERM can't outlive it; a crash kills what's left of the group too.
 - **An unknown is a no-op.** A tmux read that fails is not an empty screen, a quiet pane or a dead worker: nothing is
-  typed, signalled, killed, started or marked failed on it, and the next tick looks again. A worker is gone only when tmux
+  typed, signaled, killed, started or marked failed on it, and the next tick looks again. A worker is gone only when tmux
   says so (`can't find session`, `no server running`, or no socket at all), when its pane's pid isn't the worker's (pane ids
   restart with a new tmux server), or when the kernel says its group is empty. Unknown busy counts as busy. A failed
   `capture-pane` or `list-clients` means no typing. A failed read during adopt keeps the worker as the file has it and
@@ -290,10 +290,10 @@ Args: `thread_id`, `type` (`TASK`, `RESULT`, `BLOCK`), `text` (100 words at most
 - Main sends a `TASK` only, to a thread whose session is dedicated; a shared thread answers "That thread has no lead."
 - A lead hands off to main: its `thread_id` is its own thread (the worker thread lock). The one other way is a `TASK` to the thread the owner linked as its destination (`to_thread_id`). It answers with `RESULT` or `BLOCK`, or sends a `TASK` for a request outside its lane.
 - Every hand-off is a system row in the lead's thread written by the live bridge. The label ("Talos → Trip lead: TASK") is the row's `handoff` field, drawn apart from the body, so the body can't imitate it. The row's id comes from the hand-off id, so it is never posted twice.
-- The text is run through `sanitizeExternal` and made one line when it is recorded, like every other non-owner text: wrapper and `<channel>` look-alikes, special tokens and invisible characters are neutralised before the thread, the lead or main see it.
+- The text is run through `sanitizeExternal` and made one line when it is recorded, like every other non-owner text: wrapper and `<channel>` look-alikes, special tokens and invisible characters are neutralized before the thread, the lead or main see it.
 - The receiver gets `kind=handoff trust=agent`, never `owner`. A lead reads it with `read_inbound`; a parked lead is woken by the usual wake file. A hand-off has no deadline and no fallback to main while it waits. Main receives a lead's hand-off on the next poll tick. Delivery is three remembered steps (row posted, route added, delivered), so a crash or failure between them resumes without a double post.
 - A hand-off is an agent's word, not the owner's: one recorded after the owner spoke cancels the owner's words for every owner-asked check (`config_propose`, schedule origin), like a share does.
-- A TASK the lead has not claimed in 15 minutes (it would not start, a wake is held, it needs the Mac, it is crash-looping) comes back to main as a plain "The Trip lead didn't pick this up (TASK "<first words>"): <reason>" row and note (labelled as from the bridge, "Talos (the bridge)"; with a warm lead the reason is just "not picked up within 15 minutes"), and its slot is freed. A thread switched back to shared does the same for its pending TASK.
+- A TASK the lead has not claimed in 15 minutes (it would not start, a wake is held, it needs the Mac, it is crash-looping) comes back to main as a plain "The Trip lead didn't pick this up (TASK "<first words>"): <reason>" row and note (labeled as from the bridge, "Talos (the bridge)"; with a warm lead the reason is just "not picked up within 15 minutes"), and its slot is freed. A thread switched back to shared does the same for its pending TASK.
 - Past 20 a day each way per lead the hand-off still goes through and the answer carries a warning. Each TASK gets a job number for its lead. At most 3 open TASKs per lead; one older than 24 h no longer counts but stays open until the lead's `RESULT`/`BLOCK` or until the thread goes back to shared. A `RESULT`/`BLOCK` with `task` set closes that job only; without it, the oldest open one. A reply or card in the thread closes nothing. A hand-off is retried until delivered, however late.
 - A lead's `RESULT`/`BLOCK` counts as its answer, so a session that ends after it gets no "stopped before it answered" row.
 
@@ -442,7 +442,7 @@ on it.
 **MCP servers: one allow list.** `session_opts.mcp_allow` is a list of server names as Claude Code knows them (`github`,
 `plugin:zoom:zoom-mcp`), up to 32, each up to 80 characters, no commas, no repeats, no control, bidi or zero-width characters.
 
-**No list is today's behaviour** (the session gets whatever Claude Code gives it). **A list, even an empty one, means only
+**No list is today's behavior** (the session gets whatever Claude Code gives it). **A list, even an empty one, means only
 those**, plus `talos-app`, which a thread always has and which need not be named. A value that cannot be read (a list of the
 wrong shape, or a `session_opts` that is not an object) is read as the empty list, never as no list. The sheet has a "Limit MCP
 servers" switch and a list to edit; `lead init --mcp a,b` writes the list (`--mcp ""` clears it; an empty one without `--mcp`,
@@ -464,7 +464,7 @@ thread is told how to fix it. A channel plugin, a connector, or a browser server
 servers are not on the list is switched off for the session. A listed server that exists nowhere is skipped, and
 the thread is told once which ones. No value from a definition (an `env` secret, a header) is ever printed, logged or sent in a
 notice. **A claude.ai connector cannot be on any thread's list**, nor `claude-in-chrome` and `computer-use`: the launch switches them off and denies them.
-_What cannot be turned off per session:_ servers a managed (organisation) settings file forces on, force-enabled plugins, and the
+_What cannot be turned off per session:_ servers a managed (organization) settings file forces on, force-enabled plugins, and the
 Claude desktop app's own local and SSH connectors.
 `lead init <thread> --remove-stopgap` takes out the denies an earlier version of `lead init` wrote for the list; `lead check` lists them.
 
@@ -630,7 +630,7 @@ itself, `wake_me`, and stops: its session can then be parked, so a long wait hol
 A thread session's Claude Code pane can stop on a dialog only the owner may answer. The owner answers with a tap, on the iPhone, the web app or the Mac app, instead of in Terminals. **In scope:** folder trust (`trust`), MCP
 server consent (`mcp_consent`), login (`login`), a tool permission, the agent's own question, the usage-limit screen, and on the Mac a numbered menu nobody names.
 
-**Not in scope:** any other dialog Talos does not recognise; it keeps a thread line that says where to answer. There is no
+**Not in scope:** any other dialog Talos does not recognize; it keeps a thread line that says where to answer. There is no
 Face ID or step-up: the tap is the approval. The first answer wins; every other face shows "Answered on <device>".
 
 **The tool permission and the agent's own question** (`PaneSelect`; kinds `tool_permission` and `agent_question`). A partial or garbled screen gets no card.
@@ -652,7 +652,7 @@ Face ID or step-up: the tap is the approval. The first answer wins; every other 
   - A mismatch, a person typing or a key not seen to take stops everything after it: the result is `partial`, reason `tabs`, and nothing was submitted.
   - Checkbox questions, cut tab names, an ask already partly answered and Main without tmux stay at the Mac.
 
-**A menu with no reader of its own (Mac).** A numbered select menu that no reader above recognises, and that
+**A menu with no reader of its own (Mac).** A numbered select menu that no reader above recognizes, and that
 is read whole, becomes a card of kind `generic_select` (`PaneGeneric.swift`), for a thread session and for Main. The card shows the menu's own text as read and one button per row.
 
 - **Left at the Mac** (the thread gets the line), because a digit cannot safely answer what the card would show: anything not read whole, anything under an option, hidden, drawn or cut text, checkboxes and tabs, a list that goes on,
@@ -699,7 +699,7 @@ box, then Enter). Only the owner's own tap answers it. Every other key sender ch
 No real capture of the menu exists yet: the match is built from the CLI's own strings; how to take one safely: `docs/CAPTURE-USAGE-LIMIT.md`.
 The session is `needs_you` with kind `usage limit` while it is up. A thread's line is the fallback, at most one an hour, and never sent when the bridge made a card.
 
-On Linux every key Talos sends goes through `TmuxPtyHost`, which reads the coloured pane first and allows the key only for what the sender
+On Linux every key Talos sends goes through `TmuxPtyHost`, which reads the colored pane first and allows the key only for what the sender
 states it means to press (`key-guard.ts`, an allowlist). What it reads is the screen, and the screen can be drawn by anything that prints there: same-uid code or a hostile `--settings` is outside
 what the guard can tell apart (SECURITY.md).
 
@@ -837,7 +837,7 @@ card is the "Open on the Mac" card of "Needs-you prompts".
   supervisor starts a login only while that file is fresh. Otherwise nothing starts and the thread line says where to sign in.
 - **No browser, and not during setup.** Nobody pressed anything, so the supervisor's `claude auth login` gets `BROWSER=/usr/bin/true`
   and opens no page on the computer. While somebody is in the Mac app's setup (`setup-in-progress`, and not `setup-dismissed`)
-  the supervisor starts no login at all: setup has its own sign-in step. The phone card is for afterwards, also when setup was
+  the supervisor starts no login at all: setup has its own sign-in step. The phone card is for afterward, also when setup was
   closed before its end.
 - **The thread line.** While a phone can take a code, the supervisor holds the signed-out line for up to 30 seconds. It names the
   card only once the bridge says (`posted` in `signin-app.json`) that the card for the waiting link has gone out; otherwise it

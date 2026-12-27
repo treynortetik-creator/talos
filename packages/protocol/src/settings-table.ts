@@ -197,7 +197,7 @@ export const SETTINGS_TABLE = defineSettingsTable({
             : ''
         const more = [
           t.icon ? `icon ${t.icon}` : '',
-          t.color ? `colour ${t.color}` : '',
+          t.color ? `color ${t.color}` : '',
           t.parent ? `under ${t.parent}` : '',
           t.session === 'dedicated' ? 'own session' : '',
           t.session_opts?.cwd
@@ -623,7 +623,7 @@ export const SETTINGS_TABLE = defineSettingsTable({
     agent: true,
     risk: 'high',
     agentRule: {
-      label: 'Colour theme',
+      label: 'Color theme',
       phrase: 'the app theme',
       hint: 'a whole custom theme object, see the talos-theme skill: only the allowed tokens, typed values and readable contrast; applied at once when the owner asked for it, else a card with a preview',
       value: ThemeValue,

@@ -84,6 +84,8 @@ export const TOO_LONG_AGENT_CHANGE =
 const RECENT_RELAY_MS = 15_000
 /** How long a channel request is remembered in `seen`: far longer than any card send can wait (an 8 s ack plus the HTTP fallback), so a held send never loses its own entry. */
 const SEEN_KEEP_MS = 120_000
+/** What the app reads as the reason when nobody answered in time. */
+const timedOut = (p: Pending): string => (p.askAgain ? 'timeout_ask_again' : 'timeout')
 const ID_LETTERS = 'abcdefghijkmnopqrstuvwxyz' // a-z without `l`, like PermissionRequestId
 
 export class PermissionRelay {
@@ -521,6 +523,17 @@ export class PermissionRelay {
     if (p) this.drop(cardId, p.requestId, 'card_gone')
   }
 
+  /**
+   * The bridge's look at expiry found the card past its time before the timer of `runHook` fired: a Mac that slept. It ends as that timer
+   * would end it. The reason for the app; undefined: no session waits on this card.
+   */
+  onCardRanOut(cardId: string): string | undefined {
+    const p = this.pending.get(cardId)
+    if (!p?.hook) return undefined
+    this.drop(cardId, p.requestId, 'timeout')
+    return timedOut(p)
+  }
+
   private drop(cardId: string, requestId: string, reason = 'closed') {
     const gone = this.pending.get(cardId)
     this.pending.delete(cardId)
@@ -563,7 +576,7 @@ export class PermissionRelay {
     const { ctx } = this
     const p = this.pending.get(row.id)
     if (p) this.drop(row.id, p.requestId, reason)
-    const told = reason === 'timeout' && p?.askAgain ? 'timeout_ask_again' : reason
+    const told = reason === 'timeout' && p ? timedOut(p) : reason
     if (!ctx.ledger.expire(row.id)) return
     ctx.expiry?.cancel(row.id)
     ctx.transport

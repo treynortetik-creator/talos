@@ -3,9 +3,10 @@
 // verb passes the one check, `due` (which writes Chronos's own beat) and `session-beat` included. A root that is set but empty, blank,
 // relative or `/` refuses everything. With no TALOS_TEST_ROOT at all nothing changes: that is production.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ownProgram } from '@talos-app/testkit'
 import type { BridgeEnv } from '../../src/config.ts'
 import { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
 import { discover } from '../../src/schedules/discovery.ts'
@@ -35,10 +36,9 @@ function fakeChronos(where: string): { bin: string; ran: string } {
   mkdirSync(join(where, 'bin'), { recursive: true })
   const bin = join(where, 'bin', 'chronos')
   const ran = join(where, 'ran')
-  writeFileSync(
+  ownProgram(
     bin,
     `#!/bin/sh\necho "$@" >> '${ran}'\ncase "$1 $2" in\n  "api version") echo '${VERSION}' ;;\n  "version "*) echo 'chronos 0.5.1' ;;\n  *) echo '{}' ;;\nesac\n`,
-    { mode: 0o755 },
   )
   return { bin, ran }
 }

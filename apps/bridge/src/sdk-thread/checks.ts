@@ -18,6 +18,9 @@ export const billingSettingLine = (names: string[], session: 'thread' | 'main' =
     const target = session === 'main' ? 'Main' : 'this thread'
     return `Talos could not verify the Claude settings for ${target} (${names.join(', ')}). Check those settings before starting again.`
   }
+  // a company's rule: the owner can't take it out, so only the company can help (#2507)
+  if (names.length > 0 && names.every((name) => name.startsWith('managed: ')))
+    return `Your company's rules for Claude set a key or provider that Talos can't use (${names.join(', ')}), so ${session === 'main' ? 'Main' : 'this thread'} did not start. Ask your IT team.`
   const setting = `A key or provider setting in your Claude settings (${names.join(', ')})`
   return session === 'main'
     ? `${setting} would bill Main per token, so remove it before starting Main.`
@@ -61,7 +64,7 @@ function settingsPathAbsent(path: string): boolean {
 }
 
 /** The names of billing settings or a description of an invalid document, with no values. `null`: the text is not JSON at all. */
-function namesIn(text: string): string[] | null {
+export function billingNames(text: string): string[] | null {
   let s: unknown
   try {
     s = JSON.parse(text.replace(/^\uFEFF/, ''))
@@ -103,7 +106,7 @@ export function loadedBillingSettings(o: {
   const read = o.readFile ?? ((path) => smallText(path, SDK_SETTINGS_MAX_BYTES))
   const out: string[] = []
   const add = (label: string, text: string, file?: string) => {
-    const names = namesIn(text)
+    const names = billingNames(text)
     if (names === null) {
       if (o.unparsed) o.unparsed.push(file ?? 'the settings given to the session')
       else out.push(`${label}: invalid settings JSON`)
@@ -197,7 +200,7 @@ export type AccountProblemCode =
   | 'not the claude.ai login'
   | 'not a paid plan'
 
-const SUBSCRIPTION = 'Talos runs on a Claude Pro or Max subscription.'
+const SUBSCRIPTION = 'Talos runs on a paid Claude plan: Pro, Max, Team or Enterprise.'
 const LOGIN = 'run `claude auth login`'
 
 /** How the owner signs in on this computer, inside a sentence. `menu` false: the Mac app's Sign in to Claude… would do nothing here. */
@@ -210,7 +213,7 @@ export const signInWay = (menu = true): string =>
 
 /** For a signed-in account without the plan: the app starts no new sign-in then, so only the command does. */
 const otherAccount = (): string => {
-  const get = 'Get Claude Pro or Max for this account'
+  const get = 'Get a paid Claude plan for this account'
   return say({
     mac: `${get}, or sign in with an account that has it: ${LOGIN} in Terminal. Then try again.`,
     linux: `${get}, or sign in with an account that has it: ${LOGIN} on this computer. Then try again.`,
@@ -223,7 +226,7 @@ const accountSentences = (): Record<AccountProblemCode, string> => ({
   'no account report': `${SUBSCRIPTION} Talos could not read which Claude account this computer is using, so it won't start. Try again. If that does not help, ${signInWay()}.`,
   'not a first-party login': `${SUBSCRIPTION} This computer's Claude is using another provider or a custom endpoint, so Talos won't start. Remove the provider setting (for example CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or ANTHROPIC_BASE_URL), then try again.`,
   'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key saved in Claude's own settings, which costs extra on top of your plan, so Talos won't start. Ask whoever set it up to take it out, then try again.`,
-  'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. To sign in with your Pro or Max account, ${signInWay()}.`,
+  'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. To sign in with the account that has your plan, ${signInWay()}.`,
   'not the claude.ai login': `${SUBSCRIPTION} This computer's Claude is signed in some other way than a claude.ai account, so Talos won't start. Remove ANTHROPIC_AUTH_TOKEN and any other token setting, then ${signInWay()}.`,
   'not a paid plan': `${SUBSCRIPTION} This computer's Claude is on a free or API plan, so Talos won't start. ${otherAccount()}`,
 })

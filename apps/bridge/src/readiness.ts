@@ -5,8 +5,10 @@ import { parseArgs, promisify } from 'node:util'
 import { CLAUDE_CODE_MIN_VERSION, type MainStatus } from '@talos-app/protocol'
 import { readInstallStatus } from './claude-install-status.ts'
 import type { CliIO } from './cli-main.ts'
+import { companyRule } from './company-rules.ts'
 import type { BridgeEnv } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
+import { readMcpEntry } from './mcp-config.ts'
 import { accountReport, type ProbeQuery, probeAccount } from './readiness-account.ts'
 import { olderVersion } from './sdk-thread/checks.ts'
 import { readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
@@ -82,10 +84,22 @@ export async function readLaunchReadiness(
   const claude = await versionFacts(launch)
   const status = readJsonFile<MainStatus>(join(env.home, SUPERVISOR_FILES.status))
   const account = path ? await probeAccount(path, launchEnv, query, main?.agentDir) : accountReport()
+  // A company rule that would stop Talos comes before the account's own problem (a signed-out Claude is asked to sign in first)
+  const rule =
+    account.signedIn === false
+      ? null
+      : await companyRule({
+          env: launchEnv,
+          cwd: main?.agentDir ?? env.home,
+          how:
+            main?.runtime === 'cli'
+              ? { via: 'folder', server: readMcpEntry(main.agentDir) as { command?: string } | undefined }
+              : { via: 'inside' },
+        })
   return {
     // `install` is the last `talos-app claude install` (null when there is none, or it is older than 30 minutes)
     claude: { ...claude, install: readInstallStatus(env.home) },
-    account,
+    account: rule ? { ...account, problem: rule } : account,
     ...(main?.runtime === 'sdk' && status?.phase === 'running' && status.note === MAIN_CONNECTION_WARNING
       ? { connectionWarning: MAIN_CONNECTION_WARNING }
       : {}),

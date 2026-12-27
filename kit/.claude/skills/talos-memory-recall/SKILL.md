@@ -12,7 +12,7 @@ Two tools, one decision: **do you know the exact word, or only the idea?**
 | a name, an ID, a quoted phrase, a file name | `scripts/wiki-search.sh "<term>"` | exact; tries case, kebab/space and plural variants; says whether the search ran |
 | a question, a topic, "what did we decide about..." | `python3 scripts/recall.py "<question>"` | fuzzy; lexical search plus (if installed) semantic search, fused and ranked |
 | several questions at once | `python3 scripts/recall.py --batch "q1" "q2" "q3"` | one process, JSON out |
-| a connected neighbourhood | `python3 scripts/recall.py "<q>" --expand`, then open the `[[links]]` 2-3 deep | answers usually live across linked notes |
+| a connected neighborhood | `python3 scripts/recall.py "<q>" --expand`, then open the `[[links]]` 2-3 deep | answers usually live across linked notes |
 
 ## Read the first line of the output
 

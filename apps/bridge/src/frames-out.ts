@@ -238,6 +238,12 @@ export const historyPageFrame = (
   },
 ): Of<'history.page'> => ({ ...env(now), type: 'history.page', ...a })
 
+/** Which lists there are, and the one that changed, and the next schedules (widgets/service.ts). */
+export const widgetStateFrame = (
+  now: number,
+  news: Pick<Of<'widget.state'>, 'ids' | 'widget' | 'runs'>,
+): Of<'widget.state'> => ({ ...env(now), type: 'widget.state', ...news })
+
 /** The answers to the signed v2 reads: routed by request_id, never stored. */
 type ReadAnswer =
   | 'search.results'
@@ -261,6 +267,7 @@ type ReadAnswer =
   | 'memory.folders_result'
   | 'mcp_added.result'
   | 'waiting.result'
+  | 'widget.result'
   | 'nyx.read_result'
   | 'agent.signin_result'
   | 'voice.local_result'

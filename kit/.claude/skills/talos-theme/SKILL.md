@@ -1,6 +1,6 @@
 ---
 name: talos-theme
-description: Draft a colour theme for the owner's app and propose it. Use only when the owner asks to change how the app looks (colours). When the owner asked for it, the bridge applies it at once and tells them how to undo it; otherwise they preview it on a card.
+description: Draft a color theme for the owner's app and propose it. Use only when the owner asks to change how the app looks (colors). When the owner asked for it, the bridge applies it at once and tells them how to undo it; otherwise they preview it on a card.
 ---
 
 # Draft a theme
@@ -10,20 +10,20 @@ changes nothing in the app. To show it to the owner, call `config_propose` with 
 value, in the thread the owner asked in. The bridge checks it. When the owner asked for the change (and has not locked their
 settings), the bridge applies it straight away and posts what changed and how to undo it, including "say 'reset the theme'":
 tell them it is on and that they can ask you to reset it if anything is hard to read (you run `talos-app theme reset`).
-Otherwise the owner sees a preview card (a thread, the composer and a card in your colours) with **Apply** and **Keep
+Otherwise the owner sees a preview card (a thread, the composer and a card in your colors) with **Apply** and **Keep
 current**: tell them to tap Apply, and do not say it is applied until the card says Saved.
 
-A theme changes colours only. The fonts, text sizes, corner roundness and the logo never change, whatever the theme.
+A theme changes colors only. The fonts, text sizes, corner roundness and the logo never change, whatever the theme.
 
 ## The shape (every key is required, nothing else is allowed)
 
 ```
 { "name": "sunset",                       // lowercase letters, digits, dashes, up to 32
-  "light": { <colour tokens> }, "dark": { <colour tokens> } }
+  "light": { <color tokens> }, "dark": { <color tokens> } }
 ```
 
-- Colours are `#rrggbb` only. No names, no `rgb()`, no `var()`, no `url()`, no other text.
-- Colour tokens, in both `light` and `dark`: --bg --surface --surface-2 --line --text --text-2 --accent --on-accent
+- Colors are `#rrggbb` only. No names, no `rgb()`, no `var()`, no `url()`, no other text.
+- Color tokens, in both `light` and `dark`: --bg --surface --surface-2 --line --text --text-2 --accent --on-accent
   --accent-text --glow --tint --ok --warn --danger --info --focus --meander-ink --wave --figure-bg --chrome --on-chrome
   --on-chrome-2 --chrome-line --chrome-hover --chrome-active --chrome-accent-text --figure-text --figure-text-2
   --figure-accent-text --frieze-warn --figure-surface --figure-surface-2 --figure-line --figure-ok --figure-danger
@@ -32,7 +32,7 @@ A theme changes colours only. The fonts, text sizes, corner roundness and the lo
 ## Contrast rule
 
 Text on its background needs 4.5:1 in both modes (for example --text on --bg and --surface, --text-2 on --bg,
---on-accent on --accent, --on-chrome on --chrome, --figure-text on --figure-bg, the status colours on --bg). Focus
+--on-accent on --accent, --on-chrome on --chrome, --figure-text on --figure-bg, the status colors on --bg). Focus
 rings, waves and the meander need 3:1. If the bridge refuses the draft it lists every bad key and every low pair: fix those
 and propose again. Pick a light background with dark text and a dark one with light text, and check the pairs yourself.
 

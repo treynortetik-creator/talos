@@ -474,7 +474,7 @@ describe('the kit hook forms, old and new', () => {
 describe('R2-1: every form hookCommand has written', () => {
   const deny = `printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
   const cache = 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'
-  /** Each form as its commit wrote it (b549c9851, 6e013ee61, 8955b282e, 9578781fb, 9aaf8a68f, 5c7a36bc3), over the quoted paths. */
+  /** The older forms as their commits wrote them (b549c9851, 6e013ee61, 8955b282e, 9578781fb, 9aaf8a68f, 5c7a36bc3), over the quoted paths. */
   const forms = (bun: string, checkout: string, rules: string, sha: string) => {
     const b = JSON.stringify(bun)
     const cli = JSON.stringify(join(checkout, 'apps', 'bridge', 'src', 'cli.ts'))

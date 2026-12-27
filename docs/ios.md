@@ -17,7 +17,7 @@ The iPhone app is a Capacitor shell around the Talos web app (`apps/mobile`). It
 ## What you need
 
 - Xcode, `xcodegen` (`brew install xcodegen`), `pnpm`.
-- Your Apple Team ID and a bundle id that is yours alone (the share extension becomes `<id>.share`).
+- Your Apple Team ID and a bundle id that is yours alone (the extensions become `<id>.share`, `<id>.push`, `<id>.follow` and `<id>.home`).
 - Your relay's address (`https://...`), no path.
 - For TestFlight (paid program): an App Store Connect API key (Users and Access, Integrations). You get a `.p8` file, a Key ID and an Issuer ID. Keep the `.p8` outside this repo.
 - For TestFlight, an app record for your `TALOS_BUNDLE_ID` in App Store Connect (My Apps, New App), created once. Without it the upload step fails after a full build. The share extension (`<id>.share`) needs no record of its own.
@@ -94,7 +94,7 @@ Every build:
 
 When that part changed, or on a new phone:
 
-- **Pairing.** Phone and Mac show the same four words; `y` opens the app, `N` says your Mac refused. Afterwards, take the phone out in your devices: the next Approve from a notification is refused.
+- **Pairing.** Phone and Mac show the same four words; `y` opens the app, `N` says your Mac refused. Afterward, take the phone out in your devices: the next Approve from a notification is refused.
 - **Two Macs on one phone.** Your Macs opens, a tap changes the Mac, and a notification from the other Mac opens on that one. Not tried on a real iPhone yet: "Switch Mac" in its own strip at the top, and Your Macs from the app's icon.
 - **Largest text size, light and dark.** Nothing is cut off, and the message box stays clear of the home bar.
 
@@ -111,7 +111,7 @@ Needs Xcode, `xcodegen`, `pnpm` and `node`. No Apple ID or signing: it is a simu
 a warm machine, and it needs a desktop session for the simulator); `scripts/testflight.sh` says to run it first.
 
 - **What it checks.** + opens exactly one menu (Photo library, Camera, Files) and no iOS sheet; the photo picker returns two selected
-  images as two attachments; the document picker has no Photos source and returns the seeded file; cancelling either picker leaves
+  images as two attachments; the document picker has no Photos source and returns the seeded file; canceling either picker leaves
   the plus button working and the box typing; the Camera button exists (a simulator has no camera, so it is not tapped through).
 - The script puts `apps/mobile/ios/App/App/capacitor.config.json` (gitignored) back as it found it, so a later real build is not
   left pointing at the fixture.

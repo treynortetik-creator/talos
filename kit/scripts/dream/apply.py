@@ -304,7 +304,7 @@ def _main(argv, lock):
     for v in ver:
         j = jm.get(v["id"])
         if not j or str(j.get("decision", "")).lower() != "accept":
-            rejected.append({"id": v["id"], "type": v["type"], "reason": (j or {}).get("reason", "no judgement")})
+            rejected.append({"id": v["id"], "type": v["type"], "reason": (j or {}).get("reason", "no judgment")})
             continue
         if v["type"] != "link":
             why_held = stale_gate(v)

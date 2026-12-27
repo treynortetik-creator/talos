@@ -147,6 +147,6 @@ Talos is its own app, written from scratch. It is not a fork of T3 Code.
 
 Some parts do come from [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT): code that runs Claude, handles permissions, reads usage limits and shows MCP servers was copied or adapted from it, and many features follow its design. Every such file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
 
-## Licence
+## License
 
-MIT, see [`LICENSE`](LICENSE). Code from others keeps its own licences ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+MIT, see [`LICENSE`](LICENSE). Code from others keeps its own licenses ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).

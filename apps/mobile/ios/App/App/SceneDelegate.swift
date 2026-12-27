@@ -55,6 +55,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func openFollowLink(_ contexts: Set<UIOpenURLContext>) -> Bool {
         guard contexts.contains(where: { $0.url.scheme == FollowCore.linkScheme }) else { return false }
         lastFollowLinkAt = Date()
+        // the widget Talos on the Home Screen names the pairing itself: only one this phone holds opens, then the thread
+        if let home = contexts.lazy.compactMap({ FollowCore.parse(homeLink: $0.url) }).first {
+            MainActor.assumeIsolated {
+                guard MacSwitcher.openMac(keyId: home.keyId) else { return MacSwitcher.presentFromRoot() }
+                if let path = home.ref.flatMap(FollowCore.path(forRef:)) {
+                    TalosPushCenter.shared.tapped(["action": "open", "navigate": path], from: home.keyId)
+                }
+            }
+            return true
+        }
         MainActor.assumeIsolated {
             let tap = contexts.lazy.compactMap { FollowCore.parse(link: $0.url) }.first
             if let tap, let keyId = FollowMarks(store: UserDefaultsMarkStore()).keyId(forMark: tap.mark), MacSwitcher.openMac(keyId: keyId) {

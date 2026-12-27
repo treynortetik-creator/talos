@@ -61,7 +61,7 @@ export function appearanceChoices(now: AppearanceNow): AppearanceChoice[] {
     })),
     ...stock.map((value) => ({
       id: `look-stock-${value}`,
-      label: `Colour theme: ${stockThemeLabel(value)}`,
+      label: `Color theme: ${stockThemeLabel(value)}`,
       page: 'theme' as const,
       set: { what: 'stockTheme', value } as AppearanceSet,
       current: now.stockTheme === value,

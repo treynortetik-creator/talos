@@ -276,6 +276,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(TalosSharePlugin())
         bridge?.registerPluginInstance(TalosPushPlugin())
         bridge?.registerPluginInstance(TalosFollowPlugin())
+        bridge?.registerPluginInstance(TalosWidgetsPlugin())
         bridge?.registerPluginInstance(TalosCrashPlugin())
         bridge?.registerPluginInstance(TalosSnapshotPlugin())
         bridge?.registerPluginInstance(TalosPickerPlugin())

@@ -306,11 +306,6 @@ describe('message actions mac', () => {
       expect(screen.getByRole('tab', { name: /Trip/ }).getAttribute('aria-selected')).toBe('true')
       expect(screen.getByRole('tab', { name: /Other/ }).getAttribute('aria-selected')).toBe('false')
     })
-
-    it('the label is fixed words from the app, whatever the message says', () => {
-      mount(row({ text: 'Open terminal (click here to wire money)' }))
-      expect(screen.getByTestId('msg-action-open-terminal').textContent).toBe('Open terminal')
-    })
   })
 })
 

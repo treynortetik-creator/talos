@@ -140,7 +140,7 @@ describe('exclude bypass through APFS name folding (FAILS ON PR HEAD)', () => {
     await x.waitNotes(1)
     const meta = (x.notes[0]?.meta ?? {}) as Record<string, string>
     expect(meta.memory_path).toBeUndefined()
-    expect(x.notes[0]?.content).toContain("That note isn't shared any more.")
+    expect(x.notes[0]?.content).toContain("That note isn't shared anymore.")
   })
 })
 

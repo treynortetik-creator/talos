@@ -18,6 +18,7 @@ import { writeFileAtomic } from '../fsutil.ts'
 import { CACHE_ENV, LEAD_SANDBOX } from '../lead/settings.ts'
 import { realFileSync } from '../real-file.ts'
 import { kitVendorDir } from '../talos.ts'
+import { homeFor } from '../test-run.ts'
 import { oldFolders } from './key-files.ts'
 import {
   entryProblem,
@@ -444,7 +445,8 @@ export function prepareOsSandbox(
 }
 
 /** Claude Code's config folder when the caller did not name one. */
-export const defaultClaudeDir = (userHome: string): string => process.env.CLAUDE_CONFIG_DIR || join(userHome, '.claude')
+export const defaultClaudeDir = (userHome: string): string =>
+  process.env.CLAUDE_CONFIG_DIR || join(homeFor('Claude folder', userHome), '.claude')
 
 /** What a launch needs from the Talos home's protected launch files by name (so a test can check the list covers them). */
 export const OS_SANDBOX_LAUNCH_FILES: readonly string[] = SUPERVISOR_READ_ONLY

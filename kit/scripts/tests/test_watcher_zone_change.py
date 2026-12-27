@@ -123,7 +123,7 @@ class ZoneMove(unittest.TestCase):
         self.events(("b", "Anna birthday", ["DTSTART;VALUE=DATE:20261007"]))
         self.quiet("2026-10-06T14:00:00+00:00", self.NY)
         self.events()
-        self.assertIn("Cancelled: Anna birthday", self.run_at("2026-10-06T17:00:00+00:00", self.CHI)[0])
+        self.assertIn("Canceled: Anna birthday", self.run_at("2026-10-06T17:00:00+00:00", self.CHI)[0])
 
     def test_state_of_an_older_version(self):
         self.events(("b", "Anna birthday", ["DTSTART;VALUE=DATE:20261007"]), ("p", "Take pill", ["DTSTART:20261007T090000"]))
@@ -171,7 +171,7 @@ class ZoneMove(unittest.TestCase):
             self.command([{"title": "Trip", "uid": "t", "start": before}])
             self.quiet("2026-10-06T14:00:00+00:00", self.NY)
             self.command([{"title": "Trip", "uid": "t", "start": after}])
-            self.assertIn("Cancelled: Trip", self.run_at("2026-10-06T15:00:00+00:00", self.NY)[0])
+            self.assertIn("Canceled: Trip", self.run_at("2026-10-06T15:00:00+00:00", self.NY)[0])
             os.remove(self.state_file())
 
     # ---- an all-day event a command prints with an offset, midnight there or not
@@ -287,8 +287,8 @@ class ZoneMove(unittest.TestCase):
             json.dump(dict({"calendar": {"type": "command", "command": cmd}, "deadlines": False}, **cfg), f)
 
     def test_adapter_meeting_moved_to_the_same_clock_time_after_a_flight(self):
-        # an hour later than before; 13:00 in Chicago is more than 24 hours off, where a source with no ids says "Cancelled"
-        for clock, told in (("09:00", "Moved: Board call to tomorrow 09:00"), ("13:00", "Cancelled: Board call")):
+        # an hour later than before; 13:00 in Chicago is more than 24 hours off, where a source with no ids says "Canceled"
+        for clock, told in (("09:00", "Moved: Board call to tomorrow 09:00"), ("13:00", "Canceled: Board call")):
             self.ical_buddy("@@Board call", "    2026-10-07 at %s - 14:00" % clock, "@@Rent due", "    2026-10-07")
             self.quiet("2026-10-06T14:00:00+00:00", self.NY)
             out = self.run_at("2026-10-06T17:00:00+00:00", self.CHI)[0]

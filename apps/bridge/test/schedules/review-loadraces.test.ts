@@ -1,10 +1,11 @@
 // Re-review of PR #97 at 54c2cb9. Each test below FAILS at 54c2cb9 and names the finding it pins. Real bridge, real Chronos,
 // injected clock; a wrapper around `chronos` stalls one `api version`, the same way read-path.test.ts does.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ScheduleSnapshot } from '@talos-app/protocol'
+import { ownProgram } from '@talos-app/testkit'
 import {
   ChronosBox,
   draft,
@@ -42,11 +43,10 @@ function stallable(box: ChronosBox) {
   const dir = mkdtempSync(join(tmpdir(), 'talos-stall-'))
   const bin = join(dir, 'chronos')
   const flag = join(dir, 'stall-next')
-  writeFileSync(
+  ownProgram(
     bin,
     `#!/bin/sh\nif [ "$1" = api ] && [ "$2" = version ] && [ -e '${flag}' ]; then rm -f '${flag}'; exec sleep 30; fi\nexec '${box.bin}' "$@"\n`,
   )
-  chmodSync(bin, 0o755)
   return {
     bin,
     arm: () => writeFileSync(flag, ''),

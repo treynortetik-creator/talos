@@ -5,6 +5,8 @@ import { newUlid } from '@talos-app/protocol'
 import { writeAgentRequest } from './agent-recover.ts'
 import { bridgeIdentity } from './bridge-identity.ts'
 import type { BridgePaths } from './config.ts'
+import type { BridgeContext } from './context.ts'
+import type { Logger } from './log.ts'
 
 export type RestartAsk = 'asked' | 'failed'
 /** What a join's deps carry for it (TESTS: a fake that records the ask). */
@@ -18,6 +20,16 @@ export function askBridgeRestart(home: string): RestartAsk {
   } catch {
     return 'failed'
   }
+}
+
+/**
+ * The Mac's list of trusted certificates changed, and only a new process reads it. A bridge the supervisor hosts ends itself and is
+ * launched again (as in local-only.ts); one a claude started asks the way a join does.
+ */
+export function restartForCertificates(ctx: BridgeContext, log: Logger): void {
+  log.info('the trusted certificates changed: restarting this bridge to read them')
+  if (ctx.independentOfMain) process.kill(process.pid, 'SIGTERM')
+  else writeAgentRequest(ctx.paths.home, newUlid(), Date.now(), { why: "This Mac's trusted certificates changed" })
 }
 
 /**

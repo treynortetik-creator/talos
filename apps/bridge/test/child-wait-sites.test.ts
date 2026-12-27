@@ -4,10 +4,10 @@
 // for a heartbeat source's group while it still has members of the source's session: heartbeat/leftovers.ts).
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { runSource } from '../src/heartbeat/spawn.ts'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
 import { heldPipeBin, heldPipeScript, killHeldPipes } from './held-pipe.ts'
@@ -108,8 +108,7 @@ describe('the Chronos adapter', () => {
     async () => {
       const pf = pidFile()
       const bin = join(dir, 'chronos')
-      writeFileSync(bin, `#!/bin/sh\n/bin/sleep 30 & echo $! > '${pf}'; wait\n`, { mode: 0o755 })
-      // long enough on a loaded Mac for the shell to record its sleep before the timeout
+      fakeProgram(bin, `#!/bin/sh\n/bin/sleep 30 & echo $! > '${pf}'; wait\n`)
       const { r, ms } = await elapsed(() =>
         adapter(bin, 800)
           .raw(['version'])

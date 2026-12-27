@@ -39,6 +39,7 @@ export function tickOptionC(p: OptionCTickParts): void {
     (state) => ctx.transport.sendEphemeral(frames.sessionStateFrame(now, state, relayFeatureNames)),
     sdk?.session_id,
   )
+  ctx.widgets?.tick() // the owner's lists, changed by any session or a scheduled job
   r.followTick() // the Lock Screen box's picture, from the status that tick built
   // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
   const main = withSdkMainTurn(ctx.mod.liveState(), sdk)

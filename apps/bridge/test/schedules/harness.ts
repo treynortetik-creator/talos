@@ -13,7 +13,7 @@ import {
   type SchedulerAdapter,
   type ScheduleT,
 } from '@talos-app/protocol'
-import { type FakeClock, FakeScheduler, fakeClock, t, waitScale } from '@talos-app/testkit'
+import { type FakeClock, FakeScheduler, fakeClock, fakeProgram, t, waitScale } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
 import { type AdapterMeta, ChronosAdapter, exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { advanceSteps, HARNESS_START_MS, type Harness, sleep, startHarness, tempHome, waitFor } from '../helpers.ts'
@@ -102,7 +102,7 @@ async function inMemory(
     approval_required: approvalRequired,
     features: ['times', 'meta', 'memory'],
   }
-  writeFileSync(box.bin, `#!/bin/sh\necho '${JSON.stringify(version)}'\n`)
+  fakeProgram(box.bin, `#!/bin/sh\necho '${JSON.stringify(version)}'\n`)
   const wrap = (real: SchedulerAdapter): SchedulerAdapter => {
     if (!(real instanceof ChronosAdapter)) return real // discovery found none
     const meta = (real as unknown as { o: { meta?: AdapterMeta } }).o.meta

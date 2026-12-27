@@ -23,6 +23,7 @@ import { processStartTime, sameStart } from '../proc-identity.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { parseGuardConfig } from './hook.ts'
 import {
+  BUN_VARS_OFF,
   CHECKOUT,
   collectRules,
   currentBun,
@@ -66,12 +67,12 @@ type Shape = { re: RegExp; pick(m: RegExpExecArray): [string, string, string, st
 /**
  * The hook commands install has written, each read back to its bun, cli.ts, rules file and hash. Another shape is one more entry here.
  * Current: fails closed when it cannot start, and runs bun with no .env and the checkout's own bunfig.toml (`hookCommand`). Before 2026-11-27:
- * the same without those two flags and without `unset BUN_OPTIONS` (both read as ours). Before 2026-11-14: the bare command.
+ * the same without those two flags and without `unset BUN_OPTIONS` (both read as ours); up to 0.1.61 only BUN_OPTIONS was unset. Before 2026-11-14: the bare command.
  */
 const SHAPES: Shape[] = [
   {
     re: new RegExp(
-      `^\\[ -f (${Q}) \\] && \\[ -x (${Q}) \\] && \\[ -f (${Q}) \\] && \\[ -f (${Q}) \\] && (?:unset BUN_OPTIONS && )?${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec (${Q}) --no-env-file --config=(${Q}) (${Q}) guard-hook --config (${Q}) --sha ${HEX} \\|\\| printf '%s\\\\n' '${esc(GUARD_HOOK_GONE_JSON)}'$`,
+      `^\\[ -f (${Q}) \\] && \\[ -x (${Q}) \\] && \\[ -f (${Q}) \\] && \\[ -f (${Q}) \\] && (?:(?:unset BUN_OPTIONS|${esc(BUN_VARS_OFF)}) && )?${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec (${Q}) --no-env-file --config=(${Q}) (${Q}) guard-hook --config (${Q}) --sha ${HEX} \\|\\| printf '%s\\\\n' '${esc(GUARD_HOOK_GONE_JSON)}'$`,
     ),
     // the bunfig.toml is the one beside the cli.ts's `src` folder (the checkout's own), nothing else
     pick: (m) => {

@@ -67,6 +67,7 @@ import {
   writeTeePlan,
 } from './subagent-tee-install.ts'
 import { agentUnlessLocked, terminalOnly, unknownSubcommand, usageText } from './talos.ts'
+import { homeFor } from './test-run.ts'
 import { cmdTheme } from './theme-cli.ts'
 import { AnswerLostError, BridgeNotRunningError } from './transport.ts'
 import { cmdTrust } from './trust-cli.ts'
@@ -1045,7 +1046,7 @@ async function cmdInstallAskRules(env: BridgeEnv, args: string[], io: CliIO) {
   // or the Talos home is refused (the user scope is the owner's own file)
   const claudeDir = values['claude-dir']
     ? resolve(values['claude-dir'])
-    : (process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'))
+    : (process.env.CLAUDE_CONFIG_DIR ?? join(homeFor('Claude folder'), '.claude'))
   const guard =
     scope === 'project'
       ? {
@@ -1063,7 +1064,7 @@ async function cmdInstallAskRules(env: BridgeEnv, args: string[], io: CliIO) {
   }
   for (const l of describePlan(plan)) io.out(l)
   io.out(
-    'Ask rules still prompt when Claude Code runs with bypass permissions. They catch the common forms, not every spelling; edit the file afterwards to fit your work.',
+    'Ask rules still prompt when Claude Code runs with bypass permissions. They catch the common forms, not every spelling; edit the file afterward to fit your work.',
   )
   for (const l of headlessWarning([...plan.present, ...plan.added])) io.out(l)
   if (values['dry-run']) return io.out('dry run: nothing was written')

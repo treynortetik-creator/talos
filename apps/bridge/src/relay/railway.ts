@@ -11,6 +11,7 @@
 // control characters are taken out and it is cut.
 import type { RelayRedeployErrorCodeT } from '@talos-app/protocol'
 import { createGuardedFetch, type GuardedFetch } from '@talos-app/protocol/guarded-fetch'
+import { inTestRun } from '../test-run.ts'
 
 export const RAILWAY_ENDPOINT = 'https://backboard.railway.com/graphql/v2'
 
@@ -121,10 +122,10 @@ export class Railway {
   ) {
     const loopback = railwayTestSeam.url !== undefined && isLoopbackUrl(railwayTestSeam.url)
     this.url = loopback ? (railwayTestSeam.url as string) : RAILWAY_ENDPOINT
-    // A test process (bun test sets NODE_ENV=test) never reaches the real Railway: with neither a fake's loopback address nor a
+    // A test run (test-run.ts) never reaches the real Railway: with neither a fake's loopback address nor a
     // fetch of its own, every call is refused here, loudly, instead of going out with a test token (and, on a busy run, timing
     // out as "Railway isn't answering").
-    this.realInTest = !loopback && !opts.fetch && process.env.NODE_ENV === 'test'
+    this.realInTest = !loopback && !opts.fetch && inTestRun()
     this.send =
       opts.fetch ?? createGuardedFetch({ timeoutMs: RAILWAY_TIMEOUT_MS, ...(loopback ? { allowLoopback: true } : {}) })
   }

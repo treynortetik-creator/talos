@@ -57,7 +57,7 @@ public struct MovedAway: Equatable, Sendable {
   public static let againNote = "The other Mac is disconnected as soon as you say yes."
   public static let againFailed = "This Mac did not take over"
   public static let removeServer =
-    "The Talos server on this Mac goes off too. Your phones and browsers can\u{2019}t reach your agent through it any more."
+    "The Talos server on this Mac goes off too. Your phones and browsers can\u{2019}t reach your agent through it anymore."
   public static let menuLine = "Your agent moved to another Mac"
 
   public static func all(_ m: MovedAway) -> [String] {

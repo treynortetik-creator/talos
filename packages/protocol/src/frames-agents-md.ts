@@ -19,7 +19,7 @@ export const AGENTS_MD_WORDING = {
   notReady: 'Your Mac is not ready to show instructions.',
   shared:
     "This thread runs in the shared agent folder, so its instructions are Main's too. Give it its own folder to give it its own instructions.",
-  noFolder: "This thread's folder isn't there any more.",
+  noFolder: "This thread's folder isn't there anymore.",
   refused: "Talos can't edit AGENTS.md in this thread's folder.",
   link: 'AGENTS.md in this folder is a link. Edit it at your Mac.',
   tooLarge: 'AGENTS.md is too large to edit here (over 64 KB, or too much to send). Edit it at your Mac.',

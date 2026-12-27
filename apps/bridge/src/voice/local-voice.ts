@@ -21,6 +21,7 @@ import {
 import { join } from 'node:path'
 import { VOICE_LOCAL_DEFAULT_VOICE, VOICE_LOCAL_VOICES, type VoiceLocalEngineT, voiceSize } from '@talos-app/protocol'
 import { runArgv } from '../exec.ts'
+import { networkFetch } from '../mac-network.ts'
 import { MANIFEST, type VoiceManifest } from './manifest.ts'
 
 export type Prefs = { engine: VoiceLocalEngineT; voice: string }
@@ -54,7 +55,7 @@ export const defaultDeps: VoiceDeps = {
     mkdirSync(join(dest, '..'), { recursive: true })
     const part = `${dest}.part`
     const have = existsSync(part) ? statSync(part).size : 0
-    const res = await fetch(url, {
+    const res = await networkFetch(url, {
       redirect: 'follow',
       headers: have > 0 ? { Range: `bytes=${have}-` } : {},
       ...(p.signal ? { signal: p.signal } : {}),

@@ -4,8 +4,9 @@
 // runs get nothing. These run the REAL Chronos CLI and run script in a temp HOME with a fake `claude`; nothing here touches an install.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fakeProgram } from '@talos-app/testkit'
 import { ChronosBox, MON_0700_EDT } from './chronos-box.ts'
 
 const boxes: ChronosBox[] = []
@@ -111,13 +112,12 @@ describe('restricted and event runs', () => {
 function spy(box: ChronosBox) {
   const log = join(box.dir, 'spy.log')
   const bin = join(box.dir, 'claude-spy.sh')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!/bin/bash\n{ echo "MEMOUT=\${CHRONOS_MEMORY_OUT:-}"; echo "RUNID=\${CHRONOS_RUN_ID:-}"; echo "ARGS<<"; printf '%s\\n' "$*"; echo ">>ARGS"; } > "${log}"\n` +
       `[ -n "\${SPY_CMD:-}" ] && eval "$SPY_CMD"\n` +
       `[ -n "\${CHRONOS_MEMORY_OUT:-}" ] && printf 'cursor=42' > "$CHRONOS_MEMORY_OUT"\nexec "${join(box.src, 'tests', 'fake-claude.sh')}" "$@"\n`,
   )
-  chmodSync(bin, 0o755)
   box.mergeConfig({ claude_bin: bin })
   return () => readFileSync(log, 'utf8')
 }

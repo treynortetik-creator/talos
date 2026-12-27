@@ -21,6 +21,7 @@ export const AGENT_TOOL_GROUPS = [
   'library',
   'help',
   'search',
+  'widgets',
 ] as const
 export type AgentToolGroup = (typeof AGENT_TOOL_GROUPS)[number]
 

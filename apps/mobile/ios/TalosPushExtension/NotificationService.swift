@@ -3,6 +3,7 @@ import Foundation
 import TalosPushCore
 import TalosRelayCore
 import UserNotifications
+import WidgetKit
 
 /// Opens the seal the relay added to an iPhone push and shows the words inside it. Apple delivers the fixed phrase and the
 /// sealed bytes and cannot read the words; the relay can, because it builds the seal from the plain text. On this phone the
@@ -47,6 +48,8 @@ final class NotificationService: UNNotificationServiceExtension {
                         macName: MacNames.shown(forKeyId: $0.keyId, in: macs)),
                     from: request.content)
             } ?? plain)
+        // something happened: the widgets on the Home Screen look again (they ask the server themselves; nothing of this push goes to them)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func deliver(_ delivered: UNMutableNotificationContent) {

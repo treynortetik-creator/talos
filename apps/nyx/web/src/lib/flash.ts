@@ -16,7 +16,7 @@ export const flashRestored = (pageId: string): string => `restored:${pageId}`;
 export const flashSent = (who: string | null): string => (who ? `sent:${[...who].slice(0, WHO_MAX).join('')}` : 'sent');
 
 export const flashChecked = (): string => 'checked';
-/** After an import was cancelled: "Import cancelled. Nothing was saved." on the Import screen. */
+/** After an import was cancelled: "Import canceled. Nothing was saved." on the Import screen. */
 export const flashImportCancelled = (): string => 'import-cancelled';
 /** After a version is brought back (History): the page, the version and its day (the person's own), for "The version from [date] is back". */
 export const flashBrought = (pageId: string, n: number, day: string): string => `brought:${pageId}:${n}:${day}`;

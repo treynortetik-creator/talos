@@ -289,7 +289,7 @@ const SAYS: Readonly<Record<string, Say>> = {
   mv: moves('moves'),
   cp: moves('copies'),
   mkdir: (a, place) => say('makes the folder', places(split(a, /^-p$/, 1, 3), place)),
-  touch: (a, place) => say('makes the empty file', places(split(a, /^$/, 1, 3), place), ' if there is none'),
+  touch: (a, place) => say('makes an empty file, unless it is already there:', places(split(a, /^$/, 1, 3), place)),
   zip: (a, place) => {
     const names = split(a, /^-[rqj9]+$/, 2, 4)
     const [archive, ...packed] = places(names, place) ?? []

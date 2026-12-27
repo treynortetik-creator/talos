@@ -616,7 +616,7 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
         if [ -d "$PREV_CHRONOS" ]; then say "   Chronos moves from $PREV_CHRONOS to $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."
         else say "   Chronos moves onto $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."; fi
       fi
-      say "   running Chronos's installer (its own output is indented and labelled below)"
+      say "   running Chronos's installer (its own output is indented and labeled below)"
       # ownership first (a Chronos that is not Talos's was refused above): the marker, then the record, before Chronos touches anything
       # a Chronos that was already in place before this run (another agent's scheduler, a moved clone) is never unloaded by a later failure
       TICK_BEFORE=0; [ ! -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist" ] || TICK_BEFORE=1
@@ -886,7 +886,7 @@ voice_extra() {   # $1 = label, $2 = setup.sh flag
 }
 [ "$QWEN" = 1 ] && voice_extra "Qwen3-TTS voice cloning" --qwen
 [ "$PARAKEET" = 1 ] && voice_extra "Parakeet speech-to-text" --parakeet
-[ "$DIARIZE" = 1 ] && voice_extra "Speaker-labelled transcription" --diarize
+[ "$DIARIZE" = 1 ] && voice_extra "Speaker-labeled transcription" --diarize
 if [ "$RERANKER" = auto ] && { [ "$MEMSEARCH" != 1 ] || { [ "$DRY" != 1 ] && [ "${_mrc:-1}" != 0 ]; }; }; then
   # the default reranker only comes with a search that is set up; an explicit --with-reranker is never second-guessed
   step "Reranker model (recall.py --rerank)"

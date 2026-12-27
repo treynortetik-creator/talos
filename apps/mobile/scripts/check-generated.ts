@@ -13,6 +13,8 @@ const generated = [
   '../TalosPushExtension/TalosPushExtension.entitlements',
   '../TalosFollowWidget/Info.plist',
   '../TalosFollowWidget/TalosFollowWidget.entitlements',
+  '../TalosHomeWidget/Info.plist',
+  '../TalosHomeWidget/TalosHomeWidget.entitlements',
 ]
 
 try {

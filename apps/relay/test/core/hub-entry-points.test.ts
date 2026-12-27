@@ -208,6 +208,7 @@ describe('hub entry points, app socket', () => {
         'thread.trace.request',
         'voice.local',
         'waiting.request',
+        'widget.request',
       ].filter((t) => (signedTypes as string[]).includes(t)),
     )
     untouched(rp, seq)

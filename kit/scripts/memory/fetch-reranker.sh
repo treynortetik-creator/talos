@@ -48,13 +48,13 @@ DEST="${XDG_DATA_HOME:-$HOME/.local/share}/talos/models/bge-reranker-v2-m3-int8"
 BASE="https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/resolve/6f5ff65298512715a1e669753bc754d2bc8f367b"   # one fixed version, the one the checksums below are of
 echo "reranker model: bge-reranker-v2-m3 (int8 ONNX)"
 echo "  disk:   about 571 MB in $DEST"
-echo "  source: $BASE   (check the model card for its licence)"
+echo "  source: $BASE   (check the model card for its license)"
 echo "  files:  tokenizer.json, config.json, onnx/model_int8.onnx"
 if [ "$DRY" = 1 ]; then echo "Dry run: nothing was downloaded."; exit 0; fi
 command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
 mkdir -p "$DEST/onnx" || exit 1
 HERE="$(cd "$(dirname "$0")" && pwd)"
-_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
+_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; talos_mac_network; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 # a kernel lock, held by this script and its curl: it ends with them, so a run that was killed never blocks the next one
 exec 9>>"$DEST/.lock" || exit 1
 _lrc=0; python3 -c 'import fcntl, sys
@@ -62,17 +62,29 @@ try: fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError: sys.exit(75)' 2>/dev/null || _lrc=$?
 [ "$_lrc" != 75 ] || { echo "another run is downloading it already"; exit 4; }
 good() { [ -s "$1" ] && [ "$({ shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -c1-64)" = "$2" ]; }
-get() {   # $1 = path under the repo, $2 = its SHA-256
+fetch() {   # $1, $2 as in get: 28 when time ran out (what came so far is kept), 1 for any other failure
   local f="$DEST/$1" rc=0 again=2 max=0   # 0: no time limit
-  good "$f" "$2" && { echo "  have $1"; return 0; }
   [ -z "$MAX" ] || { again=0; max=$(( MAX > SECONDS ? MAX - SECONDS : 1 )); }
   echo "  fetching $1"
   # (a connection that stands still for a minute ends too, so the lock is never held for nothing)
-  curl -fL --retry "$again" --max-time "$max" --speed-limit 1 --speed-time 60 -C - -o "$f.part" "$BASE/$1" || rc=$?
-  [ "$rc" = 28 ] && { echo "download of $1 ran out of time; the next run goes on from there" >&2; return 1; }
+  curl -fL --retry "$again" --connect-timeout 20 --max-time "$max" --speed-limit 1 --speed-time 60 -C - -o "$f.part" "$BASE/$1" || rc=$?
+  [ "$rc" = 28 ] && return 28
   [ "$rc" = 0 ] && good "$f.part" "$2" && mv "$f.part" "$f" && return 0
-  rm -f "$f.part"   # broken off or damaged: the next run starts afresh
-  echo "download of $1 failed" >&2; return 1
+  # broken off or damaged: the next try starts afresh. (No way there without the proxy: what came through it before stays.)
+  [ "$rc" != 0 ] && [ "${KEEP:-0}" = 1 ] || rm -f "$f.part"
+  return 1
+}
+get() {   # $1 = path under the repo, $2 = its SHA-256
+  local rc=0 KEEP=0
+  good "$DEST/$1" "$2" && { echo "  have $1"; return 0; }
+  fetch "$1" "$2" || rc=$?
+  # with the Mac's proxy: once more without it, if there is time left
+  if [ "$rc" != 0 ] && { [ -z "$MAX" ] || [ "$SECONDS" -lt "$MAX" ]; } && [ -n "${TALOS_MAC_PROXY:-}" ] && talos_no_mac_proxy; then
+    [ "$rc" != 28 ] || KEEP=1
+    fetch "$1" "$2" && return 0
+  fi
+  [ "$rc" != 28 ] || { echo "download of $1 ran out of time; the next run goes on from there" >&2; return 1; }
+  [ "$rc" = 0 ] || { echo "download of $1 failed" >&2; return 1; }
 }
 get tokenizer.json 8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3 \
   && get config.json 122e922dcfed6503c8721e6fe1daf090340c3d95ca7f3aa3a72730b321a51cfd \

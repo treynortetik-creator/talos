@@ -190,7 +190,7 @@ describe('CD27: a question card', () => {
       'closed',
       {
         state: 'superseded',
-        result: { ok: true, text: "The session isn't waiting on this any more.", at, ran: false },
+        result: { ok: true, text: "The session isn't waiting on this anymore.", at, ran: false },
       },
     ],
     ['expired', { state: 'expired' }],

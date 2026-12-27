@@ -10,9 +10,16 @@ import { quoted } from '../other-agents/cards.ts'
 /** What runs that file. No script of the Mac's own names it, so the lock can let it out for this file alone. */
 export const RUNS_BY = '/bin/dash'
 
-/** Writes the file for this thread and gives its place. `dir`: Google's folder for Talos; the file lies beside it. */
-export function toolsFile(dir: string, thread: string, tools: TalosTools, env: Record<string, string>, folder: string) {
-  const at = join(dirname(real(dir)), 'gemini-tools')
+/** Writes the file for this thread and gives its place. `dir`: the agent's folder for Talos; the file lies beside it. */
+export function toolsFile(
+  dir: string,
+  thread: string,
+  tools: TalosTools,
+  env: Record<string, string>,
+  folder: string,
+  agent = 'gemini',
+) {
+  const at = join(dirname(real(dir)), `${agent}-tools`)
   ensureDir(at)
   const file = join(at, thread)
   const vars = Object.entries({ ...env, ...tools.env }).map(([k, v]) => quoted(`${k}=${v}`))

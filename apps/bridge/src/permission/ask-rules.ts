@@ -8,9 +8,9 @@
 // ignores case in file names), odd spacing or indirection. Rollback and restore-last-good stay safe because each one shows what it
 // will do, keeps a backup, and can be undone. Covering more spellings was tried and made the list far too long for little gain.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { realFileSync } from '../real-file.ts'
+import { homeFor } from '../test-run.ts'
 
 /**
  * Rules for one owner-only subcommand (`rollback`, `restore-last-good`). A rule is a glob on the command text, so "the word right after the program" can only be written as
@@ -76,7 +76,7 @@ export class AskRulesError extends Error {}
 /** Where the settings file is: the agent folder's `.claude/settings.json`, or the user's (`claudeDir`, default ~/.claude). */
 export function settingsPath(scope: 'project' | 'user', agentDir: string, claudeDir?: string): string {
   if (scope === 'project') return join(agentDir, '.claude', 'settings.json')
-  return join(claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'settings.json')
+  return join(claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homeFor('Claude folder'), '.claude'), 'settings.json')
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

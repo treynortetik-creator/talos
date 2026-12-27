@@ -146,7 +146,7 @@ function problemsFor(route, facts, themeFonts, args) {
   return problems.concat(themeFonts)
 }
 
-/** Settings > Appearance > Colour theme: the radio whose name is the theme id (any case). */
+/** Settings > Appearance > Color theme: the radio whose name is the theme id (any case). */
 async function pickTheme(page, theme) {
   const radio = page.getByRole('radio', { name: new RegExp(`^${theme}$`, 'i') })
   await radio.first().waitFor({ state: 'visible', timeout: 20_000 })

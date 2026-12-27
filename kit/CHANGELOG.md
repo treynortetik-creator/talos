@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.27-cli
+## 1.2.1-cli to 1.2.28-cli
 
+- 1.2.28-cli: the version is raised so an install that sealed 1.2.27-cli takes these: `scripts/memory/setup.sh` installs the search packages only when they match the checksums in `scripts/memory/packages.txt`; the search setup and `scripts/memory/fetch-reranker.sh` use the proxy set in the Mac's network settings; texts use American spelling.
 - 1.2.27-cli: the version is raised so an install that sealed 1.2.26-cli takes this: `hooks/permission-relay.py` lets `TALOS_RECALL_RERANK` (`1` or `0`) stand under `env` in the agent's `.claude/settings.json`, as the app does now, so threads start with it. `setup/memory-search.md` and `setup/local-models.md` say where their other variables go.
 - 1.2.26-cli: the version is raised so an install that sealed 1.2.25-cli takes this: `scripts/onboarding-state.py` and `scripts/render-default.py` no longer write a state line into the setup notes; an old one goes at the next step of the interview.
 - 1.2.25-cli: the version is raised so an install that sealed 1.2.24-cli takes this and the next change: a new agent no longer waits for semantic search (about 230 MB). `install.sh --memory-search-later` leaves `.index/.search-later`; `scripts/memory/refresh-index.sh` then sets the search up, started by Talos after the agent's first answer or by the daily index job, not on battery, at most once an hour and one at a time on a computer (`scripts/memory/setup.sh` takes turns, or leaves with `--no-wait`); a damaged model is fetched again. The morning brief and the weekly check never wait for it. Until then search goes by words. An agent that has the search keeps it; without the jobs, or with `--with-memory-search` given by hand, it comes at install, as before.

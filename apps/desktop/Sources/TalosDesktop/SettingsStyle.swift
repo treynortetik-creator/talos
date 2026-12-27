@@ -376,7 +376,7 @@ private struct SettingsPillLook: ButtonStyle {
 }
 
 /// "Details" that opens and closes. Inside the Talos page it is a button of its own: the Mac's arrow took no key there before macOS 26, and it
-/// was hardly to be seen in the page's light colours.
+/// was hardly to be seen in the light color themes.
 struct SettingsDetails<Content: View>: View {
   let title: String
   @ViewBuilder let content: () -> Content

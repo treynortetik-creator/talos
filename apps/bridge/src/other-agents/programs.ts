@@ -12,7 +12,7 @@ async function running(ours: (args: string) => boolean, program: string): Promis
   const ps = await runArgv(['/bin/ps', '-xww', '-o', 'pid=,command='], 10_000, { LC_ALL: 'en_US.UTF-8' }) // names as they are, not escaped
   if (!ps.ok) throw new Error('the running programs could not be read')
   return ps.stdout.split('\n').flatMap((line) => {
-    const [, pid, path, args] = /^\s*(\d+) (.*?) ((?:acp|app-server) .*)$/.exec(line) ?? []
+    const [, pid, path, args] = /^\s*(\d+) (.*?) ((?:acp|app-server|agent) .*)$/.exec(line) ?? []
     const fits = path && args && `${path} `.includes(`/${program} `) && !/ -/.test(path) && ours(args)
     return fits && Number(pid) !== process.pid ? [Number(pid)] : []
   })

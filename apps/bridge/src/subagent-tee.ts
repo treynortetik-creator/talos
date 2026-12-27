@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { homeFor } from './test-run.ts'
 
 export const TEE_DIR = join('state', 'agents-tee')
 /** The session's file under the home; undefined for a session id that cannot be a file name (nothing is written). */
@@ -68,7 +69,7 @@ export function teeTasks(input: unknown): TeeTaskOut[] {
 }
 
 export function teeHome(env: Record<string, string | undefined>): string {
-  return env.TALOS_APP_HOME || join(env.HOME || homedir(), '.config', 'talos', 'app')
+  return env.TALOS_APP_HOME || join(homeFor('Talos folder', env.HOME || homedir()), '.config', 'talos', 'app')
 }
 
 /** Atomic: a temp file in the same folder, then rename. 0600; the folder is created 0700 if missing. */

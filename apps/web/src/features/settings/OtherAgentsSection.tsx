@@ -1,6 +1,7 @@
 // Settings, Other agents: one card for each agent besides Claude that this Mac can sign in to. The Mac does the work (fetch the program, open
 // the page, wait); the card shows where it is, asked again every two seconds while something goes on. In the Mac app's own window the page
 // opens in that Mac's browser; everywhere else there is a link and a code. Google's page gives a code itself, to be brought back to the card.
+import { AGENT_UNKNOWN_HERE } from '@talos-app/protocol'
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import { macWords } from '../../lib/hostWords.ts'
@@ -14,8 +15,8 @@ const POLL_MS = 2000
 /** The Mac is at work, or waits for the owner on the sign-in page. */
 const WAITS = ['fetching', 'starting', 'browser', 'code', 'paste']
 
-/** `site`: where the person gets the program themselves; a link wherever the Mac's words name it. */
-type Agent = { id: string; name: string; page: string; plan: string; data: string; site?: string }
+/** `site`: where the person gets the program themselves; a link wherever the Mac's words name it. `kept`: no card until a Mac says it has it. */
+type Agent = { id: string; name: string; page: string; plan: string; data: string; site?: string; kept?: true }
 const CHATGPT: Agent = {
   id: 'chatgpt',
   name: 'ChatGPT',
@@ -30,6 +31,14 @@ const GEMINI: Agent = {
   page: 'Google’s page',
   plan: 'Uses your Google account, free or paid.',
   data: 'What you write in a Gemini thread, and the files it opens there, go to Google. Google may use them to improve its products, and people there may read them. You can switch that off in Google’s Antigravity app, under Settings, Account, “Enable Telemetry”.',
+}
+const GROK: Agent = {
+  id: 'grok',
+  name: 'Grok',
+  page: 'Grok’s page at cursor.com',
+  plan: 'Uses your Grok or X plan.',
+  data: 'What you write in a Grok thread, and the files it opens there, go to xAI.',
+  kept: true,
 }
 
 const why = (e: unknown): string =>
@@ -51,6 +60,9 @@ export function OtherAgentsSection(_: SettingsSectionProps) {
       </div>
       <div id="gemini" className="rounded-card">
         <AgentCard agent={GEMINI} />
+      </div>
+      <div id="grok" className="rounded-card empty:hidden">
+        <AgentCard agent={GROK} />
       </div>
     </section>
   )
@@ -127,7 +139,7 @@ function AgentCard({ agent }: { agent: Agent }) {
     }
   }, [signIn, waits, ask, id])
 
-  if (!signIn) return null
+  if (!signIn || (agent.kept && (!now || now.message === AGENT_UNKNOWN_HERE))) return null
   const start = (here = macSettingsHere()) => void tap(() => signIn.start(id, here))
   const bring = (e: FormEvent) => {
     e.preventDefault()
@@ -167,7 +179,7 @@ function AgentCard({ agent }: { agent: Agent }) {
             now?.unproven
               ? 'Your browser did not open.'
               : now?.url
-                ? `Your browser did not open. Open ${page} here and sign in.`
+                ? `${macSettingsHere() ? 'Your browser did not open. ' : ''}Open ${page} here and sign in. This card then goes on by itself.`
                 : `Sign in on ${page} in your browser. This card then goes on by itself.`,
           )}
         {phase === 'code' && now?.code && (
@@ -205,7 +217,10 @@ function AgentCard({ agent }: { agent: Agent }) {
               {macWords(`Your Mac first gets the program ${name} needs (${size} to download).`)}
             </p>
           )}
-          {main(phase === 'out' ? 'Sign in' : phase === 'ended' ? 'Sign in again' : 'Try again', () => start())}
+          {main(
+            `${phase === 'out' ? 'Sign in' : phase === 'ended' ? 'Sign in again' : 'Try again'}${size ? ` (${size})` : ''}`,
+            () => start(),
+          )}
         </>
       )}
       {phase === 'missing' && main(`Get it (${size})`, () => start())}
@@ -242,7 +257,7 @@ function AgentCard({ agent }: { agent: Agent }) {
       )}
       {waits && (
         <div className="flex flex-wrap gap-2">
-          {phase === 'browser' && !macSettingsHere() && (
+          {phase === 'browser' && !macSettingsHere() && !now?.url && (
             <Button variant="outline" disabled={busy} onClick={() => start(false)}>
               Use a code instead
             </Button>

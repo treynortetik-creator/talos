@@ -31,6 +31,7 @@ import { RELAY_DESCRIPTOR_PATH, RelayDescriptor } from './relay-descriptor.ts'
 import { SetupSpec } from './setup.ts'
 import { SharePostBody, ShareScope, ShareToken } from './share.ts'
 import { SlackBotConnection, SlackBotListItem } from './slack-reply.ts'
+import { Widget, WidgetGlance, WidgetKeyAnswer, WidgetKeyBody, WidgetTicksBody } from './widgets.ts'
 
 const Opaque = z.record(z.string(), z.unknown())
 const Empty = z.object({})
@@ -51,6 +52,8 @@ export type RouteAuth =
   | 'native-act'
   // docs/IOS-PUSH.md "Lock Screen box": no cookie; a one-time ticket from the box's own start push (only its hash is kept) is the credential. One route.
   | 'box-ticket'
+  // The Home Screen widget on the owner's iPhone: no cookie; `Bearer talos_widget_<43 base64url>`, one per phone, reads and ticks lists. Two routes.
+  | 'widget-key'
   // The bug inbox on the Talos team's relay: no cookie; a Standard Webhooks signature with one install's BUG_INBOX_SECRETS entry is the credential. One route.
   | 'bug-inbox'
   // POST /bridge/join: no cookie and no bridge signature (the Mac has no trusted key yet). The credential is a one-time join
@@ -884,6 +887,43 @@ export const routes = {
     auth: 'none',
     owner: 'WP-V4',
     note: 'the service worker normally answers; if a POST reaches the relay -> 303 /share?retry=1',
+  },
+  // ---- the owner's lists on an iPhone's Home Screen (widgets.ts, relay core/widgets.ts) ----
+  widgetKey: {
+    id: 'widgetKey',
+    method: 'POST',
+    path: '/api/widgets/key',
+    auth: 'session',
+    owner: 'WP-V4',
+    req: WidgetKeyBody,
+    res: WidgetKeyAnswer,
+    note: "this phone's key, one per pinned device (none -> 403); `have` names the one it holds, else a new one is made and its secret told once; it ends with the sign-in",
+  },
+  widgetKeyDelete: {
+    id: 'widgetKeyDelete',
+    method: 'DELETE',
+    path: '/api/widgets/key',
+    auth: 'session',
+    owner: 'WP-V4',
+    note: '204',
+  },
+  widgets: {
+    id: 'widgets',
+    method: 'GET',
+    path: '/api/widgets',
+    auth: 'widget-key',
+    owner: 'WP-V4',
+    res: z.object({ widgets: z.array(Widget), glance: WidgetGlance }),
+  },
+  widgetTicks: {
+    id: 'widgetTicks',
+    method: 'POST',
+    path: '/api/widgets/ticks',
+    auth: 'widget-key',
+    owner: 'WP-V4',
+    req: WidgetTicksBody,
+    res: z.object({ widget: Widget }),
+    note: 'the list as it is afterwards; 404 when the agent deleted it; the Mac gets the ticks as `widget.ticks`',
   },
   // ---- org pages, phase 1 (docs/ORG-PAGES-SPEC.md): the owner's devices only; no viewer route until phase 3 ----
   bridgePagePublish: {

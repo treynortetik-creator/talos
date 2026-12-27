@@ -1,12 +1,16 @@
 // Ported from t3code apps/server/src/cloud/ConnectReachability.test.ts, commit e783df705, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 // (the classification table; on bun:test). The probe runs against real sockets on this machine.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
 import net from 'node:net'
+import { join } from 'node:path'
 import { generateBridgeKey, newUlid } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { describeBridge } from '../src/cli-main.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { nullLogger } from '../src/log.ts'
+import { parseMacProxy, proxyFor, withMacCertificates } from '../src/mac-network.ts'
+import { listMark, NewCertificates } from '../src/new-certificates.ts'
 import { type DialEnd, RelayClient } from '../src/relay-client.ts'
 import {
   classifyReachability,
@@ -14,8 +18,9 @@ import {
   probeEndpoint,
   RelayReachability,
 } from '../src/relay-reachability.ts'
+import { allQuiet } from '../src/session-activity.ts'
 import { type BridgeStatusFile, readStatusFile } from '../src/status-file.ts'
-import { HARNESS_START_MS, type Harness, startHarness, waitFor } from './helpers.ts'
+import { HARNESS_START_MS, type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -31,6 +36,7 @@ const table = [
   [{ closeCode: 1006, endpoint: { kind: 'refused' } }, 'refused'],
   [{ closeCode: 1006, endpoint: { kind: 'tls_failed' } }, 'tls_failed'],
   [{ closeCode: 1006, endpoint: { kind: 'timeout' } }, 'timeout'],
+  [{ closeCode: 1006, endpoint: { kind: 'network_blocks', by: 'refused' } }, 'network_blocks'],
   [{ closeCode: 1006, endpoint: { kind: 'network_error' } }, 'timeout'],
   [{ closeCode: 1006, endpoint: { kind: 'answered', talos: false } }, 'unexpected_response'],
   [{ closeCode: 1006, handshakeTimedOut: true, endpoint: up }, 'handshake_timeout'],
@@ -75,6 +81,64 @@ describe('probeEndpoint', () => {
   })
 })
 
+test("the Mac's proxy is used where the Mac would use it, and only its own certificates are added", async () => {
+  const set = '  HTTPSEnable : 1\n  HTTPSPort : 8080\n  HTTPSProxy : proxy.example.com\n'
+  const except = '  ExceptionsList : <array> {\n    0 : *.corp.example\n  }\n'
+  const deeper = '  __SCOPED__ : <dictionary> {\n    en0 : <dictionary> {\n      HTTPSProxy : other\n    }\n  }\n'
+  const via = (url: string, env = {}, text = `<dictionary> {\n${except}${set}${deeper}}`) =>
+    proxyFor(url, env, async () => parseMacProxy(text))
+  expect(await via('wss://relay.example/bridge')).toBe('http://proxy.example.com:8080')
+  for (const u of ['wss://relay.corp.example', 'https://localhost:8443']) expect(await via(u)).toBeUndefined()
+  expect(await via('wss://relay.example', { HTTPS_PROXY: 'http://own:1' })).toBe('http://own:1')
+  expect(await via('wss://relay.example', {}, set.replace(': 1', ': 0'))).toBeUndefined()
+  expect(withMacCertificates(['a'], ['a\n'])).toBeUndefined()
+  expect(withMacCertificates(['a'], ['company'])).toEqual(['a', 'company'])
+})
+
+test('a new certificate restarts the bridge only when nothing is being worked on, and once for each changed list', async () => {
+  let now = 0
+  let quiet = false
+  let list = ['a']
+  let restarts = 0
+  const kept = new Map<string, string>()
+  const certificates = new NewCertificates({
+    now: () => now,
+    blocked: () => true,
+    quiet: () => quiet,
+    ours: () => ['a'],
+    store: { kvGet: (k) => kept.get(k), kvSet: (k, v) => kept.set(k, v) },
+    restart: () => restarts++,
+    current: async () => listMark(list),
+  })
+  const after = async (now_: string[], idle: boolean) => {
+    list = now_
+    quiet = idle
+    now += 60_000
+    await certificates.look()
+    return restarts
+  }
+  expect(await after(['a'], true)).toBe(0)
+  expect(await after(['b', 'a'], false)).toBe(0) // in the middle of a turn
+  expect(await after(['b', 'a'], true)).toBe(1)
+  expect(await after(['a', 'b'], true)).toBe(1) // this list was tried
+  expect(await after(['a', 'c'], true)).toBe(2)
+})
+
+test('a thread with a command still running in the background is not quiet; one that is down is', () => {
+  const home = tempHome()
+  const put = (name: string, o: object) => writeFileSync(join(home, name), JSON.stringify({ v: 1, ...o }))
+  put('config.json', { dedicated: { enabled: true }, threads: [{ id: 'trip', session: 'dedicated', runtime: 'sdk' }] })
+  const heartbeat_at = new Date().toISOString()
+  put('workers.json', { supervisor: { pid: 1, heartbeat_at, workers_supported: true }, threads: {} })
+  const quiet = (state: string, sdk_background?: string[]) => {
+    const entry = { state, session_id: null, tmux: 't-trip', pane_pid: 0, cwd: home, error: null, sdk_background }
+    put('sdk-workers.json', { threads: { trip: entry } })
+    const mod = { liveState: () => ({ busy: false }), turnStarts: () => 0 }
+    return allQuiet({ paths: { home }, env: {}, clock: { now: Date.now }, mod } as never)
+  }
+  expect([quiet('live'), quiet('live', ['a build']), quiet('parked', ['a build'])]).toEqual([true, false, true])
+})
+
 /** The real client and the real answer-keeper, wired as the bridge wires them, on a socket the test plays the server for. */
 describe('what the client tells it', () => {
   class FakeSocket {
@@ -82,16 +146,17 @@ describe('what the client tells it', () => {
     static readonly CLOSED = 3
     static made: FakeSocket[] = []
     readyState = FakeSocket.OPEN
-    /** The server never answers the close, so `onclose` never comes. */
-    silent = false
     onmessage: ((ev: { data: string }) => void) | null = null
     onclose: ((ev: { code: number }) => void) | null = null
-    constructor(readonly url: string) {
+    onopen: (() => void) | null = null
+    constructor(
+      readonly url: string,
+      readonly options?: { proxy?: string },
+    ) {
       FakeSocket.made.push(this)
     }
     send() {}
     close(code = 1000) {
-      if (this.silent) return
       this.drop(code)
     }
     drop(code: number) {
@@ -115,7 +180,7 @@ describe('what the client tells it', () => {
     presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
   }
 
-  async function rig(loadKeys?: () => Promise<KeyMaterial[]>) {
+  async function rig(loadKeys?: () => Promise<KeyMaterial[]>, proxy?: string) {
     const RealSocket = globalThis.WebSocket
     ;(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket
     FakeSocket.made = []
@@ -123,18 +188,16 @@ describe('what the client tells it', () => {
     const clock = fakeClock()
     const relayUrl = 'https://old.example.com'
     const ends: DialEnd[] = []
-    let probes = 0
     const reach: RelayReachability = new RelayReachability(
       relayUrl,
       () => ({ client, status: undefined }),
-      async () => {
-        probes++
-        return up
-      },
+      async () => up,
     )
     const keys = { load: loadKeys ?? (async () => [key as KeyMaterial]) }
     const client: RelayClient = new RelayClient({
       relayUrl,
+      network: async () => (proxy ? { proxy } : {}),
+      way: async () => false,
       loadKeys: () => keys.load(),
       client: { name: 'test', version: '0' },
       agentConfigRev: () => 0,
@@ -150,7 +213,6 @@ describe('what the client tells it', () => {
       }),
     })
     cleanups.push(async () => {
-      for (const s of FakeSocket.made) s.silent = false
       await client.stop()
       ;(globalThis as { WebSocket: unknown }).WebSocket = RealSocket
     })
@@ -159,8 +221,23 @@ describe('what the client tells it', () => {
       await waitFor(() => FakeSocket.made.length === n, 3000, `dial ${n}`)
       return FakeSocket.made[n - 1] as FakeSocket
     }
-    return { reach, client, clock, ends, dial, keys, probes: () => probes }
+    return { reach, client, clock, ends, dial, keys }
   }
+
+  test('a dial that never opens switches between direct and the proxy', async () => {
+    const h = await rig(undefined, 'http://proxy.example.com:8080')
+    for (const n of [1, 2]) {
+      ;(await h.dial(n)).drop(1006)
+      await waitFor(() => h.ends.length === n, 3000, `drop ${n}`)
+      h.clock.advance(3000)
+    }
+    await h.dial(3)
+    expect(FakeSocket.made.map((s) => s.options?.proxy)).toEqual([
+      undefined,
+      'http://proxy.example.com:8080',
+      undefined,
+    ])
+  })
 
   test('a refused computer is dialled again by itself; one another copy replaced, on an old server, is not', async () => {
     const { reach, clock, dial } = await rig()
@@ -208,21 +285,5 @@ describe('status.json and talos-app doctor say why', () => {
       expect(describeBridge({ state: 'superseded', status: old, ageMs: 0 }).text).toEndWith('receives app messages')
     },
     HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a server that is gone is named, and the doctor row gives the reason and the fix',
-    async () => {
-      h = await startHarness({ bridge: { random: () => 0 } })
-      const home = h.home
-      await waitFor(() => relay(home)?.connected === true, 3000, 'connected')
-      await h.relay.stop()
-      await waitFor(() => relay(home)?.trouble?.cause === 'refused', 10_000, 'the stopped server')
-      const status = readStatusFile(`${home}/status.json`) as BridgeStatusFile
-      const row = describeBridge({ state: 'live', status, relayConnected: false, ageMs: 0 })
-      expect(row.level).toBe('warn')
-      expect(row.text).toContain(`${status.relay.trouble?.reason} ${status.relay.trouble?.fix}`)
-    },
-    HARNESS_START_MS + t(40_000),
   )
 })

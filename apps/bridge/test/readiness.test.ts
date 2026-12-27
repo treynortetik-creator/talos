@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { readinessChecks } from '../src/doctor-readiness.ts'
 import { accountReport, type ProbeQuery, probeAccount } from '../src/readiness-account.ts'
 import { expiryText } from '../src/sdk-thread/auth-expiry.ts'
@@ -172,7 +172,7 @@ test(
       const bin = join(dir, '.local', 'bin')
       mkdirSync(bin, { recursive: true })
       const native = join(bin, 'claude')
-      writeFileSync(
+      fakeProgram(
         native,
         `#!/bin/sh
 case "$1" in
@@ -181,7 +181,6 @@ case "$1" in
   *) exit 1 ;;
 esac
 `,
-        { mode: 0o700 },
       )
       const nativeRows = (await invoke('doctor')).checks
       expect(nativeRows).toContainEqual(expect.objectContaining({ name: 'Claude Code', level: 'ok' }))
@@ -196,8 +195,7 @@ esac
         ['3.0.0', false],
         ['unknown', null],
       ] as const) {
-        writeFileSync(executable, `#!/bin/sh\n[ "$1" = --version ] || exit 1\necho "${version} (Claude Code)"\n`)
-        chmodSync(executable, 0o700)
+        fakeProgram(executable, `#!/bin/sh\n[ "$1" = --version ] || exit 1\necho "${version} (Claude Code)"\n`)
         expect(await invoke()).toMatchObject({
           claude: { found: true, version: version === 'unknown' ? null : version, minVersion: '2.1.304', tooOld },
           mainRuntime: 'sdk',
@@ -205,7 +203,7 @@ esac
         })
       }
       // The installed SDK exchanges real stream-json control messages with this local CLI stand-in.
-      writeFileSync(
+      fakeProgram(
         executable,
         `#!${process.execPath}
 import { appendFileSync } from 'node:fs'
@@ -256,9 +254,9 @@ for await (const line of createInterface({input: process.stdin})) {
         '["control_request","initialize"]',
       ])
       // the same stand-in, now reporting an API key: ready --json says why Talos won't start
-      writeFileSync(
+      fakeProgram(
         executable,
-        readFileSync(executable, 'utf8').replace(
+        readFileSync(`${executable}-text`, 'utf8').replace(
           "tokenSource:'claude.ai'}",
           "tokenSource:'claude.ai', apiKeySource:'ANTHROPIC_API_KEY'}",
         ),

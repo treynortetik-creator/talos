@@ -33,6 +33,7 @@ import {
   waitHealthy,
 } from './relay-local-core.ts'
 import { launchdBackend } from './relay-local-launchd.ts'
+import { homeFor } from './test-run.ts'
 
 export { DEFAULT_PORT, ensureEnvFile, newVapidKeys, parseEnvFile, type RelayLocalDeps, type RelayUnitInput }
 
@@ -58,8 +59,8 @@ export function defaultRelayLocalDeps(): RelayLocalDeps {
     node: pickNode(),
     relayDir: join(root, 'apps/relay'),
     webDir: join(root, 'apps/web/dist'),
-    unitDir: join(homedir(), 'Library/LaunchAgents'),
-    logDir: join(homedir(), 'Library/Logs/Talos'),
+    unitDir: join(homeFor('login items'), 'Library/LaunchAgents'),
+    logDir: join(homeFor('logs'), 'Library/Logs/Talos'),
     userHome: homedir(),
     platform: process.platform,
     uid: process.getuid?.() ?? 501,

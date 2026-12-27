@@ -158,6 +158,14 @@ export class FollowEngine {
     this.kick()
   }
 
+  /** The threads that wait and work by the Mac's last picture; none once it is too old to believe. */
+  threadsNow(): { waits: string[]; working: string[] } {
+    const l = this.latest
+    const rows = l && this.d.clock.now() - l.at <= FOLLOW_STALE_MS ? l.rows : []
+    const of = (state: FollowStateT) => rows.filter((r) => r.state === state).map((r) => r.thread)
+    return { waits: of('waits'), working: of('working') }
+  }
+
   /** A phone's tokens changed: look again now. */
   kick(): void {
     if (this.running) {

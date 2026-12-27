@@ -64,7 +64,7 @@ test('at 18:30 local (00:30 UTC next day) the 20:00 dinner still gets its soon a
 test('an event seen at 17:00 is not reported cancelled at 18:30 local', () => {
   const { run } = rig()
   expect(run('2026-12-17T17:00:00-06:00', false).status).toBe(0)
-  expect(run('2026-12-17T18:30:00-06:00').stdout).not.toContain('Cancelled: Dinner')
+  expect(run('2026-12-17T18:30:00-06:00').stdout).not.toContain('Canceled: Dinner')
 })
 
 // The osascript back end cannot run here, so a fake one runs the adapter's own script in node with a made-up Calendar that

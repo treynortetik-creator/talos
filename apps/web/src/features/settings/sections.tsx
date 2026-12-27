@@ -957,7 +957,7 @@ export function AppearanceSection(p: SectionProps) {
           </Button>
         ))}
       </div>
-      <p className="m-0 text-sm text-text-2">The colour behind the black-figure icons, on this device only.</p>
+      <p className="m-0 text-sm text-text-2">The color behind the black-figure icons, on this device only.</p>
       <Suspense fallback={null}>
         <LookRow />
       </Suspense>

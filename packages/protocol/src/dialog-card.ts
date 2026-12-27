@@ -94,7 +94,7 @@ export const DIALOG_PRESSING_TEXT = 'Pressing the key on your Mac…'
 /** The same moment on a question card: the owner answered a question, and no key is his concern. */
 export const DIALOG_ANSWERING_TEXT = 'Sending your answer…'
 export const DIALOG_NOTHING_PRESSED_TITLE = 'Nothing pressed'
-export const DIALOG_CLOSED_TEXT = "The session isn't waiting on this any more."
+export const DIALOG_CLOSED_TEXT = "The session isn't waiting on this anymore."
 export const DIALOG_OPENED_TEXT = 'Opened on the Mac'
 /** The Mac pressed nothing because it could not check the answer is the owner's (no pin for the device, or a proof check failed). */
 export const DIALOG_UNVERIFIED_TEXT = 'Answer on the Mac'
@@ -363,6 +363,15 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
 }
 
 /**
+ * A button's words: the screen's own, hidden characters shown, except that Claude Code's "MCP server" is a connected tool here (the Mac popup's
+ * `shownLabel` is this rule). What is signed and pressed is the option itself, never these words.
+ */
+export function dialogShownLabel(kind: DialogKindT, label: string): string {
+  const t = dialogVisibleText(label)
+  return kind === 'mcp_consent' ? t.replaceAll('MCP server', 'connected tool') : t
+}
+
+/**
  * What the answered card says about the choice. A natural past tense where there is one ("Trusted ~/Documents/x"), else the
  * option's own label. Always visible text: a hidden character in the folder or label shows as [U+XXXX].
  */
@@ -377,7 +386,7 @@ export function dialogAnswerText(kind: DialogKindT, subject: string | null, labe
     return label === 'Switch model'
       ? 'Asked the session to switch model'
       : 'Stopped. Send a message after the limit resets to go on.'
-  return dialogVisibleText(label)
+  return dialogShownLabel(kind, label)
 }
 
 /** The longest free-text answer: what one row of the pane can show back, so the Mac can confirm the words before it presses Enter. */

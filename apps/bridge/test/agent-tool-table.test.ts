@@ -89,6 +89,9 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'config_propose',
     'create_thread',
     'publish_page',
+    'widget_save',
+    'widget_list',
+    'widget_delete',
     'no_answer',
     'request_secret',
   ]

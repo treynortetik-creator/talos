@@ -150,7 +150,7 @@ names its thread, pid and nonce; the main session names none). It never sends th
   `notify` per connection; a notify line on a connection that is already a worker's link or an open permission request is ignored, never answered or ended.
 - **The hook** exits 0 and prints nothing whatever happens, waits at most four seconds IN ALL (one monotonic deadline for the connect and the reads), does
   nothing in an unattended (`claude -p`) run, in the agent folder's copy inside a thread session, or with no live bridge (the bridge.pid proof as for the
-  permission hook), and honours `TALOS_TEST_SANDBOX` (the kit's hub fence, `test-hub-fence.sh`). Its own off switches: `notification-relay.off` and
+  permission hook), and honors `TALOS_TEST_SANDBOX` (the kit's hub fence, `test-hub-fence.sh`). Its own off switches: `notification-relay.off` and
   `TALOS_NOTIFICATION_RELAY_OFF=1` (`TALOS_NOTIFICATION_HOOK_WAIT_S` only shortens the wait).
 - **Trust**: any process of the same user that can reach the hub socket can post Main's notice (fixed words, one per ten minutes): the same trust as a
   main-session `perm` line, which shows no nonce either.
@@ -175,7 +175,7 @@ have been answered: ...".
 - **The unblock**: after ten minutes (`questionUnblockMs`) the unanswered questions get EXACTLY "(No answer from the owner. This is Talos, not the
   owner.) No answer yet; carry on with other work and ask again later." (`permission/question-words.ts`), the answered ones keep their answers, the
   cards expire (`unblocked`), once.
-- **Answered at the terminal**: Claude Code ends the hook; the cards close, the timer is cancelled, nothing is sent.
+- **Answered at the terminal**: Claude Code ends the hook; the cards close, the timer is canceled, nothing is sent.
 - Permission prompts are untouched and never fail closed. The Mac's pane reader makes no second `agent_question` dialog card for a thread while one of
   these is pending, or was answered in the last 8 seconds (`DialogCards.mintNew`). Off with `permission_relay` (the question then stays at the terminal as before).
 
@@ -226,7 +226,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
       the agent folder loads the kit's files there, as main does. Never wider than main: when main's own `--setting-sources`
       leaves out `user`, a thread-folder start is refused, and an agent-folder one gets main's sources.
       The instruction files it no longer loads (CLAUDE.md, .claude/rules, AGENTS.md and their local forms, from the home folder down to the thread folder) are handed over as text after the thread's preamble (WorkerInstructions.swift, `src/worker/instruction-files.ts`): regular files only, never through a link, 64 KB a file and 256 KB in all, `@path` imports not followed, what was left out named in the start's warning line. The folder chain's own `permissions.deny` and `ask` rules are carried into the session's `--settings`. Every thread session starts with `--system-prompt-snapshot=off`: with the default, an edited AGENTS.md would never arrive at a `--resume`.
-    - The ALLOW-lists stay as defence in depth: in `env`, only Claude Code's own tunables and `TALOS_RECALL_RERANK` (`WorkerHook.allowedEnv`),
+    - The ALLOW-lists stay as defense in depth: in `env`, only Claude Code's own tunables and `TALOS_RECALL_RERANK` (`WorkerHook.allowedEnv`),
       each a plain value; outside the agent folder, only `$schema`, `env`, `permissions`, `model`, `includeCoAuthoredBy`,
       `alwaysThinkingEnabled`, `outputStyle`, `claudeMdExcludes` and `skillOverrides`, with `permissions` holding only `deny`, `ask` and `defaultMode`. Outside the agent folder a file with more
       is a WARNING: the start goes ahead (the file is ignored) and the thread gets one line naming the file and the key when it
@@ -300,7 +300,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
   title stays `Allow <tool_name>?`, because the app and the bridge compare it, and what a tap signs does not depend on the words.
   - **The sentence** is, in this order: fixed words filled only from the call, used only when the call reads one way and every part of
     it is known, whole and ordinary text (an unknown field, a hidden or look-alike character, a quote mark, a path with `..`, a web address with a
-    query: no fixed words); the plain explanation (C3.10), only for a call Talos recognises as one that just shows or looks up something; else
+    query: no fixed words); the plain explanation (C3.10), only for a call Talos recognizes as one that just shows or looks up something; else
     "Talos can't tell what this does. If you're not sure, press Deny.", with Deny as the main button and Allow as "Allow anyway". The agent's own words are never the title or the sentence.
   - **Warnings stand on the face, never only in Details:** deletes, an email that can't be taken back, installs, sends over the
     internet, a change to a start-up, sign-in or agent file (`packages/protocol/src/permission-seen.ts`; the bridge also follows links for a file
@@ -352,7 +352,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
   every failure is `|| exit 0`, and the one write is done by a regular builtin: `:` is a special builtin and a failed redirect would end the script
   with 2). For every tool call it leaves one EMPTY file in `<app home>/run/pretool` (a folder 0700 that we own and that is not a link, else it
   does nothing; files 0600; every id at most 100 characters and the whole name at most 250), named `<key>.<session>.<agent or ->.<tool_use id>.<epoch>`, where `<key>` is the POSIX `cksum` of the tool name and
-  the RAW `tool_input` text exactly as Claude Code wrote it (nothing is canonicalised, so the sh script and the python hook have nothing to
+  the RAW `tool_input` text exactly as Claude Code wrote it (nothing is canonicalized, so the sh script and the python hook have nothing to
   disagree about; no tool input is ever stored). `session_id` and `agent_id` are read from anywhere outside `tool_input`, as the python hook reads
   them (a key inside the input is not the call's). The permission
   hook computes the same key from its own stdin (`_talos_common.pre_key`) and takes the id of its call only when exactly ONE record of its own
@@ -482,7 +482,7 @@ The mod does Stop, Compact, New conversation, model and effort. A startup dialog
 
 - **Model picker** shows `config.session_models` (default `['default','opus','sonnet','haiku']`). A value outside the list is refused (`model_not_allowed`); a full model id the owner typed is never narrowed away.
 - The pick runs `$.command.run({command:'model', args:<value>})`. The sheet says "Also becomes the default for new
-  sessions" (documented behaviour).
+  sessions" (documented behavior).
 - **Effort control**: the levels the current model supports, plus `auto`. Applies from the next message.
 - **Thinking**: no toggle. One line: "This model always thinks; effort sets how much."
 - Without the mod: both rows read-only from hooks or the status line.

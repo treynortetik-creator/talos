@@ -2,9 +2,8 @@
 // can arrive in two pieces. It must still be the letter the owner wrote. Real Chronos behind a pipe that hands over 1021 bytes
 // at a time, so the cuts do not depend on this computer's pipe size.
 import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { ChronosAdapter } from '../../../src/schedules/chronos-adapter.ts'
 import { ChronosBox, draft, longTimeouts, MON_0700_EDT, REPO } from '../harness.ts'
 
@@ -17,7 +16,7 @@ function adapterInPieces() {
   box = new ChronosBox(MON_0700_EDT, undefined, join(REPO, 'apps', 'chronos'))
   box.configure({ sessionRunner: 'talos', approvalRequired: true })
   const bin = join(box.dir, 'chronos-in-pieces')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!/usr/bin/env python3
 import os, subprocess, sys, time
@@ -28,7 +27,6 @@ for i in range(0, len(out.stdout), 1021):
 sys.exit(out.returncode)
 `,
   )
-  chmodSync(bin, 0o755)
   return new ChronosAdapter({
     bin,
     config: box.configFile,

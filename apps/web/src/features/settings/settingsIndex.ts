@@ -101,7 +101,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   appearance: [
     'look design style font color colour',
     ['theme', 'Theme', 'dark light mode colour color night black white system'],
-    ['colour-theme', 'Colour theme', `color palette default ${STOCK_THEME_IDS.join(' ')}`],
+    ['colour-theme', 'Color theme', `color colour palette default ${STOCK_THEME_IDS.join(' ')}`],
     ['seasonal-looks', 'Seasonal looks', 'holiday mascot art', { needs: 'computer', offered: hasSeasonalArt }],
     ['text-size', 'Text size', 'font bigger smaller larger zoom words letters read'],
     ['chat-width-group', 'Chat width', 'wide narrow full width comfortable', { needs: 'computer' }],
@@ -169,7 +169,10 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     // a row a phone has in place of a menu entry
     ['settings-row-report-bug', 'Report a bug', 'feedback problem broken', { needs: 'phone' }],
   ],
-  about: ['version update build which', ['open-source-licenses', 'Open-source licenses', 'licence legal notices']],
+  about: [
+    'version update build which',
+    ['open-source-licenses', 'Open-source licenses', 'license licence legal notices'],
+  ],
   help: ['how to guide manual question support'],
   session: [
     'model opus sonnet haiku claude usage limit commands plugins new conversation',

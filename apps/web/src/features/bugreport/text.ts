@@ -10,7 +10,7 @@ export const BUG_TEXT = {
   tools: { pen: 'Pen', arrow: 'Arrow', box: 'Box', text: 'Text', blur: 'Blur', undo: 'Undo' },
   inks: ['Amber ink', 'Blue ink', 'White ink'],
   toolsLabel: 'Annotation tools',
-  inkLabel: 'Ink colour',
+  inkLabel: 'Ink color',
   canvasLabel: 'Screenshot. Draw on it to mark the problem.',
   /** Under the picture on a phone once it is there (the line that said "Getting the screen…" keeps its place). */
   drawHint: 'Draw on it to mark the problem.',
@@ -81,4 +81,4 @@ export const BUG_TEXT = {
 
 /** What the Help page says about the picture, so nobody is surprised by what it cannot show. */
 export const BUG_CAPTURE_LIMITS =
-  'The picture is made from the page itself, so a picture from another website, a video or an embedded frame shows as a grey box, and a font may look slightly different.'
+  'The picture is made from the page itself, so a picture from another website, a video or an embedded frame shows as a gray box, and a font may look slightly different.'

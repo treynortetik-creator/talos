@@ -35,8 +35,8 @@ from live sources only where the wiki is thin. It never files anything and never
 ## Rules
 
 - Provenance as in the wiki: a fact says where it came from; an opinion says whose and when; your own inference is
-  labelled, not stated. Never write an inference about a person as a fact.
-- "No reply yet" is not "ignoring you". Do not characterise anyone's motives.
+  labeled, not stated. Never write an inference about a person as a fact.
+- "No reply yet" is not "ignoring you". Do not characterize anyone's motives.
 - Do not send, accept, decline, label or edit anything in any external system.
 - If an attendee has no wiki note, say so; do not create one here. That is a transcript-ingest job after the meeting
   (`talos-transcript-ingest`), once there is something sourced to put in it.

@@ -143,7 +143,8 @@ test('close 1006 keeps the backoff', async () => {
 test('the agent moved: only on the server’s exact answer to this Mac’s own signed hello', async () => {
   const here = 'relay.example.com'
   const ends: Array<DialEnd['moved']> = []
-  await start([], (d) => ends.push(d.moved), `https://${here}`)
+  const client = await start([], (d) => ends.push(d.moved), `https://${here}`)
+  ;(client as unknown as { relayStandby: boolean }).relayStandby = true // a server of today: 4409 redials, it does not park
   const moved = closeMoved({ at: 0, name: 'New Mac' })
   let n = 0
   const dial = async (host: string | null, code: number, reason: string) => {

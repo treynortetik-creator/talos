@@ -101,7 +101,7 @@ export async function findProgram(
 }
 
 /** Why the program did not come, in one sentence for the person. */
-class FetchFailed extends SignInFailed {}
+export class FetchFailed extends SignInFailed {}
 
 async function sha512Of(file: string): Promise<string> {
   const h = createHash('sha512')
@@ -110,7 +110,12 @@ async function sha512Of(file: string): Promise<string> {
 }
 
 /** Downloads to `file`, going on where an earlier try stopped; ends when nothing comes any more, or more than the package has. */
-async function download(r: CodexRelease, file: string, signal: AbortSignal, onBytes: (done: number) => void) {
+export async function download(
+  r: { url: string; bytes: number },
+  file: string,
+  signal: AbortSignal,
+  onBytes: (done: number) => void,
+) {
   const silent = new AbortController()
   const hush = () => setTimeout(() => silent.abort(), SILENCE_MS)
   let timer = hush()

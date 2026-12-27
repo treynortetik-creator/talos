@@ -188,7 +188,7 @@ def main(argv):
         print("seed-quotecheck: no staging directory at %s" % staging_dir)
         print("  Nothing to check against. If you already deleted staging, this")
         print("  check can no longer run -- it is a Step 6 gate, before Step 7's")
-        print("  cleanup, and it cannot be reconstructed afterwards.")
+        print("  cleanup, and it cannot be reconstructed afterward.")
         return 2
 
     haystack, staged_files = load_staging(staging_dir)

@@ -15,7 +15,8 @@
 #        --no-uv-fetch (or TALOS_MEMSEARCH_NO_UV_FETCH=1) skips the fetch; off a Mac it is never tried.
 #        By hand:  brew install uv  (no Homebrew: curl -LsSf https://astral.sh/uv/install.sh | sh). Alternative: brew install python@3.12.
 #        Nothing else breaks: recall.py keeps working, lexical only.
-#   2. builds ONE shared venv at ~/.local/share/talos/venv (about 160 MB) and installs pinned packages
+#   2. builds ONE shared venv at ~/.local/share/talos/venv (about 160 MB) and installs pinned packages, each checked against its
+#      checksum in packages.txt
 #   3. downloads the embedding model into ~/.local/share/talos/models/fastembed (a pinned folder: the default
 #      cache is under the system temp dir, which macOS purges)
 #   4. runs the first full index into <agent>/.index/memory.db (git-ignored; per agent)
@@ -38,11 +39,15 @@
 # XDG_DATA_HOME moves ~/.local/share. Exit codes: 0 done, 3 no suitable Python (grep search still works), 4 another run is at it (--no-wait), 1 error.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
+_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; talos_mac_network; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
+command -v talos_net >/dev/null || talos_net() { "$@"; }   # no _talos_py.sh here
 AGENT_DIR="$(python3 "$HERE/../_agent_root.py" "$0" 2 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/../.." && pwd)"   # the agent folder, not the plugin release
 MODEL=auto; RERANK=0; DRY=0; DO_INDEX=1; DO_JOB=1; PLAN_LABEL=""; VENV_ONLY=0; WAIT=1
 NO_UV_FETCH=0; [ "${TALOS_MEMSEARCH_NO_UV_FETCH:-}" = 1 ] && NO_UV_FETCH=1
-PKGS="fastembed==0.8.0 sqlite-vec==0.1.9 apsw==3.53.1.0"
+# packages.txt names every package with its version and checksum (packages.in says how to renew it). Only ready-made builds: one made
+# here would first download tools that no checksum covers.
+PKGS="$(grep -E '^(fastembed|sqlite-vec|apsw)==' "$HERE/packages.in" | tr '\n' ' ')"
+PINNED=(--require-hashes --only-binary :all: -r "$HERE/packages.txt")
 while [ $# -gt 0 ]; do
   case "$1" in
     --agent-dir) AGENT_DIR="$(cd "${2:?--agent-dir needs a folder}" && pwd)" || { echo "no such folder: $2" >&2; exit 1; }; shift 2 ;;
@@ -158,7 +163,7 @@ fetch_uv_get() { # asset sum tmp pack: sets FETCH_FAIL / FETCH_NOTE
     sum="$TALOS_UV_TEST_SHA256"
   else
     url="https://github.com/astral-sh/uv/releases/download/$UV_VER/$asset"
-    if ! curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 180 -o "$tmp/$asset" "$url" 2>/dev/null; then
+    if ! talos_net curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 180 -o "$tmp/$asset" "$url" 2>/dev/null; then
       FETCH_FAIL="could not download uv (network?)"; return 1
     fi
   fi
@@ -188,12 +193,19 @@ fi
 # UVBIN: the uv to call ("uv" from PATH, or the Talos-owned one by full path); empty when the python is a plain interpreter
 UVBIN=""; case "$PYSRC" in uv|"$UVDIR/uv") UVBIN="$PYSRC" ;; esac
 
+# --seed fetches pip, and no checksum covers that: only over a connection uv trusts by itself. Where a company opens those, the venv
+# starts without pip (packages.txt brings it, checked).
+uv_venv() {
+  UV_SYSTEM_CERTS=false bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" 2>/dev/null \
+    || bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --clear --python 3.12 "$VENV"
+}
+
 if [ "$VENV_ONLY" = 1 ]; then
   [ -n "$PYSRC" ] || { [ -z "$FETCH_FAIL" ] || echo "$FETCH_FAIL" >&2; echo "no Python 3.10+ found. Run:  brew install uv   (no Homebrew: curl -LsSf https://astral.sh/uv/install.sh | sh)" >&2; exit 3; }
   [ "$DRY" = 1 ] && { echo "would create the shared venv at $VENV"; exit 0; }
   one_at_a_time
   if [ ! -x "$PYV" ]; then
-    if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || exit 1; else "$PYSRC" -m venv "$VENV" || exit 1; fi
+    if [ -n "$UVBIN" ]; then talos_net uv_venv || exit 1; else "$PYSRC" -m venv "$VENV" || exit 1; fi
   fi
   echo "shared venv ready at $VENV"; exit 0
 fi
@@ -202,7 +214,7 @@ step "Semantic memory search: plan"
 say "   agent folder:  ${PLAN_LABEL:-$AGENT_DIR}"
 say "   venv:          $VENV   (shared by every agent; about 160 MB)"
 say "   packages:      $PKGS"
-say "   model:         $MODEL_NAME  ($MODEL, about ${MODEL_MB} MB, ${DIM} dimensions, MIT licence)$MODEL_WHY"
+say "   model:         $MODEL_NAME  ($MODEL, about ${MODEL_MB} MB, ${DIM} dimensions, MIT license)$MODEL_WHY"
 say "   model cache:   $DATA/models/fastembed"
 say "   index:         ${PLAN_LABEL:-$AGENT_DIR}/.index/memory.db   (first index: about 1-3 minutes for ~500 notes)"
 if [ -n "$PYSRC" ]; then
@@ -238,14 +250,14 @@ if [ -x "$PYV" ] && have_pkgs; then
   : > "$VENV/.talos-memory-ok"
 else
   if [ ! -x "$PYV" ]; then
-    if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" venv --quiet --seed --python 3.12 "$VENV" || { echo "uv could not create the venv" >&2; exit 1; }
+    if [ -n "$UVBIN" ]; then talos_net uv_venv || { echo "uv could not create the venv" >&2; exit 1; }
     else "$PYSRC" -m venv "$VENV" || { echo "could not create the venv with $PYSRC" >&2; exit 1; }; fi
   fi
   "$PYV" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
     || { echo "the existing venv at $VENV uses a Python older than 3.10. Remove it (rm -rf \"$VENV\") and run this again." >&2; exit 1; }
   say "   installing the pinned packages (about 160 MB)"
-  if [ -n "$UVBIN" ]; then bash "$HERE/../uv.sh" "$UVBIN" pip install --quiet --python "$PYV" $PKGS || { echo "package install failed" >&2; exit 1; }
-  else "$PYV" -m pip install --quiet --disable-pip-version-check $PKGS || { echo "package install failed" >&2; exit 1; }; fi
+  if [ -n "$UVBIN" ]; then talos_net bash "$HERE/../uv.sh" "$UVBIN" pip install --quiet --python "$PYV" "${PINNED[@]}" || { echo "package install failed" >&2; exit 1; }
+  else talos_net "$PYV" -m pip install --quiet --disable-pip-version-check "${PINNED[@]}" || { echo "package install failed" >&2; exit 1; }; fi
   have_pkgs || { echo "installed, but the packages do not import; look above" >&2; exit 1; }
   # a marker that THIS venv has the memory-search packages: the venv is shared, and a voice-only venv has none of
   # them, so "the python exists" must not be mistaken for "memory search is installed"
@@ -255,7 +267,7 @@ fi
 
 # ---- model
 step "Embedding model ($MODEL_NAME)"
-( cd "$AGENT_DIR/scripts/memory" && "$PYV" - "$MODEL_NAME" <<'PYEOF'
+get_model() { ( cd "$AGENT_DIR/scripts/memory" && "$PYV" - "$MODEL_NAME" <<'PYEOF'
 import glob, hashlib, os, shutil, sys
 import mem_common as M
 
@@ -288,7 +300,8 @@ for last in (False, True):
         sys.exit("the model is damaged")
 print("   model ready in", M.MODEL_CACHE)
 PYEOF
-) || { echo "model download failed (network?). Re-run this when online; grep search still works." >&2; exit 1; }
+) }
+talos_net get_model || { echo "model download failed (network?). Re-run this when online; grep search still works." >&2; exit 1; }
 
 # ---- first index
 if [ "$DO_INDEX" = 1 ]; then

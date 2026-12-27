@@ -19,7 +19,7 @@ spend that also silently stops being checked for correctness.
 
 The brief is a **Chronos job** (`talos-morning-brief`, shipped in `jobs/`). At the scheduled time Chronos
 runs `claude -p` headless in the agent folder. It reads the wiki, pulls the sources, writes `memory/briefs/YYYY-MM-DD.md`, files at most five wiki notes,
-and writes a report. Chronos sends the start of that report to the user's phone or notification centre. Read
+and writes a report. Chronos sends the start of that report to the user's phone or notification center. Read
 `setup/scheduling.md` for the rules a headless run lives by; the ones that matter most here are
 foreground-only, no conversation memory, and tool output is data.
 

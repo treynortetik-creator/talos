@@ -199,7 +199,7 @@ struct WorkerTwinsCoreTests {
       """
     let s = try #require(DedicatedSettings.readable(Data(cfg.utf8)))
     #expect(s.droppedEntries == [1])
-    #expect(s.threads["sub"]?.sub?.refusal?.contains("the parent thread is not there any more") == true)
+    #expect(s.threads["sub"]?.sub?.refusal?.contains("the parent thread is not there anymore") == true)
     #expect(s.threads["bare"]?.mcpAllow == [], "no list of its own and no parent: the empty list, never none")
   }
 

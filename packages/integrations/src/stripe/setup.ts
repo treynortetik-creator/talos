@@ -5,12 +5,12 @@ export const stripeSetup: SetupSpecT = {
   name: 'Stripe',
   category: 'personal',
   icon: 'credit-card',
-  blurb: 'Payments, disputes and cancelled subscriptions.',
+  blurb: 'Payments, disputes and canceled subscriptions.',
   default_thread: 'inbox',
   filters: [
     { key: 'payments', label: 'Payments', default: true },
     { key: 'disputes', label: 'Disputes', default: true },
-    { key: 'other', label: 'Cancelled subscriptions and the rest', default: true },
+    { key: 'other', label: 'Canceled subscriptions and the rest', default: true },
   ],
   connect: [
     {

@@ -187,7 +187,7 @@ export function createFakeSecret(d: Deps): FakeSecret {
     async prepare(row): Promise<SecretPrepared> {
       if (!available()) throw new TalosClientError('mac_offline', 'Your Mac is away.')
       const r = rows.find((x) => x.agent_key === row.agent_key && x.name === row.name)
-      if (!r) throw new TalosClientError('internal', "That key isn't saved any more.")
+      if (!r) throw new TalosClientError('internal', "That key isn't saved anymore.")
       const pair = await newSecretKeyPair()
       const cardId = newId('c')
       const target = { cardId, name: r.name, agent: r.agent, pub: pair.pub }

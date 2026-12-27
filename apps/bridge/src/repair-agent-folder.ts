@@ -172,7 +172,7 @@ export function pairingDrop(dir: string, appHome: string): string | undefined {
       ? entry.env.TALOS_APP_HOME
       : undefined
   if (typeof given !== 'string' || !given || real(given) === real(appHome)) return undefined
-  return `The talos-app server in .mcp.json used its own Talos home (${given}), which holds a phone pairing. It will use this app's home (${appHome}) instead, so that pairing is not used any more: pair the phone again from the app.`
+  return `The talos-app server in .mcp.json used its own Talos home (${given}), which holds a phone pairing. It will use this app's home (${appHome}) instead, so that pairing is not used anymore: pair the phone again from the app.`
 }
 
 /**

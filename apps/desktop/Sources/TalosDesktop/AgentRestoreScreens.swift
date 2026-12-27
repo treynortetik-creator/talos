@@ -117,6 +117,9 @@ struct TakeOverScreen: View {
         switch flow.takeOver {
         case .failed(let why):
           IconHeading(icon: "exclamationmark.triangle", color: OB.danger, title: AgentRestore.askFailedTitle, text: why)
+          if let ask = JoinCopy.forIT(why, host: extras.restored?.server.map(AgentRestore.host)) {
+            CopyForIT(ask: ask).buttonStyle(PillStyle(kind: .outline))
+          }
         case .starting:
           setupHeading(AgentRestore.askTitle)
           HStack(spacing: 10) {

@@ -863,10 +863,7 @@ export class AppService {
       return { ok: true, text: 'Done', sent }
     } catch (e) {
       if (e instanceof DirectManifestChanged) {
-        await this.markNeedsReapproval(
-          view,
-          `\`${e.tool ?? a.tool}\` is labelled differently than when you approved it`,
-        )
+        await this.markNeedsReapproval(view, `\`${e.tool ?? a.tool}\` is labeled differently than when you approved it`)
         await finish({ ok: false, code: 'approval_changed', message: 'This app changed how it labels its tools.' })
         return { ok: false, text: 'approval_changed', sent }
       }

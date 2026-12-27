@@ -20,6 +20,7 @@ import {
 import type { z } from 'zod'
 import { assertSecureRelayUrl } from './config.ts'
 import type { KeyMaterial } from './keys.ts'
+import { networkFetch, timeLimit } from './mac-network.ts'
 
 const PEER_LINK_STATES: readonly string[] = ['open', 'redeemed', 'collected', 'expired']
 export type PeerRowT = z.infer<typeof PeerRow>
@@ -67,7 +68,7 @@ export class RelayHttp {
   constructor(
     private readonly baseUrl: string,
     private readonly getKey: () => KeyMaterial,
-    private readonly fetchFn: FetchFn = (i, init) => fetch(i, init),
+    private readonly fetchFn: FetchFn = networkFetch,
     private readonly timeoutMs = 15_000,
     /** Where a note about an answer this build does not know goes (the bridge's logger); nothing when unset. */
     private readonly warn?: (message: string, fields?: Record<string, unknown>) => void,
@@ -96,7 +97,7 @@ export class RelayHttp {
     const init: RequestInit = {
       method,
       headers: { authorization: auth, ...headers },
-      signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? this.timeoutMs),
+      signal: opts.signal ?? timeLimit(opts.timeoutMs ?? this.timeoutMs),
     }
     if (body !== undefined) init.body = body as BodyInit
     return this.fetchFn(`${this.baseUrl}${pathWithQuery}`, init)
@@ -134,7 +135,7 @@ export class RelayHttp {
         assertSecureRelayUrl(this.baseUrl)
         const res = await this.fetchFn(`${this.baseUrl}${RELAY_DESCRIPTOR_PATH}`, {
           method: 'GET',
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: timeLimit(this.timeoutMs),
         })
         if (res.status === 404) return { kind: 'absent' }
         if (res.status === 200) {
@@ -395,7 +396,7 @@ export class RelayHttp {
   }
 
   async healthz(): Promise<{ ok: boolean; version?: string; release?: string }> {
-    const res = await this.fetchFn(`${this.baseUrl}/healthz`, { signal: AbortSignal.timeout(this.timeoutMs) })
+    const res = await this.fetchFn(`${this.baseUrl}/healthz`, { signal: timeLimit(this.timeoutMs) })
     if (!res.ok) throw new RelayHttpError(res.status, `healthz -> ${res.status}`)
     const body = (await res.json()) as { ok: boolean; version?: unknown; release?: unknown }
     // the relay's answer is data: a field of the wrong type is as good as absent

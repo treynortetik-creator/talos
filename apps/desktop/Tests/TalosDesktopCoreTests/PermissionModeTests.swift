@@ -114,8 +114,12 @@ struct PermissionModeTests {
     #expect(PermissionModeSetting.followUp(sessionUp: true, turnRunning: true) == .askFirst)
   }
 
-  // MARK: words
-
+  @Test func onlyAChoiceThatAsksLessNeedsThePersonsOwnPress() {
+    let less = PermissionModeSetting.asksLess
+    #expect(less(.auto, .mode(.ask), nil) && less(.bypass, .mode(.ask), nil) && less(.bypass, .mode(.auto), .auto) && less(.auto, .custom, nil))
+    #expect(less(.auto, .mode(.auto), .ask) && less(.bypass, .mode(.auto), .bypass), "what is saved and what runs both count")
+    #expect(!less(.ask, .mode(.bypass), nil) && !less(.auto, .mode(.bypass), .bypass) && !less(.ask, .custom, nil) && !less(.auto, .mode(.auto), nil))
+  }
 }
 
 @Suite("Permission mode request from the agent")

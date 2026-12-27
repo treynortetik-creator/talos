@@ -12,7 +12,7 @@ export const AGENT_UNREAD_LINE = 'Talos could not read which agent answers in th
 
 /** Nobody is signed in to the agent any more. It is never Claude instead. */
 export const notSignedInLine = (name: string): string =>
-  `You’re not signed in to ${name} on your Mac any more, so nobody answered. Sign in in Settings, Other agents, then write here again.`
+  `You’re not signed in to ${name} on your Mac anymore, so nobody answered. Sign in in Settings, Other agents, then write here again.`
 
 /** Beside the threads, `thread_agents` once held a list of agents to offer. A sign-in decides that now, and the list says nothing. */
 const FORMER_LIST = 'offer'

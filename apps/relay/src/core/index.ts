@@ -45,6 +45,7 @@ import {
   TERM_VIEW_FEATURE,
   ThreadId,
   verifyOwnerFrame,
+  WIDGETS_FEATURE,
 } from '@talos-app/protocol'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
@@ -90,6 +91,7 @@ import { isInlineMime, sniffMime } from './sniff.ts'
 import { fileResponse } from './static-files.ts'
 import { frameGate, SMALL_BODY_BYTES, uploadGate } from './upload-gate.ts'
 import { clientIp, DAY_MS } from './util.ts'
+import { onWidgetState } from './widgets.ts'
 
 export const routes = new Hono<AppEnv>()
 
@@ -116,12 +118,14 @@ export function register(services: RelayServices): void {
   hub?.onBridgeGone(() => hub.browser.bridgeGone()) // the browser views end with the Mac too
   hub?.onBridgeGone(() => hub.ephemeral.threadLists.clear()) // the SDK threads' lists are the Mac's: gone with it, sent again by its next hello
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
+  services.bus.onBridgeFrame('widget.state', (f) => onWidgetState(services, f)) // the last copy, for a phone while the Mac is away
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(READINESS_FEATURE)
   registerRelayFeature(FOLLOW_FEATURE) // takes the Mac's `follow.state` for the Lock Screen box (core/follow.ts)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)
+  registerRelayFeature(WIDGETS_FEATURE) // the Mac's `widget.state` and the app's `widget.request`
   registerRelayFeature(ASK_FILES_FEATURE) // a card.resolve with `attachments` passes this relay's strict schema
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
   registerRelayFeature(TERM_TYPE_FEATURE) // typing into a pane (piece 2): the Mac lists it too, or a type open is `unsupported`

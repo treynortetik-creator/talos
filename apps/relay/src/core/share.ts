@@ -347,7 +347,7 @@ shareRoutes.delete(
 
 const authed = new WeakMap<Request, ShareTokenT>()
 
-function ipOf(c: Context<AppEnv>): string {
+export function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
   return clientIp(
     { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') },

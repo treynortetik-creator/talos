@@ -594,7 +594,7 @@ describe('the dialog goes away', () => {
     x.bridge.optionCTick()
     await waitFor(() => lastUpdate(x, card.id)?.state === 'superseded', 4000, 'closed')
     expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({
-      text: "The session isn't waiting on this any more.",
+      text: "The session isn't waiting on this anymore.",
     })
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('superseded')

@@ -16,6 +16,7 @@ import { isApproved } from '../nyx-agents/files.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
 import { settingsFileRules } from '../supervisor/worker-policy.ts'
 import { QUIET_NOTICE_SETTINGS } from '../supervisor/worker-quiet-settings.ts'
+import { homeFor } from '../test-run.ts'
 import {
   type OsSandboxPieces,
   osSandboxRecheck,
@@ -210,7 +211,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const write = io.write ?? ((p: string, d: string) => writeFileAtomic(p, d, 0o600))
   const owned = ownerQuietKeys(
     read,
-    io.claudeDir ?? (io.env ?? process.env).CLAUDE_CONFIG_DIR ?? join(io.userHome ?? homedir(), '.claude'),
+    io.claudeDir ?? (io.env ?? process.env).CLAUDE_CONFIG_DIR ?? join(homeFor('Claude folder', io.userHome), '.claude'),
   )
   const file = guardsFile(talosHome)
   const launch = mainLaunchPath(talosHome)

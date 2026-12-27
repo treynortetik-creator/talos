@@ -1,6 +1,7 @@
 // What install-path.test.ts runs: running the real install.sh in a throwaway HOME, and a wrapper as another user.
-import { chmodSync, writeFileSync } from 'node:fs'
+import { chmodSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { ownProgram } from '../../../packages/testkit/src/fake-program.ts'
 import { tempHome, writeKit } from './helpers.ts'
 import { spawnLimited } from './install-spawn.ts'
 
@@ -11,8 +12,7 @@ export function fakeBunDir(writable = true, version?: string) {
   const dir = tempHome('talos-bunbin-')
   // with a version: `bun --version` says that one, and everything else runs on the real bun
   const say = version ? `[ "$1" = --version ] && { echo ${version}; exit 0; }\n` : ''
-  writeFileSync(join(dir, 'bun'), `#!/bin/sh\n${say}exec ${process.execPath} "$@"\n`)
-  chmodSync(join(dir, 'bun'), 0o755)
+  ownProgram(join(dir, 'bun'), `#!/bin/sh\n${say}exec ${process.execPath} "$@"\n`)
   if (!writable) chmodSync(dir, 0o555)
   return dir
 }
@@ -29,7 +29,7 @@ esac
 `
 export function stubBunDir() {
   const dir = tempHome('talos-bunbin-')
-  writeFileSync(join(dir, 'bun'), STUB_BUN, { mode: 0o755 })
+  ownProgram(join(dir, 'bun'), STUB_BUN)
   return dir
 }
 
@@ -82,8 +82,7 @@ export function install(opts: {
 export function idStub(uid: number): string {
   const dir = tempHome('talos-idstub-')
   const real = Bun.which('id') ?? '/usr/bin/id'
-  writeFileSync(join(dir, 'id'), `#!/bin/sh\n[ "$1" = -u ] && { echo ${uid}; exit 0; }\nexec ${real} "$@"\n`)
-  chmodSync(join(dir, 'id'), 0o755)
+  ownProgram(join(dir, 'id'), `#!/bin/sh\n[ "$1" = -u ] && { echo ${uid}; exit 0; }\nexec ${real} "$@"\n`)
   return dir
 }
 

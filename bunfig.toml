@@ -1,0 +1,3 @@
+# A bridge test started from here gets the same setup as one started in apps/bridge (apps/bridge/bunfig.toml).
+[test]
+preload = ["./apps/bridge/test/preload.ts"]

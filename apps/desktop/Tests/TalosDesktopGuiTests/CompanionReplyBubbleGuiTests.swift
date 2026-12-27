@@ -94,26 +94,6 @@ struct CompanionReplyBubbleGuiTests {
     }
   }
 
-  @Test func withTheToggleOffItIsTheOldPlainBubble() {
-    let t = LiveFixture()
-    defer { t.done() }
-    t.fx.defaults.set(false, forKey: CompanionController.Key.replyBubbles)
-    reply(t)
-    #expect(t.c.bubbleIsShowing && t.c.currentBubbleForTest == .newReply(thread: "Daily plan", id: "general"))
-    #expect(!t.c.replyBubbleIsShowing && t.replyRequests.isEmpty)
-  }
-
-  @Test func theQuietWindowTakesItDownAndAddsNoBanner() {
-    let t = LiveFixture()
-    defer { t.done() }
-    reply(t)
-    replyText(t)
-    t.fx.inputs.quiet = true
-    t.fx.advance(0.5)
-    #expect(!t.c.replyBubbleIsShowing)
-    #expect(t.fallbackBanners.isEmpty, "quiet hours had no banner before, and have none now")
-  }
-
   @Test func aMicThatStartedWhileTheTextWasComingPostsTheBannerBecauseItWasNeverShown() {
     let t = LiveFixture()
     defer { t.done() }

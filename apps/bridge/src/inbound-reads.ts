@@ -20,6 +20,7 @@ import {
   RELAY_STORAGE_LOW,
   V2_READ_RESPONSE_FOR,
   WAITING_WORDING,
+  WIDGET_WORDING,
 } from '@talos-app/protocol'
 import { appResponseFrame, errorFrame, historyPageFrame, readAnswerFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
@@ -383,6 +384,12 @@ export const readsFrames = {
           // messages nobody has read yet (src/waiting-messages.ts): the list, an edit, a withdrawal
           if (!ctx.waiting) return fail('internal', WAITING_WORDING.notReady)
           out = readAnswerFrame(now(), 'waiting.result', f.request_id, await ctx.waiting.handle(f))
+          break
+        }
+        case 'widget.request': {
+          // one list the agent made (src/widgets/service.ts): read, or ticked; a tick starts nothing
+          if (!ctx.widgets) return fail('internal', WIDGET_WORDING.notReady)
+          out = readAnswerFrame(now(), 'widget.result', f.request_id, ctx.widgets.handle(f))
           break
         }
         case 'nyx.read': {

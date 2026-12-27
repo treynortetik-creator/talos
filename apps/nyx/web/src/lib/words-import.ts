@@ -101,7 +101,7 @@ export const IMPORT_WORDS = {
   steps: ['1. Choose', '2. Check', '3. Done'] as const,
   stepsLabel: 'Import steps',
   stepDone: 'done',
-  titles: { choose: 'Import notes', check: 'Check your notes', committing: 'Bringing in your notes', done: 'Notes brought in', failed: "That import didn't finish", cancelled: 'Import cancelled', expired: 'This check ran out' },
+  titles: { choose: 'Import notes', check: 'Check your notes', committing: 'Bringing in your notes', done: 'Notes brought in', failed: "That import didn't finish", cancelled: 'Import canceled', expired: 'This check ran out' },
 
   choose: {
     where: 'Where they go',
@@ -122,7 +122,7 @@ export const IMPORT_WORDS = {
     cancel: 'Cancel',
     reviewName: (place: string, when: string): string => `Review the import to ${place} from ${when}`,
     cancelName: (place: string, when: string): string => `Cancel the import to ${place} from ${when}`,
-    cancelled: 'Import cancelled.',
+    cancelled: 'Import canceled.',
     cancelFailed: "That didn't cancel. Try again.",
     seeList: 'See the imports waiting',
     listFailed: 'Your waiting imports could not be read right now.',
@@ -274,7 +274,7 @@ export const IMPORT_WORDS = {
 
   ended: {
     failed: "This import didn't finish. No notes were brought in.",
-    cancelled: 'This import was cancelled.',
+    cancelled: 'This import was canceled.',
     expired: 'This check ran out (after 24 hours).',
     again: 'Import again',
   },

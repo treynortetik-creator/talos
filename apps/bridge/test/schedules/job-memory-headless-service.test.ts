@@ -2,9 +2,10 @@
 // clock. Packs follow the memory switch, a run's notepad and result come back through its receipt, and the approval card is plain
 // about who gets what (including a Chronos that is too old).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
+import { fakeProgram } from '@talos-app/testkit'
 import { ChronosBox, draft, longTimeouts, MON_0700_EDT, type SchedHarness, startSched, tempHome } from './harness.ts'
 
 longTimeouts()
@@ -61,11 +62,10 @@ const etagOf = (id: string) => h.jobs().find((j) => j.id === id)?.etag as string
 
 function spyClaude(box: ChronosBox, notepad: string) {
   const bin = join(box.dir, 'claude-spy.sh')
-  writeFileSync(
+  fakeProgram(
     bin,
     `#!/bin/bash\n[ -n "\${CHRONOS_MEMORY_OUT:-}" ] && printf '%s' '${notepad}' > "$CHRONOS_MEMORY_OUT"\nexec "${join(box.src, 'tests', 'fake-claude.sh')}" "$@"\n`,
   )
-  chmodSync(bin, 0o755)
   box.mergeConfig({ claude_bin: bin })
 }
 

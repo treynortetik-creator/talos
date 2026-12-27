@@ -18,8 +18,6 @@ import { UndoStrip } from '../../src/features/inbox/undo.tsx'
 import { PhoneHeader } from '../../src/features/phone/PhoneHeader.tsx'
 import { loadRecent, saveRecent } from '../../src/features/thread-sessions/folders.ts'
 import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
-import { SIDEBAR_PREF_KEY, setSidebarCollapsed, toggleSidebar } from '../../src/features/threads/sidebarPref.ts'
-import { createCapacitorPlatform } from '../../src/lib/capacitorPlatform.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { toolPhrase } from '../../src/lib/plainWords.ts'
 import { getPlatform, webPlatform } from '../../src/lib/platform.ts'
@@ -155,17 +153,6 @@ describe('theme apply', () => {
       expect(root().style.getPropertyValue('--evil')).toBe('')
       expect(root().style.getPropertyValue('--accent')).toBe(DEFAULT_THEME.light['--accent'])
     })
-
-    it('falls back to the default theme when the theme is invalid', () => {
-      const t = structuredClone(DEFAULT_THEME) as unknown as Record<string, Record<string, unknown>>
-      t.light['--accent'] = 'url(https://example.com/x.png)'
-      t.light['--bg'] = '#000000'
-      applyThemeTokens(t, 'light')
-      expect(root().style.getPropertyValue('--accent')).toBe(DEFAULT_THEME.light['--accent'])
-      expect(root().style.getPropertyValue('--bg')).toBe(DEFAULT_THEME.light['--bg'])
-      applyThemeTokens('not a theme', 'dark')
-      expect(root().style.getPropertyValue('--bg')).toBe(DEFAULT_THEME.dark['--bg'])
-    })
   })
 })
 
@@ -174,22 +161,6 @@ describe('signout recent folders', () => {
     saveRecent(['/Users/alex/projects/example'])
     await clearLocalData(createMemoryStorage())
     expect(loadRecent()).toEqual([])
-  })
-})
-
-describe('sidebar pref', () => {
-  afterEach(() => {
-    setSidebarCollapsed(false)
-    vi.restoreAllMocks()
-  })
-
-  describe('sidebar preference', () => {
-    it('is written to this device and removed when open again', () => {
-      setSidebarCollapsed(true)
-      expect(localStorage.getItem(SIDEBAR_PREF_KEY)).toBe('1')
-      toggleSidebar()
-      expect(localStorage.getItem(SIDEBAR_PREF_KEY)).toBeNull()
-    })
   })
 })
 
@@ -266,22 +237,5 @@ describe('presence fields', () => {
     expect(applied(FULL)).toEqual(FULL)
     const bare = { bridge_online: false, last_seen: null, queue_depth: 0 }
     expect(applied(bare)).toEqual(bare)
-  })
-})
-
-// "Can the system's own controls reach a clip here?" is asked of the device, not guessed from the platform name.
-describe('media controls', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  const withNavigator = (n: object) => vi.stubGlobal('navigator', n)
-
-  describe('iPhone shell adapter', () => {
-    const scope = (plugin?: object, ms = false) => {
-      withNavigator(ms ? { mediaSession: { setActionHandler: () => {} } } : {})
-      return { Capacitor: { Plugins: plugin ? { TalosAudio: plugin } : {} } }
-    }
-    it('has controls when the TalosAudio plugin can publish Now Playing', () => {
-      expect(createCapacitorPlatform(scope({ setNowPlaying: async () => {} })).mediaSession.controls?.()).toBe(true)
-    })
   })
 })

@@ -1062,7 +1062,7 @@ describe('the launch checks, before anything is sent to the session', () => {
       expect(r.sdk.last().closed).toBe(true)
       expect(r.runner.stateOf('trip')).toBe('failed')
       expect(r.posts).toEqual([['trip', accountSentence(accountProblem(account) as AccountProblemCode)]])
-      expect(r.posts[0]?.[1]).toStartWith('Talos runs on a Claude Pro or Max subscription.')
+      expect(r.posts[0]?.[1]).toStartWith('Talos runs on a paid Claude plan: Pro, Max, Team or Enterprise.')
     }
   })
 })

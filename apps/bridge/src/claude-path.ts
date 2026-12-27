@@ -1,6 +1,7 @@
 // Where the installed `claude` is: the first executable file named `claude` on PATH, the same lookup the live launch line uses.
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
+import { mayRun } from './test-run.ts'
 
 /**
  * `claude` on PATH, the same lookup the live launch line uses; with `userHome`, then the folder the official installer uses
@@ -9,7 +10,7 @@ import { delimiter, isAbsolute, join } from 'node:path'
  */
 export function resolveClaude(
   pathVar: string | undefined,
-  isExec: (p: string) => boolean = defaultIsExec,
+  isExec: (p: string) => boolean = (p) => defaultIsExec(p) && mayRun(p),
   userHome?: string,
 ): string | undefined {
   for (const dir of (pathVar ?? '').split(delimiter).filter(Boolean)) {
@@ -49,6 +50,8 @@ export function resolveOnPath(program: string, env: Record<string, string>): str
     }
   }
   if (isAbsolute(name)) return isExec(name) ? name : null
-  for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && isExec(join(dir, name))) return join(dir, name)
+  // tmux is no agent: a test may use the one that is there
+  const fits = (p: string) => isExec(p) && (name === 'tmux' || mayRun(p))
+  for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && fits(join(dir, name))) return join(dir, name)
   return null
 }

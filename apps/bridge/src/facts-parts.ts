@@ -80,13 +80,14 @@ export const isoOf = (ms: number): string => new Date(ms).toISOString()
 export function within<T>(
   clock: Pick<Clock, 'setTimeout' | 'clearTimeout'>,
   work: (signal: AbortSignal) => Promise<T>,
+  ms = DEADLINE_MS,
 ): Promise<{ late: true } | { late: false; value: T }> {
   const ac = new AbortController()
   return new Promise((resolve, reject) => {
     const h = clock.setTimeout(() => {
       ac.abort()
       resolve({ late: true })
-    }, DEADLINE_MS)
+    }, ms)
     new Promise<T>((r) => r(work(ac.signal))).then(
       (value) => {
         clock.clearTimeout(h)

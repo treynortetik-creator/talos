@@ -644,6 +644,7 @@ private struct PairScreen: View {
           HStack(spacing: 8) {
             ForEach(0..<4, id: \.self) { i in
               Text(words?[i] ?? (failedPair ? "" : "\u{2026}")).font(OB.body(15, .semibold)).foregroundStyle(words == nil ? OB.muted : OB.ink)
+                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 8)
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(OB.paper))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(OB.line, lineWidth: 1))

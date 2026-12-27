@@ -6,6 +6,14 @@
 import { networkInterfaces } from 'node:os'
 import { WS_CLOSE } from '@talos-app/protocol'
 import { isLoopbackUrl } from './config.ts'
+import {
+  blockWords,
+  fetchEitherWay,
+  type NetworkBlock,
+  networkBlocks,
+  PROBE_TIMEOUT_MS,
+  UNKNOWN_CERT_CODES,
+} from './mac-network.ts'
 import type { DialEnd, DialRefusal, RelayClientEvents } from './relay-client.ts'
 
 export const RELAY_TROUBLE_CAUSES = [
@@ -13,6 +21,7 @@ export const RELAY_TROUBLE_CAUSES = [
   'dns_failed',
   'refused',
   'tls_failed',
+  'network_blocks',
   'timeout',
   'unexpected_response',
   'handshake_timeout',
@@ -30,7 +39,17 @@ export type RelayTrouble = { cause: RelayTroubleCause; reason: string; fix: stri
 export type EndpointProbe =
   /** It answered. `talos`: with a healthy Talos server's own answer, not a sign-in page or a host's error page. */
   | { kind: 'answered'; talos: boolean }
-  | { kind: 'network_unreachable' | 'dns_failed' | 'refused' | 'tls_failed' | 'timeout' | 'network_error' }
+  | {
+      kind:
+        | 'network_unreachable'
+        | 'dns_failed'
+        | 'refused'
+        | 'tls_failed'
+        | 'unknown_certificate'
+        | 'timeout'
+        | 'network_error'
+    }
+  | { kind: 'network_blocks'; by: NetworkBlock }
 
 /** Everything one drop taught us. `endpoint` is null when how it ended says why. `refused`: this bridge hung up on the server itself. */
 export type ReachabilityFacts = {
@@ -113,6 +132,16 @@ export function classifyReachability(facts: ReachabilityFacts): RelayTrouble {
         'The connection to the Talos server cannot be made secure.',
         "Check this computer's date and time. If they are right, turn off any VPN, try another network, or tell whoever runs your Talos server.",
       )
+    case 'unknown_certificate':
+      return retried(
+        'tls_failed',
+        'The connection to the Talos server cannot be made secure.',
+        `If this Wi-Fi has a sign-in page, sign in. ${blockWords('certificate').ask.replace('Ask', 'At work, ask')}`,
+      )
+    case 'network_blocks': {
+      const { reason, ask } = blockWords(facts.endpoint.by)
+      return retried('network_blocks', reason, ask)
+    }
     case 'answered':
       if (!facts.endpoint.talos)
         return retried(
@@ -125,14 +154,13 @@ export function classifyReachability(facts: ReachabilityFacts): RelayTrouble {
         : retried(
             'connection_dropped',
             'The Talos server answers, but the connection keeps being cut off.',
-            IF_IT_LASTS,
+            'If it lasts, tell whoever runs your Talos server. At work, ask your IT team: "Please allow WebSocket connections to our Talos server."',
           )
     default:
       return retried('timeout', "The Talos server didn't answer.", IF_IT_LASTS)
   }
 }
 
-const PROBE_TIMEOUT_MS = 5_000
 const DNS_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NONAME'])
 const UNREACHABLE_CODES = new Set(['ENETUNREACH', 'ENETDOWN'])
 
@@ -155,8 +183,11 @@ function failedProbe(error: unknown, online: boolean): EndpointProbe {
   const e = error as { name?: string; code?: unknown; syscall?: unknown }
   const code = typeof e?.code === 'string' ? e.code : ''
   if (!online || UNREACHABLE_CODES.has(code)) return { kind: 'network_unreachable' }
+  const by = networkBlocks(error)
+  if (by) return { kind: 'network_blocks', by }
   if (e?.syscall === 'getaddrinfo' || DNS_ERROR_CODES.has(code)) return { kind: 'dns_failed' }
   if (code === 'ECONNREFUSED') return { kind: 'refused' }
+  if (UNKNOWN_CERT_CODES.has(code)) return { kind: 'unknown_certificate' }
   if (code === 'EPROTO' || /CERT|SSL|TLS|UNABLE_TO/.test(code)) return { kind: 'tls_failed' }
   return { kind: e?.name === 'TimeoutError' ? 'timeout' : 'network_error' }
 }
@@ -167,12 +198,16 @@ export async function probeEndpoint(
   signal?: AbortSignal,
   online: () => boolean = hasNetwork,
 ): Promise<EndpointProbe> {
-  const limit = AbortSignal.timeout(PROBE_TIMEOUT_MS)
+  const limit = () => {
+    const time = AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    return signal ? AbortSignal.any([time, signal]) : time
+  }
   try {
-    const res = await fetch(new URL('/healthz', relayUrl), {
-      redirect: 'manual',
-      signal: signal ? AbortSignal.any([limit, signal]) : limit,
-    })
+    const res = await fetchEitherWay(
+      new URL('/healthz', relayUrl),
+      { redirect: 'manual', ...(signal ? { signal } : {}) },
+      limit,
+    )
     const body = (await res.json().catch(() => null)) as { ok?: unknown } | null
     return { kind: 'answered', talos: res.status === 200 && body?.ok === true }
   } catch (e) {
@@ -183,6 +218,8 @@ export async function probeEndpoint(
 /** The latest answer for the live bridge, worked out again after every drop and every failed dial. */
 export class RelayReachability {
   private latest: RelayTrouble | null = null
+  /** The last look at the server was stopped by a certificate this Mac doesn't trust. */
+  private certificate = false
   private running: AbortController | null = null
 
   /** `now`: the bridge's connection, and its status file's writer, which is poked when a new answer is there. */
@@ -198,6 +235,11 @@ export class RelayReachability {
   /** Why the bridge is off the server; null while it is connected, or while the first check of a drop still runs. */
   get trouble(): RelayTrouble | null {
     return this.now().client?.connected ? null : this.latest
+  }
+
+  /** Off the server because of a certificate this bridge doesn't trust. */
+  get certificateBlocks(): boolean {
+    return this.trouble !== null && this.certificate
   }
 
   /** The client's events, heard here first: whatever `events` then writes down already has the new answer. */
@@ -234,6 +276,7 @@ export class RelayReachability {
   notDialled(why: 'no_key' | 'other') {
     this.stopProbe()
     this.latest = why === 'no_key' ? KEY_UNREADABLE : null
+    this.certificate = false
     this.now().status?.poke()
   }
 
@@ -245,6 +288,7 @@ export class RelayReachability {
     const facts = { closeCode: d.code, handshakeTimedOut: d.timedOut === true, refused: d.refused, moved: !!d.moved }
     if (d.refused || SAYS_WHY.includes(d.code)) {
       this.latest = classifyReachability({ ...facts, endpoint: null })
+      this.certificate = false
       return
     }
     const run = new AbortController()
@@ -254,6 +298,8 @@ export class RelayReachability {
     this.running = null
     if (this.now().client?.connected) return
     this.latest = classifyReachability({ ...facts, endpoint })
+    this.certificate =
+      endpoint.kind === 'unknown_certificate' || (endpoint.kind === 'network_blocks' && endpoint.by === 'certificate')
     this.now().status?.poke()
   }
 }

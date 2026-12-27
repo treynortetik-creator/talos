@@ -260,6 +260,6 @@ def coverage(qterms, results, text_of, root, now=None):
     if abstain:
         conf = "low"
         gaps.append("Top note holds only %.0f%% of the query's terms and scored weakly (%.2f): likely NOT recorded. Say so "
-                    "rather than answer from the nearest neighbour." % (top_cov * 100, score))
+                    "rather than answer from the nearest neighbor." % (top_cov * 100, score))
     return {"confidence": conf, "gaps": gaps, "notes": notes, "unmatched_terms": missing, "corroborated_hits": both,
             "semantic_hits": sem_backed, "top_term_coverage": top_cov, "likely_not_recorded": abstain}

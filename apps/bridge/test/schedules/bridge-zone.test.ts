@@ -3,7 +3,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeProgram, t } from '@talos-app/testkit'
 import { loadEnv } from '../../src/config.ts'
 import type { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
 import { discover } from '../../src/schedules/discovery.ts'
@@ -27,10 +27,10 @@ afterEach(() => {
 /** The Chronos the app ships, whose wrapper sets no TZ of its own: it reads what its caller passes, like the installed one. */
 function shippedBox(): ChronosBox {
   const b = new ChronosBox(NOW, TZ, join(REPO, 'apps', 'chronos'))
-  const s = readFileSync(b.bin, 'utf8')
+  const s = readFileSync(`${b.bin}-body`, 'utf8')
   const next = s.replace(` TZ='${TZ}'`, '')
   expect(next).not.toBe(s)
-  writeFileSync(b.bin, next, { mode: 0o755 })
+  fakeProgram(b.bin, next)
   b.configure({ sessionRunner: 'talos' })
   return b
 }

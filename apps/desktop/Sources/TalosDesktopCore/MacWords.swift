@@ -68,7 +68,7 @@ public enum MacWords {
   public static let signOutButton = "Sign out"
   public static let removeTitle = "Remove Talos from this Mac?"
   public static let removeBody =
-    "Your agent, its threads and its schedules stop. Nothing of Talos starts any more when you log in.\n\nYour agent's folder, notes, messages and schedules stay on this Mac."
+    "Your agent, its threads and its schedules stop. Nothing of Talos starts anymore when you log in.\n\nYour agent's folder, notes, messages and schedules stay on this Mac."
   public static let removeButton = "Remove Talos"
   public static let removeRunning = "Removing Talos\u{2026} This can take a minute."
   public static let removedTitle = "Now drag Talos to the Trash"

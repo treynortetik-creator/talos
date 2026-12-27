@@ -117,7 +117,7 @@ apply; the session only proposes and then judges. The steps are in the job's `pr
 
 **Enforced by code or by the job's permission list:**
 - Only `wiki/**` notes and daily logs are collected; `personal` paths and `.env` are rejected in `collect.py`, `verify_quotes.py` and `apply.py` independently.
-- A proposal survives only if its quotes appear verbatim (whitespace and quote-style normalised) in a cited, allowed file. `hallucination_rate` in `verify-summary.json` tracks how often the model made one up.
+- A proposal survives only if its quotes appear verbatim (whitespace and quote-style normalized) in a cited, allowed file. `hallucination_rate` in `verify-summary.json` tracks how often the model made one up.
 - `apply.py` accepts only the file `verify_quotes.py` wrote: it carries an HMAC seal whose key lives in the state folder (`~/.local/state/talos/<agent>/dream-seal.key`), outside what the restricted job may read or write. A model that adds or edits a proposal in `verified.json` gets "refusing" and nothing changes.
 - The script writes the wiki, not the model: the job's Edit/Write are limited to `memory/dream/`, and the only commands it can run are the five exact ones in its tool list.
 - Only `type: link` proposals are ever applied; max 15 a night; duplicates, links into `_*` files and into notes marked `superseded`/`archived` are skipped; everything is logged and reversible.
@@ -128,7 +128,7 @@ apply; the session only proposes and then judges. The steps are in the job's `pr
 - That the session reads only the shards. The job's Read rule covers the whole agent folder (a rule cannot say "everything except"), so staying out of other files is the prompt's job, not the permission system's.
 - That queue items are phrased fairly. Read the quotes, not the claim.
 
-The blast radius of a bad judgement is bounded: at most 15 one-line `## Related` bullets a night, each tagged and revertible. Contradictions and stale facts never change a file.
+The blast radius of a bad judgment is bounded: at most 15 one-line `## Related` bullets a night, each tagged and revertible. Contradictions and stale facts never change a file.
 
 ## Privacy
 

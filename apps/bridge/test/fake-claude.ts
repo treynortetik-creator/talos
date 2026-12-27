@@ -1,7 +1,8 @@
 // A fake `claude` on PATH for doctor tests, so no test ever runs the real one.
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { fakeProgram } from '../../../packages/testkit/src/fake-program.ts'
 
 export type FakeClaude = {
   /** `claude plugin list --json`: a JSON string to print, or 'unsupported' to exit 2 like an older CLI. */
@@ -53,8 +54,7 @@ if [ "$1" = doctor ]; then
 fi
 exit 0
 `
-  writeFileSync(join(dir, 'claude'), script)
-  chmodSync(join(dir, 'claude'), 0o755)
+  fakeProgram(join(dir, 'claude'), script)
   const before = process.env.PATH
   process.env.PATH = `${dir}:${before ?? ''}`
   return () => {
