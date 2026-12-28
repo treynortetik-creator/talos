@@ -23,7 +23,7 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    answer leaves everything untouched). It still never deletes entries it does not know; it lists them for you.
 
    Before you use `--purge-app`, turn off "Open Talos when I log in" (Settings > This Mac > General), quit Talos.app and stop the agent. It first stops and removes the login jobs Talos made for
-   that data: the background helper (`com.talos.supervise`) and, if you ran one, a relay on this Mac (`com.talos.relay-local`).
+   that data: the background helper (`com.talos.supervise`), the Talos server inside the app (`com.talos.own-server`) if this Mac has it, and, if you ran one, a relay on this Mac (`com.talos.relay-local`).
    If one of them will not stop, the app's data is kept, the command that turns the job off is printed, and you can run this again.
    A job that serves another Talos folder is left alone. Opening Talos.app sets the helper up again, so delete the app
    (`~/Applications/Talos.app`) if you are done with it. If it was still set to open at login, that is not removed for you: delete
@@ -32,10 +32,11 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
 
    ```
    talos-app supervise launchd off
+   talos-app own-server off
    talos-app relay-local off
    ```
 
-   (The second one only if you ran a relay on this Mac; it also takes its address off your Tailscale network, which
+   (The last one only if you ran a relay on this Mac; it also takes its address off your Tailscale network, which
    `--purge-app` leaves to you.)
 
    Check: `launchctl print gui/$(id -u)/com.talos.supervise` should say it could not find the service.

@@ -21,13 +21,14 @@ import { getShell, inShell } from '../../lib/native/shell.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
+import { useStorage } from '../../lib/storageContext.tsx'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { AskNewCode, Card, EnrollConfirm, EnrollDeadEnd, pairNames, ScanButton } from './EnrollCards.tsx'
 import { IphoneConnect, IphoneInstall } from './IphoneSteps.tsx'
 import { EnrollError, parseSetupLink, runEnrollment, SETUP_FAILED } from './passkeys.ts'
 import { CONFIRM_WAIT_MS, dropOlderLink, pendingId, readPending, usePendingConfirm } from './pendingConfirm.ts'
-import { useSession } from './session.ts'
+import { retryPendingWipe, useSession } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
 
 type Step =
@@ -107,6 +108,7 @@ function useConnectWord(code: string | null, ready: boolean, start: (code: strin
 
 export function EnrollPage() {
   const nav = useNavigate()
+  const storage = useStorage()
   const client = useTalosClient() as Partial<SocketClient> & ReturnType<typeof useTalosClient>
   const agent = useTalos((s) => s.config?.agent.name) ?? 'Talos'
   const host = useHost()
@@ -163,6 +165,8 @@ export function EnrollPage() {
     setStep({ kind: 'running' })
     const mine = ++run.current
     try {
+      // what the last person here had goes first; the start after this asks again
+      await retryPendingWipe(storage)
       const { words, deviceId, alreadyPinned } = await runEnrollment(c, client as SocketClient)
       if (run.current !== mine) return
       if (alreadyPinned) {

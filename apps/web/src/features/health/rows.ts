@@ -10,6 +10,7 @@ import {
 } from '@talos-app/protocol'
 import { relativeTime, timeLabel } from '../../lib/format.ts'
 import { computerLabel, hostSteps, placeWords, startStep } from '../../lib/hostWords.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { COPY } from '../schedules/constants.ts'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
@@ -245,6 +246,7 @@ function macHealthRows(
     })
   }
 
+  if (onOwnServer()) return rows // no phone reaches it, so there are no phone alerts to speak of
   // Phone alerts
   if (s.relay_problems.includes('no_alert_path')) {
     rows.push({ id: 'alerts', label: 'Phone alerts', tone: 'bad', detail: NOBODY })
@@ -385,6 +387,11 @@ export const OWN_LINK_DOWN = {
     next: "Your agent can't reach Claude or your phone until it's back. Messages you send here go out then. Check this Mac's Wi-Fi or network cable.",
   },
   no_server: { cause: "This Mac can't reach your server.", next: IF_NO_INTERNET },
+  /** The server is the one inside the Mac app: the internet has no part in it. */
+  own_server: {
+    cause: "Talos isn't connected right now.",
+    next: 'It usually comes back by itself within a minute. If not, quit and open Talos.',
+  },
 } as const
 
 const daysWords = (days: number | undefined) => (days === undefined ? '7 days' : days === 1 ? '1 day' : `${days} days`)

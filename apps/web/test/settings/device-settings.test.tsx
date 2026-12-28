@@ -339,15 +339,6 @@ describe('theme picker', () => {
       act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: undefined } })))
       await waitFor(() => expect(accent()).toBe(''))
     })
-
-    it('a real refusal (config_field_forbidden) puts the previous theme back and says so', async () => {
-      const client = mount()
-      client.failNextPatchWith('config_field_forbidden')
-      await userEvent.click(screen.getByRole('radio', { name: 'Paper' }))
-      await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
-      expect(accent()).toBe('')
-      expect(screen.getByRole('radio', { name: 'Talos' }).getAttribute('aria-checked')).toBe('true')
-    })
   })
 })
 

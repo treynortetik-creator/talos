@@ -8,10 +8,27 @@
 //   <code_id>.again.json    {device_id, at}   written by the live bridge when a device it already pinned used the code, or when a
 //                                             question is closed because its device got paired by another code: a waiting CLI
 //                                             says so. It only picks words; it pins nothing.
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { JwkP256T } from '@talos-app/protocol'
 import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
+
+/** In the mark of the own-window way (`ownWindowUsed`): this Mac changed its server, and a click may connect its window there. */
+export const PRESS = 'press'
+/**
+ * In the same mark, before a device's id: the server inside the Mac app lost its data (own-server.ts) and has to be told of that device
+ * again. Only the very key this Mac already trusts gets in that way, and only after it signed for it (own-window.ts), so it takes no click.
+ */
+export const AGAIN = 'again '
+
+/** What that mark (at `path`) says: the time of the first run, PRESS, AGAIN with a device, or the time of a later run and `again`. Empty when no run ever was. */
+export function ownWindowMark(path: string): string {
+  try {
+    return readFileSync(path, 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
 
 export const PENDING_KEEP_MS = 24 * 3600_000
 export const CONFIRM_WAIT_MS = 10 * 60_000
@@ -36,7 +53,14 @@ export type AgainFile = { device_id: string; at: string }
  * (an answer without one is accepted only because a second enrollment on a code withdraws the confirm and answer).
  * An own-window yes also names the key it was given for, `pubkey_jwk`; no other answer has it.
  * `cancelled`: the question was closed, not answered. It pins nothing, and it is not the owner's no either. */
-export type AnswerFile = { yes: boolean; device_id?: string; pubkey_jwk?: JwkP256T; cancelled?: true }
+export type AnswerFile = {
+  yes: boolean
+  device_id?: string
+  pubkey_jwk?: JwkP256T
+  /** An own-window yes: the device this window was at the server's earlier port, for which it signed with that device's key. */
+  was?: string
+  cancelled?: true
+}
 
 const CODE_ID = /^[0-9a-f]{16}$/
 export const validCodeId = (id: string) => CODE_ID.test(id)

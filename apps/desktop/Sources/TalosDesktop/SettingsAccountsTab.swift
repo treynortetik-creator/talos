@@ -23,17 +23,17 @@ extension SettingsView {
             .accessibilityIdentifier("sign-out-window")
         }
         SettingsDivider()
-        SettingsMacRow(.disconnectThisMac, line: web.hasRelay ? nil : "This Mac hasn't joined a Talos server.") {
+        SettingsMacRow(.disconnectThisMac, line: !web.hasRelay ? "This Mac hasn't joined a Talos server." : web.onOwnServer ? OwnServerCopy.disconnect : nil) {
           Button("Disconnect\u{2026}") {
             commitDrafts()
             web.forgetThisMac(config: model.configNow)
           }
           .buttonStyle(SettingsPillStyle(kind: .danger))
-          .disabled(!web.hasRelay)
+          .disabled(!web.hasRelay || web.onOwnServer)
           .accessibilityIdentifier("disconnect-this-mac")
         }
         // not in the shared list: the page's Account & devices sends people to this button
-        if web.hasRelay, let phone = StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
+        if let phone = SignInAction.phoneNeedsServer ? PhoneServerCopy.button : StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
           SettingsDivider()
           SettingsRow(title: "Your phone") {
             Button(phone) { SignInAction.startPhone(model: model) }
@@ -68,10 +68,11 @@ extension SettingsView {
 
   private var macDetail: String {
     switch offer {
-    case .signedIn: return phoneLine
+    case .signedIn: return web.onOwnServer ? "The Talos window is connected to your agent." : phoneLine
     case .connecting: return "Talos is reaching your Talos server."
     case .unreachable: return PageState.unreachableLine
     case .needsRelay: return MacWords.phoneNeedsServer
+    case .button where web.onOwnServer: return "Connect the Talos window to your agent. Talos shows four words to check."
     case .button: return "Connect this Mac so your phone can reach your agent through it. Talos shows four words to check."
     }
   }

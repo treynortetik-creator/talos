@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import TalosDesktopCore
 import WebKit
 
@@ -11,6 +12,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
   private var view: WKWebView?
   private var watch: Task<Void, Never>?
   private var loaded = false
+  private var trouble: AnyCancellable?
 
   private let start: () -> Void
   private let joinServer: () -> Void
@@ -26,12 +28,25 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
   @objc private func startTalos() { start() }
   @objc private func signInToClaude() { signIn() }
+  @objc private func wholeAppAgain() {
+    if let model = SupervisorController.current { OwnServerHost.shared.tryAgain(model: model) }
+  }
   @objc private func getFullApp() { LocalChatBanner.press(open: { _ in joinServer() }) }
 
   /// The strip over the chat: what this window is, and one button that opens Settings with the Join a server sheet up.
   private lazy var banner = strip(LocalChatBanner.message, button: LocalChatBanner.buttonTitle, action: #selector(getFullApp), id: "local-chat-banner")
   /// Up only while Claude is signed out.
   private lazy var signInStrip = strip(LocalChatSignIn.message, button: LocalChatSignIn.buttonTitle, action: #selector(signInToClaude), id: "local-chat-sign-in")
+
+  /// Up while the whole app can't open here: why, and the one thing to press.
+  private lazy var troubleStrip = strip("", button: OwnServerCopy.tryAgain, action: #selector(wholeAppAgain), id: "own-server-trouble")
+
+  private func say(_ why: OwnServerHost.Trouble?, _ trying: Bool) {
+    guard let row = troubleStrip.view as? NSStackView, let note = row.views.first as? NSTextField, let button = row.views.last as? NSButton else { return }
+    note.stringValue = trying ? OwnServerCopy.trying : why == .portTaken ? OwnServerCopy.portTaken : OwnServerCopy.notRunning
+    button.isHidden = trying
+    troubleStrip.isHidden = why == nil && !trying
+  }
 
   private func strip(_ text: String, button title: String, action: Selector, id: String) -> NSTitlebarAccessoryViewController {
     let note = NSTextField(wrappingLabelWithString: text)
@@ -84,11 +99,14 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
       w.delegate = self
       w.addTitlebarAccessoryViewController(signInStrip)
       signInStrip.isHidden = !signedOut()
+      w.addTitlebarAccessoryViewController(troubleStrip)
+      trouble = OwnServerHost.shared.$trouble.combineLatest(OwnServerHost.shared.$trying).sink { [weak self] in self?.say($0, $1) }
       w.addTitlebarAccessoryViewController(banner)
       banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
       window = w
       page.loadHTMLString("<p style='font: 16px system-ui'>Waiting for Talos on this Mac…</p>", baseURL: nil)
       let home = self.home
+      let opened = Date()
       watch = Task { [weak self, weak page] in
         while !Task.isCancelled {
           checkRelay()
@@ -102,7 +120,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
               self.loaded = true
               w.contentView = page
               page.loadHTMLString(html, baseURL: nil)
-            } else if w.contentView === page {
+            } else if w.contentView === page, Date().timeIntervalSince(opened) > 20 {  // the background part may be starting again just now
               w.contentView = self.recoveryView()
             }
           }
@@ -116,9 +134,28 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
   func close() { window?.close() }
 
+  /// The person is in this window, or has words in its box that would be lost with it.
+  func inUse() async -> Bool {
+    guard let window else { return false }
+    if window.isKeyWindow { return true }
+    let words = try? await view?.evaluateJavaScript("[...document.querySelectorAll('textarea')].some((t) => t.value.trim() !== '')")
+    return words as? Bool == true
+  }
+
+  /// What stands unsent in its box, for the whole app that takes over. The page is held until it has answered, also when the window closes.
+  func unsentWords() -> Task<NativeToWeb?, Never> {
+    let page = view
+    return Task {
+      let js = "(() => { const t = document.querySelector('textarea'); return t && t.dataset.thread && t.value.trim() ? [t.dataset.thread, t.value] : [] })()"
+      guard let said = try? await page?.evaluateJavaScript(js) as? [String], said.count == 2 else { return nil }
+      return .compose(threadId: said[0], text: said[1], draft: true)
+    }
+  }
+
   func windowWillClose(_ notification: Notification) {
     watch?.cancel()
     watch = nil
+    trouble = nil
     view?.configuration.userContentController.removeScriptMessageHandler(forName: "localChat", contentWorld: .page)
     view = nil
     window = nil
@@ -188,6 +225,7 @@ extension WebController {
     let userHome = NSHomeDirectory()
     let home = PathUtil.expandTilde(TalosHomeChange.home(configEnv: configEnv,
       processEnv: ProcessInfo.processInfo.environment, userHome: userHome), home: userHome)
+    OwnServerPin.home = home
     if localChat?.home != home {
       localChat?.close()
       localChat = LocalChatWindow(home: home, start: { [weak self] in self?.startLocalTalos?() },

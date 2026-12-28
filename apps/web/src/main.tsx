@@ -83,7 +83,7 @@ if (import.meta.env.VITE_FAKE === '1') {
   ;(window as unknown as { __talosPages: unknown }).__talosPages = setFakePages // the made-up relay's org pages
 }
 
-if (shell) attachShell(shell, client)
+if (shell) attachShell(shell, client, { storage })
 
 // Errors become problem reports: queued on this device, sent when there is a connection (docs/ERRORS.md).
 installProblems({ storage, client })

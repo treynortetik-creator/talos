@@ -5,7 +5,8 @@
 // another server also gets numbers below zero: when the Mac's newest of those is above the newest held here, the thread is read from
 // that held row on. Nothing is removed.
 import { type FrameOf, type MessageT, newUlid, ownValue } from '@talos-app/protocol'
-import { placePage } from './historyPlace.ts'
+import { placePage, placeSeqOf } from './historyPlace.ts'
+import { onOwnServer } from './ownServer.ts'
 import { REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
@@ -93,9 +94,33 @@ export function createMovedHistory(c: SocketCtx) {
     })
   }
 
+  /**
+   * What was said in the Mac app's small chat while its own server was away: only the Mac has it, with no number, so no server sends it
+   * and no older page holds it. Looked up among the newest rows, after the oldest one held here.
+   */
+  const fromSmallChat = async (threadId: string) => {
+    if (!reachable() || !onOwnServer()) return
+    const { messages } = await ask(threadId, { limit: 60 })
+    const held = ownValue(store.getState().messages, threadId) ?? []
+    const oldest = held.reduce((n, m) => Math.min(n, m.seq ?? n), Number.POSITIVE_INFINITY)
+    const missed = placePage(messages).filter(
+      (m) =>
+        m.seq === undefined && m.kind !== 'card' && (placeSeqOf(m) ?? 0) >= oldest && !held.some((h) => h.id === m.id),
+    )
+    if (missed.length)
+      c.batch(() => {
+        for (const m of missed) c.upsertMessage(m)
+      })
+  }
+
   let last = Promise.resolve()
   const look = (threadId: string) => {
-    last = last.then(() => lookNow(threadId)).catch(() => {}) // tried again when the thread or the Mac comes back
+    // each tried again when the thread or the Mac comes back
+    last = last
+      .then(() => lookNow(threadId))
+      .catch(() => {})
+      .then(() => fromSmallChat(threadId))
+      .catch(() => {})
   }
 
   function reachable(): boolean {

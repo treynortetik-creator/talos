@@ -135,7 +135,7 @@ final class NeedsYouPopupView: NSView {
     close.keyEquivalent = ""
     close.attributedTitle = NSAttributedString(string: "✕", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: CompanionColors.cream.withAlphaComponent(0.75)])
     close.setAccessibilityLabel("Hide this popup")
-    close.toolTip = "Hide this popup. Nothing is pressed; it is still on your phone."
+    close.toolTip = WebController.shared.onOwnServer ? "Hide this popup. Nothing is pressed." : "Hide this popup. Nothing is pressed; it is still on your phone."
     let row = NSStackView(views: [icon, header, close])
     row.orientation = .horizontal
     row.spacing = 8
@@ -177,7 +177,7 @@ final class NeedsYouPopupView: NSView {
     case .failed(let words):
       stack.addArrangedSubview(label(words, size: 13, weight: .medium, alpha: 1))
     }
-    stack.addArrangedSubview(label(c.footer, size: 11, weight: .regular, alpha: 0.6))
+    stack.addArrangedSubview(label(WebController.shared.onOwnServer ? NeedsYouPopupContent.footerOwnServer : c.footer, size: 11, weight: .regular, alpha: 0.6))
 
     layoutSubtreeIfNeeded()
     setFrameSize(NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 28))

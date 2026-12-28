@@ -27,10 +27,14 @@ public enum ProcessRunner {
   public static func run(
     _ argv: [String], env: [String: String]? = nil, cwd: String? = nil, timeout: Double = 10,
     started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false, input: Data? = nil,
-    everySecond: () -> Bool = { true }
+    everySecond: () -> Bool = { true }, onOutput: (@Sendable (Data) -> Void)? = nil
   ) -> RunResult {
-    // `input` is standard input (a secret that must not be in the arguments); only the own-group run feeds it
-    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited, input: input, everySecond: everySecond) }
+    // `input` is standard input (a secret that must not be in the arguments); only the own-group run feeds it, and gives `onOutput` all of
+    // the standard output so far, each time there is more
+    if killGroup {
+      return runInOwnGroup(
+        argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited, input: input, everySecond: everySecond, onOutput: onOutput)
+    }
     guard let exe = argv.first else { return RunResult(status: 127, stdout: Data(), stderr: Data(), timedOut: false) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
@@ -92,7 +96,7 @@ extension ProcessRunner {
   /// that outlived its leader and holds the pipes is ended too). Output is read to its end like `run`.
   static func runInOwnGroup(
     _ argv: [String], env: [String: String]?, cwd: String?, timeout: Double, started: ((Int32) -> Void)?, exited: (@Sendable () -> Void)?,
-    input: Data? = nil, everySecond: () -> Bool = { true }
+    input: Data? = nil, everySecond: () -> Bool = { true }, onOutput: (@Sendable (Data) -> Void)? = nil
   ) -> RunResult {
     func failed(_ why: String) -> RunResult { RunResult(status: 127, stdout: Data(), stderr: Data(why.utf8), timedOut: false) }
     guard let exe = argv.first else { return failed("") }
@@ -158,7 +162,10 @@ extension ProcessRunner {
         var buf = [UInt8](repeating: 0, count: 8192)
         while true {
           let n = read(fd, &buf, buf.count)
-          if n > 0 { data.append(buf, count: n) } else if n < 0 && errno == EINTR { continue } else { break }
+          if n > 0 {
+            data.append(buf, count: n)
+            if isOut { onOutput?(data) }
+          } else if n < 0 && errno == EINTR { continue } else { break }
         }
         close(fd)
         box.set(data, isOut: isOut)

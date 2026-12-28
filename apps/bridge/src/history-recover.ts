@@ -149,7 +149,7 @@ const notTheFile = (e: unknown) => {
  * but so can real memory pressure on a healthy file, and moving that file shows the owner an empty history.
  */
 const DAMAGE: ReadonlySet<number> = new Set([NAMED.CORRUPT as number, NAMED.NOTADB as number])
-const isDamage = (e: unknown) => {
+export const isDamage = (e: unknown) => {
   const rc = primaryCode(e)
   return rc !== undefined && DAMAGE.has(rc)
 }

@@ -44,6 +44,9 @@ describe('outbox failed', () => {
       const { client, storage, relay } = await setup(false)
       try {
         const res = await client.sendMessage({ threadId: 'general', text: 'keep me' })
+        // handed over once more from an earlier address, under its own id: it is not there twice
+        await client.sendMessage({ threadId: 'general', text: 'keep me', sameId: res.clientMsgId })
+        expect(client.outboxSize()).toBe(1)
         const [entry] = await storage.all<OutboxEntry>('outbox')
         if (!entry) throw new Error('no entry')
         relay.sendToApps(mkFrame('error', { ref: entry.id, code: 'internal', message: 'x' }))

@@ -86,11 +86,13 @@ public enum SupervisorNotice {
   /// bridge's own reason the line says why and what to do; without one (an older bridge, or not known yet) it says what it can.
   /// `takenOver`: another copy of Talos took this one's place. That copy may be serving the phone, whatever keeps this one off the server
   /// now, so the line speaks only of this Mac.
-  public static func relayUnreachable(trouble: RelayTrouble? = nil, takenOver: Bool = false) -> String {
+  /// `thisMacOnly`: the server is the one inside this app, which launchd starts again by itself: no phone, network or other person is part of it.
+  public static func relayUnreachable(trouble: RelayTrouble? = nil, takenOver: Bool = false, thisMacOnly: Bool = false) -> String {
     if takenOver {
       let base = "This Mac's Talos is not getting your messages."
       return base + " " + (trouble.map { "\($0.reason) \($0.fix)" } ?? "Another copy of Talos took over the connection.")
     }
+    if thisMacOnly { return "Your agent isn't connected to the Talos window. Talos keeps trying by itself. If it lasts longer than a few minutes, quit and open Talos." }
     // "connect", not "reach": some of the reasons are a server that was reached and said no
     let base = "Talos on your Mac can't connect to the Talos server, so your phone gets nothing right now."
     if let trouble { return "\(base) \(trouble.reason) \(trouble.fix)" }

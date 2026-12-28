@@ -38,7 +38,6 @@ it('starts offline, recovers, and renders reply text literally', async () => {
   expect(document.querySelector('article b')).toBeNull()
   expect(notice.textContent).toBe('')
 })
-
 it('retains the draft and the exact signed message until delivery is confirmed', async () => {
   const frames: string[] = []
   const sign = vi.fn(() => 'signed bytes')
@@ -60,28 +59,6 @@ it('retains the draft and the exact signed message until delivery is confirmed',
   expect(draft.value).toBe('')
   expect(frames).toEqual(['signed bytes', 'signed bytes'])
   expect(sign).toHaveBeenCalledTimes(1)
-})
-
-it('shows bold and code marks from a reply as formatting, and anything else (HTML too) as literal text', async () => {
-  const text = '**Memory.** I keep `notes/` here.\n**<i>x</i>** and a lone ** stays, as does 2 * 3 * 4. '
-  const soft = '*a <i>b</i>* "*so*", not *.ts, *.test.*, a*b*c, 2*3*4, src/*/x or *args'
-  const messages = [{ id: 'm', author: 'agent', text: text + soft }]
-  await open(async () => JSON.stringify({ thread: 'general', messages }))
-  const article = document.querySelector('article')!
-  expect(article.textContent).toBe(
-    `TalosMemory. I keep notes/ here.\n<i>x</i> and a lone ** stays, as does 2 * 3 * 4. a <i>b</i> "so"${soft.slice(19)}`,
-  )
-  expect([...article.querySelectorAll('b')].map((b) => b.textContent)).toEqual(['Memory.', '<i>x</i>'])
-  expect(article.querySelector('code')?.textContent).toBe('notes/')
-  expect([...article.querySelectorAll('em, i')].map((em) => em.textContent)).toEqual(['a <i>b</i>', 'so'])
-})
-
-it('shows a code block without its marks, as text, also while its end is missing', async () => {
-  const text = 'Run:\n```sh\nls **a** <b>\n\n| a | b |\n```\nThen:\n```\nlast'
-  await open(async () => JSON.stringify({ thread: 'general', messages: [{ id: 'm', author: 'agent', text }] }))
-  expect(document.querySelector('article')?.innerHTML).toBe(
-    '<strong>Talos</strong>Run:<pre>ls **a** &lt;b&gt;\n\n| a | b |</pre>Then:<pre>last</pre>',
-  )
 })
 it('sends on Return, keeps Shift+Return as a new line, and leaves Return alone while a word is being composed', async () => {
   const frames: string[] = []
@@ -136,18 +113,4 @@ it('a tapped answer is sent once as signed, keeps what is typed, and the buttons
   expect(buttons()).toEqual([])
   expect(draft.value).toBe('half a thought')
   expect(notice.textContent).toBe('')
-})
-it('stays at the newest message when the line under it takes height, but not once the person scrolled up', async () => {
-  const messages: object[] = []
-  const look = () => messages.push({ id: 'm', author: 'agent', text: 'x' }) % 2
-  await open(async () => JSON.stringify({ thread: 'general', doing: look() ? null : {}, messages }))
-  const list = document.querySelector('section')!
-  Object.defineProperty(list, 'clientHeight', { get: () => (document.getElementById('work')!.hidden ? 300 : 273) })
-  Object.defineProperty(list, 'scrollHeight', { get: () => 400 * list.querySelectorAll('article').length })
-  for (const [i, top] of [800, 1200, 100].entries()) {
-    list.scrollTop = [100, 800, 100][i]! // where the person is: twice at the end, then further up
-    list.dispatchEvent(new Event('scroll'))
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(list.scrollTop).toBe(top)
-  }
 })

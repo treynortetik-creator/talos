@@ -8,6 +8,7 @@ import { hostSteps, PAIR_WAYS, phoneLinkStep, placeWords, useHost, useHostWords 
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
 import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { getShell } from '../../lib/native/shell.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { Button } from '../../ui/index.ts'
 import {
   AGENT_AWAY_CAUSE,
@@ -72,6 +73,7 @@ export function Banners() {
   const network = useNetworkAsk()
   // the Mac app's own window: the owner is sitting at the Mac, so the words are about this Mac
   const ownMac = getShell() !== null
+  const ownDown = OWN_LINK_DOWN[onOwnServer() ? 'own_server' : 'no_server']
   const entries: BannerEntry[] = []
 
   if (netOffline || connection === 'offline') {
@@ -119,10 +121,10 @@ export function Banners() {
     entries.push({
       key: 'relay',
       icon: 'worried',
-      cause: ownMac ? OWN_LINK_DOWN.no_server.cause : "Can't reach your server.",
+      cause: ownMac ? ownDown.cause : "Can't reach your server.",
       detail: ownMac ? (
         <>
-          {OWN_LINK_DOWN.no_server.next}
+          {ownDown.next}
           <Countdown at={retryAt} />
         </>
       ) : retryAt ? (

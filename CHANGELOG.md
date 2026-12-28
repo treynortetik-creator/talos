@@ -1,5 +1,24 @@
 # Changelog
 
+## The Mac app says version 0.1.69
+
+- The entries below, down to version 0.1.68, are new in this version.
+
+## The whole app without an invite
+
+- Without an invite, your Mac now has the whole Talos app: threads, schedules, files, notes and Settings. If you had the small chat window, it becomes the whole app with this update, and your messages are in it.
+- Settings has a new page, "Use Talos on your phone". It leads you step by step to a small server of your own, moves everything over, and shows the code for your phone. It takes an invite too.
+- On that page, under Railway, your agent can set the server up for you. You sign in and pick the plan, about $5 a month; it does the rest and shows the code for your phone.
+- When you join a server later, you press Connect this Mac once. You no longer compare four words for it.
+- When something of Talos's own server on your Mac breaks, Talos puts it right by itself and your messages stay. If it can't, you get the small chat window, which says so and has a "Try again" button. Talos also tries again by itself every 15 minutes.
+- After such a repair, or when your server was put back to an earlier copy, your threads, your projects and your agent's name are there again at once.
+- After "Sign out", connecting again no longer hangs at "Still opening Talos storage…". What the last person had on this device is never shown to the next one.
+- The small window with Connect this Mac has its button every time it opens.
+- When Talos's own server has to take another address on your Mac, your agent no longer tells you of a new device, and Your devices shows this Mac once.
+- What you typed in the small chat and didn't send moves along into the whole app. What you sent there shows there as itself.
+- While Talos puts its server right, it no longer shows Connect this Mac when you don't have to press anything.
+- Help, the first questions and the notes on your Mac no longer speak to you as if you only had the small chat window.
+
 ## The Mac app says version 0.1.68
 
 - The entries below, down to version 0.1.66, are new in this version. Version 0.1.67 was not published on its own: its entries are new for you too.

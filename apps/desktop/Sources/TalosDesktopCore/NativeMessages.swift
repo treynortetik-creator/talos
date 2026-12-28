@@ -254,7 +254,9 @@ public enum WebToNative: Equatable, Sendable {
 /// What the shell sends to the page. `javascript` is the one line the web view evaluates; the payload is a JSON string
 /// literal, so no value can break out of it.
 public enum NativeToWeb: Equatable, Sendable {
-  case compose(threadId: String, text: String)
+  /// `id`: the message's own id, for one that was written before; the page and the server never take it twice. `draft`: only into the
+  /// thread's box, not sent.
+  case compose(threadId: String, text: String, id: String? = nil, draft: Bool = false)
   case navigate(path: String)
   case enrollCode(String)
   /// Asks the page for the newest agent reply in one thread, as plain text: after a click on his reply card, and for the first
@@ -303,7 +305,11 @@ public enum NativeToWeb: Equatable, Sendable {
       if let height { o["height"] = height }
       if let network { o["network"] = ["reason": network.reason, "ask": network.ask] }
       return o
-    case .compose(let t, let x): return ["type": "compose", "thread_id": t, "text": x]
+    case .compose(let t, let x, let id, let draft):
+      var o: [String: Any] = ["type": "compose", "thread_id": t, "text": x]
+      if let id { o["client_msg_id"] = id }
+      if draft { o["draft"] = true }
+      return o
     case .navigate(let p): return ["type": "navigate", "path": p]
     case .enrollCode(let c): return ["type": "enroll_code", "code": c]
     case .companionReplyRequest(let r, let t): return ["type": "companion_reply_request", "req": r, "thread_id": t]
@@ -345,8 +351,8 @@ public enum NativeToWeb: Equatable, Sendable {
     case .macAgentNow(_, let height, let network):
       let fits = network.map { (1...200).contains($0.reason.utf16.count) && (1...500).contains($0.ask.utf16.count) } ?? true
       return fits && height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
-    case .compose(let t, let x):
-      return ThreadIdRule.isValid(t) && (1...32_000).contains(x.utf16.count) ? m : nil
+    case .compose(let t, let x, let id, _):
+      return ThreadIdRule.isValid(t) && (id.map(PaneRun.isMsgId) ?? true) && (1...32_000).contains(x.utf16.count) ? m : nil
     case .navigate(let p): return AppPath.isValid(p) ? m : nil
     case .enrollCode(let c): return EnrollCode.normalize(c) != nil ? m : nil
     case .companionReplyRequest(let r, let t): return CompanionReq.isValid(r) && ThreadIdRule.isValid(t) ? m : nil

@@ -222,7 +222,7 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
   public func send(_ request: URLRequest) -> PostOutcome {
     let done = DispatchSemaphore(value: 0)
     let result = OutcomeBox()
-    let session = URLSession(configuration: .ephemeral)
+    let session = URLSession(configuration: .ephemeral, delegate: OwnServerPin.Delegate(), delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     let task = session.dataTask(with: request) { _, response, error in
       if let code = (response as? HTTPURLResponse)?.statusCode {

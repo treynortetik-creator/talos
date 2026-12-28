@@ -26,9 +26,9 @@ final class RemoveTalos: ObservableObject {
     NSApp.terminate(nil)
   }
 
-  static func question(serverHere: Bool = false) -> NSAlert {
+  static func question(serverHere: Bool = false, ownServer: Bool = false) -> NSAlert {
     let moved = MovedAwayController.shared.moved != nil && serverHere
-    let a = alert(MacWords.removeTitle, MacWords.removeBody + (moved ? "\n\n" + MovedAway.removeServer : ""), [MacWords.removeButton, "Cancel"])
+    let a = alert(MacWords.removeTitle, MacWords.removeBody + (moved ? "\n\n" + MovedAway.removeServer : "") + (ownServer ? "\n\n" + MacWords.removeOwnServer : ""), [MacWords.removeButton, "Cancel"])
     a.buttons[0].hasDestructiveAction = true
     return a
   }
@@ -58,7 +58,7 @@ final class RemoveTalos: ObservableObject {
   }
 
   func run(model: SupervisorController) {
-    guard !isRunning, ask(Self.question(serverHere: Self.serverHere(model))) == .alertFirstButtonReturn else { return }
+    guard !isRunning, ask(Self.question(serverHere: Self.serverHere(model), ownServer: Self.ownServer(model))) == .alertFirstButtonReturn else { return }
     isRunning = true
     Task {
       // an update would bring back what is taken off here: none starts from now on, and one that is going in is not cut
@@ -86,6 +86,12 @@ final class RemoveTalos: ObservableObject {
   private static func serverHere(_ model: SupervisorController) -> Bool {
     let plist = try? String(contentsOfFile: NSHomeDirectory() + "/Library/LaunchAgents/com.talos.relay-local.plist", encoding: .utf8)
     return plist?.contains("<string>\(model.workersHome)/relay-local/data</string>") == true
+  }
+
+  /// The server inside this app runs for this Talos (own-server.ts wrote its start file).
+  private static func ownServer(_ model: SupervisorController) -> Bool {
+    let plist = try? String(contentsOfFile: NSHomeDirectory() + "/Library/LaunchAgents/com.talos.own-server.plist", encoding: .utf8)
+    return plist?.contains("<string>\(model.workersHome)/own-server/data</string>") == true
   }
 
   /// What stays on the Mac, as far as it is there.

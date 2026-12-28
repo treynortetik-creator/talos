@@ -22,11 +22,11 @@ enum JoinLive {
     model: SupervisorController,
     configureWeb: (@MainActor (_ relayUrl: String, _ env: [String: String]) -> Void)? = nil
   ) -> JoinServerModel.Deps {
-    // Settings (no closure given): a relay added after setup also re-reads whether the window's device is pinned, which only decides whether
-    // Connect this Mac is offered; nothing starts by itself
+    // Settings (no closure given): a relay added after setup also re-reads whether the window's device is pinned, and the window connects to it
     let configureWeb = configureWeb ?? { @MainActor url, env in
       WebController.shared.configure(relayUrl: url, configEnv: env)
       WebController.shared.refreshDevicePinned()
+      OwnServerHost.shared.connect(model: model)  // also back at the own server, when it knows no window any more
     }
     let home = Home()
     // the look at the command's environment takes a login shell: off the main thread, and the undo offer follows when it is in

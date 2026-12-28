@@ -183,10 +183,14 @@ test('a number kept from another relay, or damaged, is not named', () => {
   }
 })
 
-test('the live bridge keeps the number of the replies the relay stored', async () => {
+test('the live bridge keeps the number of the replies the relay stored, and gives a relay that began anew its config', async () => {
   h = await startHarness()
   const x = h
   await x.bridge.callTool('reply', { thread_id: 'general', text: 'hello' })
   const ack = await x.relay.expectFrame('ack', (f) => (f.seq ?? 0) > 0, { direction: 'to_bridge' })
   await waitFor(() => relaySeqMemo(x.bridge.ctx.store, x.relay.httpUrl, log).load() >= (ack.seq as number))
+  x.relay.wentBack = { from_seq: 0, to_seq: 1e6 }
+  const since = x.relay.frames.length
+  x.relay.dropBridge()
+  await x.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge', since, timeoutMs: 10_000 })
 })

@@ -2,6 +2,7 @@
 // hands on 4,096). The owner read and approved these words line by line: add nothing. How to use a tool is in that tool's description
 // (tools/common.ts listedTools). bridge.ts re-exports the names here.
 
+import { PHONE_NEEDS_SERVER, PHONE_SERVER_BUTTON, PHONE_SERVER_OFFER, PHONE_SERVER_PAGE } from '@talos-app/protocol'
 import { agentDirFromEnv } from './last-good.ts'
 
 /** Whether the owner's own request is enough, or a card is needed: the one line that "Fewer questions" (trust mode) changes. */
@@ -55,6 +56,9 @@ A job with three or more steps, or longer than a few minutes, starts with \`job_
 You post only in this thread. Answer the main agent's TASK with \`handoff\`: RESULT or BLOCK.
 Talos can do more: this thread's settings, pages, Slack, schedules, the screen. Search the tools before you say it can't.`
 
+/** Only while the server is the one inside the Mac app. */
+const THIS_MAC_ONLY = `A phone can't reach this Talos yet. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are at [${PHONE_SERVER_BUTTON}](${PHONE_SERVER_PAGE})." ${PHONE_SERVER_OFFER} Never give them another link, a code or an address for a phone.`
+
 /** Told to a worker that knows the agent folder's absolute path (its server's TALOS_AGENT_DIR). */
 export const workerMemoryWords = (dir: string, memory = true): string =>
   memory
@@ -73,6 +77,8 @@ export function agentInstructions(o: {
   apps?: boolean
   trust: boolean
   nyxUrl?: string | undefined
+  /** The Talos server is the one inside the Mac app: no phone reaches it (own-server.ts). */
+  thisMacOnly?: boolean
   /** The server's environment: a worker whose TALOS_AGENT_DIR names the agent folder (absolute) is told the shared memory. */
   env?: Record<string, string | undefined> | undefined
 }): string {
@@ -81,8 +87,9 @@ export function agentInstructions(o: {
   const research =
     o.nyxUrl &&
     `Research for Nyx: save it with \`nyx_remember\`, with its sources and a "Last checked" date, and link the page: ${o.nyxUrl.replace(/\/+$/, '')}/page/<id>.`
+  const phone = o.thisMacOnly && THIS_MAC_ONLY
   const parts = o.worker
-    ? [WORKER_INSTRUCTIONS, agentDir && !o.project && workerMemoryWords(agentDir, o.memory), research]
-    : [mainText(o.env?.TALOS_APP_MAIN_RUNTIME === 'sdk', o.trust), o.apps && APPS_ON_WORDS, research]
+    ? [WORKER_INSTRUCTIONS, agentDir && !o.project && workerMemoryWords(agentDir, o.memory), phone, research]
+    : [mainText(o.env?.TALOS_APP_MAIN_RUNTIME === 'sdk', o.trust), o.apps && APPS_ON_WORDS, phone, research]
   return parts.filter(Boolean).join('\n')
 }

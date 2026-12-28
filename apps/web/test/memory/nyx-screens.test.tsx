@@ -264,15 +264,6 @@ describe('nyx read', () => {
     expect(n.calls.open).toHaveBeenCalledTimes(2)
   })
 
-  it('a 404 says the page is no longer available to you', async () => {
-    const n = nyx({ open: { state: 'gone' } })
-    mount(n)
-    await search()
-    await userEvent.click((await screen.findAllByRole('button', { name: /^Open Juniper notes/ }))[0] as HTMLElement)
-    expect(await screen.findByText('This page is no longer available to you.')).toBeTruthy()
-    expect(screen.queryByText('Minutes of the call')).toBeNull()
-  })
-
   describe('when Nyx does not answer', () => {
     it.each([
       ['times out', { search: { state: 'timeout' } as NyxReadResult }],

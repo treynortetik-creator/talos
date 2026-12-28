@@ -24,7 +24,7 @@ public enum OsSandbox {
   /// `workers.json`, `sdk-workers.json`, `threads` (the traces) in guards/os-sandbox.ts): the order is the TypeScript list's, since the settings text is compared byte for byte.
   public static let denyWriteNames = [
     "bridge.env", "keys", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "own-window-used", "bridge.key", "bridge.key.next", "bridge.key.prev",
-    "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json", "mcp-added.json",
+    "bridge.key.replaced", "bridge.key.undone", "join-keys", "own-server", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json", "mcp-added.json",
     "permission-mode-request.json", "main-restart-check.json", "nyx-agents.json", "nyx-agents-seen.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
     "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python", ".python-staging", ".python.lock", "undo", "folder-drop-request.json", "folder-drops",
     "worker-events.jsonl", "worker-events.jsonl.1", "supervisor.lock", "sdk-host", "sdk-host-requests", "terminal-flips.json",
@@ -36,7 +36,7 @@ public enum OsSandbox {
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
   public static let denyReadNames = [
-    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "enroll-pending", "own-window-used",
+    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "own-server", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "enroll-pending", "own-window-used",
     "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "mcp-added.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets",
@@ -71,7 +71,7 @@ public enum OsSandbox {
   static var preflightNames: [String] {
     // the shell socket is a socket whenever the app is open, and the app alone makes it; the app's own python copy is a folder the app
     // makes on first run, so it is not walked either (guards/os-sandbox.ts PREFLIGHT_NAMES)
-    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" && $0 != ".python-staging" && $0 != "undo" && $0 != "folder-drops" } + ["workers/_hook"]
+    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" && $0 != ".python-staging" && $0 != "undo" && $0 != "folder-drops" && $0 != "own-server" } + ["own-server/server.env", "own-server/tls.pem", "workers/_hook"]
   }
 
   /// The launch is refused: a path cannot be resolved, so nothing is emitted for it.

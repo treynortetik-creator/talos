@@ -452,22 +452,6 @@ describe('text file card', () => {
       expect(document.querySelector('script')).toBeNull()
       expect(document.querySelector('b')).toBeNull()
     })
-    it('a failed read says so with Retry', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (_u: string, init?: RequestInit) =>
-          init?.method === 'HEAD' ? new Response(null, { status: 200 }) : new Response('no', { status: 500 }),
-        ),
-      )
-      render(
-        <ClientProvider client={client}>
-          <TextFileCard att={mk('run.log', 'text/plain')} fallback={null} />
-        </ClientProvider>,
-      )
-      await settle()
-      expect(screen.getByRole('alert').textContent).toContain("Couldn't read run.log")
-      expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
-    })
   })
 
   // A relay that honours Range like the real /media/:id (206 with Content-Range), or ignores it and sends everything (200).

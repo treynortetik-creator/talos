@@ -18,9 +18,9 @@
 #                      the shared venv unless the voice or yt-fetch uses it too (then the venv stays). Voice models are kept.
 #                      A per-agent .index/ lives in the agent folder.
 #   --purge-app        also delete the Talos app's data (app/, action-rules.yaml, brand.json), after stopping and removing the
-#                      login jobs Talos made for it: the background helper (com.talos.supervise) and a relay on this Mac
-#                      (com.talos.relay-local). A job of another Talos home is left alone; a job that will not stop keeps the
-#                      data. Talos.app opening at login and Keychain items are named, never removed. Asked first, before anything changes:
+#                      login jobs Talos made for it: the background helper (com.talos.supervise), the Talos server inside the app
+#                      (com.talos.own-server) and a relay on this Mac (com.talos.relay-local). A job of another Talos home is left
+#                      alone; a job that will not stop keeps the data. Talos.app opening at login and Keychain items are named, never removed. Asked first, before anything changes:
 #                      type 'purge-app' on a real terminal; refused when stdin is not one, even with --yes.
 #                      Unknown entries in ~/.config/talos are still kept and listed for you to delete by hand.
 #   --yes              do not ask before the destructive options
@@ -48,7 +48,7 @@ done
 # Ask FIRST, before any change: a wrong answer must leave jobs, hooks, pointers and settings exactly as they were.
 ans=""
 if [ "$PURGE_APP" = 1 ]; then
-  read -r -p "--purge-app deletes the Talos app's data in ${XDG_CONFIG_HOME:-$HOME/.config}/talos (app/, action-rules.yaml, brand.json) on top of the kit's files, and first stops and removes the login jobs that use it (the background helper, a relay on this Mac). Type 'purge-app': " ans
+  read -r -p "--purge-app deletes the Talos app's data in ${XDG_CONFIG_HOME:-$HOME/.config}/talos (app/, action-rules.yaml, brand.json) on top of the kit's files, and first stops and removes the login jobs that use it (the background helper, the Talos server inside the app, a relay on this Mac). Type 'purge-app': " ans
   [ "$ans" = purge-app ] || { echo "aborted; nothing removed."; exit 1; }
 fi
 if [ "$PURGE" = 1 ] && [ "$YES" != 1 ]; then
@@ -300,6 +300,8 @@ if [ "$PURGE_APP" = 1 ]; then
       "talos-app supervise launchd off"
     stop_job com.talos.fleet-supervise "a second background helper" TALOS_APP_HOME "$TCFG/app" \
       "launchctl bootout gui/$(id -u)/com.talos.fleet-supervise, then delete $AGENTS_DIR/com.talos.fleet-supervise.plist" hand
+    stop_job com.talos.own-server "the Talos server inside the app" DATA_DIR "$TCFG/app/own-server/data" \
+      "talos-app own-server off"
     stop_job com.talos.relay-local "the relay on this Mac" DATA_DIR "$TCFG/app/relay-local/data" \
       "talos-app relay-local off" \
       && echo "  its address may still be published: run 'tailscale serve status', and if port 443 is the relay's, 'tailscale serve --https=443 off'"

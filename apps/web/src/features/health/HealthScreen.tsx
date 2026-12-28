@@ -8,6 +8,7 @@ import { computerLabel, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { useShownConnection } from '../../lib/linkShown.ts'
 import { getShell } from '../../lib/native/shell.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -219,9 +220,11 @@ export function HealthScreen() {
         <h2 id="health-h" className="m-0 flex-1 font-display text-xl font-semibold">
           Connection details
         </h2>
-        <Button id="send-test-alert" variant="outline" onClick={sendTest} disabled={test.kind === 'sending'}>
-          Send test alert
-        </Button>
+        {!onOwnServer() && (
+          <Button id="send-test-alert" variant="outline" onClick={sendTest} disabled={test.kind === 'sending'}>
+            Send test alert
+          </Button>
+        )}
       </div>
 
       {test.kind === 'sent' && (

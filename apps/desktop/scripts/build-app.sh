@@ -11,6 +11,8 @@
 #                          would (exit 65). The root install.sh asks this before its first step.
 #     --hardened           sign with the hardened runtime and a secure timestamp (needs a real identity; release-app.sh)
 #     --release builds carry no path of this Mac (no /Users/<name>, no checkout path); release-app.sh checks (path-leak-check.sh).
+#     With --bundle-tools the Talos server goes in too: Contents/Resources/server (apps/relay/scripts/build-for-mac.mjs), which the bundled
+#     bun runs. TALOS_APP_OWN_SERVER=0 leaves it out.
 # Signs with $TALOS_SIGN_ID if set, else the "Talos Local Signing" identity if present (scripts/make-signing-identity.sh).
 # With neither it stops before building: an ad hoc build looks like a new app to macOS after every rebuild, so privacy grants
 # reset and the launch seal cannot be read. TALOS_SIGN_ID=- asks for ad hoc on purpose (tests and CI). TALOS_REQUIRE_SIGN_ID=1
@@ -263,6 +265,12 @@ if [ "$BUNDLE_TOOLS" = 1 ]; then
   # Claude Code's installer, exactly as pinned, read-only and sealed by the signature (ClaudeInstaller runs this copy)
   cp "$TOOLS_TMP/out/claude-install.sh" "$APP/Contents/Resources/claude-install.sh"; chmod 0444 "$APP/Contents/Resources/claude-install.sh"
   rm -rf "$TOOLS_TMP"
+fi
+
+# The Talos server for a Mac without an invite (`talos-app own-server`), run by the bundled bun. Its database module is signed below like any
+# nested code.
+if [ "$BUNDLE_TOOLS" = 1 ] && [ "${TALOS_APP_OWN_SERVER:-1}" != 0 ]; then
+  node "$REPO/apps/relay/scripts/build-for-mac.mjs" "$APP/Contents/Resources/server" >/dev/null || { echo "build-app: the server inside the app could not be built" >&2; exit 1; }
 fi
 
 # The thread sessions' permission hook and the helper it imports, plus the thread-state hook (thread-state.py) and the compaction guard

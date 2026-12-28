@@ -21,6 +21,10 @@ import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   newId,
+  PHONE_NEEDS_SERVER,
+  PHONE_SERVER_BUTTON,
+  PHONE_SERVER_OFFER,
+  PHONE_SERVER_PAGE,
   START_BOTH,
   START_CHOICES,
   START_LATER,
@@ -32,6 +36,7 @@ import { agentNeverSetUp } from './agent-setup-state.ts'
 import { ASK_AWAKE, HELLO_KV } from './awake-question.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
+import { onOwnServer } from './own-server-files.ts'
 import { say } from './owner-words.ts'
 import { ownerHost } from './platform.ts'
 import { kitSkillFile } from './supervisor/main-kit.ts'
@@ -57,6 +62,8 @@ export function onboardingText(
   hasServer = true,
   name = 'Talos',
   skillFile: string | null = kitSkillFile('talos-interview'),
+  /** The server is the one inside the Mac app, which no phone reaches. */
+  thisMacOnly = false,
 ): string {
   const later = hasServer
     ? 'I can also get to know you better. Any time, in Settings.'
@@ -91,11 +98,17 @@ export function onboardingText(
           ]
         : ["Reminders don't work here yet, so don't offer one. Offer something you can do at once."]),
     )
+  if (thisMacOnly)
+    lines.push(
+      'They have the whole Talos app on this Mac: cards, threads, projects, files and the Schedules page all work. Where a skill says what to do without a Talos server, that is not them.',
+    )
   if (phone === 'not_connected')
     lines.push(
-      hasServer
-        ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Settings, This Mac, Accounts, Connect a phone."
-        : "This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say so plainly: a phone needs a Talos server. With an invite link from someone who runs one, they add it in Settings, This Mac, Accounts, Join a server. Setting up their own takes about an hour and some technical steps. Never promise to connect the phone without a server.",
+      thisMacOnly
+        ? `A phone can't reach this Talos yet. Don't bring the phone up. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are at [${PHONE_SERVER_BUTTON}](${PHONE_SERVER_PAGE})." ${PHONE_SERVER_OFFER}`
+        : hasServer
+          ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Settings, This Mac, Accounts, Connect a phone."
+          : `This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are in Settings, This Mac, Accounts: ${PHONE_SERVER_BUTTON}." ${PHONE_SERVER_OFFER} Never promise to connect the phone without a server.`,
     )
   return lines.join('\n')
 }
@@ -140,8 +153,10 @@ export type HelloOutcome = 'none' | 'sent' | 'already' | 'not_new' | 'refused' |
 const speaksForMain = (ctx: BridgeContext): boolean => ctx.mode === 'live' && !ctx.worker
 
 /** Asks a new person how they want to start, once. `agentDir`: the agent folder, when known; one that somebody already set up is not asked. Never throws. */
-export async function sayHello(ctx: BridgeContext, phone: PhoneState, agentDir?: string): Promise<HelloOutcome> {
+export async function sayHello(ctx: BridgeContext, asked: PhoneState, agentDir?: string): Promise<HelloOutcome> {
   if (!speaksForMain(ctx)) return 'not_live'
+  const thisMacOnly = onOwnServer(ctx.env)
+  const phone = thisMacOnly ? 'not_connected' : asked // the device that was connected is this Mac's own window
   try {
     if (ctx.store.kvGet(HELLO_KV) !== undefined) return 'already'
     const now = ctx.clock.now()
@@ -174,7 +189,7 @@ export async function sayHello(ctx: BridgeContext, phone: PhoneState, agentDir?:
     await ctx.emit(
       onboardingNotification({
         thread,
-        text: onboardingText(phone, !!ctx.env.relayUrl, name),
+        text: onboardingText(phone, !!ctx.env.relayUrl, name, undefined, thisMacOnly),
         ts: iso,
         id: `onb_${now.toString(36)}`,
       }),

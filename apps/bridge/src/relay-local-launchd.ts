@@ -35,11 +35,11 @@ export const MIN_NODE_MAJOR = 24
 
 const xml = (label: string, v: string): string =>
   noControl(label, v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
-const abs = (label: string, v: string): string => {
+export const abs = (label: string, v: string): string => {
   if (!isAbsolute(v)) throw new Error(`${label} is not an absolute path (${v}); launchd does not search PATH`)
   return xml(label, v)
 }
-const str = (label: string, v: string, ind = 4) => `${' '.repeat(ind)}<string>${xml(label, v)}</string>`
+export const str = (label: string, v: string, ind = 4) => `${' '.repeat(ind)}<string>${xml(label, v)}</string>`
 
 export function relayPlist(i: RelayUnitInput): string {
   if (!isTailnetName(i.name)) throw new Error('the machine name is not a Tailscale name (<machine>.<tailnet>.ts.net)')
@@ -99,8 +99,9 @@ ${env.map(([k, v]) => `    <key>${k}</key>\n${str(k, v)}`).join('\n')}
 `
 }
 
-export function launchdBackend(deps: RelayLocalDeps): Backend {
-  const path = join(deps.unitDir, PLIST_NAME)
+/** `label`: the Mac app's own server (own-server.ts) is started and stopped the same way under its own name. */
+export function launchdBackend(deps: RelayLocalDeps, label = LABEL): Backend {
+  const path = join(deps.unitDir, `${label}.plist`)
   // the real launchctl changes a login session only for the passwd user's own home (#2077's class); a test injects its own
   const refused = () =>
     !deps.launchctl && notOwnHome(deps.userHome ?? homedir(), deps.realHome ?? passwdHome() ?? '')
@@ -108,7 +109,7 @@ export function launchdBackend(deps: RelayLocalDeps): Backend {
       : undefined
   const ctl = deps.launchctl ?? deps.realLaunchctl ?? runLaunchctl
   const target = `gui/${deps.uid ?? process.getuid?.() ?? 501}`
-  const svc = `${target}/${LABEL}`
+  const svc = `${target}/${label}`
   const isLoaded = async () => (await ctl(['print', svc])).code === 0
   const fail = (what: string, code: number | null) => `launchctl ${what} failed (exit ${code})`
   const logs = deps.logDir ?? join(deps.userHome ?? homedir(), 'Library/Logs/Talos')

@@ -5,6 +5,7 @@ import type { HubServer } from './hub/server.ts'
 import type { Inbound } from './inbound.ts'
 import { startLocalChat } from './local-chat.ts'
 import type { Logger } from './log.ts'
+import { isOwnAddress } from './own-server-files.ts'
 import type { ThreadRouter } from './router/router.ts'
 
 const LOOK_EVERY_MS = 3000
@@ -62,6 +63,29 @@ export function startLocalOnly(
 }
 
 /**
+ * A bridge the supervisor hosts, on the server inside the Mac app: when that server gets another address, or this Mac goes back to the
+ * chat window (own-server.ts), the bridge ends itself and the new one reads bridge.env. Restarting Main alone left the old one dialling
+ * an address where nothing is any more. Seen twice the same, so a join that is still writing is over.
+ */
+export function watchOwnAddress(ctx: BridgeContext, log: Logger, everyMs = 1500): { close(): void } | undefined {
+  const was = ctx.env.relayUrl
+  if (!ctx.independentOfMain || !was || !isOwnAddress(was)) return undefined
+  const read = () => loadEnv({ ...process.env, TALOS_APP_HOME: ctx.paths.home }).relayUrl
+  let last: string | undefined = was
+  return watchForRelay({
+    relayUrl: () => {
+      const now = read()
+      const moved = now !== was && now === last
+      last = now
+      return moved ? 'moved' : undefined
+    },
+    everyMs,
+    onAdded: () => process.kill(process.pid, 'SIGTERM'),
+    log,
+  })
+}
+
+/**
  * A bridge the supervisor hosts stays up across Main restarts, so restarting Main would never give it the relay. It looks at
  * bridge.env every `everyMs` and, when a relay URL appears, calls `onAdded` once: the supervisor relaunches an exited bridge, and the
  * new process reads the relay and its key as any start does. Main keeps running and its tools follow the new bridge.
@@ -77,7 +101,7 @@ export function watchForRelay(o: {
     if (done || !o.relayUrl()) return
     done = true
     clearInterval(timer)
-    o.log.info('a relay was added: restarting this bridge to connect to it')
+    o.log.info('the relay address changed: restarting this bridge to follow it')
     o.onAdded()
   }, o.everyMs)
   timer.unref?.()

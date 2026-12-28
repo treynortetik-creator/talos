@@ -2,7 +2,7 @@
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { b64urlEncode, randomBytes, sha256Hex } from '@talos-app/protocol'
 import type { Context } from 'hono'
-import { pickClientIp, pickLockoutKey } from '../client-ip.ts'
+import { forwardedHeaders, pickClientIp, pickLockoutKey } from '../client-ip.ts'
 import type { AppEnv } from '../services.ts'
 
 export const COOKIE_NAME = '__Host-talos_s'
@@ -58,8 +58,7 @@ function clientIpInput(c: Context<AppEnv>) {
     remote = undefined
   }
   return {
-    realIp: c.req.header('x-real-ip'),
-    xff: c.req.header('x-forwarded-for'),
+    ...forwardedHeaders((n) => c.req.header(n), c.get('services').env),
     remote,
     hops: c.get('services').env.TRUST_PROXY_HOPS,
     ignoreRealIp: c.get('services').env.IGNORE_X_REAL_IP,

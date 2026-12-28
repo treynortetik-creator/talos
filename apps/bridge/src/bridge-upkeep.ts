@@ -9,6 +9,7 @@ import type { BridgeContext } from './context.ts'
 import { pruneDigestCopies } from './digest-copies.ts'
 import type { Logger } from './log.ts'
 import { type Notification, withDrivingMeta } from './notify.ts'
+import { onOwnServer, ownServerLeft } from './own-server-files.ts'
 import { governorState } from './router/governor.ts'
 import { noteOutsideText } from './trust.ts'
 import { pruneTtsFiles } from './tts.ts'
@@ -25,6 +26,14 @@ export function pruneAll(
 ): void {
   pruneDigestCopies(ctx.store, now, log)
   takeEnvChatDays(ctx)
+  if (ownServerLeft(ctx.env.home) !== undefined)
+    void import('./own-server.ts')
+      .then((m) => m.dropOldOwnServer(ctx.env, now))
+      .catch((e) => log.warn('the old copy of the own server was not removed', { error: (e as Error).message }))
+  if (onOwnServer(ctx.env))
+    void import('./own-server.ts')
+      .then((m) => m.trimOwnServerLog(join(ctx.env.userHome, 'Library/Logs/Talos')))
+      .catch((e) => log.warn('the log of the own server was not trimmed', { error: (e as Error).message }))
   try {
     ctx.store.pruneSeen(now)
     pruneAttachmentRetries(ctx, now)

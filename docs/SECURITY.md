@@ -172,10 +172,12 @@ second bridge with the same key replaces the first.
   Mac apps use a one-time setup code instead.
 - A new passkey needs a live setup code. Five wrong codes from one address lock that address out for 10 minutes. Behind your own proxy this
   works only if the proxy sets `X-Real-IP` to the visitor's address itself and overwrites whatever the visitor sent. If it only adds to
-  `X-Forwarded-For`, set `IGNORE_X_REAL_IP=1`.
+  `X-Forwarded-For`, set `IGNORE_X_REAL_IP=1`. On Render the server reads `CF-Connecting-IP` instead, by itself.
 - A device gets data only after a yes at the Mac. Until then data routes answer `403 device_not_pinned`.
-- You compare four words before that yes, with one exception: in first setup, while no device was ever paired, your click on
-  **Connect this Mac** pairs the Mac app's own window without them. The Mac checks that window's whole key instead.
+- You compare four words before that yes, with one exception: the Mac app's own window, and only while the Mac trusts no device. In first
+  setup, and once after each change to another server or address, your click on **Connect this Mac** pairs it. Without an invite, the very
+  first time needs no click: the server is the one inside the app. The Mac checks that window's whole key instead of the words, and every
+  time but the first in setup the chat says that a new device connected.
 - Sessions are 32 random bytes; the relay stores only the hash. The cookie is `__Host-`, `Secure`, `HttpOnly` and
   `SameSite=Strict`. Changes made with the cookie also need a matching `Origin` and a CSRF header.
 - A new Mac without the old Mac's key can ask to take over. The owner signs in with a passkey on it, then says yes with a passkey on a paired
@@ -233,7 +235,8 @@ second bridge with the same key replaces the first.
 - The relay also keeps in plain text: settings of connected services such as an Atlassian email or a feed address (which can hold a key), the names of
   share links, and the addresses behind their last use and behind wrong setup codes.
 - The Mac keeps a raw record of some threads' sessions for 7 days (`threads/*.trace.jsonl`, file mode 0600).
-- `DATA_KEY` is an environment variable of the relay. Losing it makes the stored messages and files unreadable, backups included.
+- `DATA_KEY` is an environment variable of the relay. A server made with a one-click template keeps it in a file beside the data instead
+  (`server-keys.json`, mode 0600): there, whoever has the whole disk or a backup of it can read everything. Losing the key makes the stored messages and files unreadable, backups included.
 - The log holds no messages, but it does name each send, settings change or other card that "Always allow" let through. Commands and tools allowed that way are not in it.
 - Settings, the thread list and device records stay on the relay for as long as it is in use.
 - Railway keeps daily backups 6 days, weekly 27 and monthly 89 (its documentation, December 2026). None is on for a new

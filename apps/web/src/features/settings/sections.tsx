@@ -1,5 +1,13 @@
 // Settings sections owned by WP6: Account, Notifications, Appearance (8.5). Connection moved into Health.
-import { type GreekTile, PUSH_TEXT_DEFAULT, type RouteRes, SWITCH_NAMES } from '@talos-app/protocol'
+import {
+  type GreekTile,
+  PHONE_NEEDS_SERVER,
+  PHONE_SERVER_BUTTON,
+  PHONE_SERVER_PAGE,
+  PUSH_TEXT_DEFAULT,
+  type RouteRes,
+  SWITCH_NAMES,
+} from '@talos-app/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -12,6 +20,7 @@ import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/nati
 import { isNativeShell } from '../../lib/native.ts'
 import { onIphone } from '../../lib/onIphone.ts'
 import { setOriginalPhotos, useOriginalPhotos } from '../../lib/originalPhotos.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { getPlatform, setChatSounds, useChatSounds } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import {
@@ -281,8 +290,19 @@ export function AccountSection(_props: SectionProps) {
       <div id="connect-phone">
         <h3 className="m-0 mb-1 text-base font-medium">Connect a phone</h3>
         <p className="m-0 text-text-2">
-          {capital(phoneLinkStep())}, then open the setup link it shows on the new device. {agent} asks you to confirm
-          the device on your Mac before it can send anything.
+          {onOwnServer() ? (
+            <>
+              {PHONE_NEEDS_SERVER}{' '}
+              <Link to={PHONE_SERVER_PAGE} className="text-accent-text underline">
+                {PHONE_SERVER_BUTTON}
+              </Link>
+            </>
+          ) : (
+            <>
+              {capital(phoneLinkStep())}, then open the setup link it shows on the new device. {agent} asks you to
+              confirm the device on your Mac before it can send anything.
+            </>
+          )}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -554,32 +574,34 @@ export function NotificationsSection({ readOnly }: SectionProps) {
         </select>
       </Row>
       {noteFor('names')}
-      {!inShell && (
+      {!inShell && !onOwnServer() && (
         <p className="m-0 text-xs text-text-2">
           This changes browser notifications. iPhone notifications always show General and Inbox by name and call every
           other thread &ldquo;a thread&rdquo;, whatever it is set to.
         </p>
       )}
-      <Row>
-        <span className="min-w-0">
-          <label htmlFor="message-text" className="block">
-            Show message text in browser notifications
-          </label>
-          <span className="block text-xs text-text-2">
-            On all your devices. On by default: a browser or Home Screen notification shows the first 80 characters of a
-            reply (passwords, keys and link codes are hidden). Turn it off and it says only &ldquo;New reply in&rdquo;
-            the thread. The thread name has its own setting above. iPhone app notifications have their own switch in the
-            app, also on by default.
+      {!onOwnServer() && (
+        <Row>
+          <span className="min-w-0">
+            <label htmlFor="message-text" className="block">
+              Show message text in browser notifications
+            </label>
+            <span className="block text-xs text-text-2">
+              On all your devices. On by default: a browser or Home Screen notification shows the first 80 characters of
+              a reply (passwords, keys and link codes are hidden). Turn it off and it says only &ldquo;New reply
+              in&rdquo; the thread. The thread name has its own setting above. iPhone app notifications have their own
+              switch in the app, also on by default.
+            </span>
           </span>
-        </span>
-        <Switch
-          id="message-text"
-          checked={config?.notifications.web_message_text ?? PUSH_TEXT_DEFAULT}
-          disabled={readOnly || !config}
-          aria-busy={busy('text')}
-          onCheckedChange={(v) => !busy('text') && void patch({ notifications: { web_message_text: v } }, 'text')}
-        />
-      </Row>
+          <Switch
+            id="message-text"
+            checked={config?.notifications.web_message_text ?? PUSH_TEXT_DEFAULT}
+            disabled={readOnly || !config}
+            aria-busy={busy('text')}
+            onCheckedChange={(v) => !busy('text') && void patch({ notifications: { web_message_text: v } }, 'text')}
+          />
+        </Row>
+      )}
       {noteFor('text')}
       {inShell ? (
         <>

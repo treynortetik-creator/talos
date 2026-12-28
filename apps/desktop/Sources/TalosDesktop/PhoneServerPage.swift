@@ -1,0 +1,231 @@
+import AppKit
+import SwiftUI
+import TalosDesktopCore
+
+/// "Use Talos on your phone", while this Mac has no server a phone can reach: an invite, or a server of the person's own at a host. Setup's
+/// phone step draws it in its own window (`flow`); Settings and the menu in `PhoneServerWindow`.
+struct PhoneServerPage: View {
+  @ObservedObject var model: PhoneServerModel
+  @ObservedObject private var own = OwnServerHost.shared
+  var flow: OnboardingFlow?
+  var pasteInvite: () -> Void
+  /// The page is over: the phone is connected, or not now.
+  var done: () -> Void
+  var leave = PhoneServerCopy.notNow
+
+  var body: some View {
+    OBFrame(flow: flow, title: flow == nil ? PhoneServerCopy.windowTitle : OnboardingCopy.windowTitle) {
+      switch model.stage {
+      case .choose: choose
+      case .steps(let host): steps(host)
+      case .agent: working(model.agentLine, PhoneServerCopy.agentKeepOpen)
+      case .moving: working(PhoneServerCopy.checking)
+      case .connecting: working(PhoneServerCopy.connecting)
+      case .code:
+        PairCode(
+          title: PhoneServerCopy.codeTitle, pair: model.pair, expires: model.pairExpires, wordsMatch: model.wordsMatch,
+          wordsDontMatch: model.wordsDontMatch, tryAgain: model.newCode, notNow: finish)
+      case .done:
+        VStack(spacing: 12) {
+          setupHeading(PhoneServerCopy.done)
+          muted(PhoneServerCopy.doneBody)
+        }
+      }
+    } footer: {
+      footer
+    }
+  }
+
+  private func finish() {
+    model.closed()
+    done()
+  }
+
+  @ViewBuilder private var footer: some View {
+    switch model.stage {
+    case .choose:
+      Spacer()
+      Button(leave, action: finish).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-leave")
+    case .steps:
+      Button(OnboardingCopy.back, action: model.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+      Spacer()
+      Button(leave, action: finish).buttonStyle(PillStyle(kind: .outline))
+    case .agent:
+      Spacer()
+      Button(PhoneServerCopy.agentStop, action: model.stopAgent).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-agent-stop")
+    case .moving, .connecting: Color.clear.frame(height: 44)
+    case .code:
+      Button(leave, action: finish).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+      Spacer()
+      if case .failed = model.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+    case .done:
+      Spacer()
+      Button(PhoneServerCopy.doneButton, action: finish).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+    }
+  }
+
+  private var choose: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: 8) {
+        setupHeading(PhoneServerCopy.title)
+        muted(PhoneServerCopy.intro)
+      }
+      trouble
+      HStack(spacing: 12) {
+        Text(PhoneServerCopy.invite).font(OB.body(16, .semibold))
+        Spacer()
+        Button(PhoneServerCopy.pasteInvite, action: pasteInvite).buttonStyle(PillStyle()).accessibilityIdentifier("phone-server-invite")
+      }
+      .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 8)
+      .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
+      .overlay(RoundedRectangle(cornerRadius: 16).stroke(OB.line, lineWidth: 1))
+      HStack(spacing: PhoneChoiceLayout.gap) { ForEach(model.hosts, id: \.self, content: card) }
+      muted(PhoneServerCopy.noOthers, size: 13)
+    }
+    .padding(.horizontal, PhoneChoiceLayout.sidePadding)
+  }
+
+  @ViewBuilder private var trouble: some View {
+    if own.trouble != nil || own.trying {
+      HStack(spacing: 12) {
+        Text(own.trying ? OwnServerCopy.trying : own.trouble == .portTaken ? OwnServerCopy.portTaken : OwnServerCopy.phoneNotRunning)
+          .font(OB.body(14)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
+        if !own.trying, let app = SupervisorController.current {
+          Button(OwnServerCopy.tryAgain) { own.tryAgain(model: app) }.buttonStyle(LinkStyle())
+        }
+      }
+      .accessibilityIdentifier("own-server-trouble")
+    }
+  }
+
+  private func card(_ host: PhoneHost) -> some View {
+    Button { model.choose(host) } label: {
+      HStack(alignment: .center) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(host.name).font(OB.body(PhoneChoiceLayout.titleSize, .semibold))
+          Text(host.price).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted)
+          Text(host.minutes).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted)
+        }
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(OB.muted).accessibilityHidden(true)
+      }
+      .padding(PhoneChoiceLayout.inner)
+      .frame(maxWidth: .infinity)
+      .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
+      .overlay(RoundedRectangle(cornerRadius: 16).stroke(OB.line, lineWidth: 2))
+      .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(host.name). \(host.price). \(host.minutes).")
+    .accessibilityAddTraits(.isButton)
+    .accessibilityIdentifier("phone-server-\(host.rawValue)")
+  }
+
+  private func steps(_ host: PhoneHost) -> some View {
+    VStack(alignment: .leading, spacing: 18) {
+      setupHeading(PhoneServerCopy.stepsTitle(host))
+      trouble
+      if host.page != nil { bySelf(host) }
+      if host == .railway {
+        HStack(spacing: 12) {
+          muted(host.page == nil ? PhoneServerCopy.agentOnly : PhoneServerCopy.agent, size: 14).frame(maxWidth: .infinity, alignment: .leading)
+          // a real click only: this press makes a server that costs money
+          PillRealClickButton(title: PhoneServerCopy.agentButton, primary: host.page == nil, width: 190, action: model.letAgent).accessibilityIdentifier("phone-server-agent")
+        }
+        .padding(.leading, host.page == nil ? 0 : 40)
+      }
+      if let problem = model.problem {
+        HStack(spacing: 12) {
+          Text(problem).font(OB.body(14)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("phone-server-problem")
+          if model.needsClearing { Button(PhoneServerCopy.clear, action: pasteInvite).buttonStyle(LinkStyle()) }
+        }
+        .padding(.leading, host.page == nil ? 0 : 40)
+      }
+    }
+    .padding(.horizontal, PhoneChoiceLayout.sidePadding)
+  }
+
+  @ViewBuilder private func bySelf(_ host: PhoneHost) -> some View {
+    step(1, PhoneServerCopy.step1, PhoneServerCopy.step1Body(host)) {
+      if model.problem != nil { Button(PhoneServerCopy.newCode, action: model.makeNewCode).buttonStyle(LinkStyle()).accessibilityIdentifier("phone-server-new-code") }
+      Button(model.copied ? PhoneServerCopy.copied : PhoneServerCopy.copyCode, action: model.copyCode)
+        .buttonStyle(PillStyle(kind: model.copied ? .outline : .primary, padding: 22)).disabled(model.code == nil).accessibilityIdentifier("phone-server-copy")
+    }
+    step(2, PhoneServerCopy.step2(host), host.choose) {
+      Button(PhoneServerCopy.open(host)) { model.openHost(host) }.buttonStyle(PillStyle(kind: model.copied ? .primary : .outline, padding: 22)).accessibilityIdentifier("phone-server-open")
+    }
+    step(3, PhoneServerCopy.step3, PhoneServerCopy.step3Body(host)) { EmptyView() }
+    HStack(spacing: 12) {
+      TextField(PhoneServerCopy.addressHint, text: $model.address, prompt: Text(verbatim: "https://talos-1234.\(host.addressEnd)"))
+        .textFieldStyle(.roundedBorder).onSubmit(model.connect).accessibilityIdentifier("phone-server-address")
+      Button(PhoneServerCopy.connect, action: model.connect).buttonStyle(PillStyle(padding: 22))
+        .disabled(model.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("phone-server-connect")
+    }
+    .padding(.leading, 40)
+  }
+
+  private func step<B: View>(_ n: Int, _ title: String, _ detail: String, @ViewBuilder button: () -> B) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Text("\(n)").font(OB.body(15, .semibold)).frame(width: 28, height: 28).background(Circle().fill(OB.track)).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(OB.body(16, .semibold)).accessibilityLabel("\(n). \(title)")
+        muted(detail, size: 14)
+      }
+      .padding(.top, 3)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      button()
+    }
+  }
+
+  private func working(_ line: String, _ under: String = PhoneServerCopy.keepOpen) -> some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 10) {
+        OBSpinner(size: 20)
+        Text(line).font(OB.body(16, .medium))
+      }
+      muted(under, size: 14)
+    }
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// The page in a window of its own: from Settings and from the menu's "Connect a phone…".
+@MainActor
+final class PhoneServerWindow: NSObject, NSWindowDelegate {
+  private static let shared = PhoneServerWindow()
+  private var window: NSWindow?
+
+  static func show() {
+    guard let model = SupervisorController.current else { return }
+    PhoneServerModel.shared.opened(.live(model: model))
+    shared.front()
+  }
+
+  private func front() {
+    let w = window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    if window == nil {
+      w.title = "Talos"
+      w.isReleasedWhenClosed = false
+      w.sharingType = .none  // the phone's code and the four words are on it, as on the pairing window
+      w.delegate = self
+      w.contentView = NSHostingView(
+        rootView: PhoneServerPage(
+          model: .shared,
+          pasteInvite: { [weak self] in
+            self?.window?.close()
+            WebController.shared.openLocalJoin?()
+          },
+          done: { [weak self] in self?.window?.close() }
+        ).environment(\.colorScheme, .light))
+      w.setContentSize(CGSize(width: OB.width, height: OB.height))
+      w.center()
+      window = w
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    w.makeKeyAndOrderFront(nil)
+  }
+
+  func windowWillClose(_ notification: Notification) { PhoneServerModel.shared.closed() }
+}

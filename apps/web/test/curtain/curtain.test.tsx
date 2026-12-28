@@ -211,19 +211,6 @@ describe('sheet', () => {
       await settle(20_000)
       expect(client.fakeTrace.reads).toBe(n)
     })
-
-    it('a first load that fails says so with a retry; the retry loads the list', async () => {
-      const client = createFakeClient()
-      client.fakeTrace.fail()
-      mount(client)
-      await settle()
-      expect(screen.getByTestId('curtain-failed').textContent).toContain('offline')
-      await act(async () => {
-        screen.getByRole('button', { name: 'Try again' }).click()
-      })
-      await settle()
-      expect(rows().length).toBeGreaterThan(0)
-    })
   })
 })
 

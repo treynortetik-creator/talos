@@ -136,6 +136,12 @@ export class DeviceStore {
     if (!this.corrupt && kept.length < f.devices.length) this.write({ ...f, devices: kept })
   }
 
+  /** The whole list at once: this Mac now works with a server that knows these devices and no others (own-server.ts). */
+  replaceAll(devices: DeviceEntry[]): void {
+    const f = this.load()
+    if (!this.corrupt) this.write({ ...f, devices })
+  }
+
   private write(f: DevicesFile) {
     recordedWrite(this.path, 'devices', () => writeJsonAtomic(this.path, f, 0o600))
     this.cache = f

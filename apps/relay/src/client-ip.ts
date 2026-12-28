@@ -15,6 +15,14 @@ export type ClientIpInput = {
   ignoreRealIp?: boolean | undefined
 }
 
+/** The two headers `pickClientIp` reads, from a request. `CLIENT_IP_HEADER` names the one this host's edge sets itself. */
+export function forwardedHeaders(
+  header: (name: string) => string | undefined,
+  env: { CLIENT_IP_HEADER: string },
+): Pick<ClientIpInput, 'realIp' | 'xff'> {
+  return { realIp: header(env.CLIENT_IP_HEADER), xff: header('x-forwarded-for') }
+}
+
 /**
  * Railway's edge sets `X-Real-IP` to the client and overwrites a copy the client sent. `X-Forwarded-For` there holds two
  * entries (client, then a shared edge hop), so reading the entry `hops` from the right keyed every visitor of one

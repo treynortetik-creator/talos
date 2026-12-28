@@ -164,6 +164,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// Talos runs, and with a server it is connected to it. `hasServer`: there is somewhere to connect through (a phone link can be made);
     /// `thisMacPinned`: this Mac's own chat window is already signed in.
     case agentUp(hasServer: Bool, thisMacPinned: Bool)
+    /// Without an invite: whether the server inside this app runs. Sent before `agentUp`.
+    case ownServer(Bool)
     /// Talos did not come up (the plain reason).
     case agentFailed(String)
     /// The start was refused because Claude is signed out (#1432): the readiness screen's own sign-in step, not a failed start.
@@ -299,6 +301,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// The owner chose to go on without a server ("Continue without an invite", or "Set up without a server"): nothing after that waits for or
   /// connects to one, whether or not an old one is still known.
   public private(set) var choseLocalSetup = false
+  /// Without an invite: the Talos server inside this app runs, so the phone page comes (it leads to a server of the person's own).
+  public private(set) var ownServer = false
 
   /// Talos's code and Claude load behind the invite and the sign-in.
   public private(set) var together: Bool
@@ -814,6 +818,10 @@ public struct OnboardingFlow: Equatable, Sendable {
       phoneLinkAvailable = known
       return []
 
+    case .ownServer(let runs):
+      ownServer = runs
+      return []
+
     case .agentUp(let hasServer, let pinned):
       // the start behind the question after a restart: it can be answered now
       if step == .awake, start == .starting {
@@ -932,6 +940,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       }
       guard step == .join else { return [] }
       joinedDuringSetup = true
+      if ownServer { (ownServer, choseLocalSetup) = (false, false) }  // an invite after all, pasted on the phone page
       if needsInviteChoice {
         needsInviteChoice = false
         return advanceFromReady()
@@ -1053,7 +1062,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   /// Talos runs, and this Mac's window is connected or stays without a server: the phone is next, or what came back.
   private mutating func afterStart() -> [Effect] {
-    if !restored, choseLocalSetup { return finishSetup() }
+    if !restored, choseLocalSetup, !ownServer { return finishSetup() }
     step = restored ? .broughtBack : .phone
     return []
   }

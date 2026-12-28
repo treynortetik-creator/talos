@@ -1,0 +1,102 @@
+# One-click templates for a Talos server
+
+For a person who runs their own server and does not write code. Railway first, Render next. Checked against both hosts'
+documentation on 2026-12-27; neither template has been deployed from this page yet.
+
+## What a person does
+
+1. In Talos on the Mac: choose the host and press **Copy code**.
+2. Press the host's button, sign in, choose the paid plan, paste the code where it asks for `JOIN_CODE`, press **Deploy**.
+3. Copy the server's address from the host and paste it into Talos. Done.
+
+The page for steps 1 and 3 is "Use Talos on your phone" in the Mac app. At Railway it shows them once the template's address is in
+`PhoneHost.railwayTemplate` (`PhoneServerCopy.swift`); until then only the agent sets a server up there. Without a code the server makes its own invite and writes one line, `Your Talos server
+is ready. Copy this link into Talos ...`, in the host's log; the page takes that link too.
+
+## The agent does it (Railway)
+
+The button "Let your agent do it" on that page runs `talos-app own-server railway --agreed`; in a terminal, `talos-app own-server railway`
+asks first, because it costs about $5 a month. An agent session is refused it, so the press is always the person's.
+
+1. It installs Railway's own tool with Railway's own installer (`https://railway.com/install.sh`, no Homebrew, no Apple tools) into
+   `<Talos home>/own-server/railway`, which is closed to agents and is the tool's whole home: a Railway sign-in the person already has is not touched.
+2. The person signs in, and picks the Hobby plan, in the browser. It waits 5 minutes for the first and 15 for the second.
+3. It makes the project and the service `talos`, the disk at `/data` and the address, then sets image, `PORT`, `JOIN_CODE`, health check
+   and automatic updates in one go, so the server starts once. The code goes to the tool on standard input.
+4. It waits up to 10 minutes for `/healthz`, signs out, removes the tool, and prints the address. The page then connects as in step 3 above.
+
+`made.json` there keeps which project and service it made: a run that was cut short goes on with them, and never makes a second one. With more than
+one paid workspace it stops, since it doesn't choose who pays; in a terminal `--workspace <name>` names it.
+
+**Automatic updates:** Railway's tool takes `source.autoUpdates` (`type`, `schedule`) with `railway environment edit`. The command reads the
+setting back and says so when it isn't there. **Not proven without an account:** that Railway then follows `:stable`.
+
+## Who can be first
+
+The address is public from the first minute, so being first must prove nothing. Only a code gets a Mac in, and it works once.
+
+- **The normal way: the Mac makes the code.** The person's Mac makes it before the server exists, and it goes into the template as the
+  only variable. From its first second the server takes nobody without it. Nothing has to be found in a log, and the invite
+  is in no log.
+- **Without a code** the server makes one, keeps it in `server-keys.json` on its disk and writes the link in its log at each start
+  until a Mac has joined. Both can be read only with the owner's login at the host.
+- Either lives 30 days from the first start. After that, a restart makes a new link; a code from the Mac is replaced by a new one from
+  the Mac, pasted into `JOIN_CODE`. A server whose keys were set by hand keeps the old rule: seven days, and `JOIN_CODE_EXPIRES_AT` is required.
+
+**The page in the app** gets the code from `talos-app own-server code`, which keeps it until a join worked ("New code" makes another), and runs `talos-app join --own` with
+the pasted address. If the pasted text already holds a code (the link from the log), that one is used.
+
+## What the server makes itself
+
+At the first start, for whatever is not set: `DATA_KEY`, the push keys, `PUBLIC_ORIGIN` (from `RAILWAY_PUBLIC_DOMAIN` or
+`RENDER_EXTERNAL_URL`), `RP_ID`, `VAPID_SUBJECT` (its own address). A value set by hand wins. The keys are in `/data/server-keys.json`, mode 0600.
+
+- **The key lies beside the data it opens.** Whoever has the whole disk or a backup of it can read it; so a backup can also be put back
+  with nothing else. Whoever wants the two apart sets `DATA_KEY` by hand before the first start.
+- **The address stays.** Once a Mac has joined, the server keeps the address it joined at, also when a second domain is added at the host.
+  To move on purpose, set `PUBLIC_ORIGIN` and `RP_ID` (every device is then set up again).
+- **It refuses to start**, with one sentence in the log, when it has no lasting disk, when its disk is empty although this container had data on
+  it, when it has data but no key, and on Railway when it has no address. A **new, empty disk in a new container** looks like a
+  first start; nothing on the server can tell the two apart.
+
+## Railway: what to fill in
+
+A template is made in Railway's dashboard (Workspace, Templates, New Template), not from a file. One service:
+
+| Field                                  | Value                                                               |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| Source, Docker image                   | `ghcr.io/treynortetik-creator/talos-relay:stable`                   |
+| Service name                           | `talos`                                                             |
+| Variable `PORT`                        | `8080`                                                              |
+| Variable `JOIN_CODE`                   | no value; description: "The code Talos shows on your Mac". Required |
+| Settings, Public Networking            | HTTP, port `8080`                                                   |
+| Settings, Healthcheck Path             | `/healthz`                                                          |
+| Settings, Start command                | empty (the image has its own)                                       |
+| Settings, Serverless                   | off                                                                 |
+| Right-click the service, Attach Volume | mount path `/data`                                                  |
+
+Set no `DATA_KEY`, also not with `${{secret(...)}}`: a random text of that shape is mostly not a valid key, and the server makes a good one.
+
+**Updates:** Railway can follow `:stable` by itself: service, Settings, Source, **Configure Auto Updates**. Its documentation does not say whether
+a template carries that switch, so look at the first server made from it; if not, it is one more step for the person. Each update is a short
+break. `talos-app relay connect` ([`deploy-railway.md`](deploy-railway.md)) updates it from the Mac as well.
+
+## Render: `render.yaml`
+
+The file at the root of the repository is the template; the button is `https://render.com/deploy?repo=<the public repository>`. The
+plan in it is the smallest paid one, because the free plan has no disk. Render stops the old server before it starts the new one when there is a disk.
+
+**Updates: Render does not do them by itself.** Its documentation says that a service made from an image is not deployed again when the tag moves. The
+person presses **Manual Deploy, Deploy latest reference** for each new version. A deploy hook (a secret address that does the same)
+could be called by the Mac later; that is not built.
+
+## Whose address the limits count
+
+| Host    | Header             | Known from                                                                                                                              |
+| ------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Railway | `X-Real-IP`        | their documentation                                                                                                                     |
+| Render  | `CF-Connecting-IP` | tried from outside: Render's edge (Cloudflare) answers 403 to a request that brings its own; one that brings `X-Real-IP` is let through |
+
+On Render the server therefore never reads `X-Real-IP` (`CLIENT_IP_HEADER`, set by itself when `RENDER=true`). **Not proven without an account:** that Render
+hands `CF-Connecting-IP` on to the server. If it does not, the last entry of `X-Forwarded-For` counts, which a visitor cannot choose either, but
+strangers may then share one limit. `TRUST_PROXY_HOPS` stays 1 on both.

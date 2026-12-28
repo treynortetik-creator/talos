@@ -2,6 +2,7 @@ import { useStripRoom } from '../../lib/macInfo.ts'
 import { macPlace } from '../../lib/macPlace.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
@@ -11,11 +12,12 @@ export type RecoveryKind = 'opening' | 'key' | 'storage' | 'wipe'
 
 function body(kind: RecoveryKind, wipeMode: 'all' | 'keep' | null, where: Where): { title: string; text: string } {
   // A browser can be held up by another Talos tab; the iPhone and Mac apps have no tabs, and Try again reuses the stuck open.
+  const orClear = cureIsQuit(where) ? '' : ", or clear this device's data (below)"
   const first = where === 'browser' ? 'close other Talos tabs' : 'restart the app'
   if (kind === 'opening') {
     return {
       title: 'Still opening Talos storage…',
-      text: `This device has not answered yet. It may still finish. If it never does, ${first} and try again, or clear this device's data (below).`,
+      text: `This device has not answered yet. It may still finish. If it never does, ${first} and try again${orClear}.`,
     }
   }
   if (kind === 'wipe') {
@@ -37,7 +39,7 @@ function body(kind: RecoveryKind, wipeMode: 'all' | 'keep' | null, where: Where)
   }
   return {
     title: "Talos can't open its storage",
-    text: `This device would not let Talos read what it saved. Nothing was deleted. Try again, ${where === 'browser' ? 'close other Talos tabs and restart the app' : 'restart the app'}, or clear this device's data (below).`,
+    text: `This device would not let Talos read what it saved. Nothing was deleted. Try again, ${where === 'browser' ? 'close other Talos tabs and restart the app' : 'restart the app'}${orClear}.`,
   }
 }
 
@@ -48,10 +50,14 @@ export function whereAmI(scope: unknown = globalThis): Where {
   return isNativeShell(scope) ? 'iphone' : detectShell(scope) === 'desktop' ? 'mac' : 'browser'
 }
 
+/** The server inside the Mac app: there is no other to connect to, so nothing here can be disconnected. */
+const cureIsQuit = (where: Where) => where === 'mac' && onOwnServer()
+
 const DELETES =
   "This deletes unsent messages, chats saved on this device and this device's sign-in. You will sign in and connect this device again."
 
 function clearSteps(where: Where): string[] {
+  if (cureIsQuit(where)) return ['Quit Talos with Command-Q, then open it again.']
   if (where === 'iphone') return ['Delete the Talos app from your iPhone, then install it again.', DELETES]
   if (where === 'mac')
     return [
@@ -107,7 +113,7 @@ export function StorageRecovery({
         )}
         <section className="flex flex-col gap-2 text-sm text-text-2" aria-labelledby="clear-device">
           <h2 id="clear-device" className="m-0 text-base font-semibold text-text">
-            Last resort: clear this device's data
+            {cureIsQuit(where) ? "If Try again doesn't help" : "Last resort: clear this device's data"}
           </h2>
           {clearSteps(where).map((line) => (
             <p key={line} className="m-0">

@@ -35,6 +35,7 @@ import {
 } from './lifecycle.ts'
 import { createLogger } from './log.ts'
 import { movedAwayHere } from './moved-away.ts'
+import { onOwnServer } from './own-server-files.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
@@ -190,6 +191,7 @@ async function main() {
         apps: Boolean(env.apps),
         nyxUrl: bridge.ctx.config.config.memory.nyx_url,
         trust: trustOn(bridge.ctx.config.config),
+        thisMacOnly: onOwnServer(env),
         env: process.env,
       }),
     },

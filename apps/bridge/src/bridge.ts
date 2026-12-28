@@ -48,7 +48,7 @@ import { restartForCertificates } from './join-restart.ts'
 import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
 import { agentDirFromEnv } from './last-good.ts'
-import { startLocalOnly } from './local-only.ts'
+import { startLocalOnly, watchOwnAddress } from './local-only.ts'
 import { createLogger, type Logger } from './log.ts'
 import { macCertificatesRead } from './mac-network.ts'
 import { startMainCards } from './main-cards-wiring.ts'
@@ -69,6 +69,7 @@ import { nyxHook } from './nyx-signin.ts'
 import { AgentSignIn } from './other-agents/signin.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
 import { clientAfterRemovals, httpAfterRemovals } from './owed-removals.ts'
+import { ownServerUrl } from './own-server-files.ts'
 import { withPaneRun } from './pane-run.ts'
 import { notePeers } from './peer/service.ts'
 import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
@@ -493,9 +494,11 @@ export class Bridge {
             this.onReady(ready)
           },
           onNoDial: () => this.ctx.watches?.go(),
-          // The one place that hears it: what must be told to the relay again after a restored backup is sent from here.
-          onRelayWentBack: (w) =>
-            this.log.warn('the relay went back in time (a backup was put back?)', { from: w.from_seq, to: w.to_seq }),
+          // The one place that hears it, also from a relay that lost all its data: what `ready` doesn't send again anyway goes from here.
+          onRelayWentBack: (w) => {
+            this.log.warn('the relay went back in time (a backup was put back?)', { from: w.from_seq, to: w.to_seq })
+            this.syncConfig(true)
+          },
           onFrame: (raw, frame) => {
             if (frame.type === 'ack') (this.ctx.transport as LiveTransport).onAck(frame.ref, frame.seq)
             else this.inbound?.onFrame(raw, frame)
@@ -688,6 +691,8 @@ export class Bridge {
     void replayMainInbound(this.ctx, this.emitFn)
     this.historyRelay = historyRelay(this.ctx.store, this.ctx.env.relayUrl, () => this.ctx.http.descriptor(), this.log)
     client.start()
+    const own = watchOwnAddress(this.ctx, this.log)
+    if (own) this.watchers.push(own)
     this.statusWriter?.start()
     this.health?.start()
     this.silence?.start()
@@ -791,6 +796,10 @@ export class Bridge {
     if (!this.historyKeptAsideTold) {
       this.historyKeptAsideTold = true
       void tellOwnerHistoryKeptAside(ctx)
+      if (ownServerUrl(ctx.env.home))
+        void import('./own-server.ts')
+          .then((m) => m.sayOwnServerNews(ctx))
+          .catch((e) => this.log.warn('own server notice not posted', { error: (e as Error).message }))
     }
     this.health?.onReady()
     ctx.widgets?.onReady(ready?.features ?? [])

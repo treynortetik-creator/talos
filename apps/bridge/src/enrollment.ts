@@ -18,11 +18,20 @@ import { agentNeverSetUp } from './agent-setup-state.ts'
 import { macClock } from './clock-meta.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { DeviceStore } from './devices.ts'
-import { type AnswerFile, CONFIRM_WAIT_MS, type ConfirmFile, EnrollFiles, PENDING_KEEP_MS } from './enroll-files.ts'
+import {
+  type AnswerFile,
+  CONFIRM_WAIT_MS,
+  type ConfirmFile,
+  EnrollFiles,
+  ownWindowMark,
+  PENDING_KEEP_MS,
+} from './enroll-files.ts'
 import { devicePinnedFrame } from './frames-out.ts'
 import { appSupportDir } from './guards/rules.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { pollOnboardingHello, sayHello } from './onboarding-hello.ts'
+import { movedWindow } from './own-server-files.ts'
+import { tellServerRenewed, windowIsBack } from './own-server-repair.ts'
 import type { Tripwire } from './tripwire.ts'
 
 type Enrolled = Extract<Frame, { type: 'device.enrolled' }>
@@ -143,6 +152,7 @@ export class Enrollment {
     // an open question about this same device (from another code) goes too: left unanswered, its "declined" would unpin it
     for (const c of spent) this.files.removeAll(c)
     await sent
+    windowIsBack(ctx, at)
     if (other && other.device_id !== id) {
       ctx.log.security('second enrollment on a pending code: the first device refused', { device_id: other.device_id })
       await this.pinned(other.device_id, false, 'code_unknown')
@@ -361,6 +371,12 @@ export class Enrollment {
         }
         const at = new Date(now).toISOString()
         // no device was ever pinned here (revoked ones still count)
+        // the server inside the Mac app lost its data and hears of the same window again: that is no new device
+        const same =
+          pending.own_window_code !== undefined &&
+          (this.isPinnedKey({ ...confirm, id: confirm.device_id }) ||
+            // or the server took another port, and the window signed for the device it was before (own-window.ts)
+            (answer.was !== undefined && answer.was === movedWindow(ctx.env.home)?.id))
         const firstEver = ctx.devices.list().length === 0 && !ctx.devices.isCorrupt()
         const r = ctx.devices.pin({ id: confirm.device_id, name: confirm.name, pubkey_jwk: confirm.pubkey_jwk }, at)
         // Before this code's own files go, so a crash in between replays the yes. Left open, another question about this device
@@ -383,13 +399,18 @@ export class Enrollment {
         } finally {
           this.onPinned()
         }
+        windowIsBack(ctx, at)
         const name = cleanDeviceName(confirm.name)
         try {
-          await postSystemNotice(ctx, `${NEW_DEVICE_LINE}"${name}", ${macClock(now)}. ${REMOVE_IT}`, {
-            // no turn of the agent for this (it would run on the owner's plan): it reads it with the owner's next message
-            agentText: forAgent('New device pinned', confirm.device_id, name, at),
-            throwIfUnsent: true,
-          })
+          // the window of this Mac's own app in first setup: no news to anybody. Any later time the person reads of it
+          const inSetup = macSetupOpen() && ownWindowMark(ctx.paths.ownWindowUsed) === pending.created_at
+          if (pending.own_window_code !== undefined) await tellServerRenewed(ctx)
+          if (!same && (pending.own_window_code === undefined || !inSetup))
+            await postSystemNotice(ctx, `${NEW_DEVICE_LINE}"${name}", ${macClock(now)}. ${REMOVE_IT}`, {
+              // no turn of the agent for this (it would run on the owner's plan): it reads it with the owner's next message
+              agentText: forAgent('New device pinned', confirm.device_id, name, at),
+              throwIfUnsent: true,
+            })
           this.tripwire?.deviceAnnounced(confirm.device_id, confirm.pubkey_jwk)
         } catch (e) {
           ctx.log.warn('new-device notice not posted', { error: (e as Error).message }) // the tripwire still says its line

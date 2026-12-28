@@ -1,0 +1,95 @@
+import Foundation
+
+/// Where a person can set up a Talos server of their own, for their phone. The words are the page's (PhoneServerPage.swift).
+public enum PhoneHost: String, CaseIterable, Sendable {
+  case railway, render
+
+  /// The address of the Talos template at Railway, made in Railway's dashboard (docs/server-templates.md). Empty: at Railway only the agent sets it up.
+  public static let railwayTemplate = ""
+
+  /// The hosts with a way to a server: a page with a button, or the agent.
+  public static var offered: [PhoneHost] { allCases.filter { $0.page != nil || $0 == .railway } }
+
+  /// What the button of step 2 opens.
+  public var page: URL? {
+    switch self {
+    case .railway: return Self.railwayTemplate.isEmpty ? nil : URL(string: Self.railwayTemplate)
+    case .render: return URL(string: "https://render.com/deploy?repo=https://github.com/treynortetik-creator/talos")
+    }
+  }
+
+  public var name: String {
+    switch self {
+    case .railway: return "Railway"
+    case .render: return "Render"
+    }
+  }
+  public var price: String {
+    switch self {
+    case .railway: return "About $5 a month"
+    case .render: return "About $8 a month"
+    }
+  }
+  public var minutes: String {
+    switch self {
+    case .railway: return "About 8 minutes"
+    case .render: return "About 10 minutes"
+    }
+  }
+  /// What to choose on the host's page. JOIN_CODE is what the field is called there.
+  public var choose: String {
+    switch self {
+    case .railway: return "Sign in and pick the Hobby plan. Paste the code where it says JOIN_CODE, then press the button below it."
+    case .render: return "Sign in and add a card. Type any name, paste the code where it says JOIN_CODE, then press the button at the bottom."
+    }
+  }
+  public var addressEnd: String {
+    switch self {
+    case .railway: return "up.railway.app"
+    case .render: return "onrender.com"
+    }
+  }
+}
+
+public enum PhoneServerCopy {
+  public static let windowTitle = "Your phone"
+  public static let title = "Use Talos on your phone"
+  public static let button = "Use Talos on your phone\u{2026}"
+  public static let intro = "Your phone reaches this Mac through a small server on the internet. It takes a few minutes to set up."
+  public static let invite = "Got an invite?"
+  public static let pasteInvite = "Paste it"
+  public static let noOthers = "Vercel and Netlify can\u{2019}t run it: Talos\u{2019}s server has to run all the time and keep its data on a disk."
+  public static let notNow = "Not now"
+
+  public static func stepsTitle(_ h: PhoneHost) -> String { "Your server at \(h.name)" }
+  public static let step1 = "Copy your code"
+  public static func step1Body(_ h: PhoneHost) -> String { "\(h.name) asks for it in the next step. It lets only this Mac in." }
+  public static let copyCode = "Copy code"
+  public static let copied = "Copied"
+  public static let newCode = "New code"
+  public static func step2(_ h: PhoneHost) -> String { "Set it up at \(h.name)" }
+  public static func open(_ h: PhoneHost) -> String { "Open \(h.name)" }
+  public static let step3 = "Paste the server\u{2019}s address"
+  public static func step3Body(_ h: PhoneHost) -> String { "\(h.name) shows it when the server is running. It ends in \(h.addressEnd)." }
+  /// The other way at Railway: `talos-app own-server railway` does the steps. What it says while it works is the command's own.
+  public static let agent = "Or let your agent do it. The server costs about $5 a month; you sign in and pick the plan yourself."
+  public static let agentOnly = "Your agent can do it. The server costs about $5 a month; you sign in and pick the plan yourself."
+  public static let agentButton = "Let your agent do it"
+  public static let agentStarts = "Your agent is starting\u{2026}"
+  public static let agentKeepOpen = "This takes about 5 minutes. You can stop it and go on later."
+  public static let agentStop = "Stop"
+  public static let agentFailed = "That didn\u{2019}t work. Try again; Talos goes on where it was."
+  public static let addressHint = "Address"
+  public static let connect = "Connect"
+
+  public static let checking = "Checking the server and moving everything over\u{2026}"
+  public static let connecting = "Everything moved. Connecting this Mac\u{2026}"
+  public static let keepOpen = "This can take a minute or two."
+  public static let codeTitle = "Your phone can connect now"
+  public static let done = "Your phone is connected"
+  public static let doneBody = "Your threads, messages and schedules are on it too."
+  public static let doneButton = "Done"
+  public static let noCode = "Talos couldn\u{2019}t make a code. Quit and open Talos, then try again."
+  public static let unfinished = "An earlier change of server didn\u{2019}t finish. Clear it on the invite page, then come back."
+  public static let clear = "Open the invite page"
+}

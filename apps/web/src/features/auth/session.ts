@@ -7,7 +7,7 @@ import { forgetMacAppFeatures } from '../../lib/macAppFeatures.ts'
 import { clearNativeFollow } from '../../lib/nativeFollow.ts'
 import { clearNativeGrant } from '../../lib/nativePush.ts'
 import { clearNativeWidgets } from '../../lib/nativeWidgets.ts'
-import type { Storage } from '../../lib/storage.ts'
+import { EMPTY_WAIT_MS, type Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { stopUploadRetries } from '../../lib/uploadStall.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
@@ -148,20 +148,16 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   } catch (e) {
     failure ??= e
   }
-  for (const name of PRIVATE_STORES) {
-    // An expired session keeps what the owner already sent but nothing has delivered yet; sign-out and revoke never do.
-    if (opts.keepUnsent && UNSENT_STORES.includes(name)) continue
-    try {
-      await storage.clear(name)
-    } catch (e) {
-      failure ??= e
-    }
-  }
+  // An expired session keeps what the owner already sent but nothing has delivered yet; sign-out and revoke never do.
+  const names = PRIVATE_STORES.filter((name) => !(opts.keepUnsent && UNSENT_STORES.includes(name)))
+  const work = storage.empty ? [storage.empty(names)] : names.map(async (name) => storage.clear(name))
+  for (const r of await Promise.allSettled(work)) if (r.status === 'rejected') failure ??= r.reason
   // A share still waiting from the share sheet (files included) lives in the worker's own database, outside the stores above.
   // An expired session keeps it, like the other unsent material; sign-out and revoke never do.
   if (!opts.keepUnsent && typeof indexedDB !== 'undefined') {
     try {
-      await idbPendingStore().clear()
+      // past the limit it goes on by itself: a share is shown only by its own random link, and is gone after a day anyway
+      await Promise.race([idbPendingStore().clear(), new Promise((r) => setTimeout(r, EMPTY_WAIT_MS))])
     } catch (e) {
       failure ??= e
     }

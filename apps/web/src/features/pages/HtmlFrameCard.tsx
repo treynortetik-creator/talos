@@ -2,6 +2,7 @@
 // sandboxed frame. A reply's .html file (Attachments.tsx HtmlPageCard) and an org page (PageCard.tsx) both draw it; they
 // differ only in the three addresses and in what shows before the page can load.
 import { useCallback, useRef, useState } from 'react'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconExpand, IconLink } from '../../ui/icons.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
@@ -64,16 +65,18 @@ export function HtmlFrameCard({
         <div className="flex shrink-0 flex-wrap items-center justify-end">
           {ready && (
             <>
-              <a
-                href={newTabHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={HTML_FRAME_TEXT.newTabLabel(name)}
-                className={BUTTON}
-              >
-                <IconLink width={16} height={16} />
-                <span className="hidden sm:inline">{HTML_FRAME_TEXT.newTab}</span>
-              </a>
+              {!onOwnServer() && ( // the browser is not signed in there and doesn't trust it
+                <a
+                  href={newTabHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={HTML_FRAME_TEXT.newTabLabel(name)}
+                  className={BUTTON}
+                >
+                  <IconLink width={16} height={16} />
+                  <span className="hidden sm:inline">{HTML_FRAME_TEXT.newTab}</span>
+                </a>
+              )}
               {downloadHref && (
                 <a
                   href={downloadHref}

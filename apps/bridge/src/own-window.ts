@@ -3,12 +3,18 @@
 // key its window just made, and this program answers the bridge's question with yes only for exactly that key.
 //
 // One JSON object per line, both ways, at most 8 KB, no unknown fields. stdout carries these lines and nothing else.
-//   to the app:  {"t":"ready","origin"}  {"t":"register","device_id","session","device"}
+//   to the app:  {"t":"ready","origin"[,"again"|"moved"]}  {"t":"register","device_id","session","device"}
 //                then one of {"t":"pinned"}  {"t":"unknown"}  {"t":"manual","why"}
-//   from it:     {"t":"key","jwk"}  {"t":"registered","ok"}  {"t":"stop"}
+//   from it:     {"t":"key","jwk"[,"sig"|"was"]}  {"t":"registered","ok"}  {"t":"stop"}
 // Until the yes is on disk every failure is `manual` (the app goes on with the four words) and the code is withdrawn.
-// After it there is only `pinned` or `unknown`. It runs once per Talos home, ever: see `spendOnce`.
-import { closeSync, openSync, readdirSync, writeSync } from 'node:fs'
+// After it there is only `pinned` or `unknown`. It runs once per Talos home; and once more after each change of server (own-server.ts
+// writes PRESS into the mark), but then only for the person's own click, which the app names with `--pressed`: see `spendOnce`.
+// And without a click for the one device this Mac trusts already, when that server lost its data (AGAIN in the mark): `ready` names the
+// device and a nonce, and the window's key counts only when it is that very key and signed them. Nobody new can get in that way. Not after
+// "Sign out": that takes the click again.
+// After a move of that server to another port the window has a new key, and the click. `moved` names the device it was before: when it signs
+// the nonce with that device's key too (`was`), it is the same window and nobody is told of a new device. Without that all goes on as ever.
+import { closeSync, existsSync, openSync, readdirSync, writeSync } from 'node:fs'
 import {
   b64urlDecode,
   b64urlEncode,
@@ -19,13 +25,16 @@ import {
   type JwkP256T,
   jcs,
   newEnrollCode,
+  randomBytes,
+  verifyDeviceProof,
 } from '@talos-app/protocol'
 import { type BridgeEnv, paths } from './config.ts'
-import { DeviceStore } from './devices.ts'
+import { type DeviceEntry, DeviceStore } from './devices.ts'
 import { type EnrollCli, type EnrollIO, type Made, onProcessSignal, registerCode, writeStdout } from './enroll-cli.ts'
-import { EnrollFiles } from './enroll-files.ts'
-import { diskSync, ensureDir, syncDir } from './fsutil.ts'
+import { AGAIN, EnrollFiles, ownWindowMark, PRESS } from './enroll-files.ts'
+import { diskSync, ensureDir, syncDir, writeFileAtomic } from './fsutil.ts'
 import { createLogger } from './log.ts'
+import { type MovedWindow, movedWindow, ownServerPaths } from './own-server-files.ts'
 import { RelayHttpError } from './relay-http.ts'
 
 const TOTAL_MS = 45_000
@@ -72,9 +81,14 @@ const safeCause = (e: unknown): string | undefined => {
 export type OwnWindowIO = EnrollIO & { err(line: string): void }
 export type OwnWindowCli = Pick<EnrollCli, 'http' | 'relayUrl' | 'bridge'>
 
-type AppLine = { t: 'key'; jwk: JwkP256T } | { t: 'registered'; ok: boolean } | { t: 'stop' }
+type AppLine =
+  | { t: 'key'; jwk: JwkP256T; sig?: string; was?: string }
+  | { t: 'registered'; ok: boolean }
+  | { t: 'stop' }
+/** The device that is to sign, and what. */
+type Signs = { id: string; nonce: string; code_id: string }
 type ChildLine =
-  | { t: 'ready'; origin: string }
+  | { t: 'ready'; origin: string; again?: Signs; moved?: Signs }
   | {
       t: 'register'
       device_id: string
@@ -106,11 +120,16 @@ export function parseAppLine(line: string): AppLine | undefined {
   }
   if (exactly(m, ['t']) && m.t === 'stop') return { t: 'stop' }
   if (exactly(m, ['t', 'ok']) && m.t === 'registered' && typeof m.ok === 'boolean') return { t: 'registered', ok: m.ok }
-  if (!exactly(m, ['t', 'jwk']) || m.t !== 'key') return undefined
+  let more: { sig?: string; was?: string } = {}
+  if (exactly(m, ['t', 'jwk', 'sig']) && typeof m.sig === 'string') more = { sig: m.sig }
+  else if (exactly(m, ['t', 'jwk', 'was']) && typeof m.was === 'string') more = { was: m.was }
+  else if (!exactly(m, ['t', 'jwk'])) return undefined
+  if (m.t !== 'key') return undefined
   const k = m.jwk
   if (!exactly(k, ['kty', 'crv', 'x', 'y']) || k.kty !== 'EC' || k.crv !== 'P-256') return undefined
   if (!coordinate(k.x) || !coordinate(k.y)) return undefined
-  return { t: 'key', jwk: { kty: 'EC', crv: 'P-256', x: k.x, y: k.y } }
+  const jwk = { kty: 'EC' as const, crv: 'P-256' as const, x: k.x, y: k.y }
+  return { t: 'key', jwk, ...more }
 }
 
 /** stdin as lines. One that is too long is kept as null: a bad line, whatever it holds. */
@@ -157,6 +176,12 @@ type Run = {
   files: EnrollFiles
   say(line: ChildLine): void
   startedAt: number
+  /** The person clicked Connect this Mac for this run. */
+  pressed: boolean
+  /** The device this Mac trusts already, which the server has to be told of again. */
+  again?: DeviceEntry
+  /** The device this window was at the earlier port, once it has signed for it. */
+  was?: MovedWindow
   made: Made
   lines?: Lines
   /** The yes is on disk: from here on nothing is withdrawn and nothing says `manual`. */
@@ -193,6 +218,13 @@ async function expectLine<T extends AppLine['t']>(run: Run, lines: Lines, t: T):
   }
 }
 
+/** The window's click makes it a new one: nobody is trusted any more, and the one run is there again. */
+function forgetWindow(env: BridgeEnv) {
+  const p = paths(env.home)
+  writeFileAtomic(p.ownWindowUsed, `${PRESS}\n`, 0o600, { durable: true })
+  new DeviceStore(p.devicesJson).replaceAll([])
+}
+
 /** The relay's origin, which the app compares with the one on its button. An address with more than that is refused. */
 function relayOrigin(cli: OwnWindowCli): string {
   try {
@@ -214,11 +246,15 @@ function somethingPending(dir: string): boolean {
 }
 
 /** Takes the home's one run: the file is created exclusively and is on disk, with its folder, before any code is. */
-function spendOnce(home: string, now: number) {
+function spendOnce(home: string, at: string, pressed: boolean) {
   try {
+    if (pressed && ownWindowMark(paths(home).ownWindowUsed) === PRESS) {
+      writeFileAtomic(paths(home).ownWindowUsed, `${at} again\n`, 0o600, { durable: true })
+      return syncDir(home)
+    }
     const fd = openSync(paths(home).ownWindowUsed, 'wx', 0o600)
     try {
-      writeSync(fd, `${new Date(now).toISOString()}\n`)
+      writeSync(fd, `${at}\n`)
       diskSync.fsync(fd)
     } finally {
       closeSync(fd)
@@ -229,11 +265,22 @@ function spendOnce(home: string, now: number) {
   }
 }
 
-/** Nothing here has a device or a code yet. Read from disk each time it is asked. */
-function mustBeFirst(env: BridgeEnv) {
+/** The device the mark names, while it is the only one this Mac trusts. Its place here stays: the server alone forgot it. */
+function trustedAlready(env: BridgeEnv): DeviceEntry | undefined {
+  const p = paths(env.home)
+  const mark = ownWindowMark(p.ownWindowUsed)
+  const [only, ...more] = new DeviceStore(p.devicesJson).list()
+  return !more.length && only?.pinned_at && !only.revoked_at && only.pubkey_jwk && mark === `${AGAIN}${only.id}`.trim()
+    ? only
+    : undefined
+}
+
+/** Nothing here has a device (but `again`) or a code yet. Read from disk each time it is asked. */
+function mustBeFirst(env: BridgeEnv, again?: DeviceEntry) {
   const p = paths(env.home)
   const devices = new DeviceStore(p.devicesJson)
-  if (devices.isCorrupt() || devices.list().length > 0) throw new Manual('devices')
+  const first = again ? sameKey(trustedAlready(env)?.pubkey_jwk, again.pubkey_jwk) : devices.list().length === 0
+  if (devices.isCorrupt() || !first) throw new Manual('devices')
   if (somethingPending(p.enrollPending)) throw new Manual('pending')
 }
 
@@ -250,13 +297,14 @@ async function register(run: Run, lines: Lines): Promise<{ code: string; codeId:
     throw new Manual('relay', e)
   }
   quiet(run, lines)
-  mustBeFirst(run.env) // again: the key took a while to load
+  mustBeFirst(run.env, run.again) // again: the key took a while to load
   const now = run.io.now()
-  spendOnce(run.env.home, now)
+  const at = new Date(now).toISOString()
+  if (!run.again) spendOnce(run.env.home, at, run.pressed) // `again` lets one key in, however often it is tried
   const code = newEnrollCode()
   const pending = {
     own_window_code: code,
-    created_at: new Date(now).toISOString(),
+    created_at: at,
     expires_at: new Date(now + CODE_MS).toISOString(),
   }
   try {
@@ -268,7 +316,8 @@ async function register(run: Run, lines: Lines): Promise<{ code: string; codeId:
 
 type Asked = { codeId: string; id: string; jwk: JwkP256T }
 
-const sameKey = (a: JwkP256T | undefined, b: JwkP256T) => a !== undefined && jcs(a) === jcs(b)
+const sameKey = (a: JwkP256T | undefined, b: JwkP256T | undefined) =>
+  a !== undefined && b !== undefined && jcs(a) === jcs(b)
 
 /** Waits for the bridge's question and says yes to it, only if it is about the app's own key. */
 async function sayYes(run: Run, lines: Lines, { codeId, id, jwk }: Asked) {
@@ -281,7 +330,7 @@ async function sayYes(run: Run, lines: Lines, { codeId, id, jwk }: Asked) {
       if (c.device_id !== id || !sameKey(c.pubkey_jwk, jwk)) throw new Manual('device')
       try {
         // the key goes into the yes: the bridge pins only if its question still holds this one
-        const answer = { yes: true, device_id: id, pubkey_jwk: jwk }
+        const answer = { yes: true, device_id: id, pubkey_jwk: jwk, ...(run.was ? { was: run.was.id } : {}) }
         run.files.writeAnswer(codeId, answer)
       } catch (e) {
         if (!run.files.readAnswer(codeId)?.yes) throw e
@@ -310,21 +359,39 @@ async function waitForPin(run: Run, { codeId, id, jwk }: Asked): Promise<'pinned
 async function attempt(run: Run): Promise<'pinned' | 'unknown'> {
   const origin = relayOrigin(run.cli)
   if (run.cli.bridge().level !== 'ok') throw new Manual('bridge')
-  mustBeFirst(run.env)
+  const again = trustedAlready(run.env)
+  const signedOut = existsSync(ownServerPaths(run.env.home).signedOut)
+  if (again && !run.pressed && !signedOut) run.again = again
+  // the click is for a window that lost its key: as after a change of server, it is a new one
+  else if (again && run.pressed) forgetWindow(run.env)
+  mustBeFirst(run.env, run.again)
 
   run.lines = new Lines(run.input)
   const lines = run.lines
   const { code, codeId } = await register(run, lines)
   quiet(run, lines)
-  run.say({ t: 'ready', origin })
+  const nonce = b64urlEncode(randomBytes(32))
+  const moved = run.again ? undefined : movedWindow(run.env.home)
+  const signs = (d: { id: string }): Signs => ({ id: d.id, nonce, code_id: codeId })
+  run.say({
+    t: 'ready',
+    origin,
+    ...(run.again ? { again: signs(run.again) } : moved ? { moved: signs(moved) } : {}),
+  })
 
-  const { jwk } = await expectLine(run, lines, 'key')
+  const { jwk, sig, was } = await expectLine(run, lines, 'key')
   let id: string
   try {
     id = await deviceIdFromJwk(jwk)
   } catch {
     throw new Manual('line') // no point on the curve
   }
+  if (run.again) {
+    const signed = await verifyDeviceProof(jwk, { nonce, codeId, deviceId: id, sig: sig ?? '' })
+    if (!signed || id !== run.again.id || !sameKey(run.again.pubkey_jwk, jwk)) throw new Manual('device')
+  }
+  if (moved && was && (await verifyDeviceProof(moved.pubkey_jwk, { nonce, codeId, deviceId: moved.id, sig: was })))
+    run.was = moved
   quiet(run, lines)
   const codeAuth = deriveEnrollAuth(code)
   run.say({
@@ -369,8 +436,9 @@ export async function cmdOwnWindow(
     io.err('talos-app: this command is run by the Talos app, never from an agent session.')
     return 1
   }
-  if (args.length) {
-    io.err('talos-app: this command takes no arguments.')
+  const pressed = args[0] === '--pressed'
+  if (args.length > (pressed ? 1 : 0)) {
+    io.err('talos-app: this command takes no arguments but --pressed.')
     return 1
   }
   const run: Run = {
@@ -381,12 +449,16 @@ export async function cmdOwnWindow(
     files: new EnrollFiles(paths(env.home).enrollPending),
     say: (line) => (io.emit ?? writeStdout)(JSON.stringify(line)),
     startedAt: io.now(),
+    pressed,
     made: {},
     yes: false,
   }
   const release = (io.onSignal ?? onProcessSignal)(['SIGTERM', 'SIGHUP'], () => withdraw(run))
   try {
     const end = await attempt(run)
+    // the server knows the window again: from now on this way is closed as after any other run
+    if (run.again && end === 'pinned')
+      writeFileAtomic(paths(env.home).ownWindowUsed, `${new Date(io.now()).toISOString()} again\n`, 0o600)
     run.say({ t: end })
     return end === 'pinned' ? 0 : 1
   } catch (e) {

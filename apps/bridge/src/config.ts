@@ -244,7 +244,7 @@ export function paths(home: string, inboxRoot: string = join(homeFor('inbox fold
     media: join(home, 'media'),
     approved: join(home, 'approved'),
     enrollPending: join(home, 'enroll-pending'),
-    /** Made once, by the one own-window enrolment this home ever gets (own-window.ts). Never inside enrollPending. */
+    /** Made by the first own-window enrolment of this home and never removed: a later one takes a click (own-window.ts). Never inside enrollPending. */
     ownWindowUsed: join(home, 'own-window-used'),
     /** The Mac app's one-shot setup request (onboarding-hello.ts): a small file the app writes here, in a folder only this user may write. */
     onboardingDir: join(home, 'onboarding'),

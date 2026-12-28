@@ -56,6 +56,8 @@ final class LiveOwnWindow: OwnWindowPairing {
   }
   /// Where the app's quitting is heard (a test posts on its own).
   var quitCenter = NotificationCenter.default
+  /// The person clicked for it. Only the first connection of a new Mac's window goes without (`OwnServerHost`).
+  var pressed = true
   var askedForYes: Bool { attempt.askedForYes }
 
   private let config: () -> DesktopConfig
@@ -227,6 +229,14 @@ final class LiveOwnWindow: OwnWindowPairing {
       switch action {
       case .startChild: startChild(number)
       case .runKeyScript: run(OwnWindowScripts.key, [:], number) { OwnWindowScripts.keyEvent($0) }
+      case .runAgainScript(let a):
+        run(OwnWindowScripts.again, ["id": a.id, "nonce": a.nonce, "code": a.codeId], number) { OwnWindowScripts.keyEvent($0) }
+      case .runMovedScript(let old):
+        Task { [weak self] in
+          let was = await UnsentAtOldAddress.proof(old)
+          guard let self, self.attempt.number == number, self.attempt.phase == .ready else { return }
+          self.run(OwnWindowScripts.key, [:], number) { OwnWindowScripts.keyEvent($0, was: was) }
+        }
       case .send(let line): child?.send(line)
       case .runPostScript(let r):
         run(OwnWindowScripts.post, ["session": r.sessionBody, "device": r.deviceBody], number) {
@@ -262,7 +272,8 @@ final class LiveOwnWindow: OwnWindowPairing {
       }
       child.onEnd = { [weak self] in self?.feed(.childEnded, number) }
       self.child = child
-      let command = program.command + ["enroll-own-window"]
+      let again = self.pressed && [.press, .again].contains(OwnWindowMark.read(home: self.talosHome(cfg)))
+      let command = program.command + ["enroll-own-window"] + (again ? ["--pressed"] : [])
       if !child.start(command: command, env: program.env) { self.feed(.childEnded, number) }
     }
   }

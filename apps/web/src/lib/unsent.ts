@@ -3,16 +3,18 @@
 // reason nobody knows) removes them. These helpers read and discard that queue without needing a running client.
 import { isArchivedVoice } from './archivedVoice.ts'
 import { loadDeviceKey } from './deviceKey.ts'
+import { onOwnServer } from './ownServer.ts'
 import type { Storage } from './storage.ts'
 
 /**
  * Only a session that ran out of time, one replaced by the owner signing in again, or a tab whose device key is no longer
  * the one this browser holds (`device_changed`: the queue in storage belongs to the newer key) keeps the queue. The relay
  * says why a session ended (`reason`); no reason, or one this build does not know, means wipe: a lost phone must never
- * keep its owner's words because a relay did not say.
+ * keep its owner's words because a relay did not say. The one exception is the server inside the Mac app: this window is on
+ * the same Mac, and a server that had to begin with new data knows no reason (own-server.ts in the bridge).
  */
 export const keepsUnsent = (reason: string | null | undefined): boolean =>
-  reason === 'expired' || reason === 'signed_in_again' || reason === 'device_changed'
+  reason === 'expired' || reason === 'signed_in_again' || reason === 'device_changed' || (!reason && onOwnServer())
 
 /**
  * A session that ended because this browser itself moved on: its device key was replaced (`device_changed`), or the owner

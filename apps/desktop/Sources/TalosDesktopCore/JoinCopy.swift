@@ -47,14 +47,16 @@ public enum JoinCopy {
   public static let switchButton = "Switch servers"
   public static let keepButton = "Keep my current server"
   /// The button that goes back to the earlier server: it names the host, because it changes which server this Mac is on.
-  public static func goBack(host: String) -> String { "Go back to \(host)" }
+  public static func goBack(host: String) -> String { "Go back to \(named(host))" }
+  /// The server inside this app has no name a person knows, only an address of this Mac.
+  static func named(_ host: String) -> String { host.hasPrefix("127.0.0.1:") ? "this Mac only" : host }
   public static func askUndo(to: String, from: String?) -> String {
-    let left = from.map { "This Mac would leave \($0)." } ?? "This Mac would leave the server it is on now."
-    return "Go back to \(to)? \(left) The invite you used is spent, so you would need a new invite to join it again."
+    let left = from.map { "This Mac would leave \(named($0))." } ?? "This Mac would leave the server it is on now."
+    return "Go back to \(named(to))? \(left) The invite you used is spent, so you would need a new invite to join it again, and you would have to connect your phone again."
   }
-  public static func stay(host: String?) -> String { host.map { "Stay on \($0)" } ?? "Stay where I am" }
+  public static func stay(host: String?) -> String { host.map { "Stay on \(named($0))" } ?? "Stay where I am" }
   public static let undoing = "Going back to the earlier server\u{2026}"
-  public static func undone(host: String) -> String { "Went back to \(host)" }
+  public static func undone(host: String) -> String { "Went back to \(named(host))" }
   /// The command's sentence, then what clearing does (the owner's yes is asked for before it runs).
   public static func askDiscard(why: String) -> String {
     why + " Clear it and go on? Talos first checks that this Mac still works with its current server, then sets the unfinished change aside (it is kept, not deleted) and tries again."

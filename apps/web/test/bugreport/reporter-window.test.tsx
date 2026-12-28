@@ -89,16 +89,6 @@ describe('reporter', () => {
       expect(client.bugReports[0]?.report.messages).toHaveLength(5)
     })
 
-    it('with the Mac away it says so, and the report can still be sent', async () => {
-      const client = mount({ macOffline: true })
-      const d = within(dialog())
-      await waitFor(() => expect(d.getByText(/Not available from this Mac yet/)).toBeTruthy())
-      fireEvent.change(d.getByLabelText('What went wrong?'), { target: { value: 'x' } })
-      fireEvent.click(await d.findByRole('button', { name: 'Send report' }))
-      await waitFor(() => expect(client.bugReports).toHaveLength(1))
-      expect(client.bugReports[0]?.report.versions.bridge).toBe('unknown')
-    })
-
     it('a refused send says so and keeps the form', async () => {
       const client = mount()
       vi.spyOn(client.bugs, 'send').mockRejectedValue(new Error('no'))

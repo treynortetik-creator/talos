@@ -1,4 +1,4 @@
-// The ONLY place the bridge talks to Railway (docs/deploy-railway.md "Keeping a release relay up to date", docs/SECURITY.md).
+// The ONLY place the bridge talks to Railway itself (setting a server up runs Railway's own tool: own-server-railway.ts) (docs/deploy-railway.md "Keeping a release relay up to date", docs/SECURITY.md).
 //
 // A closed list of GraphQL operations, each an exact string: the queries `relay connect` needs to find out which token this is and
 // which service is the relay (read-only), and the one mutation, `serviceInstanceRedeploy`. Nothing here builds a query from input:

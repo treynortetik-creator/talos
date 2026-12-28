@@ -12,6 +12,7 @@ import { useMemo } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import type { SectionId } from './groups.ts'
@@ -42,6 +43,7 @@ export function useSettingsHere(): {
   return useMemo(() => {
     const thisMac = macSettingsHere()
     const pages: Partial<Record<SectionId, boolean>> = {
+      integrations: !onOwnServer(), // each of them sends to an address on the internet
       share,
       'memory-folders': folders,
       limits,

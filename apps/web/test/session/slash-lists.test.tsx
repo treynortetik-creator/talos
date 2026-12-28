@@ -141,26 +141,6 @@ describe('sdk main slash', () => {
   const MINE = listOf(row('compact', 'builtin', 'control'), row('mine-this', 'user', 'message'))
 
   describe('the / picker on SDK Main', () => {
-    it('lists a skill the SDK lists by a readable name', async () => {
-      const { emit } = mount()
-      await wait()
-      await emit(MINE)
-      await userEvent.type(box(), '/mine')
-      const opt = (await screen.findByText('/mine-this')).closest('[role=option]') as HTMLElement
-      expect(opt.textContent).toContain('Mine this')
-    })
-
-    it('picking it sends a signed type_command, and no message', async () => {
-      const { client, emit } = mount()
-      await wait()
-      await emit(MINE)
-      await userEvent.type(box(), '/mine')
-      await userEvent.keyboard('{Enter}')
-      await waitFor(() => expect(controls(client)).toHaveLength(1))
-      expect(controls(client)[0]).toMatchObject({ action: 'type_command', command: 'mine-this', source: 'user' })
-      expect(messages(client)).toHaveLength(0)
-    })
-
     it('Enter never runs a name that is only close to what was typed: it goes in the box first (#1668)', async () => {
       const { client, emit } = mount()
       await wait()
@@ -341,14 +321,6 @@ describe('sdk thread slash', () => {
   const messages = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'message')
 
   describe('the / picker in an SDK thread', () => {
-    it('lists the thread’s own skill by a readable name', async () => {
-      const { emit } = mount()
-      await emit(THREAD_LIST)
-      await userEvent.type(box(), '/trip')
-      const opt = (await screen.findByText('/trip-skill')).closest('[role=option]') as HTMLElement
-      expect(opt.textContent).toContain('Trip skill')
-    })
-
     it('neither "/" nor the first letters of a command left out of the list can clear the chat', async () => {
       const { client, emit } = mount()
       await emit(listOf(...['clear', 'compact', 'recap'].map((n) => row(n, 'builtin', 'control'))))

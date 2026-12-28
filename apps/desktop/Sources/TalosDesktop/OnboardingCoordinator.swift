@@ -171,6 +171,9 @@ final class OnboardingCoordinator: ObservableObject {
     /// The owner chose to go on without a server: the chat window lets go of the relay it found (in memory only; no file is touched), so
     /// Talos opens on the local chat, not on a page from a server that may be gone.
     var forgetWindowRelay: () -> Void = {}
+    /// Without an invite: the server inside this app, when this Mac may have it, and then this app's window connected to it.
+    var startOwnServer: () async -> Bool = { false }
+    var ownWindowConnected: () async -> Void = {}
     var showTalos: () -> Void = {}
     var closeWindow: () -> Void = {}
     /// The setup window comes back in front of the big one, after this Mac's connect step.
@@ -1090,11 +1093,16 @@ final class OnboardingCoordinator: ObservableObject {
     startBegan = hold == 0
     askPage = nil
     let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "Continue without an invite" means no server, old or not
+    let alone = flow.choseLocalSetup
     startTask = Task { [weak self] in
       if hold > 0 { try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000)) }
       guard let self, !Task.isCancelled, !self.ended else { return }
       self.startBegan = true
+      let own = alone ? await self.deps.startOwnServer() : false
+      guard !Task.isCancelled, !self.ended else { return }
       let why = await self.deps.startTalos(needsServer)
+      if own, why == nil { await self.deps.ownWindowConnected() }
+      if alone { self.send(.ownServer(own)) }
       guard !Task.isCancelled, !self.ended else { return }
       if let why { self.send(self.deps.startNeedsSignIn() ? .agentNeedsSignIn : .agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
     }

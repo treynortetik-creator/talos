@@ -124,7 +124,9 @@ enum OnboardingLive {
     deps.activity = .shared
     deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
     deps.restartAgent = { model.restartToApply() }
-    deps.forgetWindowRelay = { web.forgetRelayForNow() }
+    deps.forgetWindowRelay = { if !web.onOwnServer, !PhoneServerModel.shared.moved { web.forgetRelayForNow() } }
+    deps.startOwnServer = { await OwnServerHost.shared.startForSetup(model: model) }
+    deps.ownWindowConnected = { await OwnServerHost.shared.windowConnected(model: model) }
     deps.keepAwake = { model.setSwitch(.keepAwakeOnAC, $0) }
     deps.hasBattery = { SystemPower.hasBattery }
     deps.showTalos = { web.show() }

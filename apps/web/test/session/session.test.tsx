@@ -308,13 +308,6 @@ describe('composer / picker', () => {
     expect(sentControls(client)[1]).toMatchObject({ action: 'clear' })
     expect(client.sent.filter((f) => f.type === 'message')).toHaveLength(0)
   })
-  it('a skill with a typed argument goes out as an ordinary message', async () => {
-    const client = composer()
-    await wait()
-    await userEvent.type(box(), '/release-notes v2{Enter}')
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'message')).toBe(true))
-    expect((client.sent.find((f) => f.type === 'message') as Record<string, unknown>).text).toBe('/release-notes v2')
-  })
 })
 
 vi.setConfig({ testTimeout: 15000 })

@@ -45,6 +45,8 @@ public enum StatusMenuModel {
     public var badge = 0
     /// A server is joined and this Mac is not carrying the agent's messages to it.
     public var phoneCut = false
+    /// The Talos server is the one inside this app: there is no phone to speak of.
+    public var thisMacOnly = false
     /// A server is joined and nothing has confirmed the connection yet.
     public var checking = false
     /// What the owner calls the agent.
@@ -93,7 +95,7 @@ public enum StatusMenuModel {
     let question = f.answerOnScreen ? Fix.showScreen : .seeAgent
     // a question at this Mac is often why the phone is cut off: the line says the phone, and the button still leads to the question
     // not while the agent is still starting, when nothing can reach it yet
-    if f.phoneCut, f.agent != .starting || f.needsYouHere { return Status("Your phone can't reach your agent", f.needsYouHere ? question : nil) }
+    if f.phoneCut, f.agent != .starting || f.needsYouHere { return Status(f.thisMacOnly ? "Your agent isn't connected yet" : "Your phone can't reach your agent", f.needsYouHere ? question : nil) }
     if f.needsYouHere { return Status("Your agent needs you on this Mac", question) }
     if f.agent == .starting { return Status(starting) }
     if f.badge > 0 { return Status(f.badge == 1 ? "1 thing is waiting for you" : "\(f.badge) things are waiting for you", .showWaiting) }

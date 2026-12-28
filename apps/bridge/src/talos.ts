@@ -143,12 +143,12 @@ export function unknownSubcommand(argv: readonly string[]): string | undefined {
 
 /**
  * Commands only the Talos app runs, never a session: `guards refresh` (the Mac app, before each start of Main), `join` (the owner
- * pasted an invite into the app; it changes which relay this computer talks to) and `enroll-own-window` (it pins a device). Not terminal-only
+ * pasted an invite into the app; it changes which relay this computer talks to) and `enroll-own-window` (it pins a device), `own-server` (the server inside the app). Not terminal-only
  * (the app has no terminal), so they are kept from a session by the guards instead: the hook and a deny rule (guards/rules.ts).
  * The name of the one `argv` runs, or undefined.
  */
 export function appOnly(argv: readonly string[]): string | undefined {
-  if (['join', 'enroll-own-window', 'folder-drop'].includes(argv[0] ?? '')) return argv[0]
+  if (['join', 'enroll-own-window', 'folder-drop', 'own-server'].includes(argv[0] ?? '')) return argv[0]
   return argv[0] === 'guards' ? 'guards refresh' : argv[0] === 'repair-agent-folder' ? 'repair-agent-folder' : undefined
 }
 
@@ -520,6 +520,12 @@ export const COMMANDS: readonly CommandInfo[] = [
     who: 'internal',
     args: 'unit [--name <machine>.<tailnet>.ts.net] | install [--restart] | off | status [--port N]',
     summary: "Run this machine's own relay as a launchd agent (macOS only), published with tailscale serve",
+  },
+  {
+    name: 'own-server',
+    who: 'internal',
+    args: 'on | off | status | code | new-code',
+    summary: 'Run the Talos server inside the Mac app, for this Mac only (the app does)',
   },
   {
     name: 'install-subagent-tee',

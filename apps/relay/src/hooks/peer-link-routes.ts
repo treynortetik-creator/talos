@@ -4,6 +4,7 @@
 import { PEER_LINK_UNUSABLE, PeerLinkRedeem, PeerName, routes } from '@talos-app/protocol'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
+import { forwardedHeaders } from '../client-ip.ts'
 import { readBodyWithDeadline, smallBodyGuard } from '../core/body-guard.ts'
 import { bridgeAuth } from '../core/index.ts'
 import { clientIp } from '../core/util.ts'
@@ -19,7 +20,7 @@ const NO_STORE = { 'cache-control': 'no-store' } as const
 const ipOf = (c: Context<AppEnv>): string => {
   const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming
   return clientIp(
-    { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') },
+    forwardedHeaders((n) => c.req.header(n), c.get('services').env),
     incoming?.socket?.remoteAddress,
     c.get('services').env.TRUST_PROXY_HOPS,
     c.get('services').env.IGNORE_X_REAL_IP,

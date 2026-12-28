@@ -181,8 +181,9 @@ export function SettingsScreen() {
 
   if (!group && section) {
     if (section === 'help') return <Navigate to={HELP_PATH} replace />
-    if (!oldSection || !oldGroup || !sections.some((s) => s.id === oldSection))
-      return <Navigate to="/settings" replace />
+    // This Mac's pages are drawn by one part (ThisMac), so they are not among the sections
+    const known = (oldGroup?.id === 'this-mac' && thisMac) || sections.some((s) => s.id === oldSection)
+    if (!oldSection || !oldGroup || !known) return <Navigate to="/settings" replace />
     // an old bookmark lands on the grouped panel that now owns that section's controls
     params.set('section', oldSection)
     return <Navigate to={`/settings/${oldGroup.id}?${params}${hash}`} replace />

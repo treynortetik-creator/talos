@@ -178,6 +178,8 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
   public var footer: String
 
   public static let footer = "Also on your phone. Answer either one."
+  /// The Talos server is the one inside this app: no phone is told.
+  public static let footerOwnServer = "Your agent waits for your answer."
   /// `DIALOG_WORDING.footer.popupMain`: Main's own popup, where the phone only gets a notice.
   public static let footerMain = "Your phone is told to come here."
   public static let openLabel = "Sign in to Claude again"

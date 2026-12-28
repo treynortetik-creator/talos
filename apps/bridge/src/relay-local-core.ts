@@ -260,7 +260,7 @@ export function ensureEnvFile(path: string, o: { keys?: () => Record<string, str
   writeAtomic(path, text === '' || text.endsWith('\n') ? text + add : `${text}\n${add}`, 0o600)
 }
 
-function defaultKeys(): Record<string, string> {
+export function defaultKeys(): Record<string, string> {
   const v = newVapidKeys()
   return { DATA_KEY: randomBytes(32).toString('base64'), VAPID_PUBLIC_KEY: v.pub, VAPID_PRIVATE_KEY: v.priv }
 }

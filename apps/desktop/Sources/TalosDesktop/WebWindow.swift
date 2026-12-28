@@ -127,6 +127,20 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var loadFailed = false {
     didSet { if loadFailed != oldValue { updateFailureOverlay(); applyMacSettings() } }
   }
+  /// The server inside this app began anew and this window is on its way back in by itself (`OwnServerHost.windowComesBack`).
+  /// It covers the page then, but never for long: a way in must not stay hidden when this one hangs.
+  var mending = false {
+    didSet {
+      guard mending != oldValue else { return }
+      updateFailureOverlay()
+      mendingEnd?.cancel()
+      mendingEnd = !mending ? nil : Task { [weak self] in
+        try? await Task.sleep(for: .seconds(60))
+        if !Task.isCancelled { self?.mending = false }
+      }
+    }
+  }
+  private var mendingEnd: Task<Void, Never>?
   private var failureOverlay: NSView?
   private var retryAttempt = 0
   private var retryTimer: Timer?
@@ -181,19 +195,37 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   var claudeSignedOut: (() -> Bool)?
   var localChat: LocalChatWindow?
   var refreshRelay: (() -> RelayOrigin?)?
+  /// The app itself brings the whole app back now, with no press: then its window never comes in front of another program.
+  var swapsUnasked = false
 
   func configure(relay r: RelayOrigin?) {
     guard r != relay else { return }
     let reveal = localChat?.window?.isVisible == true
+    if r != nil, let words = localChat?.unsentWords() {
+      Task {
+        if let words = await words.value { carried = words }
+        handOverWords()
+      }
+    }
     localChat?.close()
     PdfWindow.closeAll(); macSettings.pageGone()
+    if relay != nil, signedIn { setSignedIn(false) }  // the page there now is another server's: whoever waits for a sign-in waits for the new one
     relay = r
     devicePinned = nil
     if r == nil { window?.orderOut(nil) }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos
     if let r { bridge?.relay = r }
-    if reveal && r != nil { showUnlessSettingUp() }
+    guard reveal, r != nil else { return }
+    if swapsUnasked, !NSApp.isActive { prepare(); window?.orderBack(nil) } else { showUnlessSettingUp() }
+  }
+
+  /// Typed in the small chat and not sent: into the page's box once it is signed in. `taken` means they lie in its stored drafts; a page
+  /// that goes before that leaves them here for the next one.
+  private var carried: NativeToWeb?
+  private func handOverWords() {
+    guard let words = carried, pageReady, signedIn else { return }
+    sendAcknowledged(words) { [weak self] in if $0 == .taken, self?.carried == words { self?.carried = nil } }
   }
 
   var hasRelay: Bool { relay != nil }
@@ -210,12 +242,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private func updateFailureOverlay() {
     failureOverlay?.removeFromSuperview()
     failureOverlay = nil
-    guard loadFailed, let host = webView else { return }
-    let label = NSTextField(labelWithString: PageState.unreachableLine)
+    guard loadFailed || mending, let host = webView else { return }
+    let label = NSTextField(labelWithString: onOwnServer ? OwnServerCopy.mending : PageState.unreachableLine)
     label.font = .systemFont(ofSize: 15, weight: .medium)
     let button = NSButton(title: "Try now", target: self, action: #selector(retryNowClicked))
+    button.isHidden = !loadFailed
     // Help cannot load from a server that is down, so the fixes that need no server are written here (PageState.outageHelp).
-    let help = NSTextField(wrappingLabelWithString: PageState.outageHelp.joined(separator: "\n\n"))
+    let help = NSTextField(wrappingLabelWithString: onOwnServer ? "" : PageState.outageHelp.joined(separator: "\n\n"))
     help.font = .systemFont(ofSize: 13)
     help.textColor = .secondaryLabelColor
     help.isSelectable = true
@@ -364,7 +397,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     pageReady = false
     replaced = true
     failureOverlay = nil
-    if loadFailed { updateFailureOverlay() }
+    updateFailureOverlay()
     fresh.load(URLRequest(url: address ?? relay.url))
   }
 
@@ -554,6 +587,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       pageReady = true
       if replaced { replaced = false; onPageReplaced?() }
       setSignedIn(signedIn)  // also lays the terminal out: `signedIn` is set on every ready
+      handOverWords()
       if followAgentPlace(atStart: true) { break }  // what waits for the page waits for the new one
       if terminalRect != nil { startTerminalSessions() }
       let pending = queued
@@ -670,6 +704,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   private func setSignedIn(_ v: Bool) {
     signedIn = v
+    mending = !v && onOwnServer && OwnServerHost.shared.windowComesBack
     // Signed in: keep the app out of idle App Nap so the socket and notifications stay live.
     if v, activity == nil {
       activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Talos is signed in")
@@ -846,8 +881,21 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     setSignedIn(false)
     // End the session on the relay first (through the page, which carries the cookie and the CSRF rules), so the session
     // row doesn't live on until its TTL and an in-flight response can't put the cookie back; the local delete is the fallback.
-    let logout = "try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-talos-csrf': '1' }, body: '{}' }) } catch (e) {} return true"
-    _ = try? await wv.callAsyncJavaScript(logout, contentWorld: .page)
+    // The page then empties what it kept of the chats and takes its mark away (session.ts). A page that is replaced in the middle of that
+    // can leave a write open in WebKit that nothing gets past until the app is quit, so the new one waits for it, up to a limit.
+    let logout = """
+      const owed = 'talos-app:wipe-pending'
+      try { localStorage.setItem(owed, 'all') } catch (e) {}
+      const mark = () => { try { return localStorage.getItem(owed) } catch (e) { return null } }
+      const limit = new Promise((r) => setTimeout(r, 10000))
+      const leave = (async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-talos-csrf': '1' }, body: '{}' }) } catch (e) {}
+        for (let i = 0; up && mark() && i < 50; i++) await new Promise((r) => setTimeout(r, 100))
+      })()
+      await Promise.race([leave, limit])
+      return true
+      """
+    _ = try? await wv.callAsyncJavaScript(logout, arguments: ["up": pageReady], contentWorld: .page)
     let store = wv.configuration.websiteDataStore
     let cookies = await store.httpCookieStore.allCookies()
     for c in cookies where Self.cookie(c, belongsTo: relay) { await store.httpCookieStore.deleteCookie(c) }

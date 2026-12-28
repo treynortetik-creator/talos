@@ -186,7 +186,7 @@ new ResizeObserver(follow).observe(list)
 async function refresh() {
   const result = await api({ op: 'history' })
   const data = JSON.parse(result)
-  thread = data.thread
+  thread = draft.dataset.thread = data.thread // read by LocalChatWindow.swift
   named(data.agent || 'Talos')
   working(data.doing)
   const shown = JSON.stringify([agent, data.messages])

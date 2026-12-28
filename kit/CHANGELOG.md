@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.34-cli
+## 1.2.1-cli to 1.2.35-cli
 
+- 1.2.35-cli: `BOOTSTRAP.md` and the `talos-interview` skill know that a Mac without an invite has the whole app: cards, threads and the project screen work there, and the way to a phone is the page "Use Talos on your phone". `uninstall.sh` also stops the Talos server inside the Mac app. The version is raised so an install that sealed 1.2.34-cli takes it.
 - 1.2.34-cli: `.claude/rules/talos-defaults.md` says that a job with three or more steps starts with a plan the owner sees (`job_steps` of the Talos app).
 - 1.2.34-cli: the `talos-interview` skill posts nothing after "Start a project": the app opens the form for it. The version is raised so an install that sealed 1.2.33-cli takes it.
 - 1.2.33-cli: on a Mac without Apple's developer tools, `hooks/pre-tool-guard.py` stops not only `git` but every one of Apple's stubs (`make`, `cc`, `/usr/bin/python3` ...) before the install window opens, and says what works instead. A Python, pip or git of your own gets the call.

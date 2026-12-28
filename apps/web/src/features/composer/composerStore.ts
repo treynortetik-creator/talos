@@ -360,6 +360,35 @@ export function keepSendFailure(storage: Storage, threadId: string): Promise<voi
 }
 
 /**
+ * Words typed in the Mac app's small chat and not sent, for this thread's box. Done only once they lie in the stored draft (or its box
+ * has sent them): until then the Mac app keeps them and gives them again to the next page. Given twice, they are there once.
+ */
+export async function keepCarried(storage: Storage, threadId: string, words: string): Promise<void> {
+  const reset = resets
+  const sameOwner = () => {
+    if (resets !== reset) throw new Error('signed out meanwhile')
+  }
+  const before = await exclusive(threadId, async () => {
+    const stored = (await storage.get<string>('drafts', threadId)) ?? ''
+    sameOwner()
+    if (stored === words || stored.endsWith(`\n\n${words}`)) return undefined
+    if (openBoxes.has(threadId)) {
+      const edits = editVer.get(threadId) ?? 0
+      prefillComposer(threadId, words, 'append')
+      return edits
+    }
+    await saveDraft(storage, threadId, stored.trim() ? `${stored.trimEnd()}\n\n${words}` : words)
+    sameOwner()
+    return undefined
+  })
+  // an open box takes them, and saves them itself
+  while (before !== undefined && (cleanVer.get(threadId) ?? 0) <= before) {
+    await new Promise((r) => setTimeout(r, 100))
+    sameOwner()
+  }
+}
+
+/**
  * The first message of a thread that is not made yet, from Send until it is on its way into its thread. `words` stay in the
  * stored draft of its box, in front of `rest` (what the box holds now), so a reload or a switch to another Mac finds them
  * there. A box that opens meanwhile shows only the rest. `files`: sent with it, and still in the stored list (useChipRefs.ts).

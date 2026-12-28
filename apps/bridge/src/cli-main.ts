@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { DeviceId, type Frame, HookDigestFrame, signRotation } from '@talos-app/protocol'
+import { DeviceId, type Frame, HookDigestFrame, PHONE_NEEDS_SERVER, signRotation } from '@talos-app/protocol'
 import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
@@ -38,6 +38,7 @@ import { hasTalosKit, isOwnFourNames, isPlainFolder, noKitMessage, recordPlainFo
 import { formatLogLine, tailLines } from './log-tail.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots, readMcpEntry } from './mcp-config.ts'
 import { hookDigestNotification } from './notify.ts'
+import { onOwnServer } from './own-server-files.ts'
 import { say } from './owner-words.ts'
 import { readHidden } from './peer/read-hidden.ts'
 import {
@@ -350,6 +351,32 @@ async function cmdInit(env: BridgeEnv, args: string[], io: CliIO) {
   io.out('Paste this into the relay environment (BRIDGE_PUBKEY):')
   io.out(`BRIDGE_PUBKEY=${key.publicKeyB64}`)
   if (had !== relayUrl.replace(/\/+$/, '')) io.out((await import('./init-relay-line.ts')).relayPickupLine(env.home))
+}
+
+const ownServerDeps = (env: BridgeEnv, io: CliIO, deps: CliDeps): import('./own-server.ts').OwnServerDeps => ({
+  ...deps.ownServer,
+  publicKey: async () => (await ensureBridgeKey(paths(env.home))).publicKeyB64,
+  init: (url) => cmdInit(env, ['--relay-url', url], { ...io, out: () => {} }),
+})
+
+async function cmdJoinFrom(
+  env: BridgeEnv,
+  args: string[],
+  io: CliIO,
+  deps: CliDeps,
+  raw: Record<string, string | undefined>,
+) {
+  const leavesOwn = onOwnServer(env)
+  const had = leavesOwn ? new DeviceStore(paths(env.home).devicesJson).list() : []
+  const code = await (await import('./join-cli.ts')).cmdJoin(env, args, io, {
+    ...deps.join,
+    init: async (relayUrl) => cmdInit(env, ['--relay-url', relayUrl], { ...io, out: () => {} }),
+    fromAgent: Boolean(raw.CLAUDECODE || raw.TALOS_APP_WORKER_NONCE),
+    devAllowed: raw.TALOS_APP_JOIN_DEV === '1',
+    leavesOwn,
+  })
+  await (await import('./own-server.ts')).ownServerAfterJoin(env, io, ownServerDeps(env, io, deps), raw, leavesOwn, had)
+  return code
 }
 
 const yes = (a: string) => /^\s*y(es)?\s*$/i.test(a)
@@ -665,6 +692,8 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
 
 /** Injection points for tests; the real CLI passes none. */
 export type CliDeps = {
+  /** `own-server`: a test's launchctl, folders and server. */
+  ownServer?: Omit<import('./own-server.ts').OwnServerDeps, 'init' | 'publicKey'>
   modClaudePath?: string
   readReadiness?: typeof import('./readiness.ts').readReadiness
   processes?: () => string[]
@@ -1568,13 +1597,10 @@ export async function runCli(
         await cmdInit(env, rest, io)
         break
       case 'join':
-        return await (await import('./join-cli.ts')).cmdJoin(env, rest, io, {
-          ...deps.join,
-          init: async (relayUrl) => cmdInit(env, ['--relay-url', relayUrl], { ...io, out: () => {} }),
-          fromAgent: Boolean(raw.CLAUDECODE || raw.TALOS_APP_WORKER_NONCE),
-          devAllowed: raw.TALOS_APP_JOIN_DEV === '1',
-        })
+        return await cmdJoinFrom(env, rest, io, deps, raw)
       case 'enroll':
+        // the Mac's own window may connect with a code; a phone can't reach this server
+        if (onOwnServer(env) && !rest.includes('Mac app')) throw new CliError(PHONE_NEEDS_SERVER)
         return await cmdEnroll(env, rest, io, enrollCli(env, io, deps))
       case 'enroll-own-window':
         return await (await import('./own-window.ts')).cmdOwnWindow(env, rest, io, enrollCli(env, io, deps), raw)
@@ -1683,6 +1709,8 @@ export async function runCli(
         return await (await import('./files/folder-drop-cli.ts')).cmdFolderDrop(env.home, () => Bun.stdin.text())
       case 'supervise':
         return await (await import('./supervisor/cli.ts')).cmdSupervise(env, rest, io)
+      case 'own-server':
+        return await (await import('./own-server.ts')).cmdOwnServer(env, rest, io, ownServerDeps(env, io, deps), raw)
       case 'relay-local':
         return await (await import('./relay-local.ts')).cmdRelayLocal(env, rest, io)
       case 'install-guards':

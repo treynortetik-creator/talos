@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
+import { OWN_SERVER_LABEL, OWN_SERVER_PLIST, ownServerOff } from '../own-server.ts'
 import { type LaunchctlRunner, readOr } from '../relay-local-core.ts'
 import { LABEL, PLIST_NAME } from '../relay-local-launchd.ts'
 import { TICK_LABEL } from '../schedules/restart-tick.ts'
@@ -112,6 +113,15 @@ export async function offOthers(
       ok = false
       io.err('talos-app supervise launchd: a schedule that was running could not be ended.')
     }
+  }
+  // It serves this Mac only, so it also goes when the agent is on another Mac
+  const own = join(o.unitDir, OWN_SERVER_PLIST)
+  if (existsSync(own)) {
+    const fail = await ownServerOff(env, { launchctl: o.ctl, unitDir: o.unitDir, userHome: o.userHome })
+    if (fail || !(await gone(OWN_SERVER_LABEL))) {
+      ok = false
+      io.err('talos-app supervise launchd: the Talos server inside the app could not be stopped.')
+    } else io.out('The Talos server on this Mac is stopped. Its data is kept.')
   }
   if (o.moved) return ok // the Mac the agent is on now may work with the server on this one
   const relay = join(o.unitDir, PLIST_NAME)

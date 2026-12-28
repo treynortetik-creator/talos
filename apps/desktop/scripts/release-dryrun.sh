@@ -2,7 +2,8 @@
 # release-dryrun.sh [--out DIR]: the release build's own steps without a Developer ID or Apple, so the bugs a real cut finds are found
 # on an ordinary run instead. One universal build with the pinned bun and tmux bundled (build-app.sh --release --universal
 # --bundle-tools --no-checkout-stamp, signed ad hoc: TALOS_SIGN_ID=-, no hardened runtime, no notarization), then:
-#   1. the nested-code listing (nested-code.sh) is exactly the bundled python and the two helpers, each one clean path, each really universal (both slices)
+#   1. the nested-code listing (nested-code.sh) is exactly the server's two database modules, the bundled python and the two helpers, each one
+#      clean path; python and the helpers are really universal (both slices), each database module is for its one architecture only
 #   2. every one carries a valid signature, the python one with the hardened runtime (python-signature-check.sh); running python writes
 #      nothing into the app, and codesign --verify --deep --strict accepts the whole of it
 #   3. path-leak-check.sh on the result (what release-app.sh runs before it sends anything to Apple)
@@ -29,15 +30,24 @@ TALOS_SIGN_ID=- bash scripts/build-app.sh --release --universal --bundle-tools -
 echo "release-dryrun: build took $(( $(date +%s) - t0 ))s"
 listed="$(bash scripts/nested-code.sh "$APP")" || die "nested-code.sh failed"
 PY="$APP/Contents/Resources/python/bin/python3"
-want="$APP/Contents/Resources/python/bin/python3.12
+DB="$APP/Contents/Resources/server/node_modules/better-sqlite3/prebuilds"
+want="$DB/darwin-arm64.node
+$DB/darwin-x64.node
+$APP/Contents/Resources/python/bin/python3.12
 $APP/Contents/Helpers/bun
 $APP/Contents/Helpers/tmux"
-[ "$listed" = "$want" ] || die "the nested code listing is not exactly python, bun and tmux (a path may be garbled):
+[ "$listed" = "$want" ] || die "the nested code listing is not exactly the two database modules, python, bun and tmux (a path may be garbled):
 $listed"
 while IFS= read -r f; do
   archs="$(lipo -archs "$f" 2>&1)" || die "$(basename "$f") is not a Mach-O lipo can read: $archs"
-  case " $archs " in *" arm64 "*) ;; *) die "$(basename "$f") has no arm64 slice (has: $archs)" ;; esac
-  case " $archs " in *" x86_64 "*) ;; *) die "$(basename "$f") has no x86_64 slice (has: $archs)" ;; esac
+  case "$f" in
+    "$DB/darwin-arm64.node") [ "$archs" = arm64 ] || die "darwin-arm64.node is not for arm64 only (has: $archs)" ;;
+    "$DB/darwin-x64.node") [ "$archs" = x86_64 ] || die "darwin-x64.node is not for x86_64 only (has: $archs)" ;;
+    *)
+      case " $archs " in *" arm64 "*) ;; *) die "$(basename "$f") has no arm64 slice (has: $archs)" ;; esac
+      case " $archs " in *" x86_64 "*) ;; *) die "$(basename "$f") has no x86_64 slice (has: $archs)" ;; esac
+      ;;
+  esac
   codesign --verify --strict "$f" 2>&1 || die "$(basename "$f") has no valid signature"
 done <<< "$listed"
 bash scripts/python-signature-check.sh "$APP" || die "the bundled python is not signed as it must be"

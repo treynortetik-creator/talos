@@ -15,8 +15,9 @@
 1. Press the button. If your browser asks, press Allow.
 2. Open **Talos.dmg** in your Downloads folder, and double-click Talos. It walks you through the rest.
 
-Talos then works on your Mac. Using it on your phone also needs a Talos server: if someone who runs one sent you an invite link,
-paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes about an hour and some technical steps.
+Without an invite you then have the whole app on your Mac. Using it on your phone also needs a small Talos server on the internet: if
+someone who runs one sent you an invite link, paste it during setup. For your own, press **Use Talos on your phone…** in Settings, This Mac,
+Accounts: it takes about 10 minutes, or your agent sets it up, and costs from about $5 a month. To run everything by hand, follow [`SETUP.md`](SETUP.md).
 
 <table>
   <tr>

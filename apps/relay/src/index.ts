@@ -1,6 +1,8 @@
 // Relay entry point: env -> services -> migrations (inside openDatabase) -> modules -> HTTP + WebSocket server.
 // Importing this file has no side effects; `main()` runs only when the file is the process entry point.
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import { pathToFileURL } from 'node:url'
 import { serve } from '@hono/node-server'
 import { MAX_FRAME_BYTES, WS_CLOSE } from '@talos-app/protocol'
@@ -13,6 +15,8 @@ import { fileFatalProblem, installFatalHandlers, watchRelayLoop } from './core/p
 import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from './core/runtime.ts'
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
+import { ownDataLost, watchOwnData } from './own-data.ts'
+import { fillEnv, SetupRefused } from './own-setup.ts'
 import { buildApp } from './routes.ts'
 import type { RelayServices } from './services.ts'
 
@@ -44,6 +48,8 @@ export async function startRelay(
     loopWatch?: LoopWatchSeams
   },
 ): Promise<RunningRelay> {
+  const { TLS_CERT_FILE: cert, TLS_KEY_FILE: key } = opts.env
+  const tls = cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined
   const services = createRelayServices(opts)
   try {
     await registerModules(services)
@@ -72,11 +78,11 @@ export async function startRelay(
     fetch: app.fetch,
     port: opts.port ?? services.env.PORT,
     hostname: opts.host ?? '0.0.0.0',
-    createServer,
+    createServer: tls ? createSecureServer : createServer,
     // Node's default `requestTimeout` (300 s) counts the WHOLE request however steadily bytes flow, and answers 400 on
     // expiry, which cut a slow 50 MB upload short of the body guard's 10 min ceiling (core/body-guard.ts). Kept as a
     // backstop for every other route, just above that ceiling.
-    serverOptions: { requestTimeout: REQUEST_TIMEOUT_MS },
+    serverOptions: { requestTimeout: REQUEST_TIMEOUT_MS, ...tls },
     websocket: { server: wss },
   })
   // Every socket needs an 'error' listener for as long as it lives. Node drops the HTTP server's own on 'upgrade', and
@@ -85,12 +91,14 @@ export async function startRelay(
   const http = server as unknown as import('node:http').Server
   const sockets = new Set<import('node:net').Socket>()
   let stopping = false
-  http.on('connection', (s) => {
+  const track = (s: import('node:net').Socket) => {
     if (stopping) return void s.destroy()
     sockets.add(s)
     s.on('close', () => sockets.delete(s))
     s.on('error', () => s.destroy())
-  })
+  }
+  http.on('connection', track)
+  if (tls) http.on('secureConnection', track) // an upgraded socket is this one, not the bare one under it
   // Having a 'clientError' listener replaces node's default answer, so give the same one.
   http.on('clientError', (_err, s) => {
     if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
@@ -153,13 +161,25 @@ export function bindHostFromEnv(v: string | undefined): string | undefined {
 }
 
 async function main(): Promise<void> {
-  const env = loadEnv()
+  const own = fillEnv(process.env)
+  const env: RelayEnv = { ...loadEnv(own.env), ...(own.ownFile ? { OWN_FILE: own.ownFile } : {}) }
+  if (own.note) process.stdout.write(`${own.note}\n`)
   installConsoleScrub(console, logHashKeyFor(env.DATA_KEY, env.RELAY_LOG_HASH_KEY)) // whatever a dependency prints is scrubbed too, hashed with the logger's key
   const webDir = process.env.TALOS_WEB_DIR
   installFatalHandlers({ dataDir: env.DATA_DIR })
+  // only the server inside the Mac app has a certificate of its own
+  if (env.TLS_CERT_FILE && ownDataLost(env.DATA_DIR)) {
+    console.error('the database was lost: this server waits until the Mac app has put the rest aside')
+    process.exit(1)
+  }
   // RELAY_BIND_HOST (the machine's own relay sets 127.0.0.1; unset keeps listening on every address, as the container does)
   const host = bindHostFromEnv(process.env.RELAY_BIND_HOST)
   const relay = await startRelay({ env, ...(webDir ? { webDir } : {}), ...(host ? { host } : {}) })
+  if (env.TLS_CERT_FILE)
+    watchOwnData(env.DATA_DIR, () => {
+      console.error('the database is damaged: this server ends, and the Mac app starts it with a new one')
+      process.exit(1)
+    })
   // One line when the platform stops this container and one when it is down: with "relay listening" from the next one, the
   // logs give each deploy's real outage (Pantheon 2026-11-15, the "disconnected" flashes). No ids, no addresses.
   let stopping = false
@@ -180,7 +200,8 @@ async function main(): Promise<void> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => {
-    console.error(scrubError(e))
+    if (e instanceof SetupRefused) process.stderr.write(`${e.message}\n`)
+    else console.error(scrubError(e))
     process.exit(1)
   })
 }

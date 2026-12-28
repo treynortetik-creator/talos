@@ -4,7 +4,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, fstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { bindingMac, createDeviceKey, deriveEnrollBind, fingerprintWords } from '@talos-app/protocol'
+import { bindingMac, createDeviceKey, deriveEnrollBind, fingerprintWords, signDeviceProof } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { loadEnv, paths } from '../src/config.ts'
@@ -19,6 +19,7 @@ setDefaultTimeout(t(30_000))
 const ORIGIN = 'https://talos.example.com'
 let h: Harness
 let told: { device_id?: string; ok?: boolean }[] = []
+let news: (string | undefined)[] = []
 afterEach(async () => {
   const was = h as Harness | undefined
   h = undefined as never
@@ -44,16 +45,18 @@ function writeDevices(list: unknown) {
 async function fresh() {
   h = await startHarness({ pinApp: false })
   told = []
+  news = []
   const transport = h.bridge.ctx.transport
   const send = transport.sendDurable.bind(transport)
   transport.sendDurable = (frame, record) => {
     if (frame.type === 'device.pinned') told.push(frame)
+    if (frame.type === 'reply') news.push(frame.message.text)
     return send(frame, record)
   }
 }
 
 /** One run over this home: what it said and logged, and a way to write to its stdin and move its clock. */
-function child(o: Opts = {}) {
+function child(o: Opts = {}, args: string[] = []) {
   const input = new PassThrough()
   const out: Msg[] = []
   const errs: string[] = []
@@ -88,7 +91,7 @@ function child(o: Opts = {}) {
     },
   }
   return {
-    done: cmdOwnWindow(loadEnv({ TALOS_APP_HOME: h.home }), [], io, cli, o.raw ?? {}, input),
+    done: cmdOwnWindow(loadEnv({ TALOS_APP_HOME: h.home }), args, io, cli, o.raw ?? {}, input),
     out,
     errs,
     calls,
@@ -111,10 +114,10 @@ function enrol(codeId: string, device: Device, binding: string) {
 }
 
 /** Up to the `register` line. */
-async function toRegister(c: Child) {
+async function toRegister(c: Child, more = {}) {
   const key = await createDeviceKey()
   await c.said('ready')
-  c.send({ t: 'key', jwk: key.publicJwk })
+  c.send({ t: 'key', jwk: key.publicJwk, ...more })
   await c.said('register')
   const reg = c.out.find((m) => m.t === 'register') as unknown as Registered
   const codeId = files().codeIds()[0] as string
@@ -122,8 +125,8 @@ async function toRegister(c: Child) {
 }
 
 /** Up to the yes on disk. */
-async function toYes(c: Child) {
-  const r = await toRegister(c)
+async function toYes(c: Child, more = {}) {
+  const r = await toRegister(c, more)
   c.send({ t: 'registered', ok: true })
   await r.ask()
   await waitFor(() => files().readAnswer(r.codeId) !== undefined, 3000, 'the answer')
@@ -161,6 +164,70 @@ test('ready, register, yes, pinned: the app key is pinned, and only the bridge e
   for (const secret of [reg.device.code_auth, reg.device.binding])
     expect(JSON.stringify([c.errs, c.calls])).not.toContain(secret)
 })
+
+test('after a change of server only the click connects the window, and the chat says so', async () => {
+  await fresh()
+  writeFileSync(paths(h.home).ownWindowUsed, 'press\n')
+  await failed(child(), 'used')
+  const c = child({}, ['--pressed'])
+  await toYes(c)
+  await h.bridge.enrollment.poll()
+  expect(await c.done).toBe(0)
+  const line = await h.relay.expectFrame('reply', (f) => f.message.author === 'system', { direction: 'from_bridge' })
+  expect(line.message.text).toStartWith('New device connected: "Mac app"')
+})
+
+test('a server that lost its data takes back the key this Mac trusts without a click, and no other', async () => {
+  await fresh()
+  const key = await createDeviceKey()
+  const own = { id: key.deviceId, name: 'Mac app', pubkey_jwk: key.publicJwk, pinned_at: '2026-10-01T00:00:00.000Z' }
+  writeDevices([own])
+  writeFileSync(paths(h.home).ownWindowUsed, `again ${own.id}\n`)
+  const answer = async (c: Child, by: Key, signed: boolean) => {
+    await c.said('ready')
+    const { nonce, code_id: codeId } = c.out[0]!.again as { nonce: string; code_id: string }
+    const sig = await signDeviceProof(by.privateKey, { nonce, codeId, deviceId: by.deviceId })
+    c.send({ t: 'key', jwk: by.publicJwk, ...(signed ? { sig } : {}) })
+  }
+  for (const [by, signed] of [[await createDeviceKey(), true] as const, [key, false] as const]) {
+    const c = child()
+    await answer(c, by, signed)
+    await failed(c, 'device')
+  }
+  const c = child()
+  await answer(c, key, true)
+  await c.said('register')
+  expect(devices().list()).toEqual([own])
+  c.input.end()
+  await failed(c, 'closed')
+  mkdirSync(join(h.home, 'own-server'))
+  writeFileSync(join(h.home, 'own-server/data-signed-out'), '')
+  await failed(child(), 'devices') // the person signed it out: only their click
+})
+
+for (const [who, isNews] of [
+  ['itself', 0],
+  ['a strange key', 1],
+  ['an old nonce', 1],
+] as const)
+  test(`at the server's new port the window signs with ${who}: ${isNews ? 'told as a new device' : 'no news'}`, async () => {
+    await fresh()
+    const old = await createDeviceKey()
+    mkdirSync(join(h.home, 'own-server'))
+    const moved = { id: old.deviceId, pubkey_jwk: old.publicJwk }
+    writeFileSync(join(h.home, 'own-server/moved-window.json'), JSON.stringify(moved))
+    writeFileSync(paths(h.home).ownWindowUsed, 'press\n')
+    const c = child({}, ['--pressed'])
+    await c.said('ready')
+    const asked = c.out[0]!.moved as { nonce: string; code_id: string }
+    const { privateKey } = who === 'a strange key' ? await createDeviceKey() : old
+    const nonce = who === 'an old nonce' ? 'A'.repeat(43) : asked.nonce
+    const was = await signDeviceProof(privateKey, { nonce, codeId: asked.code_id, deviceId: old.deviceId })
+    await toYes(c, { was })
+    await h.bridge.enrollment.poll()
+    expect(await c.done).toBe(0)
+    expect(news.filter((l) => l?.startsWith('New device connected')).length).toBe(isNews)
+  })
 
 const known = { id: 'd_aaaaaaaaaaaaaaaaaaaa', name: 'phone', pinned_at: '2026-10-01T00:00:00.000Z' }
 const unreadablePending = () => {

@@ -147,6 +147,9 @@ public enum AgentCopy {
     "Saves your agent\u{2019}s notes and conversations, the messages kept on this Mac, schedules and settings to a drive you pick."
   public static let notIn =
     "Not in the copy: Talos\u{2019}s own keys and .env files, saved keys, sign-ins, the passwords your Mac keeps for you, website sign-ins in your agent\u{2019}s browser, and tools and skills you added to Claude yourself. Files with keys in your own folders, like .env, are in the copy too. Keys written in prompts, notes or messages can be as well. Keep the drive as safe as this Mac."
+  /// Added while the Talos server is the one inside this app: only it has these.
+  public static let notInOwnServer =
+    "Pages your agent published are not in the copy, nor which messages you have read. Your threads and messages are in it."
   public static let eject = "Eject the drive before you unplug it."
   public static let keepIn = "Keep the drive plugged in and Talos open. You can keep working."
   public static let stoppedNote = "Stopped. The unfinished copy was removed."

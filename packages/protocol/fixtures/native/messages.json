@@ -1523,6 +1523,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 32000
+          },
+          "client_msg_id": {
+            "type": "string",
+            "pattern": "^m_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "draft": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

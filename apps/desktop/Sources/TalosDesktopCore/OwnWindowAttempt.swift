@@ -36,6 +36,10 @@ public struct OwnWindowAttempt: Equatable, Sendable {
   public enum Action: Equatable, Sendable {
     case startChild
     case runKeyScript
+    /// The key the window has already, and its signature.
+    case runAgainScript(OwnWindowAgain)
+    /// A new key, and a signature with the one at the server's old port, if it is still there.
+    case runMovedScript(OwnWindowAgain)
     case send(String)
     case runPostScript(OwnWindowRegister)
     case askPinned
@@ -152,10 +156,11 @@ public struct OwnWindowAttempt: Equatable, Sendable {
 
   private mutating func took(_ line: OwnWindowLine, at now: TimeInterval) -> [Action] {
     switch (phase, line) {
-    case (.asked, .ready(let said)) where said == origin:
+    case (.asked, .ready(let said, let again, let moved)) where said == origin:
       enter(.ready, at: now)
       keyAsked = true
-      return [.runKeyScript]
+      if let moved { return [.runMovedScript(moved)] }
+      return [again.map { .runAgainScript($0) } ?? .runKeyScript]
     case (.key, .register(let r)):
       guard r.deviceId == deviceId else { return [.send(OwnWindowProtocol.stopLine)] + fail() }
       enter(.register, at: now)

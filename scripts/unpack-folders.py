@@ -70,12 +70,13 @@ APP_NOW = ("python", ".python-staging", "auto-update")
 APP_NOW_RUN = ("screen.sock", "shell.sock", "shell-seen.json")
 # What tells that an agent was here, besides what goes into a copy: its keys and its server
 APP_KEYS = ("bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "keys", "secrets",
-            "mod.key", "bridge.env")
+            "mod.key", "bridge.env", "own-server")
 HELPER = "com.talos.supervise"
 # What macOS starts of an earlier Talos, and the setting that says which folder it works with
 TIMERS = {"io.github.chronos.tick": ("CHRONOS_CONFIG", ".config/chronos/config.json"),
           "io.github.chronos.ui": ("CHRONOS_CONFIG", ".config/chronos/config.json"),
-          HELPER: ("TALOS_APP_HOME", APP), "com.talos.relay-local": ("DATA_DIR", APP + "/relay-local/data")}
+          HELPER: ("TALOS_APP_HOME", APP), "com.talos.relay-local": ("DATA_DIR", APP + "/relay-local/data"),
+          "com.talos.own-server": ("DATA_DIR", APP + "/own-server/data")}
 JOB_WAIT = 60  # seconds a running job of the earlier scheduler gets to end
 RELEASES = ".local/share/talos"  # the agent's scripts link there; the installer makes it again
 # Files in the agent's folder that name folders of the Mac they are on

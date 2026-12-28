@@ -66,6 +66,8 @@ import {
   verifyBridgeHttp,
   verifyBridgeHttpHash,
 } from '../auth/contract.ts'
+import { authState } from '../auth/state.ts'
+import { forwardedHeaders } from '../client-ip.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
 import { aasaDocument } from './aasa.ts'
@@ -248,7 +250,7 @@ function connOf(ws: WSContext): Conn {
 function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
   const { TRUST_PROXY_HOPS: hops, IGNORE_X_REAL_IP: ignore } = c.get('services').env
-  const headers = { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') }
+  const headers = forwardedHeaders((n) => c.req.header(n), c.get('services').env)
   return clientIp(headers, incoming?.socket?.remoteAddress, hops, ignore)
 }
 
@@ -950,10 +952,27 @@ routes.get('/bridge/media/:id', async (c) => {
 
 // ---- static web app, with SPA fallback --------------------------------------------------------------------------
 
+/** What a server made with a template shows until its first Mac has joined (the invite's own page, /join, works as always). */
+const EMPTY_PAGE = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>Talos server</title>
+<body style="font:18px/1.5 system-ui,sans-serif;max-width:26em;margin:20vh auto;padding:0 1.25em">
+<h1 style="font-size:1.3em">This is somebody's Talos server.</h1>
+<p>If it is yours, open Talos on your Mac and paste this address.</p>
+</body>
+</html>
+`
+
 routes.get('*', async (c, next) => {
   const path = new URL(c.req.url).pathname
   const dir = findRuntime(c.get('services'))?.webDir
   if (RESERVED.test(path) || !dir) return next()
+  const { env } = c.get('services')
+  if (path === '/' && env.OWN_FILE && !authState(c.get('services')).core.hasBridgeKey())
+    return c.html(EMPTY_PAGE, 200, { 'Cache-Control': 'no-store' })
   const root = resolve(dir)
   const ask = {
     range: c.req.header('range'),

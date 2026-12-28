@@ -251,6 +251,8 @@ export interface TalosClient {
     requireLive?: boolean
     /** "Ask again" on this card: the message's id says which card (protocol ask-again.ts). */
     aboutCard?: string
+    /** The message's own id, for one written at an earlier address of this server: one that is here already is not sent again. */
+    sameId?: string
   }): Promise<SendResult>
   /**
    * Subscribes to a frame type as it arrives from the relay (`reply`,

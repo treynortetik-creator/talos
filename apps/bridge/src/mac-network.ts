@@ -2,6 +2,7 @@
 // neither. Checking is never turned off: the Mac's own list of trusted certificates is only added to Bun's.
 import { execFile } from 'node:child_process'
 import { getCACertificates } from 'node:tls'
+import { ownServerPin } from './own-server-files.ts'
 import { proxyExcluded } from './supervisor/api-reach.ts'
 
 type Env = Record<string, string | undefined>
@@ -88,7 +89,11 @@ export const macCertificatesRead = (): readonly string[] | undefined => trusted?
 /** What one connection to `address` needs on this network, for `fetch` and `WebSocket` alike. */
 export async function networkOptions(address: string): Promise<NetworkOptions> {
   const u = new URL(address)
-  if ((u.protocol !== 'https:' && u.protocol !== 'wss:') || isLocal(u.hostname)) return {}
+  if (u.protocol !== 'https:' && u.protocol !== 'wss:') return {}
+  if (isLocal(u.hostname)) {
+    const pin = ownServerPin(address) // the server inside the Mac app: its own certificate and no other
+    return pin ? { tls: { ca: [pin] } } : {}
+  }
   const [proxy, ca] = [await proxyFor(address), certificates()]
   return { ...(proxy ? { proxy } : {}), ...(ca ? { tls: { ca } } : {}) }
 }

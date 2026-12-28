@@ -191,7 +191,9 @@ final class StatusCoordinator: ObservableObject {
     guard let relay = WebController.shared.relay else { relayOK = nil; relayChecks = .init(); return }
     var req = URLRequest(url: relay.url.appending(path: "healthz"))
     req.timeoutInterval = 8
-    URLSession.shared.dataTask(with: req) { data, resp, _ in
+    let session = URLSession(configuration: .default, delegate: OwnServerPin.Delegate(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    session.dataTask(with: req) { data, resp, _ in
       let ok = (resp as? HTTPURLResponse).map { RelayHealth.ok(status: $0.statusCode, body: data ?? Data()) } ?? false
       Task { @MainActor in
         self.relayOK = ok

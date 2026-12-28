@@ -8,16 +8,25 @@ public enum JoinInvite {
     /// `host` or `host:port`, lowercase: what the owner is asked to confirm.
     public let host: String
 
-    init(link: String, host: String) {
+    /// The person's own new server (`--own`): the text is its address, and the command has the code.
+    let own: Bool
+
+    init(link: String, host: String, own: Bool = false) {
       self.link = link
       self.host = host
+      self.own = own
+    }
+
+    /// What the person pasted as their new server's address, on one line; the command says in words what is wrong with it.
+    public static func ownServer(_ pasted: String) -> Plan {
+      Plan(link: pasted.split(whereSeparator: \.isNewline).joined(separator: " "), host: InviteInput.parse(pasted)?.host ?? "the new server", own: true)
     }
 
     /// The arguments after `talos-app`: the invite is NOT among them (a code in the arguments shows in `ps`); `-` says "read it from standard
     /// input". `--replace` only after the owner said yes to switching (the command asks first, and never accepts it on a first try from here).
     public func arguments(replace: Bool = false) -> [String] {
       var a = ["join", "--link", "-"]
-      if replace { a.append("--replace") }
+      if own { a.append("--own") } else if replace { a.append("--replace") }
       return a + ["--json"]
     }
 

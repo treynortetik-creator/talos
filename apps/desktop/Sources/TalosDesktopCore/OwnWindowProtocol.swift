@@ -25,8 +25,11 @@ public enum OwnWindowProtocol {
     else { return nil }
     switch kind {
     case "ready":
-      guard has(m, ["t", "origin"]), let origin = text(m["origin"]) else { return nil }
-      return .ready(origin: origin)
+      guard let origin = text(m["origin"]) else { return nil }
+      if has(m, ["t", "origin"]) { return .ready(origin: origin) }
+      if has(m, ["t", "origin", "moved"]) { return again(m["moved"]).map { .ready(origin: origin, moved: $0) } }
+      guard has(m, ["t", "origin", "again"]), let again = again(m["again"]) else { return nil }
+      return .ready(origin: origin, again: again)
     case "register": return register(m).map(OwnWindowLine.register)
     case "pinned": return has(m, ["t"]) ? .pinned : nil
     case "unknown": return has(m, ["t"]) ? .unknown : nil
@@ -35,6 +38,14 @@ public enum OwnWindowProtocol {
       return .manual(why: why)
     default: return nil
     }
+  }
+
+  private static func again(_ v: Any?) -> OwnWindowAgain? {
+    guard let a = v as? [String: Any], has(a, ["id", "nonce", "code_id"]), let id = text(a["id"]), isDeviceId(id),
+      let nonce = text(a["nonce"]), isCoordinate(nonce), let code = text(a["code_id"]), code.utf8.count == 16,
+      code.allSatisfy(\.isHexDigit)
+    else { return nil }
+    return OwnWindowAgain(id: id, nonce: nonce, codeId: code)
   }
 
   private static func register(_ m: [String: Any]) -> OwnWindowRegister? {
@@ -60,8 +71,11 @@ public enum OwnWindowProtocol {
     return s
   }
 
-  static func isCoordinate(_ s: String) -> Bool {
-    s.utf8.count == 43 && s.utf8.allSatisfy { c in
+  static func isCoordinate(_ s: String) -> Bool { isBase64url(s, 43) }
+  public static func isSignature(_ s: String) -> Bool { isBase64url(s, 86) }
+
+  private static func isBase64url(_ s: String, _ count: Int) -> Bool {
+    s.utf8.count == count && s.utf8.allSatisfy { c in
       (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95
     }
   }
@@ -73,7 +87,9 @@ public enum OwnWindowProtocol {
 }
 
 public enum OwnWindowLine: Equatable, Sendable {
-  case ready(origin: String)
+  /// `again`: the server lost its data and hears of the window this Mac trusts already, which signs for it with the key it has.
+  /// `moved`: the server took another port; the window that signs with the key it had at the old one too is no new device.
+  case ready(origin: String, again: OwnWindowAgain? = nil, moved: OwnWindowAgain? = nil)
   case register(OwnWindowRegister)
   case pinned
   case unknown
@@ -89,6 +105,13 @@ public enum OwnWindowLine: Equatable, Sendable {
     case .manual(let why): return "manual " + (OwnWindowProtocol.knownReasons.contains(why) ? why : "other")
     }
   }
+}
+
+/// The device that is to sign, and what it signs with the key it has (`device-proof.ts`).
+public struct OwnWindowAgain: Equatable, Sendable {
+  public let id: String
+  public let nonce: String
+  public let codeId: String
 }
 
 /// The two requests' bodies, as the program made them.
@@ -113,16 +136,25 @@ public struct OwnWindowKey: Equatable, Sendable {
   public let x: String
   public let y: String
   public let deviceId: String
+  /// Only for `OwnWindowAgain`: proof that the window holds the key.
+  public let sig: String?
+  /// Proof that this window held the key of the device it was at the server's old port.
+  public var was: String?
 
-  public init?(x: String, y: String, deviceId: String) {
-    guard OwnWindowProtocol.isCoordinate(x), OwnWindowProtocol.isCoordinate(y), OwnWindowProtocol.isDeviceId(deviceId)
+  public init?(x: String, y: String, deviceId: String, sig: String? = nil) {
+    guard OwnWindowProtocol.isCoordinate(x), OwnWindowProtocol.isCoordinate(y), OwnWindowProtocol.isDeviceId(deviceId),
+      sig.map(OwnWindowProtocol.isSignature) ?? true
     else { return nil }
     self.x = x
     self.y = y
     self.deviceId = deviceId
+    self.sig = sig
   }
 
-  var line: String { #"{"t":"key","jwk":{"kty":"EC","crv":"P-256","x":""# + x + #"","y":""# + y + #""}}"# }
+  var line: String {
+    let signed = sig.map { #","sig":"\#($0)""# } ?? was.map { #","was":"\#($0)""# } ?? ""
+    return #"{"t":"key","jwk":{"kty":"EC","crv":"P-256","x":""# + x + #"","y":""# + y + #""}"# + signed + "}"
+  }
 }
 
 /// The program's output as lines. One that is too long comes out as nil.

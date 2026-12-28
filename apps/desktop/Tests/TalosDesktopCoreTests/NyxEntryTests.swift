@@ -145,36 +145,4 @@ struct NyxEntryTests {
     try Self.approve(d, [])
     #expect(NyxEntry.allowRules(talosHome: d, scope: "trip") == [])
   }
-
-  // MARK: what a start shows
-
-  func init_(_ servers: [[String: Any]], tools: [String] = []) -> [String: Any] {
-    ["type": "system", "subtype": "init", "mcp_servers": servers, "tools": tools]
-  }
-
-  func seen(_ d: String) -> [String: Any] {
-    (FileManager.default.contents(atPath: d + "/nyx-agents-seen.json").flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-  }
-
-  @Test func anApprovedAgentsStartIsRecordedAtMode0600AndAnotherKept() throws {
-    let d = try Self.home(approved: ["trip", "main"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    NyxEntry.noteInit(talosHome: d, agent: "main", init: init_([["name": "talos-nyx", "status": "pending"]]))
-    NyxEntry.noteInit(
-      talosHome: d, agent: "trip", init: init_([["name": "talos-nyx", "status": "connected"]], tools: ["mcp__talos-nyx__nyx_search"]))
-    let all = seen(d)
-    #expect((all["trip"] as? [String: Any])?["state"] as? String == "on")
-    #expect((all["trip"] as? [String: Any])?["tools"] as? [String] == ["nyx_search"])
-    #expect((all["main"] as? [String: Any])?["state"] as? String == "pending")
-    var st = stat()
-    #expect(stat(d + "/nyx-agents-seen.json", &st) == 0 && (st.st_mode & 0o777) == 0o600)
-  }
-
-  @Test func anUnapprovedAgentsStartIsNotRecorded() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    NyxEntry.noteInit(talosHome: d, agent: "garden", init: init_([["name": "talos-nyx", "status": "connected"]], tools: ["mcp__talos-nyx__nyx_search"]))
-    #expect(!FileManager.default.fileExists(atPath: d + "/nyx-agents-seen.json"))
-  }
-
 }

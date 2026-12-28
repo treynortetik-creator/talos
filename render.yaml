@@ -1,0 +1,20 @@
+# Render's one-click setup of a Talos server (docs/server-templates.md): https://render.com/deploy?repo=<this repository>
+# Everything not named here, the server fills in itself at its first start: its address, its keys (kept on the disk).
+services:
+  - type: web
+    name: talos
+    runtime: image
+    image:
+      url: ghcr.io/treynortetik-creator/talos-relay:stable
+    plan: 0.5c-512mb # the smallest that can have a disk; the free plan has none and sleeps
+    numInstances: 1
+    healthCheckPath: /healthz
+    disk:
+      name: talos-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: JOIN_CODE # the code Talos shows on the Mac; the only thing Render asks for
+        sync: false

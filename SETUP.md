@@ -200,7 +200,7 @@ Everything here is a click in the Talos app on the Mac. (On Linux, or with `--no
 
 1. [YOU] Open Talos from the Applications folder in your home folder (in Finder: Go, Home, Applications). If the
    **Set up Talos** window opens, close it: it is for a Mac with no server yet, and steps 3 to 5 already made yours. (It asks for
-   an invite, and going on without one sets this Mac up without a server.)
+   an invite, and going on without one starts the server inside the app, not yours.)
 2. [YOU] Click the Talos icon in the menu bar, choose Settings… (the Mac's own settings open while there is no server yet), go to Setup and press **Use a folder I already have…**.
 3. [YOU] If Claude is not signed in, press **Sign in to Claude…** and finish in the browser. If the page shows a code, paste it
    into the box in that window.

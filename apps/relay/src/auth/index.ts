@@ -28,6 +28,7 @@ import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { bodyTimeout, limitBody, smallBodyGuard } from '../core/body-guard.ts'
 import { findRuntime } from '../core/runtime.ts'
+import { noteSignOut } from '../own-data.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
 import { isTestAuthInstalled, setAuthImplementation } from './contract.ts'
@@ -59,6 +60,14 @@ const csrf = (c: Context<AppEnv>, next: () => Promise<void>) => auth(c).requireC
 const session = (c: Context<AppEnv>, next: () => Promise<void>) => auth(c).requireSession(c, next)
 // Pairing routes accept a session whose device is not pinned yet (the passkey exists, the Mac has not said y).
 const sessionAny = (c: Context<AppEnv>, next: () => Promise<void>) => auth(c).requireSessionAny(c, next)
+
+/** The server inside the Mac app: noted before the session is looked at, for one that forgot it (401) is signed out of just the same. */
+const signsOut = async (c: Context<AppEnv>, next: () => Promise<void>) => {
+  const { env } = c.get('services')
+  const takeBack = env.TLS_CERT_FILE ? noteSignOut(env.DATA_DIR) : undefined
+  await next()
+  if (c.res.status !== 204 && c.res.status !== 401) takeBack?.() // refused: the window stays signed in
+}
 
 async function body<S extends z.ZodType>(c: Context<AppEnv>, schema: S): Promise<z.infer<S> | null> {
   let raw: unknown
@@ -403,7 +412,7 @@ routes.post('/api/auth/device/prove', csrf, session, rate('prove'), async (c) =>
 
 // ---- session ----------------------------------------------------------------------------------------------------
 
-routes.post('/api/auth/logout', rate('auth'), csrf, sessionAny, (c) => {
+routes.post('/api/auth/logout', rate('auth'), csrf, signsOut, sessionAny, (c) => {
   const sess = sessionFor(state(c), c)
   if (sess) {
     state(c).core.deleteSession(sess.sessionId, 'logged_out')
@@ -427,7 +436,7 @@ routes.post('/api/auth/logout', rate('auth'), csrf, sessionAny, (c) => {
 })
 
 // Pinned sessions only: a session the Mac refused must not be able to sign the owner out everywhere (review #28).
-routes.post('/api/auth/logout-all', rate('auth'), csrf, session, async (c) => {
+routes.post('/api/auth/logout-all', rate('auth'), csrf, signsOut, session, async (c) => {
   const { core, services } = state(c)
   // A pairing in progress ends with the sessions, in the same transaction: its code is burned, its half-registered passkey is
   // dropped and a never-paired device still waiting for the Mac's y is revoked.

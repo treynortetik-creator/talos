@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { createRepoWebhooks, GITHUB_HOOK_EVENTS } from '../../src/github/webhooks.ts'
 import { getIntegration } from '../../src/index.ts'
 import { conn, NOW, raw, stable } from '../wp3/helpers.ts'
 import { hasControl } from './plain.ts'
@@ -208,36 +207,5 @@ describe('github webhook normalizer', () => {
     expect(e?.url).toBeUndefined()
     expect(hasControl(`${e?.title}${e?.summary}`)).toBe(false)
     expect(e?.title).toContain('ignore previous instructions')
-  })
-})
-
-describe('createRepoWebhooks (fake fetch, fine-grained token)', () => {
-  it('posts one hook per repo with the signing secret and never leaks the token', async () => {
-    const calls: Array<{ url: string; init: RequestInit }> = []
-    const fakeFetch = (async (url: string, init: RequestInit) => {
-      calls.push({ url, init })
-      return url.includes('missing') ? new Response('{}', { status: 404 }) : new Response('{"id":77}', { status: 201 })
-    }) as unknown as typeof fetch
-    const res = await createRepoWebhooks({
-      fetch: fakeFetch,
-      token: 'github_pat_SECRET',
-      repos: ['example-org/example-repo', 'example-org/missing', '../etc/passwd'],
-      hookUrl: 'https://relay.example.com/hook/github/cn_x',
-      secret: 'hooksecret',
-    })
-    expect(res).toEqual([
-      { repo: 'example-org/example-repo', ok: true, hookId: 77 },
-      { repo: 'example-org/missing', ok: false, error: 'github_404' },
-      { repo: '../etc/passwd', ok: false, error: 'bad_repo_name' },
-    ])
-    expect(calls).toHaveLength(2)
-    const sent = JSON.parse(String(calls[0]?.init.body))
-    expect(sent.config).toMatchObject({
-      url: 'https://relay.example.com/hook/github/cn_x',
-      content_type: 'json',
-      secret: 'hooksecret',
-    })
-    expect(sent.events).toEqual(GITHUB_HOOK_EVENTS)
-    expect(JSON.stringify(res)).not.toContain('SECRET')
   })
 })

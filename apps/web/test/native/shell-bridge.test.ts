@@ -20,6 +20,7 @@ import { createDesktopPlatform } from '../../src/lib/native/adapters.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import { detectShell } from '../../src/lib/native/detect.ts'
 import { installShell, type Shell } from '../../src/lib/native/shell.ts'
+import { createMemoryStorage } from '../../src/lib/storage.ts'
 
 describe('attach', () => {
   const config = AgentConfig.parse(readyFixture.agent_config)
@@ -92,6 +93,18 @@ describe('attach', () => {
       expect(t.bridge.receive({ type: 'compose', thread_id: threadId, text: '   ' })).toBe(false)
       expect(t.sendMessage).toHaveBeenCalledTimes(1)
       expect(t.sendMessage).toHaveBeenCalledWith({ threadId, text: 'hello' })
+    })
+    it('words for the box are taken only once they lie in the stored draft, and are there once', async () => {
+      const t = setup(true)
+      const storage = createMemoryStorage()
+      const put = vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('storage write failed'))
+      attachShell(t.shell, t.client, { storage })
+      useSession.setState({ status: 'authed' })
+      const words = { type: 'compose', thread_id: threadId, text: 'half a line', draft: true }
+      expect(await t.bridge.receive(words)).toBe(false)
+      expect([await t.bridge.receive(words), await t.bridge.receive(words)]).toEqual([true, true])
+      expect(await storage.get('drafts', threadId)).toBe('half a line')
+      expect([put.mock.calls.length, t.sendMessage.mock.calls.length]).toEqual([2, 0])
     })
     it('compose answers true only after the message is signed and stored, and false when that fails', async () => {
       const t = setup(true)

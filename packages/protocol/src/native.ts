@@ -427,7 +427,16 @@ const base64Bytes = (max: number, what: string) =>
     }, `${what} is too big or not base64`)
 
 export const NativeNavigate = msg('navigate', { path: AppPath })
-export const NativeCompose = msg('compose', { thread_id: ThreadId, text: z.string().min(1).max(32_000) })
+/**
+ * `client_msg_id`: the id the message has already, so one that was sent before is never there twice. `draft`: words typed and not sent, for
+ * the thread's box; nothing is sent.
+ */
+export const NativeCompose = msg('compose', {
+  thread_id: ThreadId,
+  text: z.string().min(1).max(32_000),
+  client_msg_id: MsgId.optional(),
+  draft: z.literal(true).optional(),
+})
 /** The one-time setup code, as the shell read it from the link or the clipboard. */
 export const NativeEnrollCode = msg('enroll_code', {
   code: z

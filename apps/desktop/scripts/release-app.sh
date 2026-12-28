@@ -140,7 +140,21 @@ for tool in bun tmux; do
   [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the bundled $tool is signed by another team than the app"
   [ -s "$APP/Contents/Resources/licenses/$tool.txt" ] || die "the build has no licence text for the bundled $tool"
 done
+# The server's two database modules: codesign does not count programs in Resources as nested code, so each is asked by itself, as above.
+for arch in arm64 x64; do
+  T="$APP/Contents/Resources/server/node_modules/better-sqlite3/prebuilds/darwin-$arch.node"
+  [ -s "$T" ] || die "the build has no database module for $arch"
+  codesign --verify --strict "$T" || die "the database module for $arch does not verify"
+  TI="$(codesign -dv --verbose=4 "$T" 2>&1)"
+  printf '%s\n' "$TI" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the database module for $arch is not signed with the hardened runtime"
+  [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the database module for $arch is signed by another team than the app"
+done
 codesign -d --entitlements - --xml "$APP/Contents/Helpers/bun" 2>/dev/null | grep -q 'cs.allow-jit' || die "the bundled bun lacks its JIT entitlement (it would crash under the hardened runtime)"
+# The signed bun must really start, and load the server's database module: a new Mac runs its whole setup with it.
+(cd "$APP/Contents/Resources" && env -i PATH=/usr/bin:/bin "$APP/Contents/Helpers/bun" --no-env-file --no-install -e '
+  const fs = require("node:fs"), db = "./server/node_modules/better-sqlite3"
+  if (fs.existsSync(db)) { const D = require(fs.realpathSync(db)); new D(":memory:").prepare("select 1").get() }') \
+  || die "the bundled bun does not start, or cannot load the server's database module"
 /usr/bin/otool -L "$APP/Contents/Helpers/tmux" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)' && die "the bundled tmux depends on a library outside the system"
 # The signed tmux must really start (#1435: a build that printed its version still crashed on every start). Each slice this Mac can run is
 # asked on a private socket; a crash or a non-zero exit stops the release. An x86_64 slice with no Rosetta here cannot be asked: it says so.

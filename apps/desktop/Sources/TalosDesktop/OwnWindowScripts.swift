@@ -9,7 +9,8 @@ import WebKit
 enum OwnWindowScripts {
   static var world: WKContentWorld { WKContentWorld.world(name: "talos-own-window") }
 
-  /// Makes a new key under the web app's lock, writes the web app's record, returns only the public half.
+  /// Makes a new key under the web app's lock, writes the web app's record, returns only the public half. The web app's database has the
+  /// name it wrote down itself (`DB_AT` in its storage.ts), here and in `again`.
   static let key = #"""
     if (!(self.origin === origin && self === top)) return { refused: true }
     const write = async () => {
@@ -29,7 +30,7 @@ enum OwnWindowScripts {
       const deviceId = 'd_' + id.slice(0, 20)
       const record = { privateKey: pair.privateKey, publicKey: pair.publicKey, publicJwk, deviceId }
       const db = await new Promise((resolve, reject) => {
-        const open = indexedDB.open('talos-app', 2)
+        const open = indexedDB.open(localStorage.getItem('talos-app:db') || 'talos-app', 2)
         open.onupgradeneeded = () => {
           for (const name of ['keys', 'outbox', 'blobs', 'cache', 'drafts', 'schedules'])
             if (!open.result.objectStoreNames.contains(name)) open.result.createObjectStore(name)
@@ -58,6 +59,36 @@ enum OwnWindowScripts {
     }
     """#
 
+  /// The key the window has, for the one device this Mac trusts already: it signs, and nothing is written. No such key: no answer.
+  static let again = #"""
+    if (!(self.origin === origin && self === top)) return { refused: true }
+    try {
+      const db = await new Promise((resolve, reject) => {
+        const open = indexedDB.open(localStorage.getItem('talos-app:db') || 'talos-app', 2)
+        open.onupgradeneeded = () => open.transaction.abort()
+        open.onsuccess = () => resolve(open.result)
+        open.onerror = () => reject(open.error)
+      })
+      let key
+      try {
+        key = await new Promise((resolve, reject) => {
+          const get = db.transaction('keys').objectStore('keys').get('device')
+          get.onsuccess = () => resolve(get.result)
+          get.onerror = () => reject(get.error)
+        })
+      } finally {
+        db.close()
+      }
+      if (!key || key.deviceId !== id) return { gaveUp: 'NoKey' }
+      const text = ['talos-device-proof/v1', nonce, code, id].join('\n')
+      const raw = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, new TextEncoder().encode(text))
+      const sig = btoa(String.fromCharCode(...new Uint8Array(raw))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+      return { publicJwk: { x: key.publicJwk.x, y: key.publicJwk.y }, deviceId: id, sig }
+    } catch (e) {
+      return { gaveUp: String((e && e.name) || 'unknown') }
+    }
+    """#
+
   /// The two requests, in order. Only the status numbers come back.
   static let post = #"""
     if (!(self.origin === origin && self === top)) return { refused: true }
@@ -80,14 +111,16 @@ enum OwnWindowScripts {
     return { pinned: me.device_pinned === true, id: typeof me.device_id === 'string' ? me.device_id : '' }
     """#
 
-  nonisolated static func keyEvent(_ value: Any?) -> OwnWindowAttempt.Event {
+  nonisolated static func keyEvent(_ value: Any?, was: String? = nil) -> OwnWindowAttempt.Event {
     if let why = (value as? [String: Any])?["gaveUp"] as? String {
       PlainFailure.log("own window", "key: \(why.filter(\.isLetter).prefix(40))")  // the error's kind, never its text
     }
     guard let d = value as? [String: Any], let jwk = d["publicJwk"] as? [String: Any], let x = jwk["x"] as? String,
       let y = jwk["y"] as? String, let id = d["deviceId"] as? String
     else { return .keyAnswer(nil) }
-    return .keyAnswer(OwnWindowKey(x: x, y: y, deviceId: id))
+    var key = OwnWindowKey(x: x, y: y, deviceId: id, sig: d["sig"] as? String)
+    key?.was = was
+    return .keyAnswer(key)
   }
 
   nonisolated static func postEvent(_ value: Any?) -> OwnWindowAttempt.Event {

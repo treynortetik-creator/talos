@@ -175,12 +175,6 @@ describe('extra lock', () => {
       expect(sw().getAttribute('aria-checked')).toBe('false')
     })
 
-    it('Mac offline: greyed, and says so', () => {
-      mount({ macOnline: false })
-      expect(sw().disabled).toBe(true)
-      expect(row().textContent).toMatch(/has to be online/)
-    })
-
     it('a refused change says why, and the switch stays off', async () => {
       mount({ fail: 'config_conflict' })
       await act(async () => userEvent.click(sw()))

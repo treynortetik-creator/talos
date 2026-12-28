@@ -12,6 +12,7 @@ import {
   SWITCH_NAMES,
 } from '@talos-app/protocol'
 import { shareSheetAvailable } from '../../lib/nativeShare.ts'
+import { onOwnServer } from '../../lib/ownServer.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
 import { hasSeasonalArt } from '../../ui/mascotClips.ts'
 import { HELP_PATH } from '../help/path.ts'
@@ -86,7 +87,12 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['master', SWITCH_NAMES['notifications.master'], 'push alerts mute silence turn off'],
     ['quiet-on', 'Quiet hours', 'sleep night do not disturb mute silence schedule start end'],
     ['names', 'Show thread names', 'notifications push preview privacy lock screen'],
-    ['message-text', 'Show message text in browser notifications', 'push preview privacy lock screen words'],
+    [
+      'message-text',
+      'Show message text in browser notifications',
+      'push preview privacy lock screen words',
+      { offered: () => !onOwnServer() },
+    ],
     ['push-device', 'Push on this device', 'notifications browser test turn on off', { needs: 'browser' }],
     ['mac-banners', 'Banners on this Mac', 'notifications alerts permission', { needs: 'macApp' }],
     ['iphone-push', 'iPhone notifications', 'push message text preview privacy test turn on off', { needs: 'iphone' }],
@@ -162,7 +168,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   ],
   health: [
     'status health online offline server problem slow',
-    ['send-test-alert', 'Send test alert', 'notification check try'],
+    ['send-test-alert', 'Send test alert', 'notification check try', { offered: () => !onOwnServer() }],
     ['copy-diagnostics', 'Copy diagnostics', 'version status support'],
   ],
   report: [

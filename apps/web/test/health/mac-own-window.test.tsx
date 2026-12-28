@@ -1,5 +1,5 @@
 // In the Mac app's own window the owner sits at the Mac: "Your Mac is offline" is false there (#1875). It says what is known: macOS
-// reports no network, only the server can't be reached, or only the agent's link is down. A phone or a browser keeps its words.
+// reports no network, only the server can't be reached, or only the agent's link is down.
 // The outages run the real socket client with its real keepalive and the real waits of lib/linkShown.ts, because which banner an
 // outage reaches is decided there: a store pinned to "online" never sees it.
 import { act, cleanup, render, screen } from '@testing-library/react'
@@ -7,21 +7,18 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Banners } from '../../src/features/threads/Banners.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
 
-const shell = vi.hoisted(() => ({ on: true }))
 vi.mock('../../src/lib/native/shell.ts', async (original) => ({
   ...(await original<typeof import('../../src/lib/native/shell.ts')>()),
-  getShell: () => (shell.on ? { kind: 'desktop' } : null),
+  getShell: () => ({ kind: 'desktop' }),
 }))
 
 beforeEach(() => {
-  shell.on = true
   resetLinkShownForTests()
   localStorage.setItem('talos.host', 'mac')
 })
@@ -145,38 +142,4 @@ describe('an outage, with the real client and the real waits', () => {
     expect(page()).toContain(IF_DOWN)
     expect(page()).toMatch(/Your messages wait on the server for up to 7 days\./)
   })
-})
-
-function mount(state: Record<string, unknown>, lastSeen: string | null, ui = <Banners />, networkOffline = false) {
-  const client = createFakeClient()
-  const meta = createMetaStore()
-  meta.setState({ networkOffline })
-  client.store.setState((s) => ({
-    connection: 'online',
-    presence: { ...s.presence, bridge_online: false, last_seen: lastSeen },
-    ...state,
-  }))
-  render(
-    <MemoryRouter>
-      <MetaProvider store={meta}>
-        <ClientProvider client={client}>{ui}</ClientProvider>
-      </MetaProvider>
-    </MemoryRouter>,
-  )
-}
-const stubStatus = (status: unknown) =>
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => (status === null ? new Response('nope', { status: 500 }) : new Response(JSON.stringify(status)))),
-  )
-
-it("a phone or a browser keeps today's words for the Mac", () => {
-  shell.on = false
-  stubStatus(null)
-  mount({}, ago(30_000))
-  expect(page()).toMatch(/Your Mac is offline\. Last seen .* ago\./)
-  more()
-  expect(page()).toContain('Its connection to the server just dropped.')
-  expect(page()).toMatch(/Your messages wait on the server for up to 7 days\./)
-  expect(page()).not.toMatch(/internet/)
 })

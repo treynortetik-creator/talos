@@ -31,6 +31,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { getSession, preflightBridgeHttp, requireCsrf, requireSession, verifyBridgeHttp } from '../auth/contract.ts'
 import { RateLimiter } from '../auth/limits.ts'
+import { forwardedHeaders } from '../client-ip.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import {
   BODY_TOO_LARGE,
@@ -350,7 +351,7 @@ const authed = new WeakMap<Request, ShareTokenT>()
 export function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
   return clientIp(
-    { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') },
+    forwardedHeaders((n) => c.req.header(n), c.get('services').env),
     incoming?.socket?.remoteAddress,
     c.get('services').env.TRUST_PROXY_HOPS,
     c.get('services').env.IGNORE_X_REAL_IP,

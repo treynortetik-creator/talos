@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto'
 import { ConnId, PeerName } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
+import { movedWindow } from '../own-server-files.ts'
 import { hiddenByDamage, type InboundPeer, readInboundList } from './records.ts'
 
 const KEY = 'peer_changes_seen'
@@ -230,6 +231,9 @@ async function look(ctx: BridgeContext, post: (text: string) => Promise<unknown>
         },
       })
   const still = new Set(now.devices.map((d) => d.id))
+  // Talos's own window follows its server to another port: nobody was removed
+  const moved = movedWindow(ctx.env.home)?.id
+  cur.devices = cur.devices.filter((d) => d.id !== moved)
   for (const d of cur.devices)
     if (!still.has(d.id))
       rows.push({

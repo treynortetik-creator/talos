@@ -295,6 +295,8 @@ export class FakeRelay {
   heldOff = 0
   /** While true, acks to apps are recorded in `frames` but never sent: the relay stored the frame, the link died first. */
   swallowAcks = false
+  /** Once set, every `ready` to the bridge says so: this relay lost its data, or an earlier copy was put back. */
+  wentBack?: { from_seq: number; to_seq: number }
   /** While set, an `inbox.update` from an app is answered with this error code and is neither stored nor passed on. */
   inboxError: string | null = null
   /**
@@ -469,6 +471,7 @@ export class FakeRelay {
             'to_bridge',
             this.ready({
               features: bridgeReadyFeatures(this.opts, this.bridgeFeatures),
+              ...(this.wentBack ? { went_back: this.wentBack } : {}),
             }),
           )
           this.broadcastPresence()

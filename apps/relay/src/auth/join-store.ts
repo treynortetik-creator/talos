@@ -33,12 +33,18 @@ export function revokeOtherJoinCodes(db: Database.Database, currentCode: string 
 }
 
 /**
- * Stores the hash of `code`. It ends at `expiresAt` when given (never later than seven days from now), else seven days from now.
+ * Stores the hash of `code`. It ends at `expiresAt` when given (never later than `ttlMs` from now), else `ttlMs` from now.
  * A code whose end is already past is stored all the same, so it answers `expired` (not `invalid`) and a wiped data folder cannot
  * bring it back to life. A code already stored keeps its first expiry (a restart changes nothing).
  */
-export function seedJoinCode(db: Database.Database, code: string, now: number, expiresAt?: number): void {
-  const end = Math.min(expiresAt ?? Number.POSITIVE_INFINITY, now + JOIN_CODE_TTL_MS)
+export function seedJoinCode(
+  db: Database.Database,
+  code: string,
+  now: number,
+  expiresAt?: number,
+  ttlMs = JOIN_CODE_TTL_MS,
+): void {
+  const end = Math.min(expiresAt ?? Number.POSITIVE_INFINITY, now + ttlMs)
   db.prepare('insert or ignore into auth_join_codes (code_hash, expires_at) values (?, ?)').run(sha256(code), end)
 }
 

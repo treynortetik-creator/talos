@@ -304,7 +304,7 @@ export const FOREIGN_HELPER_LINE = 'The background helper belongs to another Tal
  * signed with the app, so only with it does macOS say Talos (#1388). Undefined when the app has none, it does not run or is too old, or the
  * app itself lies where launchd cannot read it or will not find it again (a privacy folder, macOS's own temporary place for a new download).
  */
-function appBun(bundle: string | undefined, userHome: string): string | undefined {
+export function appBun(bundle: string | undefined, userHome: string): string | undefined {
   const app = validAppPath(bundle)
   if (!app || app.includes('/AppTranslocation/')) return undefined
   const bun = join(app, 'Contents/Helpers/bun')

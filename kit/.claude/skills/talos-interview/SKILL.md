@@ -93,8 +93,8 @@ stuck where nobody looks. So:
 
 Right after "off their plate" is saved, offer one, in the words of `SETUP-INTERVIEW.md`. If their wish is something to do now, do it
 first. On "Yes", call `schedule_propose` with this chat as `thread_id` and `result_thread_id`, a short plain `name`, and a `prompt`
-that only writes them the reminder. With it say one line: "Tap "Save reminder" on the card, then it's set." Where Talos has no server, a
-small window on the Mac asks instead of a card, and the tool's answer gives you the line for it. Say that it is set only when
+that only writes them the reminder. With it say one line: "Tap "Save reminder" on the card, then it's set." Where the tool's
+answer says that a small window on the Mac asks instead of a card, say the line it gives you. Say that it is set only when
 the tool or the tap says so. "Another time": ask "When?", with only `Stop here`, then propose that. Then:
 
 - Save it: `answer --wave 3` with `Reminder: Mondays at 8, the flower order`, or `Reminder: no`. An interview that stopped with wave 3
@@ -133,7 +133,8 @@ to go on." instead, without buttons.
   tapped "Stop here".
 - They chose "Both" at "How do you want to start?": after "Looks right" send one more message, "Now your project.", with the single
   choice `Start a project`. The button opens the screen for it: post nothing more then, and ask nothing about the project here.
-  Without a server there is no such screen: send "Now your project. What is it?" without the button, and work on it here.
+  Only if the note from Talos's setup said that this chat is all they have, there is no such screen: send "Now your project. What is it?"
+  without the button, and work on it here. A Talos that no phone reaches yet still has the screen.
 
 "Go on" starts waves 5 to 8, asked the same way, also when setup is done (no `start` needed). Offer them no other time.
 

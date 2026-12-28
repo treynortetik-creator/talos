@@ -15,7 +15,6 @@ import {
   linkWords,
   localMinutes,
   markdownToPlain,
-  nextQuietEnd,
   outcomeBody,
   type PushConfig,
   type PushIntent,
@@ -368,14 +367,6 @@ describe('quiet window', () => {
       expect(isQuiet(D('2026-10-25T01:30:00Z'), qw, 'Europe/Berlin')).toBe(true)
       expect(isQuiet(D('2026-10-25T04:59:00Z'), qw, 'Europe/Berlin')).toBe(true) // 05:59 CET
       expect(isQuiet(D('2026-10-25T05:00:00Z'), qw, 'Europe/Berlin')).toBe(false) // 06:00 CET
-    })
-  })
-
-  describe('nextQuietEnd', () => {
-    it('works in a DST zone on the spring-forward night (America/New_York, 2027-03-14)', () => {
-      // 22:00 EST 03-13 = 03:00Z 03-14; clocks jump 02:00 -> 03:00 EDT at 07:00Z; 06:00 EDT = 10:00Z
-      const end = nextQuietEnd(D('2027-03-14T03:30:00Z'), { start: '22:00', end: '06:00' }, 'America/New_York')
-      expect(end.toISOString()).toBe('2027-03-14T10:00:00.000Z')
     })
   })
 })

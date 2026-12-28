@@ -25,6 +25,7 @@ extension SupervisorController {
       f.notConnected = ConnectOffer.show(page: web.pageState, devicePinned: web.devicePinned)
       f.serverUnreachable = f.serverUnreachable || web.pageState == .unreachable || coordinator.relayChecks.unreachable
       f.phoneCut = coordinator.bridge.map { $0 != .healthy } ?? false
+      f.thisMacOnly = web.onOwnServer
       f.checking = coordinator.bridge == nil || coordinator.relayOK == nil
     }
 

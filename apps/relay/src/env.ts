@@ -17,6 +17,12 @@ const base = z.object({
   PORT: int(8080, 1, 65535),
   /** Holds relay.sqlite and media/. Railway volume mounts at /data. */
   DATA_DIR: z.string().min(1).default('./data'),
+  /**
+   * The Mac app's own server on this Mac (talos-app own-server): a certificate and its key (PEM files), and the relay answers https
+   * itself. The window and the bridge accept only this certificate. Unset: plain http behind a proxy that does https.
+   */
+  TLS_CERT_FILE: z.string().min(1).optional(),
+  TLS_KEY_FILE: z.string().min(1).optional(),
   /** https://<host>. Every cookie, CSRF and WebSocket origin check compares against this. */
   PUBLIC_ORIGIN: z
     .string()
@@ -36,7 +42,10 @@ const base = z.object({
    */
   JOIN_CODE: z
     .string()
-    .regex(/^[A-Za-z0-9_-]{16,128}$/)
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{16,128}$/, {
+      message: 'is not a code from Talos. Copy the whole code in Talos and paste it again',
+    })
     .optional(),
   /**
    * When JOIN_CODE stops working: `2026-12-09T10:00:00.000Z` (`talos-app relay invite` prints it, seven days after it made the
@@ -61,7 +70,8 @@ const base = z.object({
   BRIDGE_PUBKEY_FORCE: flag01,
   /** 32 random bytes, base64 (`openssl rand -base64 32`). AES-256-GCM key for data at rest. */
   DATA_KEY: z.string().refine((v) => /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(v) && atob(v).length === 32, {
-    message: 'DATA_KEY must be 32 random bytes, base64',
+    message:
+      'must be 32 random bytes in base64 (44 characters, "=" at the end), and this value is not. On a new server take it out: the server then makes its own',
   }),
   VAPID_PUBLIC_KEY: z.string().min(1).optional(),
   VAPID_PRIVATE_KEY: z.string().min(1).optional(),
@@ -107,6 +117,8 @@ const base = z.object({
    * which appends to X-Forwarded-For but passes a client's own X-Real-IP through. Default 0: Railway's edge sets X-Real-IP.
    */
   IGNORE_X_REAL_IP: flag01,
+  /** The header the host's edge puts the visitor's address in, instead of X-Real-IP. Set by itself on Render (own-setup.ts). */
+  CLIENT_IP_HEADER: z.enum(['x-real-ip', 'cf-connecting-ip']).default('x-real-ip'),
   /**
    * 1 = a sign-in that names a device must always carry that device's proof. Default 0: a device that has never signed a
    * proof (an older web build) still signs in without one until its first proven sign-in, after which a proof is required.
@@ -205,6 +217,8 @@ export const RelayEnvSchema = base.superRefine((env, ctx) => {
       path: ['JOIN_CODE_EXPIRES_AT'],
       message: 'required with JOIN_CODE (talos-app relay invite prints both)',
     })
+  if (!env.TLS_CERT_FILE !== !env.TLS_KEY_FILE)
+    ctx.addIssue({ code: 'custom', path: ['TLS_CERT_FILE'], message: 'goes with TLS_KEY_FILE: set both or neither' })
   const origin = new URL(env.PUBLIC_ORIGIN)
   if (env.NODE_ENV === 'production') {
     if (origin.protocol !== 'https:')
@@ -224,6 +238,8 @@ export const RelayEnvSchema = base.superRefine((env, ctx) => {
 export type RelayEnv = z.infer<typeof RelayEnvSchema> & {
   /** VOLUME_SOFT_CAP_MB was set by hand (its default is no limit the owner asked for). */
   VOLUME_SOFT_CAP_SET: boolean
+  /** The file with the keys this relay made for itself (own-setup.ts). Unset: its keys were set by hand. */
+  OWN_FILE?: string
 }
 
 /** Parses and validates the environment. Throws a readable error listing every bad variable. */

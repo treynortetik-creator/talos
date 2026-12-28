@@ -132,6 +132,7 @@ struct AgentCopyCard: View {
       } else {
         caption(AgentCopy.what)
       }
+      if WebController.shared.onOwnServer { caption(AgentCopy.notInOwnServer) }
     }
   }
 

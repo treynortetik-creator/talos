@@ -153,6 +153,16 @@
       "removeBy": null
     },
     {
+      "name": "TALOS_APP_OWN_SERVER",
+      "surface": "mac",
+      "default": "on",
+      "readers": ["apps/desktop/Sources/TalosDesktopCore/OwnServerPin.swift", "apps/bridge/src/own-server-files.ts"],
+      "legacy": "on unless 0, by the owner's decision (2026-12-27): the emergency switch for the server inside the Mac app, one line in bridge.env. 0 gives a Mac without a server its chat window back; a test of it is in apps/bridge/test/own-server.test.ts",
+      "owner": "desktop",
+      "added": "2026-12-27",
+      "removeBy": null
+    },
+    {
       "name": "TALOS_SELFTEST_FORCE_FAIL",
       "surface": "mac",
       "default": "off",

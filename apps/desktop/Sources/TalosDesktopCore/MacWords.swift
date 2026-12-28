@@ -69,6 +69,8 @@ public enum MacWords {
   public static let removeTitle = "Remove Talos from this Mac?"
   public static let removeBody =
     "Your agent, its threads and its schedules stop. Nothing of Talos starts anymore when you log in.\n\nYour agent's folder, notes, messages and schedules stay on this Mac."
+  /// Added to `removeBody` when the Talos server inside this app runs here.
+  public static let removeOwnServer = "The Talos server on this Mac stops too."
   public static let removeButton = "Remove Talos"
   public static let removeRunning = "Removing Talos\u{2026} This can take a minute."
   public static let removedTitle = "Now drag Talos to the Trash"
@@ -111,7 +113,7 @@ public enum MacWords {
 
   /// Accounts, while no Talos server is joined, next to the "Join a server..." button (#2347).
   public static let phoneNeedsServer =
-    "This Mac hasn't joined a Talos server yet, and your phone needs one. Join with an invite link, or, if you run your own server, add its address in " + path(tabSetup) + "."
+    "Your phone needs a Talos server on the internet. Press Use Talos on your phone for one of your own, or join with an invite link."
 
   // MARK: Setup only (technical words allowed here)
 
@@ -144,7 +146,7 @@ public enum MacWords {
       MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabAccounts, tabPermissions, tabGeneral, tabSetup,
       SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
       SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
-      startAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, removeTitle, removeBody, removeButton, removeRunning, removedTitle, removedBody, removedMovedBody, removedShowRest, removedButton, removeFailedTitle, removeFailedBody, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
+      startAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, removeTitle, removeBody, removeOwnServer, removeButton, removeRunning, removedTitle, removedBody, removedMovedBody, removedShowRest, removedButton, removeFailedTitle, removeFailedBody, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
       threadAgentsTab, threadAgentsEmpty, quickMessage, ComposeGate.notSetUp.line, ComposeGate.notSetUp.button, ComposeGate.noServer.line, ComposeGate.noServer.button, ComposeGate.connecting.line, ComposeGate.signedOut.line, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServer,
       quitHoldHint, quitTwiceHint, quitLetGoHint, MacSettingKey.quitShortcut.title,
       MacSettingsText.quitShortcutChoice(.hold), MacSettingsText.quitShortcutChoice(.twice), MacSettingsText.quitShortcutChoice(.once),
@@ -153,7 +155,7 @@ public enum MacWords {
       MacSettingsText.changesApply, MacSettingsText.restartNow,
       SupervisorNotice.blocked, SupervisorNotice.restarted, SupervisorNotice.stoppedRestarting,
       SupervisorNotice.startStalledLine(agentName: nil, waited: 120), SupervisorNotice.resumeFailedLine(agentName: nil), SupervisorNotice.couldNotStartLine(agentName: nil), OnboardingText.firstStartStalled,
-      SupervisorNotice.bridgeNotLive(nil), SupervisorNotice.relayUnreachable(), SupervisorNotice.relayUnreachable(takenOver: true),
+      SupervisorNotice.bridgeNotLive(nil), SupervisorNotice.relayUnreachable(), SupervisorNotice.relayUnreachable(takenOver: true), SupervisorNotice.relayUnreachable(thisMacOnly: true),
       HelpPage.askTitle, HelpPage.askBody, HelpPage.askButton, schedulesFailedAlone, OnboardingText.firstStartBlocked, OnboardingText.firstStartFolderBusy, OnboardingText.firstStartEarlierSession, BlockedText.folderAgentLine(runsIn: "a background window named \u{201C}x\u{201D}", startedAgain: true), BlockedText.strangeSessionLine(folder: "/x"), BlockedText.folderUnknownLine, BlockedText.alsoOpenLine, BlockedText.telegramHolderLine(pid: 1, command: "bun"), OnboardingText.firstStartTelegramBusy, AgentFolderHooks.line([StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: "x", missing: "the program at /x/bun")]),
       AutoUpdate.relayBehindLine,
       GuardsRefresh.notUpdatedLine, GuardsRefresh.mainHookGoneLine, GuardsRefresh.threadHookGoneLine("Trip"), SignInHelp.noCode,

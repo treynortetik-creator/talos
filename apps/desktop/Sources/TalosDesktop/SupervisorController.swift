@@ -229,6 +229,7 @@ final class SupervisorController: ObservableObject {
       workers?.startTicking()
       startAutoUpdater()
       startSuperviseAgent()
+      OwnServerHost.shared.start(model: self)
       SchedulesAgain.askIfDue(config: cfg, home: SuperviseAgent.expandedHome(Self.talosHome(cfg: cfg, env: launchEnv), userHome: NSHomeDirectory()))
       let relaunch = RelaunchWatchdog.isRelaunch(CommandLine.arguments)
       Task { @MainActor [weak self] in await self?.startSdkMainAfterQuitStop(relaunch: relaunch) }
@@ -590,7 +591,7 @@ final class SupervisorController: ObservableObject {
     case .startStalled: return "Claude has not finished starting; choose \(MacWords.restartMyAgent) to try again"
     case .bridgeNotLive(let why): return SupervisorNotice.bridgeNotLive(why)
     case .relayUnreachable(_, let trouble, takenOver: let over):
-      return SupervisorNotice.relayUnreachable(trouble: trouble, takenOver: over)
+      return SupervisorNotice.relayUnreachable(trouble: trouble, takenOver: over, thisMacOnly: WebController.shared.onOwnServer)
     case .notReading: return SupervisorNotice.mainNotReading
     case .stalled(let at, let did): return SupervisorNotice.mainStalled(since: at, did: did)
     }

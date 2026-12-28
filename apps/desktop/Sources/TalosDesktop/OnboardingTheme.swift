@@ -134,6 +134,7 @@ struct LinkStyle: ButtonStyle {
 /// The mock's frame: a 40 pt title strip, the three-step bar when the screen has one, the content, and the footer.
 struct OBFrame<Content: View, Footer: View>: View {
   var flow: OnboardingFlow?
+  var title = OnboardingCopy.windowTitle
   var size = CGSize(width: OB.width, height: OB.height)
   var footerAlignment: HorizontalAlignment = .trailing
   @ViewBuilder var content: Content
@@ -141,7 +142,7 @@ struct OBFrame<Content: View, Footer: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Text(OnboardingCopy.windowTitle).font(OB.body(13)).foregroundStyle(OB.muted)
+      Text(title).font(OB.body(13)).foregroundStyle(OB.muted)
         .frame(maxWidth: .infinity).frame(height: 40)
         .background(OB.paper).overlay(alignment: .bottom) { OB.line.frame(height: 1) }
       if let flow, let n = flow.stepNumber {

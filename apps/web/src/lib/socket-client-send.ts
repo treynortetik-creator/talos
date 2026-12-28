@@ -72,6 +72,7 @@ export function createClientSend(
       runWhere,
       requireLive,
       aboutCard,
+      sameId,
     }) {
       // Checked before anything is stored: a retry of a message the protocol can never accept would fail forever.
       if (text.length > MAX_MESSAGE_CHARS)
@@ -81,7 +82,9 @@ export function createClientSend(
         )
       if (requireLive && !(store.getState().devicePinned && c.canSend()))
         throw new NotSentError('mac_offline', "You're offline.")
-      const clientMsgId = aboutCard ? askAgainMessageId(aboutCard) : newId('m')
+      const clientMsgId = sameId ?? (aboutCard ? askAgainMessageId(aboutCard) : newId('m'))
+      if (sameId && c.rowsOf(store.getState().messages, threadId).some((m) => m.id === sameId))
+        return { clientMsgId, state: c.outbox.some((e) => e.clientMsgId === sameId) ? 'queued' : 'sent' }
       const owned = attachments.map(c.ownerAttachment)
       c.upsertMessage({
         id: clientMsgId,

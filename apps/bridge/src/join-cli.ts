@@ -3,6 +3,9 @@
 //
 // `talos-app join --ask --host <h> [--name <n>]` needs no invite: a connected device of the owner lets this Mac in (new-mac-ask.ts).
 //
+// `--own` with `--link -`: the person set this server up at a host (the app's page "Use Talos on your phone"). The text is its address, the
+// code is the one `talos-app own-server code` keeps, and the server is looked at before it is sent that code.
+//
 // What it guarantees, because an invite comes from someone else:
 // - A computer that already works with another server is never repointed without `--replace` (the app passes it after the owner
 //   says yes). The refusal comes BEFORE anything is written (not even a lock) and before the new server is contacted:
@@ -27,6 +30,8 @@ import {
   isDevInvite,
   JOIN_CODE_RE,
   parseInvite,
+  RELAY_DESCRIPTOR_PATH,
+  RelayDescriptorRead,
   signJoinMarker,
   verifyJoinMarker,
 } from '@talos-app/protocol'
@@ -39,7 +44,7 @@ import { joinRequestBody, refusalWhy } from './join-replace.ts'
 import { type RestartAsk, type RestartDep, restartNote, withRestart } from './join-restart.ts'
 import { restorableKey } from './join-saved-key.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
-import { JOIN_WHY } from './join-text.ts'
+import { JOIN_WHY, OWN_SERVER_WHY, OWN_WHY } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import {
   ensureKeyDirAt,
@@ -54,6 +59,7 @@ import {
 import { blockedWhy, networkFetch, timeLimit } from './mac-network.ts'
 import { forgetMovedAway } from './moved-away.ts'
 import { askToTakeOver, type NewMacAsk, trustConnected } from './new-mac-ask.ts'
+import { ownServerPaths } from './own-server-files.ts'
 import { preInviteRelease } from './relay/invite-cli.ts'
 import { RelayHttp } from './relay-http.ts'
 
@@ -73,6 +79,8 @@ export type JoinCliDeps = {
   fromAgent?: boolean
   /** True when the environment allows a plain-http or loopback server (a developer's own relay, the tests): TALOS_APP_JOIN_DEV=1. */
   devAllowed?: boolean
+  /** This Mac works with the server inside its own app (own-server.ts): leaving that one is no change of servers to ask about. */
+  leavesOwn?: boolean
 } & RestartDep
 
 const REQUEST_MS = 20_000
@@ -592,7 +600,8 @@ export async function joinServer(
   // Decided first, before anything is written (not even a lock) and before the new server is contacted at all: an invite must never
   // repoint a computer that works (whoever sent it could answer ok and take the relay address). The same host (a retry) goes on.
   const before = hostOf(env.relayUrl)
-  if (before !== undefined && before !== invite.host && !replace) return needReplace(before)
+  const asks = !replace && !deps.leavesOwn
+  if (before !== undefined && before !== invite.host && asks) return needReplace(before)
   let lock: Lock | null
   try {
     lock = takeLock(p)
@@ -620,7 +629,7 @@ export async function joinServer(
       return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
-    if (leaving && !replace) return needReplace(current)
+    if (leaving && (asks || (!replace && current !== before))) return needReplace(current)
     // a request takes the place of whatever key the server trusts, as --replace does: always a new key, and nothing to undo afterwards
     const at = { leaving, current, marker, replace: replace || invite.ask !== undefined }
     return await withRestart(p, deps, () => joinLocked(p, invite, deps, detail, lock, at))
@@ -941,10 +950,39 @@ export async function discardUnfinished(
   }
 }
 
+// ---- a server the person set up ---------------------------------------------------------------------------------------------
+
+/** Why the server at `origin` is not to be given the code, or undefined: it answers, it is Talos, and that is its own address. */
+async function notReady(origin: string, fetchFn: typeof fetch): Promise<string | undefined> {
+  let res: Response
+  try {
+    res = await fetchFn(`${origin}${RELAY_DESCRIPTOR_PATH}`, { redirect: 'manual', signal: timeLimit(REQUEST_MS) })
+  } catch {
+    return OWN_SERVER_WHY.silent
+  }
+  if (res.status >= 500) return OWN_SERVER_WHY.silent // a host's own page while the server starts
+  const d = RelayDescriptorRead.safeParse(res.status === 200 ? await readJsonCapped(res).catch(() => null) : null)
+  return d.success ? undefined : OWN_SERVER_WHY.other
+}
+
+async function joinOwn(env: BridgeEnv, text: string, deps: JoinCliDeps, detail: (line: string) => void, dev: boolean) {
+  const at = parseInvite(text)
+  if (!at || (isDevInvite(at) && !dev)) return { ok: false, why: OWN_SERVER_WHY.noAddress } as const
+  const kept = ownServerPaths(env.home).code
+  const code = at.code ?? (existsSync(kept) ? readFileSync(kept, 'utf8').trim() : '')
+  if (!JOIN_CODE_RE.test(code)) return { ok: false, why: OWN_SERVER_WHY.code } as const
+  const no = await notReady(at.origin, deps.fetch ?? networkFetch)
+  if (no) return { ok: false, why: no } as const
+  const r = await joinServer(env, { origin: at.origin, host: at.host, code }, deps, detail, true)
+  // only a join uses the code up: a wrong address may answer anything. The person makes a new one (`own-server new-code`)
+  if (r.ok) removeFile(kept)
+  return r.ok ? r : { ...r, why: OWN_WHY[r.why] ?? r.why }
+}
+
 // ---- the command ---------------------------------------------------------------------------------------------------------
 
 const USAGE =
-  'usage: talos-app join --link <invite text, or - to read it from stdin> [--replace] [--dev] [--json] | --host <host> --code <code> [--replace] [--dev] [--json] | --ask --host <host> [--name <name>] [--replace] [--dev] [--json] | --undo [--json] | --discard-unfinished [--json]'
+  'usage: talos-app join --link <invite text, or - to read it from stdin> [--replace] [--own] [--dev] [--json] | --host <host> --code <code> [--replace] [--dev] [--json] | --ask --host <host> [--name <name>] [--replace] [--dev] [--json] | --undo [--json] | --discard-unfinished [--json]'
 
 export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: JoinCliDeps): Promise<number> {
   const wantJson = args.includes('--json')
@@ -954,6 +992,7 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
     code?: string
     json?: boolean
     replace?: boolean
+    own?: boolean
     dev?: boolean
     undo?: boolean
     'discard-unfinished'?: boolean
@@ -969,6 +1008,7 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
         code: { type: 'string' },
         json: { type: 'boolean' },
         replace: { type: 'boolean' },
+        own: { type: 'boolean' },
         dev: { type: 'boolean' },
         undo: { type: 'boolean' },
         'discard-unfinished': { type: 'boolean' },
@@ -1043,6 +1083,10 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
       throw e
     }
   }
+  if (values.own)
+    return finish(
+      await joinOwn(env, link ?? '', deps, (l) => io.err(l), values.dev === true || deps.devAllowed === true),
+    )
   const invite = inviteFrom({ ...values, ...(link !== undefined ? { link } : {}) })
   if (!invite) return finish({ ok: false, why: JOIN_WHY.notInvite })
   // plain http and loopback servers are a developer's own relay: not a thing a person's invite means

@@ -10,7 +10,9 @@ import { pairCodeArrived } from '../../lib/native/newPairCode.ts'
 import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
 import { openPath } from '../../lib/openPath.ts'
+import type { Storage } from '../../lib/storage.ts'
 import { useSession } from '../auth/session.ts'
+import { keepCarried } from '../composer/composerStore.ts'
 import { takeMacAgentNow } from '../settings/thismac/agentNow.ts'
 import { macSettingsHere } from '../settings/thismac/available.ts'
 import { takeMacResult, takeMacSettings } from '../settings/thismac/store.ts'
@@ -50,7 +52,8 @@ export function shellThreadName(raw: string): string {
 }
 
 type Nav = (path: string) => void
-export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav; goto?: (url: string) => void } = {}) {
+type Opts = { nav?: Nav; goto?: (url: string) => void; storage?: Storage }
+export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) {
   const { bridge } = shell
   const nav = opts.nav ?? openPath
   const goto = opts.goto ?? ((url) => location.assign(url))
@@ -76,7 +79,12 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
       if (!signedIn()) throw new Error('not signed in')
       const text = m.text.trim()
       if (!text) throw new Error('empty message')
-      return client.sendMessage({ threadId: m.thread_id, text }).then(() => {})
+      if (m.draft) {
+        if (!opts.storage) throw new Error('nowhere to keep a draft')
+        return keepCarried(opts.storage, m.thread_id, m.text)
+      }
+      const id = m.client_msg_id ? { sameId: m.client_msg_id } : {}
+      return client.sendMessage({ threadId: m.thread_id, text, ...id }).then(() => {})
     },
     navigate(m) {
       // the Mac app sends "/" to show what is waiting ("Show me", "+N more"); a start of the app is a page load, not this

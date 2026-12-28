@@ -620,7 +620,9 @@ def folders(more=(), projects=()):
     never = {full(os.environ[k]) for k in ("CHRONOS_NOTIFY_ENV", "CHRONOS_GMAIL_ENV") if os.environ.get(k)}
     facts = {"agent": there[0], "app_home": moved[0] if moved else None,
              "history_days": from_bridge_env(apps, "TALOS_APP_HISTORY_DAYS", r"\d{1,6}"),
-             "server": from_bridge_env(apps, "TALOS_APP_RELAY_URL", r"https://[A-Za-z0-9.-]+(?::\d{1,5})?") or None,
+             "server": from_bridge_env(apps, "TALOS_APP_RELAY_URL", r"https://(?!127\.)[A-Za-z0-9.-]+(?::\d{1,5})?") or None,
+             # the server inside the app answers on this Mac only, and its data can't be read without its key: the new Mac gets its own
+             "own_server": any(os.path.isdir(os.path.join(a, "own-server")) for a in apps),
              "relay_here": any(os.path.isdir(os.path.join(a, "relay-local")) for a in apps),
              "gate": Gate(own, {full(a) for a in there}, never, jobs_folders(conf), *scheduler_files(conf)),
              # what must still stand where it stood when the copy is done
@@ -1142,6 +1144,10 @@ def way_back(drive, name, facts, missing, stayed):
     if facts["relay_here"]:
         before_the_key("Your Talos server ran on this Mac. It is not in the copy and is set up fresh: run talos-app relay-local "
                        "install, and skip the two Railway steps.\nYou see: it says the relay is running.")
+    if facts["own_server"] and not facts["server"]:
+        before_the_key("Your Talos server ran inside the Talos app on this Mac. It is not in the copy: Talos sets up a new one. Leave "
+                       "--relay-url and the address out of the command above, and skip the two Railway steps.\nYou see: the Talos window "
+                       "opens on the new Mac.")
     return ("How to get your agent back\n\nThe short way: install Talos on the new Mac and open it. On the first screen press \"I have a copy of my "
             "agent\", choose the file named below and follow the screens. You need your Claude sign-in, your passkey, and a phone or "
             "browser that is still connected to your agent. The new Mac's account may have any name.\n\nThe long way, only if the short one does not work or no "

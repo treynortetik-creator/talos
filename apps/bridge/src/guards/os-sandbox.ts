@@ -77,8 +77,11 @@ const PREFLIGHT_NAMES = [
       n !== 'python' &&
       n !== '.python-staging' && // whole copies of it, links and all
       n !== 'undo' &&
-      n !== 'folder-drops',
+      n !== 'folder-drops' &&
+      n !== 'own-server', // a running database and its uploads come and go; its two files with keys are looked at by name, below
   ),
+  'own-server/server.env',
+  'own-server/tls.pem',
   // workers/ holds the thread folders (their files may have several names legitimately): only the permission-hook copy every
   // thread runs outside the sandbox is walked, and each thread's control files by name
   'workers/_hook',

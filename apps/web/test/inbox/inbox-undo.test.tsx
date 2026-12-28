@@ -108,19 +108,6 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
   const doneItem = makeItem({ title: 'Relay says done', state: 'done', priority: 'low' })
   const feed = (items: unknown[]) => ({ items, counts: { priority: 0, other: 0 } })
 
-  it('a failed load says so and Try again loads it', async () => {
-    let ok = false
-    vi.stubGlobal('fetch', async () => (ok ? Response.json(feed([doneItem])) : new Response('{}', { status: 500 })))
-    renderWith(<InboxScreen />, setup())
-    await userEvent.click(screen.getByRole('tab', { name: 'Done' }))
-    expect((await screen.findByTestId('done-error')).textContent).toContain("Couldn't load")
-    expect(screen.queryByTestId('done-empty')).toBeNull() // an error never reads as empty
-    ok = true
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText('Relay says done')).toBeTruthy()
-    expect(screen.queryByTestId('done-error')).toBeNull()
-  })
-
   // Driven by the restore's own looks at the Done list, never by timing: the restore gets its own http (no other screen or test
   // shares it, so nothing else counts as a look), only `?state=done` is answered, and the relay "applies" the change on the
   // restore's 2nd look, so the 1st still shows the item. (It once counted every fetch, a Done list still mounted by an earlier

@@ -16,6 +16,7 @@ import { Buffer } from 'node:buffer'
 import { bridgeKeyFingerprintFromB64, routes as R, verifyJoin, verifyJoinReplace } from '@talos-app/protocol'
 import { type Context, Hono } from 'hono'
 import { bodyTimeout, limitBody } from '../core/body-guard.ts'
+import { keepAddress } from '../own-setup.ts'
 import type { AppEnv } from '../services.ts'
 import { implFor } from './impl.ts'
 import { findJoinCodeHash, type Retire, replaceArmed, sameText } from './join-store.ts'
@@ -84,6 +85,11 @@ joinRoutes.post(
     const r = core.redeemJoin(codeHash, pubkey, retire)
     if (!r.ok) return refuse(r.reason)
     services.log.info({ key_id: r.keyId }, 'bridge key enrolled by join code')
+    try {
+      if (services.env.OWN_FILE) keepAddress(services.env.OWN_FILE, origin)
+    } catch (e) {
+      services.log.warn({ err: (e as Error).name }, 'the address was not kept; the join stands')
+    }
     // a replaced key: its open socket closes now, as after /bridge/rotate. Only a call that really swapped: an answer to a late replay of an
     // old, spent join is ok too, and must not close the socket of the key the Mac has now.
     if (r.replaced) services.onBridgeKeyRotated?.(r.keyId)

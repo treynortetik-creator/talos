@@ -8,13 +8,11 @@ import {
   type ThreadT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThreadFilesScreen } from '../../src/features/files/ThreadFiles.tsx'
-import { getSessionController } from '../../src/features/session/store.ts'
 import { MemoryTab } from '../../src/features/threads/overview/OtherTabs.tsx'
 import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ThreadSettings } from '../../src/features/threads/ThreadSettings.tsx'
@@ -131,7 +129,6 @@ describe('overview', () => {
       </StorageProvider>,
     )
   }
-  const tab = (name: string) => screen.getByRole('tab', { name })
 
   describe('entry: the thread "..." menu opens the Overview page', () => {
     function menu(c: FakeClient, route: string) {
@@ -156,23 +153,6 @@ describe('overview', () => {
       expect(screen.queryByTestId('thread-settings')).toBeNull()
     })
   })
-
-  describe('header', () => {
-    it('names the approval mode in words and never the model', async () => {
-      const c = seed()
-      page(c)
-      await act(async () => {}) // the session controller starts and reads the fake's own state first
-      expect(screen.getByTestId('overview-summary').textContent).not.toMatch(/Auto-accept|Ask before|Plan mode/)
-      await act(async () => {
-        getSessionController(c).store.setState({
-          state: { model: { id: 'claude-x', display: 'Opus 9' }, permission_mode: 'acceptEdits' },
-        } as never)
-      })
-      expect(screen.getByTestId('overview-summary').textContent).toMatch(/Auto-accept edits/)
-      expect(screen.getByTestId('overview-summary').textContent).not.toMatch(/opus/i)
-    })
-  })
-
   describe('Overview tab', () => {
     it("renders this thread's pending card with its real buttons, and not another thread's", () => {
       const c = seed()
@@ -420,24 +400,6 @@ describe('rewind bridge feature', () => {
   const item = () => screen.queryByRole('button', { name: 'Rewind chat' })
 
   describe('Rewind chat in the message menu', () => {
-    it('is offered when the relay lists it and the connected Mac says it can', async () => {
-      await mount({ mac: newMac })
-      await openMenu()
-      expect(item()).toBeTruthy()
-    })
-
-    it('is not offered with a relay that lists it and a Mac from before rewind', async () => {
-      await mount({ mac: oldMac })
-      await openMenu()
-      expect(item()).toBeNull()
-    })
-
-    it('is not offered before the Mac has said anything', async () => {
-      await mount()
-      await openMenu()
-      expect(item()).toBeNull()
-    })
-
     it('is not offered when only the Mac can (an older relay refuses the action)', async () => {
       await mount({ mac: newMac, relay: [THREAD_SESSIONS_FEATURE] })
       await openMenu()

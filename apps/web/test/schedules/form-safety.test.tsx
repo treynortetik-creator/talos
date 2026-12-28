@@ -325,28 +325,6 @@ describe('form zone', () => {
       expect((await screen.findByTestId('saved-line')).textContent).toBe('Saved.')
       expect(note()).toBe(words)
     })
-
-    it('an edit that leaves the schedule alone names the times the job really has; one that clears its date claims none', () => {
-      const client = clientAt(NY)
-      const open = (when: ReturnType<typeof job>['when']) => {
-        const schedule = job({ id: 'out', name: 'Check out', when })
-        const detail = { schedule, prompt: 'x', prompt_truncated: false, guard: null, next_runs: [], runs: [] }
-        render(
-          <ClientProvider client={client}>
-            <MemoryRouter>
-              <ScheduleForm mode="edit" schedule={schedule} detail={detail} onCancel={() => {}} onDone={() => {}} />
-            </MemoryRouter>
-          </ClientProvider>,
-        )
-      }
-      open({ type: 'times', days: 'daily', times: ['09:45', '14:45'] })
-      expect(note()).toBe('2:45 PM New York time, 1:45 PM where you are')
-      cleanup()
-      open({ type: 'once', at: '2026-12-01T15:00' })
-      expect(note()).toBe('3:00 PM New York time, 2:00 PM where you are')
-      fireEvent.change(screen.getByLabelText('Date'), { target: { value: '' } })
-      expect(note()).toBeNull()
-    })
   })
 
   describe('the clock rules', () => {

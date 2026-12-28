@@ -15,12 +15,37 @@ public enum PinnedDevices {
     return !mine.contains { $0["revoked_at"] != nil && !($0["revoked_at"] is NSNull) }
   }
 
+  /// This Mac trusts no device yet, not even a removed one: the only time its own window may connect with nothing to compare.
+  public static func none(home: String) -> Bool {
+    switch SmallFile.read(path: home + "/devices.json", maxBytes: 256 * 1024) {
+    case .absent: return true
+    case .invalid: return false
+    case .data(let d): return ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["devices"].flatMap { $0 as? [Any] }?.isEmpty == true
+    }
+  }
+
   /// The same, from `<home>/devices.json`: a missing file is false, one that cannot be read (a link, too big, not a file) is nil.
   public static func contains(id: String, home: String) -> Bool? {
     switch SmallFile.read(path: home + "/devices.json", maxBytes: 256 * 1024) {
     case .absent: return contains(id: id, devicesJson: nil)
     case .invalid: return nil
     case .data(let d): return contains(id: id, devicesJson: d)
+    }
+  }
+}
+
+/// The bridge's mark of the way to connect this app's window with nothing to compare (`own-window-used`, enroll-files.ts): no run yet, a
+/// click may run it once more, the server lost its data and hears `again` of the one window this Mac trusts, or used up.
+public enum OwnWindowMark: Equatable, Sendable {
+  case none, press, again, used
+
+  public static func read(home: String) -> Self {
+    switch SmallFile.read(path: home + "/own-window-used", maxBytes: 1024) {
+    case .absent: return .none
+    case .invalid: return .used
+    case .data(let d):
+      let said = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      return said == "press" ? .press : said.hasPrefix("again ") ? .again : .used
     }
   }
 }

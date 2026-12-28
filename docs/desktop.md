@@ -211,14 +211,14 @@ click on the Dock icon brings setup forward. The one exception is connecting thi
 **Continue**, and setup comes back in front once the Mac is connected.
 
 Did you already make the agent folder and connect your own server ([`SETUP.md`](../SETUP.md), steps 3 to 5)? Close that window and
-use "Advanced: use a folder I already have" below: without an invite, the setup window sets this Mac up without a server.
+use "Advanced: use a folder I already have" below: without an invite, the setup window sets this Mac up with the server inside the app.
 
 1. **Welcome to Talos**: press **Get started**. Your agent does everyday work on its own and asks before anything risky; change that in Settings, This Mac, Permissions.
 2. Talos and Claude load behind the next two pages; one line at the bottom says how far they are.
-3. **Got an invite? Paste it. No? Continue.** An invite link comes from someone who runs a Talos server: press **Join**, and Talos then also works on your phone. **Continue** runs it on this Mac alone; join later in Settings, This Mac, Accounts.
+3. **Got an invite? Paste it. No? Continue.** An invite link comes from someone who runs a Talos server: press **Join**, and Talos then also works on your phone. **Continue** gives you the whole app on this Mac alone; your phone can come later.
 4. **Get Talos going**: you need a paid Claude plan. **Install Claude** if it is missing, **Sign in with Claude** (your browser opens by itself on a new Mac). Then Talos starts by itself; **Stop** ends that. If you could bring recent Claude chats along, or an agent moves to this Mac, press **Start Talos**.
-5. **Connect this Mac** (only with a server). If Talos asks you to check four words, compare the ones in the small Talos window with the ones in the chat window, then press **The words match**.
-6. **Use Talos on your phone?** (only with a server). Scan the code, and press **The words match** only if both show the same four words. **Connect a phone…** in Settings, This Mac, Accounts, does it later.
+5. **Connect this Mac** (only with an invite). If Talos asks you to check four words, compare the ones in the small Talos window with the ones in the chat window, then press **The words match**.
+6. **Use Talos on your phone?** Without an invite, this page leads you to a small server of your own, or your agent sets it up; **Just this Mac for now** skips it, and Settings, This Mac, Accounts has it later. With an invite, scan the code, and press **The words match** only if both show the same four words. **Connect a phone…** in Settings, This Mac, Accounts, does it later.
 7. Whether this Mac stays awake, your agent asks in the chat after your first reminder. A closed lid can still put it to sleep. Change it in Settings, This Mac, General.
 
 The Talos window then asks "How do you want to start?": set up your own agent with a few short questions, start a project, or both. Close it and

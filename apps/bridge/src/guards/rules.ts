@@ -148,7 +148,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...terminalOnlyNames('talos').map((n) => `Bash(talos ${n}:*)`),
     // app-only (talos.ts appOnly): the Mac app runs it, never a session
     'Bash(talos-app enroll-own-window:*)',
-    ...['guards', 'join', 'folder-drop', 'repair-agent-folder'].map((n) => `Bash(talos-app ${n}:*)`),
+    ...['guards', 'join', 'folder-drop', 'repair-agent-folder', 'own-server'].map((n) => `Bash(talos-app ${n}:*)`),
     ...SECRET_STORE_DENY,
   ]
   // needs-you prompts: the files the Mac and the bridge pass an answer through, in every thread's folder

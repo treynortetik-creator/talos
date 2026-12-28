@@ -90,7 +90,7 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Connect a phone',
             where: [w('settings', 'Account & devices', 'Your devices', 'Connect a phone')],
-            note: 'On your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Connect a phone)) gives the short version.',
+            note: 'On your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. If the button there says [[Use Talos on your phone…]], press that one first: a phone needs a small Talos server on the internet, and it leads you to one. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Connect a phone)) gives the short version.',
           },
           {
             q: 'Stop chat notifications on every device',
@@ -297,7 +297,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: `The full guide for the server and the Mac is ${SETUP_GUIDE} in the Talos folder. This is the order on the Mac app once those are done.`,
+        text: `You need no invite and no server to start: without them you have the whole app on this Mac. The long guide, for people who run everything themselves, is ${SETUP_GUIDE} in the Talos folder.`,
       },
       {
         kind: 'steps',
@@ -307,7 +307,7 @@ export const HELP_SECTIONS: Section[] = [
           'Connect this Mac: [[Connect this Mac…]] in the Window menu, under the Talos icon when it says this Mac isn’t connected, or in ((Settings → This Mac → Accounts)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
           'Allow the macOS permissions in ((Settings → This Mac → Permissions)).',
           'Start Talos: ((Menu bar → Start Talos)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
-          'Connect your phone: on your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
+          'Connect your phone: on your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. If the button says [[Use Talos on your phone…]], press it: it leads you to a small server of your own, or takes an invite, and then shows the code for your phone. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
         ],
       },
       {

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import type { JwkP256T } from '@talos-app/protocol'
 import { b64urlDecode, bridgeKeyId, enrollCodeId, randomBytes } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
+import { OWN_INVITE_TTL_MS, ownInvite } from '../own-setup.ts'
 import type { RelayServices } from '../services.ts'
 import {
   type JoinOutcome,
@@ -88,11 +89,35 @@ export class AuthCore {
     this.idleMs = sessionIdleMs(services.env)
     this.db = services.db
     this.adoptForcedEnvKey()
-    const { JOIN_CODE, JOIN_CODE_EXPIRES_AT } = services.env
+    if (services.env.TLS_CERT_FILE) this.leaveOldAddress(services.env.PUBLIC_ORIGIN)
+    const { JOIN_CODE, JOIN_CODE_EXPIRES_AT, OWN_FILE } = services.env
+    if (OWN_FILE && !JOIN_CODE && !this.hasBridgeKey()) {
+      this.offerOwnInvite(OWN_FILE)
+      return
+    }
     revokeOtherJoinCodes(this.db, JOIN_CODE, this.now()) // an invite the owner replaced or removed is cancelled
     this.warnJoinReplaces(JOIN_CODE, services.env.JOIN_CODE_REPLACES)
     if (JOIN_CODE)
-      seedJoinCode(this.db, JOIN_CODE, this.now(), JOIN_CODE_EXPIRES_AT ? Date.parse(JOIN_CODE_EXPIRES_AT) : undefined)
+      seedJoinCode(
+        this.db,
+        JOIN_CODE,
+        this.now(),
+        JOIN_CODE_EXPIRES_AT ? Date.parse(JOIN_CODE_EXPIRES_AT) : undefined,
+        OWN_FILE ? OWN_INVITE_TTL_MS : undefined,
+      )
+  }
+
+  /**
+   * A server from a template that has no Mac and was given no code: its own invite, written where only the owner of the host account
+   * can read it. Straight to stdout: the logger takes codes and addresses out, and this one line is the whole point.
+   */
+  private offerOwnInvite(file: string): void {
+    const { code, expiresAt } = ownInvite(file, this.now())
+    revokeOtherJoinCodes(this.db, code, this.now())
+    seedJoinCode(this.db, code, this.now(), expiresAt, OWN_INVITE_TTL_MS)
+    process.stdout.write(
+      `Your Talos server is ready. Copy this link into Talos on your Mac, and show it to nobody: ${this.services.env.PUBLIC_ORIGIN}/join#c=${code}\n`,
+    )
   }
 
   /** JOIN_CODE_REPLACES is a standing takeover for one invite: say so at every boot, and say when it names no current invite. */
@@ -126,6 +151,24 @@ export class AuthCore {
           "insert into auth_bridge_keys (key_id, pubkey, status, created_at, valid_until) values (?, ?, 'active', ?, null)",
         )
         .run(env.keyId, env.publicKeyB64, now)
+    })()
+  }
+
+  /**
+   * The server inside the Mac app moved to another port. The Mac trusts no window from before, but a browser sends the same cookie to every
+   * port of 127.0.0.1: a window with an old sign-in and no key here looked signed in, and each new code it was given got "code_invalid".
+   */
+  private leaveOldAddress(origin: string): void {
+    const was = this.db.prepare("select value from core_state where key = 'own_address'").pluck().get()
+    if (was === origin) return
+    this.db.transaction(() => {
+      if (was !== undefined) {
+        this.signOutEverywhere()
+        // only this Mac's window was ever here: its rows go whole, or each port would leave one more removed device in the list
+        for (const d of this.devices())
+          if (this.revokeDevice(d.id)) this.db.prepare('delete from auth_devices where id = ?').run(d.id)
+      }
+      this.db.prepare("insert or replace into core_state (key, value) values ('own_address', ?)").run(origin)
     })()
   }
 

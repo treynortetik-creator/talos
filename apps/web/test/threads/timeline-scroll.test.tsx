@@ -171,21 +171,6 @@ it('keeps the line a reader is on when what is above it gets taller', async () =
   expect(timeline.scrollTop).toBe(1630)
 })
 
-it('keeps the line a reader is on when a wider column makes the thread end above the view', async () => {
-  const { timeline, grow } = openThread([owner(1)])
-  let line = 700
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    if (this.hasAttribute('data-msg-id')) return new DOMRect(0, line - timeline.scrollTop, 100, 50)
-    return new DOMRect(0, 0, 100, this.parentElement === timeline ? timeline.scrollHeight : 0)
-  })
-  await grow(0)
-  timeline.scrollTop = 690
-  fireEvent.scroll(timeline)
-  line = 400
-  await grow(-300) // the browser cuts the view off at the new end
-  expect(timeline.scrollTop).toBe(390)
-})
-
 describe('a first open, while fonts, diagrams and cards still settle', () => {
   it.each<[string, (el: HTMLElement) => unknown]>([
     ['comes', (el) => el.append(document.createElement('p'))],

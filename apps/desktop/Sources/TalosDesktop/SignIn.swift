@@ -8,6 +8,7 @@ import TalosSupervisor
 enum SignInAction {
   static func start(model: SupervisorController) {
     guard !OwnWindowGate.active, !MovedAwayController.shared.show() else { return }  // before the sign-out below
+    if OwnWindowPress.isDue(home: OwnServerHost.home(model)) { return OwnWindowPress.shared.show(model: model) }
     wire(model: model)
     let web = WebController.shared
     // a window signed in as a device this Mac has not pinned has no pairing to do: it signs out first, then connects (#1362)
@@ -35,9 +36,13 @@ enum SignInAction {
     controller.restart(config: config, web: web)
   }
 
+  /// No phone reaches this Mac yet: it has no Talos server, or the one inside this app.
+  static var phoneNeedsServer: Bool { !WebController.shared.hasRelay || WebController.shared.onOwnServer }
+
   /// The status menu's "Connect a phone…": the same phone pairing as the setup screen's phone step, in its own window.
   static func startPhone(model: SupervisorController) {
     guard !OwnWindowGate.active else { return }
+    if phoneNeedsServer { return PhoneServerWindow.show() }
     wire(model: model)
     PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared, purpose: .phone, ownWindow: true)
   }

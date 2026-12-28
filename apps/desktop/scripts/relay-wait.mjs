@@ -206,6 +206,10 @@ async function main() {
     say("no relay is set in this Mac's Talos settings (not paired), so the wait for the relay's version is skipped")
     return
   }
+  if (/^https:\/\/127\.0\.0\.1(:|\/|$)/i.test(relay)) {
+    say('the server is inside the Talos app and comes with it, so there is nothing to wait for')
+    return
+  }
   const url = healthzUrl(relay)
   if (url === undefined) stop(`the relay address in this Mac's Talos settings is not one Talos can use; ${AGAIN}`)
   if (!buildSha)

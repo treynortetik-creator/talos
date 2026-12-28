@@ -134,6 +134,11 @@ struct OnboardingRootView: View {
       case .appleTools: AppleToolsScreen(flow: flow, actions: actions)
       case .readiness: ReadinessScreen(flow: flow, extras: extras, actions: actions)
       case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
+      case .phone where flow.ownServer:
+        PhoneServerPage(
+          model: .shared, flow: flow, pasteInvite: actions.chooseJoin, done: actions.chooseThisMacOnly, leave: OnboardingCopy.phoneNo)
+          .onAppear { if let m = SupervisorController.current { PhoneServerModel.shared.opened(.live(model: m)) } }
+          .onDisappear { PhoneServerModel.shared.closed() }
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
       case .awake: AwakeScreen(flow: flow, battery: extras.hasBattery, actions: actions)
@@ -635,29 +640,52 @@ private struct PairScreen: View {
   var flow: OnboardingFlow
   var actions: OnboardingActions
 
+  var body: some View {
+    OBFrame(flow: flow) {
+      PairCode(
+        pair: flow.pair, expires: flow.pairExpires, wordsMatch: actions.wordsMatch, wordsDontMatch: actions.wordsDontMatch,
+        tryAgain: actions.retryPairing, notNow: actions.chooseThisMacOnly)
+    } footer: {
+      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+      Spacer()
+      // the hint is about a button that is not shown while the last try failed
+      if case .failed = flow.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+    }
+  }
+}
+
+/// A phone's code, the steps and the four words: in setup, and on the phone page after the move to a server (PhoneServerPage.swift).
+struct PairCode: View {
+  var title = OnboardingCopy.pairTitle
+  var pair: OnboardingFlow.Pair
+  var expires: Date?
+  var wordsMatch: (NSEvent?, NSButton) -> Void
+  var wordsDontMatch: () -> Void
+  var tryAgain: () -> Void
+  var notNow: () -> Void
+
   private var link: String? {
-    switch flow.pair {
+    switch pair {
     case .scan(let l), .confirm(let l, _): return l
     default: return nil
     }
   }
-  private var failedPair: Bool { if case .failed = flow.pair { return true } else { return false } }
-  private var words: [String]? { if case .confirm(_, let w) = flow.pair { return w } else { return nil } }
+  private var failedPair: Bool { if case .failed = pair { return true } else { return false } }
+  private var words: [String]? { if case .confirm(_, let w) = pair { return w } else { return nil } }
 
   var body: some View {
-    OBFrame(flow: flow) {
       HStack(spacing: 48) {
         VStack(spacing: 12) {
           QRBox(link: link, failed: failedPair).accessibilityLabel(OnboardingCopy.pairScanLabel)
           Text(failedPair ? OnboardingCopy.pairNoCode : (link.map(OnboardingCopy.pairHint(link:)) ?? OnboardingCopy.pairMaking)).font(OB.body(13)).foregroundStyle(OB.muted)
-          if case .scan = flow.pair, let at = flow.pairExpires {
+          if case .scan = pair, let at = expires {
             TimelineView(.periodic(from: .now, by: 1)) { t in
               Text(PairingExpiry.label(until: at, now: t.date)).font(OB.body(13)).foregroundStyle(OB.muted)
             }
           }
         }
         VStack(alignment: .leading, spacing: 16) {
-          setupHeading(OnboardingCopy.pairTitle, size: 28)
+          setupHeading(title, size: 28)
           VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(OnboardingCopy.pairSteps(link: link).enumerated()), id: \.offset) { i, t in
               HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -681,21 +709,15 @@ private struct PairScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(.horizontal, 64)
-    } footer: {
-      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
-      Spacer()
-      // the hint is about a button that is not shown while the last try failed
-      if !failedPair { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
-    }
   }
 
   @ViewBuilder private var bottom: some View {
-    switch flow.pair {
+    switch pair {
     case .failed(let m):
       Text(m).font(OB.body(14)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
-        Button(OnboardingCopy.tryAgain, action: actions.retryPairing).buttonStyle(PillStyle(padding: 24))
-        Button(OnboardingCopy.phoneNo, action: actions.chooseThisMacOnly).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        Button(OnboardingCopy.tryAgain, action: tryAgain).buttonStyle(PillStyle(padding: 24))
+        Button(OnboardingCopy.phoneNo, action: notNow).buttonStyle(PillStyle(kind: .outline, padding: 20))
       }
     case .connecting:
       HStack(spacing: 10) {
@@ -705,9 +727,9 @@ private struct PairScreen: View {
     default:
       HStack(spacing: 12) {
         // a real click only: the four words are answered by the owner's own hand (PairingController.approve)
-        RealClickPill(title: OnboardingCopy.pairMatch, enabled: words != nil, action: actions.wordsMatch)
+        RealClickPill(title: OnboardingCopy.pairMatch, enabled: words != nil, action: wordsMatch)
           .frame(width: 168, height: 44)
-        Button(OnboardingCopy.pairNoMatch, action: actions.wordsDontMatch).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        Button(OnboardingCopy.pairNoMatch, action: wordsDontMatch).buttonStyle(PillStyle(kind: .outline, padding: 20))
           .disabled(words == nil)
       }
     }
@@ -736,7 +758,7 @@ private struct QRBox: View {
 }
 
 /// An orange pill that is a real `NSButton`, so the click can be checked: only the owner's own mouse presses it.
-private struct RealClickPill: NSViewRepresentable {
+struct RealClickPill: NSViewRepresentable {
   var title: String
   var enabled: Bool
   var action: (NSEvent?, NSButton) -> Void

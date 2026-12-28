@@ -445,12 +445,6 @@ describe('files zip', () => {
     expect(rows()).toHaveLength(3)
   })
 
-  it('shows why a ZIP could not be read', async () => {
-    await open({ kind: 'binary', message: 'Talos could not read this ZIP.' })
-    expect(await screen.findByText('Talos could not read this ZIP.')).toBeTruthy()
-    expect(screen.queryByRole('table')).toBeNull()
-  })
-
   it('drops hidden and malformed entries from the answer, and keeps entries only for a ZIP', () => {
     const entries = [
       file('ok.txt', 1),

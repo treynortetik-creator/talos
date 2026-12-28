@@ -1,6 +1,6 @@
 # Deploying the relay on Railway (reference)
 
-The walkthrough for the whole setup, in plain words, is [`SETUP.md`](SETUP.md). This page is the short reference for the
+A server made with a one-click template: [`server-templates.md`](server-templates.md). The walkthrough for the whole setup, in plain words, is [`SETUP.md`](SETUP.md). This page is the short reference for the
 Railway side.
 
 - **Services are configured in the Railway dashboard.** The repository has no Railway settings file; set the values in
