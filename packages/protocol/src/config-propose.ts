@@ -12,8 +12,10 @@ import { z } from 'zod'
 import { isAlwaysKind } from './always-allow.ts'
 import { type AgentConfigT, trustOn } from './config.ts'
 import { isInheritedName, ThreadId } from './ids.ts'
+import { MAC_SETTINGS_ROWS } from './mac-settings-rows.ts'
 import { type CardT, MAX_THREADS, Thread, type ThreadT } from './models.ts'
 import { countedThreads, threadLimitWords } from './patches.ts'
+import { SWITCH_NAMES } from './settings-places.ts'
 import {
   AGENT_REFUSED_NAMES,
   AGENT_RULES,
@@ -902,6 +904,14 @@ export function describeValue(path: AgentConfigPath, v: unknown, config?: AgentC
 export const describeChange = (c: ConfigChange, config?: AgentConfigT): string =>
   `${labelOfPath(c.path)}: ${describeValue(c.path, c.old, config)} → ${describeValue(c.path, c.new, config)}`
 
+/** A setting as the way back names it: a switch by its own words in Settings, in quotes, so a person finds it there. */
+function nameInSettings(path: string): string {
+  const own =
+    MAC_SETTINGS_ROWS.find((r) => isDesktopJsonKey(path) && r.id === path)?.title ??
+    (Object.hasOwn(SWITCH_NAMES, path) ? SWITCH_NAMES[path as keyof typeof SWITCH_NAMES] : undefined)
+  return own === undefined ? labelOfPath(path) : `\u201c${own}\u201d`
+}
+
 /**
  * How to revert, from the old values: "To undo: Timezone back to UTC; archive thread errands." A created thread is undone by
  * archiving it. The old value is shown the way the card showed it.
@@ -915,11 +925,11 @@ export function undoText(changes: ReadonlyArray<ConfigChange>, config?: AgentCon
     // the agent never turns the lock off: the owner does
     if (c.path === 'settings_lock') return 'turn Lock Talos settings off in Settings'
     // the Mac app's own switches: what one was before is not known here, so no old value is named
-    if (isDesktopJsonKey(c.path)) return `change ${labelOfPath(c.path)} back in the Mac app's settings`
+    if (isDesktopJsonKey(c.path)) return `change ${nameInSettings(c.path)} back in the Mac app's settings`
     // a theme that turns out unreadable still has a way back that needs no reading of the screen
     if (c.path === 'theme')
       return `${labelOfPath(c.path)} back to ${describeValue(c.path, c.old)}, or say "reset the theme"`
-    return `${labelOfPath(c.path)} back to ${describeValue(c.path, c.old, config)}`
+    return `${nameInSettings(c.path)} back to ${describeValue(c.path, c.old, config)}`
   })
   return `To undo: ${parts.join('; ')}.`
 }

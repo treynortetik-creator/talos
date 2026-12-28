@@ -155,6 +155,14 @@ export class StepJobStore {
     return r.changes === 1
   }
 
+  /** Another plan for a job that is still open. No step was finished by that: a step a restart cut off, and the owner's Stop, stay on record. */
+  changeSteps(id: string, steps: JobStep[]): boolean {
+    return (
+      this.db.query("UPDATE step_jobs SET steps = ? WHERE id = ? AND state = 'open'").run(JSON.stringify(steps), id)
+        .changes === 1
+    )
+  }
+
   /** Ends an open job for good; false when it was not open. */
   end(id: string, state: 'ended' | 'stopped', now: number): boolean {
     return (

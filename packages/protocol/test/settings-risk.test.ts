@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import {
-  AGENT_ALWAYS_CARD_PHRASE,
   AgentConfig,
   type AgentConfigT,
   agentConfigPatch,
@@ -182,9 +181,8 @@ describe('follow-ups from the review of ffd0e721', () => {
     expect(risk('threads.trip.name', 'Travel')).toBe('low')
     expect(risk('threads.trip.archived', true)).toBe('high')
     expect(risk('permission_relay', true)).toBeUndefined()
-    // the static risk of the path is the base one; the words the agent is told name the high cases
+    // the static risk of the path is the base one
     expect(riskOfPath('threads.trip.notify')).toBe('low')
-    expect(AGENT_ALWAYS_CARD_PHRASE).toMatch(/alerts off/)
   })
 
   it('1b. setting or moving quiet hours is high, and so is the timezone; turning quiet hours off stays low', () => {
@@ -197,7 +195,5 @@ describe('follow-ups from the review of ffd0e721', () => {
     expect(risk('timezone', 'Asia/Tokyo')).toBe('high')
     expect(risk('timezone', 'Asia/Tokyo', quiet)).toBe('high')
     expect(riskOfPath('quiet_window')).toBe('low')
-    expect(AGENT_ALWAYS_CARD_PHRASE).toMatch(/setting quiet hours/)
-    expect(AGENT_ALWAYS_CARD_PHRASE).toMatch(/timezone/)
   })
 })

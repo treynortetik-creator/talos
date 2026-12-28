@@ -29,6 +29,7 @@ import {
   START_QUESTION,
 } from '@talos-app/protocol'
 import { agentNeverSetUp } from './agent-setup-state.ts'
+import { ASK_AWAKE, HELLO_KV } from './awake-question.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
 import { say } from './owner-words.ts'
@@ -36,8 +37,8 @@ import { ownerHost } from './platform.ts'
 import { kitSkillFile } from './supervisor/main-kit.ts'
 import { deliverAgentMessage } from './tools/send.ts'
 
+export { HELLO_KV }
 export const HELLO_FILE = 'hello.json'
-export const HELLO_KV = 'onboarding_hello'
 const MAX_BYTES = 512
 const MAX_AGE_MS = 10 * 60_000
 const MAX_AHEAD_MS = 60_000
@@ -45,9 +46,6 @@ const MAX_AHEAD_MS = 60_000
 export type PhoneState = 'connected' | 'not_connected'
 
 export const HELLO_CHOICES = ['Write a message', 'Plan my day', 'Make a checklist']
-
-/** Asked by the agent when there is a first reminder to stay awake for, not by setup. */
-export const AWAKE_QUESTION = 'Shall this Mac stay awake so that I can remind you?'
 
 /** What someone who closed the question reads. `name` is the agent's name in this computer's own settings. */
 export const greeting = (name: string): string =>
@@ -68,7 +66,7 @@ export function onboardingText(
     `- "${START_OWN_AGENT}": run the talos-interview skill now, in this chat.${skillFile ? ` Its file is ${skillFile}: if the skill isn't in your list, read that file and follow it.` : ''} Never search the disk for it.`,
     `- "${START_BOTH}": the same, and after the interview comes their project, as the skill says.`,
     hasServer
-      ? `- "${START_PROJECT}": the app has opened the screen for it. Say one line here: "Go ahead. You find me here any time."`
+      ? `- "${START_PROJECT}": the app opens the screen for it. Post nothing here; if you read that answer, \`no_answer\`.`
       : `- "${START_PROJECT}": ask "What is it?" and work on it here, in this chat. There is no other screen for it.`,
     `- "${START_LATER}": they closed the question. Reply with exactly this text: "${greeting(name)}" and these \`choices\`: ${HELLO_CHOICES.map((c) => `"${c}"`).join(', ')}.`,
     'When they press one of those three buttons:',
@@ -80,7 +78,7 @@ export function onboardingText(
   if (ownerHost() === 'mac')
     lines.push(
       'The first time something waits for their yes, a card or a permission, and no setup interview is open, add one line, once: "I ask before anything risky. You can change how much I ask in Settings, This Mac, Permissions."',
-      `After their first reminder or schedule is saved, ask once: "${AWAKE_QUESTION}" with the choices "Yes, keep it awake" and "No, let it sleep". On yes, set \`keep_awake_on_ac\` to true with \`config_propose\`, and when it says it is saved: "Done. While it's plugged in, this Mac stays awake. Closing the lid can still put it to sleep." If that doesn't work, tell them where it is: Settings, This Mac, General.`,
+      `After their first reminder or schedule is saved, ${ASK_AWAKE}`,
     )
   if (!hasServer)
     lines.push(

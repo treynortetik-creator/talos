@@ -182,6 +182,29 @@ export class SeenTracker {
     this.stopAt = this.stopAt === null ? at : Math.max(this.stopAt, at)
     this.onChange?.()
   }
+  /**
+   * The owner stopped the terminal agent's turn that began at `since`: what it had taken in, or was started for, is not reported as
+   * unanswered after a restart. A message told to it later and not yet taken in may wait behind that turn, and stays.
+   */
+  turnStopped(since: number) {
+    if (!this.persist) return
+    const all = this.read()
+    const later = new Set(this.unseenIds())
+    const mine = Object.entries(all).filter(([, e]) => e.run === this.run)
+    const done = mine.filter(([id, e]) => !later.has(id) || e.at <= since + 1000) // it is noted right after it was told
+    for (const [id, e] of done) {
+      delete all[id]
+      // nor is it sent again with a later message that stalls (main-resend.ts)
+      const left = this.unseenList.get(e.thread)?.filter((x) => x !== id) ?? []
+      if (left.length) this.unseenList.set(e.thread, left)
+      else this.unseenList.delete(e.thread)
+      const next = left.flatMap((x) => all[x]?.at ?? [])
+      if (next.length) this.unseenSince.set(e.thread, Math.min(...next))
+      else if (!left.length) this.unseenSince.delete(e.thread)
+    }
+    if (done.length) this.write(all)
+    this.onChange?.()
+  }
   /** After a restart: the last stop the bridge kept (epoch ms as text). */
   restoreStop(raw: string | null | undefined) {
     const n = Number(raw)
@@ -296,6 +319,8 @@ export class SeenTracker {
   takeUnansweredFromEarlierRuns(
     isAlive: (pid: number) => boolean = pidAlive,
     isQueued: (messageId: string) => boolean = () => false,
+    /** What the reply-debt record knows: `done` goes without a word, `waits` stays for a later look. */
+    fate: (messageId: string) => 'done' | 'waits' | undefined = () => undefined,
   ): Map<string, string[]> {
     const out = new Map<string, string[]>()
     if (!this.persist) return out
@@ -310,6 +335,12 @@ export class SeenTracker {
         continue
       }
       if (e.pid !== process.pid && isAlive(e.pid)) continue
+      const known = fate(id)
+      if (known === 'done') {
+        delete all[id]
+        changed = true
+        continue
+      }
       // Still waiting in Main's inbox (queued before the restart, never read): this session will be handed it, so it is not lost.
       // It is adopted by this run so the reply this session posts settles it; reporting it would make the agent answer twice (#1433).
       if (isQueued(id)) {
@@ -317,6 +348,7 @@ export class SeenTracker {
         changed = true
         continue
       }
+      if (known === 'waits') continue
       out.set(e.thread, [...(out.get(e.thread) ?? []), id])
       delete all[id]
       changed = true
@@ -611,19 +643,36 @@ export function queuedForMain(ctx: BridgeContext, messageId: string): boolean {
 }
 
 /**
- * D39, once per process: tell the owner (a line in the thread) and the agent (a system notification) about owner messages an
- * EARLIER session was handed and never touched. Called from `ready`, which fires on every reconnect, so the once-per-process
- * guard lives in the caller and this only ever looks at entries stamped by a different run. The message is not sent again:
- * the agent decides. "May not have been answered", because a superseded bridge can look the same.
+ * D39: tell the owner (a line in the thread) and the agent (a system notification) about owner messages an
+ * EARLIER session was handed and never touched. The caller asks once per process, and again only while this returns true: SDK
+ * Main outlives the bridge, so a message it has read and still owes is not lost, and is looked at again until it is answered or
+ * given up. This only ever looks at entries stamped by a different run. The message is not sent again: the agent decides. "May
+ * not have been answered", because a superseded bridge can look the same.
  */
-export async function reportUnansweredFromEarlierRuns(ctx: BridgeContext): Promise<void> {
-  if (ctx.mode !== 'live' || ctx.worker) return
+export async function reportUnansweredFromEarlierRuns(ctx: BridgeContext): Promise<boolean> {
+  if (ctx.mode !== 'live' || ctx.worker) return false
+  let waits = false
+  const due: string[] = []
   const byThread = ctx.seen.takeUnansweredFromEarlierRuns(
     undefined,
     // one still being handed over is tried again by itself: never "send it again"
     (id) => queuedForMain(ctx, id) || ctx.seen.undelivered?.(id) === true,
+    (id) => {
+      const state = ctx.seen.debt?.get(id)?.state
+      // `posted`: the owner was told already, by the row of the reply-debt report
+      if (state === 'answered' || state === 'no_answer' || state === 'posted') return 'done'
+      if (!ctx.env.mainSdk || state === undefined || state === 'abandoned') return undefined
+      // Main's turn ended without an answer. With a relay the router's look posts that row; without one nothing does, so it is told here.
+      if (state === 'due' && !ctx.env.relayUrl) {
+        due.push(id)
+        return undefined
+      }
+      waits = true
+      return 'waits'
+    },
   )
-  if (byThread.size === 0) return
+  if (byThread.size === 0) return waits
+  if (due.length) ctx.seen.debt?.set(due, 'posted') // told now: a relay added later does not bring it up again
   const total = [...byThread.values()].reduce((n, ids) => n + ids.length, 0)
   const many = total > 1
   // One line however many threads: in that thread when it is only one, else in the default thread.
@@ -635,4 +684,5 @@ export async function reportUnansweredFromEarlierRuns(ctx: BridgeContext): Promi
   } catch (e) {
     ctx.log.warn('unanswered notice not posted', { error: (e as Error).message })
   }
+  return waits
 }

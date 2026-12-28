@@ -43,8 +43,10 @@ ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || exit 1      # (not `ev
 eval "$ENVOUT"
 chx() { ch_step "${CH_STEP_DEADLINE_S:-60}" "$1" "$PYBIN" "$DIR/chronos" "$@"; }
 [ -n "$CH_PATH_EXTRA" ] && export PATH="$CH_PATH_EXTRA:$PATH"
-# the config's PATH extras came first: the app's python goes before them, then its stand-in for git (agent-bin; claude itself runs git)
-[ -f "${TALOS_PYTHON:-}" ] && _py="$(dirname "$TALOS_PYTHON")" && export PATH="$_py:$(dirname "$_py")/agent-bin:$PATH"
+# the config's PATH extras came first: the app's agent-bin goes before them (python3, git, make ...: a real one gets the call, Apple's stub
+# never does), then its python. Claude Code runs env.sh before each command, where a login shell would put /usr/bin in front again
+[ -f "${TALOS_PYTHON:-}" ] && _py="$(dirname "$TALOS_PYTHON")" && _ab="$(dirname "$_py")/agent-bin" && export PATH="$_ab:$_py:$PATH" &&
+  [ -f "$_ab/env.sh" ] && export CLAUDE_ENV_FILE="${CLAUDE_ENV_FILE:-$_ab/env.sh}"
 export CHRONOS_RUN=1            # tells the optional SessionStart hook to stay silent inside this run
 
 id="${1:-}"; D="${2:-$(date +%Y-%m-%d)}"

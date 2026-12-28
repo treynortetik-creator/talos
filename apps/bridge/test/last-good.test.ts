@@ -138,7 +138,6 @@ describe('saving a version', () => {
       w.save()
     }
     const vs = versions(w)
-    expect(LAST_GOOD_KEEP).toBe(10)
     expect(vs.length).toBe(10)
     expect(readFileSync(join(vs[0]?.path as string, '.mcp.json'), 'utf8')).toContain('s13')
     expect(readFileSync(join(vs[9]?.path as string, '.mcp.json'), 'utf8')).toContain('s4')

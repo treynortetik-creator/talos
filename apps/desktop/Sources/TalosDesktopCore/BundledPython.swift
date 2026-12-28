@@ -10,7 +10,9 @@ import Foundation
 ///  - the copy's `agent-bin`, then its `bin`, first on `PATH` (`LoginShellEnv.build`). A plain `python3` is then the small script in
 ///    `agent-bin` (`Resources/python-agent`): it runs scripts on this python and refuses venv, ensurepip and pip with the uv line to use
 ///    instead. The worker hook's own lookup passes over a script and takes the real one in `bin`. A plain `git` is the script beside it:
-///    a real git gets the call, Apple's stub never does (it opens the same window).
+///    a real git gets the call, Apple's stub never does (it opens the same window). `make`, `cc` and Apple's other tools are links to it;
+///  - `CLAUDE_ENV_FILE`: the copy's `agent-bin/env.sh`, which Claude Code runs before every Bash command. It puts `agent-bin` first again
+///    where the command's shell is a login shell, which puts /usr/bin in front (every project thread: its lock keeps the shell snapshot out).
 /// Pure decisions are here; the copy and the run are `PythonInstaller` (TalosSupervisor).
 public enum BundledPython {
   public static let envKey = "TALOS_PYTHON"
@@ -112,6 +114,9 @@ public enum BundledPython {
   /// uv's own switch for which interpreters it may take.
   public static let uvPreferenceKey = "UV_PYTHON_PREFERENCE"
 
+  /// Claude Code's own name for a script it runs before each Bash command.
+  public static let envFileKey = "CLAUDE_ENV_FILE"
+
   /// The wrapper's folder beside `python`'s own: `<tree>/agent-bin` for `<tree>/bin/python3.12`.
   public static func agentBin(python: String) -> String {
     ((python as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent + "/agent-bin"
@@ -120,6 +125,7 @@ public enum BundledPython {
   /// `env` with `TALOS_PYTHON` set to `python`, and `agentBin` then its folder first on `PATH` (once each; an old entry moves up). nil
   /// `python`: `env` as it is. Applied last by `LoginShellEnv.build`, after `desktop.json` `env`: neither a login profile nor a pinned
   /// `PATH` takes the app's python out from in front, and neither can name another one.
+  /// `CLAUDE_ENV_FILE` only where the copy has the file (a copy an older app made has none) and nobody named another.
   public static func apply(to env: [String: String], python: String?) -> [String: String] {
     guard let python, python.hasPrefix("/") else { return env }
     var e = env
@@ -128,6 +134,8 @@ public enum BundledPython {
     // told to bring its own python. That also keeps it from asking Apple's stub what version it is. A choice already made stays.
     if (e[uvPreferenceKey] ?? "").isEmpty { e[uvPreferenceKey] = "only-managed" }
     let dir = (python as NSString).deletingLastPathComponent
+    let envFile = agentBin(python: python) + "/env.sh"
+    if (e[envFileKey] ?? "").isEmpty, access(envFile, R_OK) == 0 { e[envFileKey] = envFile }
     let rest = (e["PATH"] ?? "").split(separator: ":", omittingEmptySubsequences: true).map(String.init)
     let front = [agentBin(python: python), dir]
     let others = rest.filter { !front.contains($0) }

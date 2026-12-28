@@ -225,6 +225,9 @@ test('a look with git is only a look, and a commit only a commit, when nothing o
   const env = { home: dir, userHome: dir } as Parameters<typeof seenIn>[3]
   const line = (thread?: string) => seenIn('Bash', { command: 'git commit -m a' }, dir, env, thread).author
   expect([line('site'), line('trip'), line()]).toEqual([ada, undefined, undefined])
+  for (const name of ['plain/a.txt', 'odd/passwords.txt']) mkdirSync(join(dir, name), { recursive: true })
+  const names = (at: string, thread: string) => seenIn('Bash', { command: `cat ${at}/*` }, dir, env, thread).plain_names
+  expect([names('plain', 'site'), names('odd', 'site'), names('plain', 'trip')]).toEqual([true, undefined, undefined])
   const odd = ['git push && git commit -m a', 'git commit -a; git commit -m a', 'git commit -- -m', 'git merge x']
   for (const more of [...odd, `false && ${asBo}; git commit -m a`, 'git commit -m -m --autho=x', 'G=git; $G commit'])
     expect(says(more)).toBe('unclear')

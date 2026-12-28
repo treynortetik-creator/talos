@@ -313,9 +313,9 @@ gitguard() { # gitguard <command> <PATH> -> the guard's exit code and its words
 }
 for c in "git add memory wiki .learnings && git commit -m weekly" "git status" "bash -c 'git commit -m x'" "if true; then git add memory; fi" "timeout 5 git add memory"; do
   out="$(gitguard "$c" "$SB/gitstubbin:$ORIGPATH")"
-  { <<<"$out" grep -q "git isn't installed on this Mac; Talos skips the weekly commit until it is." && <<<"$out" grep -q 'rc=2'; } && ok "pre-tool-guard refuses a git that is the stub, in plain words: $c" || no "pre-tool-guard on the stub git: $c" "$out"
+  { <<<"$out" grep -q "git isn't installed on this Mac: it has no Apple developer tools" && <<<"$out" grep -q 'rc=2'; } && ok "pre-tool-guard refuses a git that is the stub, in plain words: $c" || no "pre-tool-guard on the stub git: $c" "$out"
 done
-out="$(gitguard "git status" "$SB/agent-bin:$SB/gitstubbin:$ORIGPATH")"; <<<"$out" grep -q 'rc=2' && ok "pre-tool-guard: the app's stand-in in front does not hide the stub" || no "pre-tool-guard with the stand-in" "$out"
+out="$(gitguard "git status" "$SB/agent-bin:$SB/gitstubbin")"; <<<"$out" grep -q 'rc=2' && ok "pre-tool-guard: the app's stand-in in front does not hide the stub" || no "pre-tool-guard with the stand-in" "$out"
 # a real git, and a command that only mentions git, are not refused
 RG2="$(PATH="$ORIGPATH" command -v git || true)"
 if [ -n "$RG2" ]; then mkdir -p "$SB/realgit2"; ln -sf "$RG2" "$SB/realgit2/git"

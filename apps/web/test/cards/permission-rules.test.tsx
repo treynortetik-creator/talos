@@ -518,12 +518,11 @@ describe('talos tool permission', () => {
       expect(faceWords(quoted).lines).toContain('Message: \u201cIs "Lake" right?\u201d')
     })
 
-    it('several changes read as one line each, with the reason', () => {
-      const two = { ...propose, changes: [...propose.changes, { path: 'alerts', value: true }] }
-      expect(words('config_propose', two)).toEqual({
-        title: 'Change 2 Talos settings',
-        lines: ['Color theme → "dark"', 'alerts → true', 'Why: "You asked"', 'In thread: "general"'],
-      })
+    it('a tool of Talos that only reads says so, and not beside a part Talos has no name for', () => {
+      const face = (tool: string, input: object) => faceWords(words(tool, input)!)
+      const reads = 'Only reads your reminders and other scheduled jobs.'
+      expect(face('schedules_list', { id: 'a' })).toMatchObject({ lines: [reads, 'Job: \u201ca\u201d'], unsure: false })
+      expect(face('schedules_list', { x: 'a' })).toMatchObject({ lines: [], unsure: true })
     })
 
     it('job_steps: the card names the job and its steps, never a change of settings', () => {

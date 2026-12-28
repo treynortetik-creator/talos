@@ -179,7 +179,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     ...(allowBypass ? { allowDangerouslySkipPermissions: true } : {}),
     // The one deliberate exception to "options come from the plan only": the worker's channel tools. A headless
     // child has no permission prompt tool, so a tool no allow rule covers is refused. These are the worker's own
-    // inbox and reply and a read of the app's Help, nothing else (worker-allow.ts CHANNEL_TOOLS).
+    // inbox and reply, its plan and a read of the app's Help, nothing else (worker-allow.ts CHANNEL_TOOLS).
     allowedTools: [...CHANNEL_TOOLS, ...fleetToolsFor(deps)],
     env: claudeQueryEnvironment(env, false, undefined, resume !== undefined),
     ...(settingsArg !== undefined ? { settings: settingsArg } : {}),

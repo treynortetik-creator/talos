@@ -29,7 +29,7 @@ import { lineWire, type Wire } from '../other-agents/wire.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import type { AgentStop } from '../sdk-thread/stop-reason.ts'
 import { loginEnvOf } from '../supervisor/login-env-file.ts'
-import { CHANNEL_TOOLS, LOOKUP_TOOL } from '../supervisor/worker-allow.ts'
+import { LOOKUP_TOOL, OTHER_AGENT_TOOLS } from '../supervisor/worker-allow.ts'
 import { codexHome, codexSignIn, settleCodexHome, signedIn } from './account.ts'
 import { answerAsk } from './asks.ts'
 import { keysArgs, keysClosed, PROFILE, whyNotChanged, whyShut } from './fence.ts'
@@ -160,7 +160,9 @@ function threadParams(
       [`mcp_servers.${SERVER}`]: {
         ...o.talosTools,
         required: true,
-        enabled_tools: [...CHANNEL_TOOLS, ...(o.project ? [LOOKUP_TOOL] : [])].map((t) => t.slice(TOOL_PREFIX.length)),
+        enabled_tools: [...OTHER_AGENT_TOOLS, ...(o.project ? [LOOKUP_TOOL] : [])].map((t) =>
+          t.slice(TOOL_PREFIX.length),
+        ),
         default_tools_approval_mode: 'approve',
         startup_timeout_sec: 60,
         tool_timeout_sec: TOOL_TIMEOUT_S,

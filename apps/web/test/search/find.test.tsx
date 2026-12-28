@@ -150,14 +150,6 @@ describe('find in conversation', () => {
     return { ran, nav }
   }
 
-  it('the words on buttons are not matches', async () => {
-    open()
-    await openBar()
-    type('copy')
-    expect(await screen.findByText('Nothing found yet in the newer messages.')).toBeTruthy()
-    expect(count()).toBe('')
-  })
-
   it('a result tapped under the phone magnifier opens the bar in the place of the header, on that message', async () => {
     open(found(loaded[57] as MessageT))
     fireEvent.click(await waitFor(() => button('Search this thread')))

@@ -132,8 +132,8 @@ to go on." instead, without buttons.
 - "Looks right": say "Good. Say "go on" any time, and I ask about your people and your habits." Then `set done`, or `set later` if they had
   tapped "Stop here".
 - They chose "Both" at "How do you want to start?": after "Looks right" send one more message, "Now your project.", with the single
-  choice `Start a project`. The button opens the screen for it. When their answer comes, say one line: "Go ahead. You find me
-  here any time." Without a server there is no such screen: send "Now your project. What is it?" without the button, and work on it here.
+  choice `Start a project`. The button opens the screen for it: post nothing more then, and ask nothing about the project here.
+  Without a server there is no such screen: send "Now your project. What is it?" without the button, and work on it here.
 
 "Go on" starts waves 5 to 8, asked the same way, also when setup is done (no `start` needed). Offer them no other time.
 

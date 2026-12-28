@@ -22,6 +22,7 @@ import { LiveReply } from '../sdk-thread/live-reply.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
+import { withReplyHold } from '../sdk-thread/reply-hold.ts'
 import { bounded, exitOf } from '../sdk-thread/runner-util.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
 import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
@@ -95,6 +96,7 @@ export class MainSdkHost {
     heldUntil: (at) => this.agents?.heldUntil(at) ?? null,
     superseded: () => this.halted || this.owed || !!this.queuedPointer, // the gate adds a fresh wake
     nudge: (text) => this.send(text),
+    stopNoted: () => this.marker.mark(),
   })
   private queuedPointer: string | undefined
   /** A long command is moved to the background when a pointer waits behind it (main-steer-move.ts, #1660). */
@@ -232,11 +234,24 @@ export class MainSdkHost {
   ) {
     this.bridge = new MainBridge(undefined, undefined, d.audit)
     this.processFile = join(home, 'launch/main-sdk-child.json')
-    const now = () => ({ session: this.state.sessionId, times: this.chain.snapshot(), reader: this.bridge.mainSession })
+    const now = () => ({
+      session: this.state.sessionId,
+      times: this.chain.snapshot(),
+      reader: this.bridge.mainSession,
+      stopped: this.debt.ownerStopped,
+    })
     this.marker = new MainTurnMarker(d, now)
     const up = () => !!this.child && this.state.phase === 'running'
     const helper = (id: string) => up() && !!this.agents?.helperRuns(id)
-    this.asked = new MainAsks(cards, () => this.busy && up(), d.audit, helper)
+    this.asked = new MainAsks(
+      cards,
+      () => this.busy && up(),
+      d.audit,
+      helper,
+      (id) => this.live?.asked(id),
+      (id, tool, reason) =>
+        this.trace?.approval('main', { requestId: id, toolUseId: id, tool, state: 'accept', reason, by: 'talos' }),
+    )
   }
   status() {
     return { ...this.state, restarts: [...this.state.restarts], ...this.d.signInNeed?.status(this.signedOut()) }
@@ -453,13 +468,18 @@ export class MainSdkHost {
       })
       this.trustLater = trust && !trust.ok && trust.held ? () => trustMainFolder(sources, folder, 0) : undefined
       // Bind status and cleanup to this child. Closing a query alone can leave its bridge running.
-      this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode)
+      const own = typeof options.settings === 'string' ? options.settings : undefined
+      this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode, own)
       let started: SdkQuery | undefined
       Object.assign(
         options,
         this.asked.callbacks(() => started !== undefined && started === this.child),
       )
       const fewer = loadEnv({ ...env, TALOS_APP_HOME: bridgeHome }).fewerRequests
+      Object.assign(
+        options,
+        withReplyHold(options, this.asked.asks, () => started !== undefined && started === this.child),
+      )
       this.last.watch(options, fewer?.last === true, () => started === this.child && this.nothingWaits())
       const input = sdkInput()
       options.spawnClaudeCodeProcess = mainSpawn({
@@ -484,7 +504,8 @@ export class MainSdkHost {
       this.addedMcp = new AddedMcpSync({ home: bridgeHome, clock: realClock, audit: this.d.audit, say })
       this.addedMcp.started(options.mcpServers)
       const marker = this.marker.open(bridgeHome)
-      const cut = marker?.session === id && cutMarkerFresh(marker.at, this.d.wallMs())
+      if (marker?.stopped) this.marker.clear() // the owner had stopped that turn: nothing goes on with it
+      const cut = marker?.session === id && !marker.stopped && cutMarkerFresh(marker.at, this.d.wallMs())
       if (cut) this.chain.restore(marker.times)
       const turnBegan = typeof marker?.began === 'number' ? marker.began : undefined
       this.assistantUuid = undefined
@@ -566,8 +587,10 @@ export class MainSdkHost {
           if (goOn) {
             if (marker?.reader) this.bridge.mainSession = marker.reader // what the cut turn had read stays its own
             this.owed = this.queueAge?.hasUnseen() ?? false
+            this.debt.goesOn(turnBegan)
+            this.marker.goesOn(turnBegan)
           }
-          if (this.send(restartWords(goOn, lost, this.owed))) dropHelpersNote(bridgeHome)
+          if (this.send(restartWords(goOn, lost, this.owed), undefined, this.owed)) dropHelpersNote(bridgeHome)
         }
       }
     } catch (error) {
@@ -671,12 +694,13 @@ export class MainSdkHost {
   /** Starts the turn a waiting message is owed: with the fixed line, or with the message itself. */
   private sendOwed(text: string, uuid?: string) {
     this.owed = false
-    return this.send(text, uuid)
+    return this.send(text, uuid, true)
   }
-  private send(text: string, uuid?: string) {
+  /** `reads`: the turn is started for what waits in the inbox. */
+  private send(text: string, uuid?: string, reads = text === MAIN_POINTER) {
     if (!this.input || !this.marker.ready) return false
     this.marker.mark()
-    if (!this.busy) this.debt.turnStarts()
+    if (!this.busy) this.debt.turnStarts(reads)
     const message = userText(text, uuid)
     if (this.input.push(message)) {
       this.busy = true
@@ -757,6 +781,7 @@ export class MainSdkHost {
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
         if (tellAuthExpired(this.d, msg)) this.authTold = true
         this.trace?.append('main', msg)
+        this.asked.asks.noteStep(msg)
         this.live?.onMessage(msg)
         // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
         const background =
@@ -1096,8 +1121,10 @@ export class MainSdkHost {
     if (reason !== 'user' && !appSpeaks && !(reason === 'start_failed' && this.state.note))
       this.d.tell?.({ kind: 'stopped', reason })
   }
-  async stop(opts: { quiet?: boolean } = {}) {
+  /** `byOwner`: the owner's own Stop my agent, so the turn it ends is stopped as with Stop in the chat. */
+  async stop(opts: { quiet?: boolean; byOwner?: boolean } = {}) {
     this.cancelInit?.()
+    if (opts.byOwner) this.debt.interrupted(this.busy, () => {})
     this.marker.clear()
     if (!opts.quiet) dropHelpersNote(this.env?.TALOS_APP_HOME ?? this.home)
     this.owed = false

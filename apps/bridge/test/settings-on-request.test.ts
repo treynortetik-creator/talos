@@ -6,9 +6,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AgentConfigT, CONFIG_PROPOSE_FEATURE, type ConfigChange, newId } from '@talos-app/protocol'
+import { CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { plainChanges, plainUndo } from '../src/config-propose/setup-lines.ts'
 import { appMessageNotification } from '../src/notify.ts'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
 import { type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
@@ -96,21 +95,6 @@ describe('asked, the lock off (the default): made at once, and the owner is told
     await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Keep attachments')), 4000, 'the notice')
     const n = notices(h).find((m) => m.thread_id === 'general' && m.text.startsWith('Keep attachments'))
     expect(n?.text).toBe('Keep attachments: now 30 days.\nTo undo: Keep attachments back to for good.')
-  })
-
-  test('the agent and this chat take a new name: one short sentence, and the way back on a line of its own', () => {
-    const c = { threads: [{ id: 'general', name: 'Atlas' }] } as unknown as AgentConfigT
-    const both = [
-      { path: 'agent.name', old: 'Talos', new: 'Atlas' },
-      { path: 'threads.general.name', old: 'General', new: 'Atlas' },
-    ] as ConfigChange[]
-    expect(plainChanges(both, c, 'general')).toBe('Your agent is called Atlas now.')
-    expect(plainUndo(both, c, 'general')).toBe(
-      'To undo: Agent name back to Talos; the name of this chat back to General.',
-    )
-    expect(plainChanges(both, c, 'trip')).toContain('The thread General is called Atlas now.')
-    const unnamed = [{ path: 'owner.display_name', old: 'Sam', new: 'You' }] as ConfigChange[]
-    expect(plainChanges(unnamed, c, 'general')).toBe('Your agent has no name for you anymore.')
   })
 
   test('shortening attachment keeping: the line says what the hour will remove and that undo before then keeps it', async () => {

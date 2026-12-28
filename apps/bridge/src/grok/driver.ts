@@ -32,7 +32,7 @@ import { obj, passedEnv } from '../other-agents/stream.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import type { AgentStop } from '../sdk-thread/stop-reason.ts'
 import { loginEnvOf } from '../supervisor/login-env-file.ts'
-import { CHANNEL_TOOLS, LOOKUP_TOOL } from '../supervisor/worker-allow.ts'
+import { LOOKUP_TOOL, OTHER_AGENT_TOOLS } from '../supervisor/worker-allow.ts'
 import { grokHome, signedIn, xaiSignIn } from './account.ts'
 import { FOLLOWED, grokFence, grokFenceHolds, toolsDir } from './fence.ts'
 import { modelsFrom } from './models.ts'
@@ -45,7 +45,7 @@ const SERVER = 'talos-app'
 const XAI_SERVER = 'https://api2.cursor.sh/'
 /** Our tools, by the names they have in xAI's program. */
 const ours = (project = false): string[] =>
-  [...CHANNEL_TOOLS, ...(project ? [LOOKUP_TOOL] : [])].map((t) => t.slice('mcp__'.length))
+  [...OTHER_AGENT_TOOLS, ...(project ? [LOOKUP_TOOL] : [])].map((t) => t.slice('mcp__'.length))
 
 export const GROK_LINES = {
   missing: 'The program Grok needs is missing on your Mac. Get it in Settings, Other agents, then write here again.',

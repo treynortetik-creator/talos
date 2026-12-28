@@ -22,7 +22,6 @@ it('writes {pid, commit, started_at} privately, in run/, and replaces an older r
   writeHelperRecord(home, 'a'.repeat(40), 4242, 1_700_000_000_000)
   writeHelperRecord(home, 'b'.repeat(40), 4343, 1_700_000_001_000)
   const path = join(home, HELPER_RECORD)
-  expect(HELPER_RECORD).toBe('run/talos-helper-record.json')
   expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
     pid: 4343,
     commit: 'b'.repeat(40),

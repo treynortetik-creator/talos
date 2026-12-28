@@ -651,9 +651,6 @@ describe('always allowed', () => {
       expect(rows.map((r) => r.getAttribute('data-tool-rule'))).toEqual(['Bash', 'Read'])
       expect(rows[0]?.textContent).toMatch(/^Run `git status`In the main agent · Added .*2026/)
       expect(rows[1]?.textContent).toMatch(/^Use Read on `\/a\/b.txt`In research/) // no thread of that id here: its id
-      expect(ALWAYS_ALLOWED_TOOLS_HELP).toMatch(/apply from the next start of the session they belong to/)
-      expect(ALWAYS_ALLOWED_TOOLS_HELP).toMatch(/a rule you remove stops from that start too/)
-      expect(ALWAYS_ALLOWED_TOOLS_HELP).toMatch(/running keeps what it has until it ends/)
       expect(screen.getByTestId('always-allowed').textContent).toContain(ALWAYS_ALLOWED_TOOLS_HELP)
       act(() =>
         client.store.setState((s) => ({

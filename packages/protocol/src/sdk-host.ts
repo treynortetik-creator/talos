@@ -255,6 +255,8 @@ export const SdkTraceItem = z.discriminatedUnion('type', [
       .optional(),
     /** The owner's answer, once given. */
     decision: SdkApprovalDecision.optional(),
+    /** The owner was not asked: Talos let the call through by itself, and `reason` says why. */
+    by: z.literal('talos').optional(),
   }),
   z.object({
     ...itemBase,

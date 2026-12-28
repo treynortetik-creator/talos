@@ -409,13 +409,26 @@ export class SdkThreadRunner {
         bound: (p) => bounded(this.p.clock, p, this.bounds.interruptMs),
         say: (t) => this.say(threadId, t),
         who: agent === null ? undefined : agentName(agent),
-        settle: (r) => clearRequestWatch(r, this.p.clock),
+        settle: (r) => {
+          clearRequestWatch(r, this.p.clock)
+          if (!how?.words) this.stoppedByOwner(r, turn) // not when Talos ends a silent turn: its message was never answered
+        },
         save: (r) => this.save(r),
         cancelSteer: (r) => releaseSteer(r, this.p.clock),
         end: (r, interrupted) => this.endChild(r, 'owner', 'parked', interrupted),
       },
       how,
     )
+  }
+
+  /** The stopped turn's messages are done before the interrupt goes out: neither its child's death nor a restart gives them again. */
+  private stoppedByOwner(rec: Rec, turn: string): void {
+    settleFirstTurn(rec, this.p.first, true)
+    try {
+      this.p.endStoppedTurn?.(rec.id, Date.parse(turn), rec.pointerTurn)
+    } catch {
+      this.p.audit('sdk_stop_not_settled', { thread: rec.id })
+    }
   }
 
   /** The request watch ran out (request-watch.ts): the turn is ended as the owner's Stop ends it. */
@@ -759,6 +772,7 @@ export class SdkThreadRunner {
           finishedResults.add(m.uuid)
         }
         rec.reply.offer(m)
+        rec.asks.noteStep(m)
         this.onMessage(rec, rec.asks.result(m))
       }
     } catch (e) {

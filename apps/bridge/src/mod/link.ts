@@ -117,6 +117,8 @@ export class ModLink {
   private state: SessionStateT | undefined
   /** How many turns the session has started since this process began (an idle state carries no turn id to compare). */
   private turnsStarted = 0
+  /** When the newest turn began, by the mod's clock (ms). */
+  turnStartedAt = 0
   private readonly turnsSeen = new Set<string>()
   private inventory: SessionInventoryT | undefined
   private sentState: SessionStateT | undefined
@@ -444,6 +446,7 @@ export class ModLink {
       // counted whether or not a state is held yet, and once per turn id: a resend after a lost answer is the same turn
       if (e.type === 'turn_start' && !this.turnsSeen.has(e.turn_id)) {
         this.turnsStarted++
+        this.turnStartedAt = Date.parse(e.at)
         this.turnsSeen.add(e.turn_id)
         // a resend holds only recent turns: the last 64 ids are enough to know one again
         if (this.turnsSeen.size > 64) this.turnsSeen.delete(this.turnsSeen.values().next().value as string)

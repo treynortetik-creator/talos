@@ -5,6 +5,8 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { applyDurableSync } from '../sqlite-sync.ts'
+import { ownersMessage, WORKER_KINDS } from './busy-line.ts'
+import { WorkerStore } from './store.ts'
 
 const TABLE =
   'CREATE TABLE IF NOT EXISTS first_reads (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn TEXT NOT NULL, went_in INTEGER NOT NULL DEFAULT 0)'
@@ -80,6 +82,36 @@ function withFile<T>(home: string, fallback: T, fn: (db: Database) => T): T {
 /** The supervisor's word right before the message goes in. False: it was given back meanwhile, so it must not go in. */
 export const takeFirstRead = (home: string, turn: string): boolean =>
   withFile(home, false, (db) => db.query('UPDATE first_reads SET went_in=1 WHERE turn=?').run(turn).changes > 0)
+
+/**
+ * The owner stopped the thread's turn that began at `since`: what its session read is done for good, no longer owed an answer or a report. A
+ * turn that was started to read (`pointer`) and had read nothing yet was started for the owner's words that waited then: they are retired,
+ * so nothing gives them out later. Throws when it cannot be written.
+ */
+export function endStoppedTurn(home: string, thread: string, since: number, now: number, pointer: boolean): void {
+  const db = new Database(join(home, 'history.sqlite'), { readwrite: true })
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    applyDurableSync(db)
+    const store = new WorkerStore(db)
+    db.transaction(() => {
+      const unsent = (id: string) =>
+        has(db, 'first_reads') && !!db.query('SELECT 1 FROM first_reads WHERE message_id=? AND went_in=0').get(id)
+      const read = store.openClaims().filter((c) => c.thread_id === thread && WORKER_KINDS.has(c.kind))
+      store.settleClaims(
+        read.map((c) => c.message_id).filter((id) => !unsent(id)),
+        now,
+      )
+      const claimed = 'SELECT 1 FROM inbound_claims WHERE claimed_by=? AND at>=?'
+      if (!pointer || db.query(claimed).get(`worker:${thread}`, since)) return
+      for (const r of store.waiting(thread))
+        if (r.woke_at <= since && !r.held_files && ownersMessage(r.notification))
+          store.supersede(r.message_id, thread, now, 'dropped')
+    }).immediate()
+  } finally {
+    db.close()
+  }
+}
 
 /** The turn has its message for certain (`arrived`), or it goes back. */
 export const settleFirstRead = (home: string, thread: string, turn: string, arrived: boolean): number =>

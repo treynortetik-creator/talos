@@ -1,5 +1,5 @@
 // Settings sections owned by WP6: Account, Notifications, Appearance (8.5). Connection moved into Health.
-import { type GreekTile, PUSH_TEXT_DEFAULT, type RouteRes } from '@talos-app/protocol'
+import { type GreekTile, PUSH_TEXT_DEFAULT, type RouteRes, SWITCH_NAMES } from '@talos-app/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -491,7 +491,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
       <Row>
         <span className="min-w-0">
           <label htmlFor="master" className="block">
-            Chat notifications
+            {SWITCH_NAMES['notifications.master']}
           </label>
           <span className="block text-xs text-text-2">
             One switch for every device. Alarms about your Mac or the server still come through.

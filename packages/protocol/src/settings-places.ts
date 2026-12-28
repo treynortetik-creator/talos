@@ -7,6 +7,12 @@ export const SETTINGS_PLACES = {
   alwaysAllowed: ['Privacy & sharing', 'Approvals', 'Always allowed'],
 } as const
 
+/** Switches whose name in Settings is not the agent's name for them (settings-table.ts): what a person looks for on the page. */
+export const SWITCH_NAMES = {
+  'notifications.master': 'Chat notifications',
+  dedicated: 'Allow threads to have their own agent',
+} as const
+
 /** The way to a place, as a person follows it: "Settings → Privacy & sharing → Approvals → Always allowed". */
 export const settingsPath = (place: keyof typeof SETTINGS_PLACES): string =>
   ['Settings', ...SETTINGS_PLACES[place]].join(' → ')

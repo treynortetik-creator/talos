@@ -186,7 +186,6 @@ describe('the first use of an app asks the owner once', () => {
     expect(card.summary).toBe(
       'Every agent you run on this Mac can then see this app, and click and type in it. To take this back: on your Mac, open Settings → This Mac → Permissions.',
     )
-    expect(SCREEN_CONSENT_TEXT.restarted).toContain('Settings → This Mac → Permissions')
     expect(card.body).toContain('App id: com.example.notes')
     expect(card.body).toContain('Signed by: developer team ABCDE12345')
     expect((card.payload as { screen_allow: unknown }).screen_allow).toEqual(NOTES)

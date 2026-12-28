@@ -295,11 +295,11 @@ struct OsSandboxPathEditRulesTests {
     let p = try pieces(t)
     let rules = ["Edit(~/**)", "Bash(git status)"]
     let on = try spec(rules, p)
-    #expect(allow(on) == ["Bash(git status)", WorkerSpec.noAnswerTool], "\(String(describing: allow(on)))")
-    try on.validate(osSandbox: p, allow: ["Bash(git status)", WorkerSpec.noAnswerTool])  // the check expects the filtered list
+    #expect(allow(on) == ["Bash(git status)"] + WorkerSpec.noteTools, "\(String(describing: allow(on)))")
+    try on.validate(osSandbox: p, allow: ["Bash(git status)"] + WorkerSpec.noteTools)  // the check expects the filtered list
     #expect(throws: WorkerSpec.BuildError.self) { try on.validate(osSandbox: p, allow: rules) }
     let off = try spec(rules, nil)
-    #expect(allow(off) == rules + [WorkerSpec.noAnswerTool])
-    try off.validate(allow: rules + [WorkerSpec.noAnswerTool])
+    #expect(allow(off) == rules + WorkerSpec.noteTools)
+    try off.validate(allow: rules + WorkerSpec.noteTools)
   }
 }

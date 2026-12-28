@@ -81,6 +81,7 @@ export function readDesktopSettings(path: string, warn?: (message: string, key?:
     sdkDefault: field('sdk_default', raw.sdk_default, bool, 'true or false'),
     // which agent answers in a thread (other-agents/agents.ts); null: it is there and is no such list
     ...(raw.thread_agents === undefined ? {} : { threadAgents: object(raw.thread_agents) ? raw.thread_agents : null }),
+    ...(raw.keep_awake_on_ac === undefined ? {} : { keepAwake: raw.keep_awake_on_ac === true }),
     autoRestart: field('auto_restart', raw.auto_restart, bool, 'true or false'),
     autoUpdate: field('auto_update', raw.auto_update, bool, 'true or false'),
     session: id ? { id, previousIds: previousIds.slice(-5), conversationSeen: seen === id } : undefined,

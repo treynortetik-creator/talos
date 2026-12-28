@@ -10,13 +10,25 @@ export const CommitAuthor = z.union([
 ])
 export type CommitAuthorT = z.infer<typeof CommitAuthor>
 
+/** The longest text of the agent's that stands on a card's face; a longer one is only in Details. */
+export const AGENT_SAYS_MAX = 200
 export const CardSeen = z.object({
   /** The home folder of the person whose Mac this is: only a folder under it is called "yours". */
   home: z.string().min(1).max(300).optional().catch(undefined),
   /** The Mac read the project's own git settings and hooks, and none of them makes a look more than a look. Absent from an older Mac. */
   git_looks: z.literal(true).optional().catch(undefined),
+  /** The Mac looked at every name a pattern (`*`) in the command can bring: none is a link or reads like a secret. Absent: one may be, the session may have moved to another folder, or an older Mac. */
+  plain_names: z.literal(true).optional().catch(undefined),
+  /** Nothing was at the path of a file to write when the card was made. Absent: something is, the Mac can't tell, or an older Mac. */
+  new_file: z.literal(true).optional().catch(undefined),
+  /** A file was at the path of a file to write when the card was made. Absent: nothing was, the Mac can't tell, or an older Mac. */
+  file_there: z.literal(true).optional().catch(undefined),
+  /** The name of the folder each command starts in, in a session started as a project. Absent: another session, or an older Mac. */
+  works_in: z.string().min(1).max(80).optional().catch(undefined),
   /** The call commits, in a session started as a project: the name and the address that go into it. Absent: no commit, another session, or an older Mac. */
   author: CommitAuthor.optional().catch(undefined),
+  /** What the agent wrote about a command, by itself: the card's summary may have notes of Talos's in it. Absent: nothing, too long, or an older Mac. */
+  says: z.string().min(1).max(AGENT_SAYS_MAX).optional().catch(undefined),
   /** Clauses that follow "this": "deletes files". An app that does not know one still shows it. */
   finds: z.array(z.string().min(1).max(200)).max(60),
 })

@@ -4,7 +4,7 @@
 // interpreter a pip, `python -m pip` or `-m ensurepip` resolves to (an explicit path, else the first match on PATH, else a pip script's own
 // `#!` line) is the app's, or the command names the tree and runs pip or ensurepip at all (`pip install --target <home>/python/...`).
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { realFileOrNull } from '../real-file.ts'
 import { isShim } from '../talos-python.ts'
 
@@ -31,17 +31,28 @@ const realFile = (p: string): string => realFileOrNull(p) ?? resolve(p)
 
 const inside = (p: string, root: string) => p === root || p.startsWith(`${root}/`)
 
-/** Where a program word leads: its path (links resolved) when it has a slash, else the first executable of that name on PATH. */
+/**
+ * Where a program word leads: its path (links resolved) when it has a slash, else the first executable of that name on PATH. The app's
+ * stand-ins (agent-bin, first on PATH) hand over to a real one further on, so that one is the answer; with none, the stand-in is.
+ */
 function resolveProgram(word: string, env: Env, cwd: string): string | undefined {
   if (word.includes('/')) return realFile(isAbsolute(word) ? word : resolve(cwd, word))
+  let standIn: string | undefined
   for (const d of (env.PATH ?? '').split(delimiter)) {
     if (!d || !isAbsolute(d)) continue
     const p = join(d, word)
     try {
-      if (statSync(p).isFile()) return realFile(p)
-    } catch {}
+      if (!statSync(p).isFile()) continue
+    } catch {
+      continue
+    }
+    if (standIn === undefined) {
+      if (basename(d) !== 'agent-bin') return realFile(p)
+      standIn = p
+    } else if (dirname(d) !== dirname(dirname(standIn)) && basename(d) !== 'agent-bin' && !isShim(p, env))
+      return realFile(p)
   }
-  return undefined
+  return standIn && realFile(standIn)
 }
 
 /** The interpreter named on the first line of a script (`#!/path/python3`, or `#!/usr/bin/env python3` resolved on PATH), if it has one. */
@@ -130,8 +141,14 @@ const VALUE_OPTS: Record<string, string[]> = {
   exec: ['-a'],
   caffeinate: ['-t', '-w'],
 }
-/** What a session is told when its `git` is Apple's install-dialog stub (a Mac with no command line tools). */
-export const STUB_GIT_LINE = "git isn't installed on this Mac; Talos skips the weekly commit until it is."
+/**
+ * What a session is told instead of starting one of Apple's install-dialog stubs (a Mac with no command line tools): `git`, `make`, `cc` ...
+ * The words of the app's stand-in (apps/desktop/Resources/python-agent/git) and of kit/hooks/pre-tool-guard.py: keep the three the same.
+ */
+const stubLine = (name: string): string =>
+  /^(?:python|pip)/.test(name)
+    ? `Apple's own ${name} isn't installed on this Mac. Write plain python3, without a folder: that one works.`
+    : `${name} isn't installed on this Mac: it has no Apple developer tools. Work without them: python3 and curl are here, code can be downloaded as a .tar.gz, and programs ready-made. Only if nothing else will do, tell the person in one plain sentence what needs Apple's free developer tools, and ask before you open the installer (xcode-select --install).`
 const SHELL_PROGRAM = /^(?:ba|z|da|k)?sh$/
 const PIP_MODULE = /^(?:ensurepip|pip)(?:\.|$)/
 const PIP_IN_CODE = /import\s+pip|from\s+pip|pip\.(?:main|_internal)|ensurepip/
@@ -157,7 +174,7 @@ function commandStart(w: string[]): number {
 }
 
 /**
- * The refusal when `cmd` would run pip or ensurepip against the app's python tree, or run a `git` that is the Apple stub, else undefined. `home` is the real Talos home.
+ * The refusal when `cmd` would run pip or ensurepip against the app's python tree, or start one of Apple's stubs, else undefined. `home` is the real Talos home.
  * TALOS_PYTHON counts as the app's python wherever it is.
  */
 export function pipIntoApp(
@@ -173,7 +190,7 @@ export function pipIntoApp(
   const names = /(?:^|[^A-Za-z0-9_])(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)(?![A-Za-z0-9_-])/.test(cmd)
   // the tree named together with pip or ensurepip anywhere (`pip install --target <tree>/lib/...`, `--prefix`, `-t`)
   if (names && (cmd.includes(join(home, 'python')) || cmd.includes(tree))) return { deny }
-  let stubGit = false // the refusal is the stub git's, not pip's
+  let stub: string | undefined // the refusal is this stub's, not pip's
   // does one command string (and the strings of any `sh -c` inside it, to a depth of two) run pip or ensurepip with the app's python?
   const scan = (text: string, depth: number): boolean => {
     if (depth < 2)
@@ -192,26 +209,25 @@ export function pipIntoApp(
         const c = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a))
         if (c >= 0 && args[c + 1] !== undefined && scan(args[c + 1] as string, depth + 1)) return true
       }
-      if (base === 'git') {
-        const at = resolveProgram(prog, env, cwd)
-        if (at && isShim(at, env)) {
-          stubGit = true
-          return true
-        }
+      const program = resolveProgram(prog, env, cwd)
+      // the app's stand-in for the others says the same itself; `size = 4` in a text that is written to a file is no command
+      const says = base !== 'git' && program !== undefined && basename(dirname(program)) === 'agent-bin'
+      if (program && !says && isShim(program, env)) {
+        stub = base
+        return true
       }
       const appWord = APP_PYTHON_WORD.test(prog)
       if (PIP_PROGRAM.test(base)) {
-        const at = resolveProgram(prog, env, cwd)
-        if (isApp(at) || (at && isApp(shebangInterpreter(at, env)))) return true
+        if (isApp(program) || (program && isApp(shebangInterpreter(program, env)))) return true
       } else if (appWord || PY_PROGRAM.test(base)) {
         const m = dashM(args)
         const k = args.indexOf('-c')
         const code = k >= 0 ? args.slice(k + 1).join(' ') : ''
         if ((m !== undefined && PIP_MODULE.test(m)) || PIP_IN_CODE.test(code))
-          if (appWord || isApp(resolveProgram(prog, env, cwd))) return true
+          if (appWord || isApp(program)) return true
       }
     }
     return false
   }
-  return scan(cmd, 0) ? { deny: stubGit ? STUB_GIT_LINE : deny } : undefined
+  return scan(cmd, 0) ? { deny: stub ? stubLine(stub) : deny } : undefined
 }

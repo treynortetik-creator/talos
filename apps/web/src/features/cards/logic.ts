@@ -259,6 +259,7 @@ const EXPIRED_REASON_WORDS = new Map<string, string>([
   ['permission_repeat', 'You cleared this card. Nothing was sent: the prompt is still open at your Mac.'],
   ['permission_closed', 'That prompt can no longer be answered from here, so this card was closed.'],
   ['hook_gone', 'Talos lost touch with the prompt, so this card was closed.'],
+  ['owner_stopped', 'You stopped your agent, so this card was closed.'],
   ['replaced_by_hook', 'A newer card for the same request replaced this one.'],
   ['prompt_over', 'The prompt was already over, so this card was closed.'],
   ['timeout', 'Nobody answered in time, so this card was closed.'],

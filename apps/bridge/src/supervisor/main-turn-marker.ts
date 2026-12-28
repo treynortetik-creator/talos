@@ -14,16 +14,21 @@ export class MainTurnMarker {
   private said = false
   constructor(
     private readonly d: Pick<MainDeps, 'wallMs' | 'audit'>,
-    /** The session the turn is in, the times of its last continuations, and the name it reads the inbox under. */
-    private readonly turn: () => { session: string | null; times: number[]; reader: string },
+    /** The session the turn is in, the times of its last continuations, the name it reads the inbox under, and whether the owner stopped it. */
+    private readonly turn: () => { session: string | null; times: number[]; reader: string; stopped: boolean },
   ) {}
 
   /** Names the file for this run's home and returns the marker an earlier run left there. */
   open(bridgeHome: string) {
     this.file = join(bridgeHome, MAIN_TURN_FILE)
-    return readJsonFile<{ session?: string; reader?: string; times?: unknown; at?: unknown; began?: unknown }>(
-      this.file,
-    )
+    return readJsonFile<{
+      session?: string
+      reader?: string
+      times?: unknown
+      at?: unknown
+      began?: unknown
+      stopped?: boolean
+    }>(this.file)
   }
   /** False until a start has named the file. */
   get ready() {
@@ -49,6 +54,10 @@ export class MainTurnMarker {
   /** A turn longer than the continuation window must still read as fresh after a halt, so the marker is written again as it runs. */
   refresh() {
     if (this.d.wallMs() - this.markedAt >= MARKER_REFRESH_MS) this.mark()
+  }
+  /** The next turn goes on with the one that began then: a second cut still knows it. */
+  goesOn(began: number | undefined) {
+    this.began = began ?? 0
   }
   clear() {
     this.began = 0

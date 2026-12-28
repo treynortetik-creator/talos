@@ -786,11 +786,7 @@ export class Bridge {
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
     this.inbound?.onReady(ready.features ?? [], ready.server_seq)
-    // D39: once per process. `ready` fires on every reconnect, and a plain socket drop is not a session that died.
-    if (!this.unansweredChecked) {
-      this.unansweredChecked = true
-      void reportUnansweredFromEarlierRuns(ctx)
-    }
+    this.reportUnanswered()
     // once per process, like the report above: a damaged history was kept aside at start, and the owner is told at the first ready
     if (!this.historyKeptAsideTold) {
       this.historyKeptAsideTold = true
@@ -834,6 +830,20 @@ export class Bridge {
         this.log.warn('healthy start not recorded', { error: (e as Error).message })
       }
     }
+  }
+
+  /** D39: once per process (`ready` fires on every reconnect, and a plain socket drop is not a session that died), and again while Main is at one. */
+  private reportUnanswered() {
+    if (this.unansweredChecked) return
+    this.unansweredChecked = true
+    void reportUnansweredFromEarlierRuns(this.ctx)
+      .catch((e) => {
+        this.log.warn('unanswered messages not looked at', { error: (e as Error).message })
+        return true
+      })
+      .then((again) => {
+        this.unansweredChecked = !again
+      })
   }
 
   /** What each session waits on, now and not at the next poll. A failure is left to that poll: `ready` has more to do. */
@@ -910,6 +920,7 @@ export class Bridge {
     this.noteTrust()
     this.tickMedia()
     this.ctx.permission.reconcile()
+    this.reportUnanswered() // before the replay: what is still in the inbox is not lost
     await replayMainInbound(this.ctx, this.emitFn)
     await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
     await retryMainWake(this.ctx, this.log)
@@ -945,6 +956,7 @@ export class Bridge {
         .catch((e) => this.log.warn('certificates not read', { error: (e as Error).message }))
       // A row the relay never acked stays queued; on a link that stayed up nothing else would send it again.
       if (this.client?.connected) (this.ctx.transport as LiveTransport).flushOutbox({ idleOnly: true })
+      if (this.client?.connected) this.reportUnanswered()
       await this.checkKeyFile()
       this.statusWriter?.poke() // permission_relay, queue depth
       await this.enrollment.poll() // and the app's other local request, the setup hello

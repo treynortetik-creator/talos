@@ -355,7 +355,7 @@ export class MainRuntime {
       }
     })
   }
-  stop(opts: { quiet?: boolean } = {}) {
+  stop(opts: { quiet?: boolean; byOwner?: boolean } = {}) {
     const applied = this.sdk.requestStop()
     return this.serial(async () => {
       this.ownerStopped = true

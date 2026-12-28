@@ -39,6 +39,14 @@ final class AgentFolderFlow: ObservableObject {
   /// What the owner pressed that needed the clone, to run once the clone card is answered.
   enum CloneAction: Equatable { case create, adopt, choose, acceptOnly }
 
+  /// Where the installer says how far Claude's download is, and who hears it.
+  final class ClaudeLoads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hears: (@Sendable (ClaudeLoad?) -> Void)?
+    func listen(_ f: @escaping @Sendable (ClaudeLoad?) -> Void) { lock.withLock { hears = f } }
+    func tell(_ l: ClaudeLoad?) { lock.withLock { hears }?(l) }
+  }
+
   /// What the flow needs from the world. The defaults are the app's own; tests hand in a scratch clone and environment.
   struct Deps: Sendable {
     /// The clone this Talos was built from (`build-app.sh` stamps it, inside the app's signature). It holds install.sh, the bridge
@@ -88,11 +96,13 @@ final class AgentFolderFlow: ObservableObject {
     /// The Claude Code check for the agent this app will launch (`ClaudeUpgrader`), run before ANY use of a clone: a fresh fetch, the
     /// stamped clone and a recorded one alike. nil: not checked (a test that does not care).
     var makeUpgrader: (@Sendable () -> ClaudeUpgrader)? = nil
+    let claudeLoads = ClaudeLoads()
     /// The app's own: the upgrader built from the supervisor's start environment and config, the bundled installer, the log.
     static func live(_ model: SupervisorController) -> Deps {
       var d = Deps()
       let sup = model.supervisor
       let home = NSHomeDirectory()
+      let loads = d.claudeLoads
       d.makeUpgrader = {
         let ctx = sup.mainClaudeContext()
         let env = MacProxy.adding(to: ctx.env)
@@ -100,6 +110,7 @@ final class AgentFolderFlow: ObservableObject {
         var installer = ClaudeInstaller(
           env: env, home: home, workDir: AutoSetup.appFolder(home: home), scriptPath: Bundle.main.path(forResource: "claude-install", ofType: "sh"))
         installer.log = log
+        installer.onLoad = { loads.tell($0) }
         return ClaudeUpgrader(
           env: env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer,
           lockPath: AutoSetup.appFolder(home: home) + "/claude-update.lock", log: log)
@@ -169,6 +180,7 @@ final class AgentFolderFlow: ObservableObject {
 
   private let model: SupervisorController
   private let deps: Deps
+  var claudeLoads: ClaudeLoads { deps.claudeLoads }
 
   init(model: SupervisorController, deps: Deps? = nil) {
     self.model = model

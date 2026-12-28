@@ -25,9 +25,16 @@ import { sessionControlResultFrame } from '../frames-out.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { sdkMainState } from '../main-wake.ts'
 import { say } from '../owner-words.ts'
+import type { Debt } from '../reply-debt.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
-import { NOT_GOING_ON_LINE, OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
+import {
+  NOT_GOING_ON_LINE,
+  OWNER_STOP_AGENT_TEXT,
+  OWNER_STOP_LINE,
+  STOPPED_ELSEWHERE_LINE,
+} from '../sdk-thread/owner-stop.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
+import { stopMarkerKind } from '../supervisor/control-file.ts'
 import { stopLimitWake } from '../wake-me/limit-reset.ts'
 import { LiveReplyFeed } from './live-reply-feed.ts'
 import { SdkMainAgents } from './sdk-main-agents.ts'
@@ -52,7 +59,8 @@ const SLOW_ACTIONS = new Set(['compact', 'clear'])
 const KEEP_RESULTS = 200
 const INDEX_KEY = 'ctl:index'
 
-type Pending = { timer: unknown; finish: () => void; action: string; thread: string }
+/** `elsewhere`: for a Stop, what `owedElsewhere` found as it was pressed. */
+type Pending = { timer: unknown; finish: () => void; action: string; thread: string; elsewhere?: Debt[] }
 
 export class SessionControls {
   private mainPending: string | undefined
@@ -61,6 +69,9 @@ export class SessionControls {
   private readonly threadInventory: ThreadInventoryFeed
   private readonly liveReply: LiveReplyFeed
   private readonly mainAgents: SdkMainAgents
+
+  /** When the owner's last Stop went to a session: a lead thread's, or '' for Main's. */
+  private readonly stops = new Map<string, number>()
 
   constructor(private readonly ctx: BridgeContext) {
     this.mainAgents = new SdkMainAgents(ctx)
@@ -141,6 +152,7 @@ export class SessionControls {
     const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
     // whatever comes of this Stop below (no turn, another turn, Main not there): the job is not carried on
     if (f.action === 'stop') this.holdJob(leadThreadFor(ctx.config.config, f.thread_id) ?? null, Date.parse(f.ts))
+    const elsewhere = f.action === 'stop' ? this.owedElsewhere(f) : []
     // Stop also means "don't go on after the limit": the waiting wake goes, and Stop then runs its normal way
     const dropped = f.action === 'stop' && this.dropLimitWake(f, sdkLead)
     const mainControl =
@@ -154,6 +166,7 @@ export class SessionControls {
         this.record(f.control_id, state && !state.busy ? NOT_GOING_ON : refused)
         finish()
       } else {
+        if (f.action === 'stop') this.stops.set('', ctx.clock.now())
         this.mainPending = f.control_id
         const timer = ctx.clock.setTimeout(() => {
           this.pollMain()
@@ -165,7 +178,7 @@ export class SessionControls {
               text: 'Main did not confirm the control.',
             })
         }, QUICK_NO_ANSWER_MS)
-        this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id })
+        this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id, elsewhere })
       }
       return
     }
@@ -195,7 +208,11 @@ export class SessionControls {
     if (f.action === 'stop' && sdkLead) {
       const out = sdkStop(ctx, { ...f, thread_id: sdkLead })
       this.record(f.control_id, dropped && out.result.text === SDK_STOP_WORDS.idle ? NOT_GOING_ON : out.result)
-      if (out.asked) this.stopped(sdkLead, 'sdk')
+      if (out.asked) {
+        this.stops.set(sdkLead, ctx.clock.now())
+        this.stopped(sdkLead, 'sdk', elsewhere)
+        this.noteStopLater(f.thread_id)
+      }
       finish()
       return
     }
@@ -284,6 +301,7 @@ export class SessionControls {
       finish()
       return
     }
+    if (f.action === 'stop') this.stops.set('', ctx.clock.now())
     const timer = ctx.clock.setTimeout(
       () => {
         if (!this.pending.delete(f.control_id)) return
@@ -297,7 +315,7 @@ export class SessionControls {
       },
       SLOW_ACTIONS.has(f.action) ? CONTROL_NO_ANSWER_MS : QUICK_NO_ANSWER_MS,
     )
-    this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id })
+    this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id, elsewhere })
   }
 
   /**
@@ -336,8 +354,26 @@ export class SessionControls {
     }
   }
 
+  /**
+   * The Stop of a thread's own session: its line is posted by the supervisor and is in no history here, so what the agent is to know of it
+   * hangs on the thread's newest message and comes with the owner's next one (clock-meta.ts `system_notice`).
+   */
+  private noteStopLater(thread: string): void {
+    const { store, log } = this.ctx
+    try {
+      const last = store.page({ thread_id: thread, limit: 1 }).messages[0]
+      if (!last) return
+      const key = `agent_later:${last.id}`
+      const had = store.kvGet(key)
+      if (!had?.includes(OWNER_STOP_AGENT_TEXT))
+        store.kvSet(key, had ? `${OWNER_STOP_AGENT_TEXT} ${had}` : OWNER_STOP_AGENT_TEXT)
+    } catch (e) {
+      log.warn('stop not noted for the agent', { thread, error: (e as Error).message }) // the stop itself stands
+    }
+  }
+
   /** Both stops end the target thread's turn. Main's mod also updates the missed-turn watch and needs a stop notice. */
-  private stopped(thread: string, target: 'sdk' | 'main'): void {
+  private stopped(thread: string, target: 'sdk' | 'main', elsewhere: Debt[] = []): void {
     const { ctx } = this
     const at = ctx.clock.now()
     noteTurnEnded(ctx, thread) // per thread: the update's offer is not made for a turn the owner ended
@@ -346,11 +382,49 @@ export class SessionControls {
     ctx.log.info('session control: stopped by owner', { thread_id: thread, at: new Date(at).toISOString() })
     if (target === 'main') {
       ctx.seen.noteStop(at)
+      if (!ctx.env?.mainSdk) ctx.seen.turnStopped(ctx.mod.turnStartedAt) // SDK Main's host did it at the Stop itself
       ctx.store.kvSet('last_stop_at', String(at))
-      postSystemNotice(ctx, OWNER_STOP_LINE, { thread: threadRef(ctx, thread), silent: true }).catch((e) =>
-        ctx.log.warn('stop notice not posted', { error: (e as Error).message }),
-      )
+      postSystemNotice(ctx, OWNER_STOP_LINE, {
+        thread: threadRef(ctx, thread),
+        silent: true,
+        agentText: OWNER_STOP_AGENT_TEXT,
+      }).catch((e) => ctx.log.warn('stop notice not posted', { error: (e as Error).message }))
     }
+    this.tellElsewhere(elsewhere)
+  }
+
+  /**
+   * What the session of a Stop had read in other threads and not answered. Taken as Stop is pressed: the supervisor gives it up as it ends
+   * the turn. A message that waits for a background job is not the turn's.
+   */
+  private owedElsewhere(f: Of<'session.control'>): Debt[] {
+    const session = leadThreadFor(this.ctx.config.config, f.thread_id) ?? 'main'
+    return (this.ctx.seen.debt?.live(session) ?? []).filter((d) => d.thread_id !== f.thread_id && !d.held_at)
+  }
+
+  /** One turn can have read messages of several threads, and Stop ends it for all: each other thread whose message gets no answer says so. */
+  private tellElsewhere(owed: Debt[]): void {
+    const { ctx } = this
+    const left = owed.filter(
+      (d) => !['answered', 'no_answer', 'posted'].includes(ctx.seen.debt?.get(d.message_id)?.state ?? ''),
+    )
+    for (const thread of new Set(left.map((d) => d.thread_id)))
+      postSystemNotice(ctx, STOPPED_ELSEWHERE_LINE, {
+        thread: threadRef(ctx, thread),
+        silent: true,
+        agentText: OWNER_STOP_AGENT_TEXT,
+      }).catch((e) => ctx.log.warn('stop not told in another thread', { thread, error: (e as Error).message }))
+  }
+
+  /**
+   * Why a permission card whose prompt went away is closed, for the owner: their own Stop since it was made (in the chat, or of the whole
+   * agent) is said as that. Any other reason stays as it is.
+   */
+  closedWhy(thread: string, madeAt: string, reason: string): string {
+    if (reason !== 'hook_gone') return reason
+    const lead = leadThreadFor(this.ctx.config.config, thread)
+    const stopped = (this.stops.get(lead ?? '') ?? 0) >= Date.parse(madeAt)
+    return stopped || (!lead && stopMarkerKind(this.ctx.paths.home) === 'owner') ? 'owner_stopped' : reason
   }
 
   pollMain() {
@@ -381,7 +455,7 @@ export class SessionControls {
     this.pending.delete(r.control_id)
     this.ctx.clock.clearTimeout(p.timer)
     this.record(r.control_id, { ok: r.ok, ...(r.code ? { code: r.code } : {}), text: r.text })
-    if (p.action === 'stop' && r.ok && !isTaskStopAnswer(r.text)) this.stopped(p.thread, 'main')
+    if (p.action === 'stop' && r.ok && !isTaskStopAnswer(r.text)) this.stopped(p.thread, 'main', p.elsewhere)
     p.finish()
   }
 

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_CONNECTOR_DENY, workerMcpConfigPath } from '@talos-app/protocol'
 import { buildSdkThreadOptions, type LaunchPlan, SdkOptionsRefused } from '../../src/sdk-thread/options.ts'
+import { CHANNEL_TOOLS } from '../../src/supervisor/worker-allow.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
 
@@ -140,7 +141,8 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     const w = world({ main: { permissionArgs: [], defaultMode: 'default', mcpServers: [], denyRules: [] } })
     const o = buildSdkThreadOptions(w.plan, deps())
     expect(o.permissionMode).toBe('default')
-    const both = ['read_inbound', 'reply', 'no_answer', 'talos_help'].map((t) => `mcp__talos-app__${t}`)
+    const names = 'read_inbound reply no_answer talos_help job_steps card card_result set_status wake_me'
+    const both = names.split(' ').map((t) => `mcp__talos-app__${t}`)
     expect(o.allowedTools).toEqual(both)
     // the settings file carries the same rules
     const allow = (JSON.parse(w.plan.settingsJSON) as { permissions: { allow?: string[] } }).permissions.allow ?? []
@@ -151,20 +153,12 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
   it('fleet_send and fleet_status are allowed for the fleet lead thread only', () => {
     const w = world()
     expect(buildSdkThreadOptions(w.plan, deps({ fleetLead: true })).allowedTools).toEqual([
-      'mcp__talos-app__read_inbound',
-      'mcp__talos-app__reply',
-      'mcp__talos-app__no_answer',
-      'mcp__talos-app__talos_help',
+      ...CHANNEL_TOOLS,
       'mcp__talos-app__fleet_send',
       'mcp__talos-app__fleet_status',
     ])
     for (const other of [deps(), deps({ fleetLead: false })])
-      expect(buildSdkThreadOptions(w.plan, other).allowedTools).toEqual([
-        'mcp__talos-app__read_inbound',
-        'mcp__talos-app__reply',
-        'mcp__talos-app__no_answer',
-        'mcp__talos-app__talos_help',
-      ])
+      expect(buildSdkThreadOptions(w.plan, other).allowedTools).toEqual([...CHANNEL_TOOLS])
   })
 
   // A pane in an agent folder with no MCP list loads the folder's .mcp.json, and a fresh folder makes Claude Code stop on "approve a

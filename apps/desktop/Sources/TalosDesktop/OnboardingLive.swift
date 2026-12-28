@@ -69,6 +69,7 @@ enum OnboardingLive {
     // Apple's own install, on a build that needs it, keeps the page to itself
     deps.loadsTogether = { !needsAppleTools }
     deps.getClaude = { await agent.getClaude() }
+    deps.onClaudeLoad = { agent.claudeLoads.listen($0) }
     deps.isOnline = { await Reachability.githubAnswers() }
     deps.log = { DesktopLog.setup($0) }
     deps.updateFolder = { dir in
@@ -399,8 +400,8 @@ enum OnboardingLive {
   static func installClaude(model: SupervisorController) async -> Bool {
     let config = model.configNow
     return await Task.detached {
-      guard let r = TalosAppCLI.resolve(config: config), let out = TalosAppCLI.run(r, ["claude", "install"], timeout: 660) else { return false }
-      return out.status == 0
+      guard let r = TalosAppCLI.resolve(config: config), case .finished(0, _) = SetupChildren.shared.runPty(r.command + ["claude", "install"], env: r.env, timeout: 660) else { return false }
+      return true
     }.value
   }
 

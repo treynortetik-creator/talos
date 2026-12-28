@@ -5,7 +5,14 @@
 import { hasDuplicateJsonKey } from './json-dup-keys.ts'
 import type { CardT } from './models.ts'
 import { permissionRequestOf, permissionVisibleText } from './permission.ts'
-import { commandParts, gitConfigLook, ordinaryFile, ordinaryPart, plainPlace } from './permission-ordinary.ts'
+import {
+  asksVersion,
+  commandParts,
+  gitConfigLook,
+  ordinaryFile,
+  ordinaryPart,
+  plainPlace,
+} from './permission-ordinary.ts'
 import { controlFileFinds } from './permission-seen.ts'
 
 // ---- names and places -------------------------------------------------------------------------------------------------------------
@@ -55,11 +62,11 @@ function placeOf(path: string, home: string | undefined, at: Place = { base: 'ag
     : { base: 'root', parts }
 }
 
+const AGENT_FOLDER = 'the folder your agent works in'
 /** "your Documents folder", "the folder “site” in your home folder", "the folder “etc”, outside your home folder". Never a path. */
 function folderWords({ base, parts }: Place): string {
   const last = parts.at(-1)
-  if (base === 'agent')
-    return last ? `the folder \u201c${last}\u201d where your agent works` : 'the folder your agent works in'
+  if (base === 'agent') return last ? `the folder \u201c${last}\u201d where your agent works` : AGENT_FOLDER
   if (base === 'root')
     return last ? `the folder \u201c${last}\u201d, outside your home folder` : 'the topmost folder of this Mac'
   const [first] = parts
@@ -67,8 +74,9 @@ function folderWords({ base, parts }: Place): string {
   const known = HOME_FOLDERS.has(first)
   if (known && parts.length === 1) return `your ${first} folder`
   const inside = known ? `your ${first} folder` : 'your home folder'
-  const deep = parts.length > (known ? 2 : 1)
-  return `the folder \u201c${last}\u201d${deep ? ', somewhere' : ''} in ${inside}`
+  // the folders between that place and this one: the first is named, so nobody has to look for it
+  const [top, ...more] = parts.slice(known ? 1 : 0, -1)
+  return `the folder \u201c${last}\u201d${more.length > 0 ? ', somewhere' : ''}${top ? ` in \u201c${top}\u201d` : ''} in ${inside}`
 }
 const fileWords = (p: Place): string =>
   p.parts.length === 0 || (p.base === 'home' && p.parts.length === 1 && HOME_FOLDERS.has(p.parts[0] as string))
@@ -149,6 +157,7 @@ export function connectorAction(tool: string): string | null {
 export function kindTitle(card: CardT): string {
   const tool = toolOf(card)
   if (tool === null) return 'Allow this request?'
+  if (tool === 'Write' && card.seen?.new_file) return 'Make a file?'
   if (isBuiltIn(tool)) return TITLES[tool] as string
   if (sendsMail(tool)) return 'Send an email?'
   const connector = connectorName(tool)
@@ -460,8 +469,120 @@ export type CommandRead = {
   runs: false | 'project' | 'program'
 }
 
+/** Every step of the command is known to read and nothing else, but not every one has words. Never beside a finding (plain-call.ts). */
+export const ONLY_READS = 'Only reads files'
+/** Programs whose every option here only reads, with those options. The files they are given are looked at in `onlyReads`. */
+const READERS: Readonly<Record<string, RegExp>> = {
+  ls: /^-[aAlhtrS1RdFGpT]+$/,
+  du: /^-[shkmcd\d]+$/,
+  cat: /^-[nbs]+$/,
+  head: /^-(?:[nc]?\d+|[nc])$/,
+  tail: /^-(?:[nc]?\d+|[nc])$/,
+  wc: /^-[lwcm]+$/,
+}
+/** They name no file, or only pass on what a pipe brings: nothing a sentence would have to say. */
+const SILENT: ReadonlySet<string> = new Set(
+  'pwd whoami date echo basename dirname which df sort uniq cut tr awk'.split(' '),
+)
+const silent = (words: Args, piped: boolean): boolean =>
+  ordinaryPart(words, piped) && (SILENT.has(words[0] ?? '') || (piped && /^(?:cat|head|tail|wc)$/.test(words[0] ?? '')))
+
+/** What a silent step looks up on the Mac, said when it stands beside a step that has words. The others only pass text on. */
+const LOOKED_UP: Readonly<Record<string, string>> = {
+  df: 'shows how much space is free',
+  date: 'shows the date and time',
+  pwd: 'shows which folder this is',
+  whoami: 'shows your user name on this Mac',
+  which: 'shows where a program is',
+}
+const lookedUp = (words: Args): string | undefined => {
+  const [name = ''] = words
+  if (asksVersion(words)) return `shows which version of \u201c${name}\u201d is on this Mac`
+  return Object.hasOwn(LOOKED_UP, name) ? LOOKED_UP[name] : undefined
+}
+
+/** Where a `cd` leads, or null when that is not certain: only `&&` after it still says which folder the next step is in. */
+function moveTo(args: Args, after: string, next: string | undefined, place: (n: string) => Place | null): Place | null {
+  if (after === '||' || after === '|' || (next !== undefined && next !== '&&')) return null
+  return args.length === 1 && plainPlace(args[0] as string) ? place(args[0] as string) : null
+}
+
+/**
+ * Whether every step only reads, in the owner's home or the agent's folder and in no place that may hold a secret. What is not known is no.
+ * `plainNames`: the Mac looked at what the patterns can bring.
+ */
+export function onlyReads(command: string, home: string | undefined, gitRead: boolean, plainNames: boolean): boolean {
+  const parts = commandParts(command, true)
+  let at: Place = { base: 'agent', parts: [] }
+  let moved = false
+  let reads = false
+  for (const [i, { words, piped, after }] of (parts ?? []).entries()) {
+    const [name = '', ...args] = words
+    const place = (n: string) => placeOf(n, home, at)
+    if (moved && after !== '&&' && after !== '|') return false
+    if (name === 'cd') {
+      const to = PATTERN.test(args[0] ?? '') ? null : moveTo(args, after, parts?.[i + 1]?.after, place)
+      if (!to) return false
+      at = to
+      moved = true
+      continue
+    }
+    if (silent(words, piped)) continue
+    reads = true
+    if (asksVersion(words)) continue
+    const options = Object.hasOwn(READERS, name) ? READERS[name] : undefined
+    if (options) {
+      const names = split(
+        args.filter((a, n) => !(/^-[nc]$/.test(args[n - 1] ?? '') && /^\+?\d+$/.test(a))),
+        options,
+        /^(?:ls|du)$/.test(name) ? 0 : 1,
+        20,
+      )
+      const deep = name === 'du' || (name === 'ls' && args.some((a) => /^-\w*R/.test(a)))
+      const known = (n: string): boolean => {
+        const p = plainPlace(n) ? place(n) : null
+        if (!p || p.base === 'root') return false
+        // a pattern may bring any name; and nothing goes through the whole home folder
+        return !(PATTERN.test(n) && !plainNames) && !(deep && p.base === 'home' && p.parts.length === 0)
+      }
+      if (!names || !(names.length > 0 ? names : ['.']).every(known)) return false
+    } else if (name === 'find') {
+      if (moved || !LOOKS.find?.(args, home, command, gitRead)) return false
+    } else if (name === 'grep') {
+      if (args.some((a) => PATTERN.test(a)) || !SAYS.grep?.(args, place, () => {})) return false
+    } else if (name !== 'git' || !gitRead || args[0] === 'switch' || !LOOKS.git?.(args, home, command, gitRead))
+      return false
+  }
+  return reads
+}
+
 /** A command in words, or null when any part of it can't be said. `tools`: the Mac found the tools `npx` names in the project itself. `gitRead`: it read the project's git settings. */
-export function readCommand(command: string, home?: string, tools = false, gitRead = false): CommandRead | null {
+export function readCommand(
+  command: string,
+  home?: string,
+  tools = false,
+  gitRead = false,
+  plainNames = false,
+): CommandRead | null {
+  const said = eachStep(command, home, tools, gitRead)
+  if (said?.text || !onlyReads(command, home, gitRead, plainNames)) return said
+  const looked = commandParts(command, true)?.flatMap(({ words }) => lookedUp(words) ?? []) ?? []
+  return { text: `${[ONLY_READS, ...new Set(looked)].join(', then ')}.`, writes: [], runs: false }
+}
+
+/** What `ls` lists, beside other steps: a folder, or a name with an ending as what it is called. */
+function listed(args: Args, at: Place, place: (n: string) => Place | null): string | null {
+  const names = split(args, /^-[aAlhtrS1FGpTd]+$/, 0, 3)
+  if (names?.length === 0) return at.base === 'root' ? null : `lists what is in ${folderWords(at)}`
+  const words = names?.map((n) => {
+    const p = PATTERN.test(n) || !plainPlace(n) ? null : place(n)
+    if (!p || p.base === 'root') return null
+    return /\.\w+$/.test(n) ? fileWords(p) : `what is in ${folderWords(p)}`
+  })
+  return words && !words.includes(null) ? `lists ${list(words as string[])}` : null
+}
+
+function eachStep(command: string, home: string | undefined, tools: boolean, gitRead: boolean): CommandRead | null {
   const parts = commandParts(command)
   if (!parts) return null
   const [name = '', ...args] = parts[0]?.words ?? []
@@ -473,25 +594,35 @@ export function readCommand(command: string, home?: string, tools = false, gitRe
   let at: Place = { base: 'agent', parts: [] }
   let moved = false
   let other = false
+  let named = false
   for (const [i, { words, piped, after }] of parts.entries()) {
     const [name = '', ...args] = words
     const place = (n: string) => placeOf(n, home, at)
     // after a `cd` that may not have worked, only `&&` still says which folder this is
     if (moved && after !== '&&' && after !== '|') return null
     if (name === 'cd') {
-      const to = args.length === 1 && plainPlace(args[0] as string) ? place(args[0] as string) : null
-      if (!to || after === '||' || after === '|' || (parts[i + 1] && parts[i + 1]?.after !== '&&')) return null
+      const to = moveTo(args, after, parts[i + 1]?.after, place)
+      if (!to) return null
       at = to
       moved = true
       continue
     }
-    if (ordinaryPart(words, piped)) continue
+    if (silent(words, piped)) {
+      const looked = lookedUp(words)
+      if (looked && !said.includes(looked)) said.push(looked)
+      continue
+    }
+    named = true
     const npx = name === 'npx' && tools && CHECKERS.test(args[0] ?? '') && args.every(plainPlace)
-    const clause = npx
-      ? `runs the project's own checking tool \u201c${args[0]}\u201d`
-      : Object.hasOwn(SAYS, name)
-        ? (SAYS[name]?.(args, place, (p) => writes.push(p)) ?? null)
-        : null
+    const clause = asksVersion(words)
+      ? (lookedUp(words) as string)
+      : npx
+        ? `runs the project's own checking tool \u201c${args[0]}\u201d`
+        : name === 'ls'
+          ? listed(args, at, place)
+          : ((name === 'git' && args[0] !== 'switch' ? LOOKS.git?.(args, home, command, gitRead) : null) ??
+            (Object.hasOwn(SAYS, name) ? SAYS[name]?.(args, place, (p) => writes.push(p)) : null) ??
+            null)
     if (clause === null) return null
     // a step of the project, unless what it is given or where it runs can bring in something else
     if (
@@ -501,7 +632,7 @@ export function readCommand(command: string, home?: string, tools = false, gitRe
       other = true
     if (!said.includes(clause)) said.push(clause)
   }
-  const text = said.join(', then ')
+  const text = named ? said.join(', then ') : ''
   if (said.length > 3 || text.length > 300) return null
   return {
     text: text === '' ? '' : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`,
@@ -509,8 +640,48 @@ export function readCommand(command: string, home?: string, tools = false, gitRe
     runs: other ? 'program' : said.some((c) => c.startsWith('runs ')) ? 'project' : false,
   }
 }
-export const describeCommand = (command: string, home?: string, tools = false, gitRead = false): string | null =>
-  readCommand(command, home, tools, gitRead)?.text ?? null
+/**
+ * A sentence that names the same place more than once says it once, in front. Only where every mention can go: the place of a quoted
+ * name, or a look at what is in it. A name can hold the same words, so what stands in quotes is left alone.
+ */
+function placeOnce(sentence: string, place: string): string {
+  const parts = sentence.split(/(\u201c[^\u201d]*\u201d)/)
+  const mentions =
+    parts
+      .filter((_, i) => i % 2 === 0)
+      .join('')
+      .split(place).length - 1
+  let taken = 0
+  const short = parts.map((p, i) =>
+    i % 2 === 1
+      ? p
+      : p.replace(new RegExp(`(what is|^) in ${place}`, 'g'), (all, before: string) => {
+          taken++
+          return before === '' ? '' : all
+        }),
+  )
+  if (taken < 2 || taken !== mentions) return sentence
+  const text = short.join('')
+  return `In ${place}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`
+}
+/** The home folder or the agent's own said once, and the agent's by its name where the Mac knows it (`Card.seen`). */
+export function placesOnce(sentence: string, worksIn: string | undefined): string {
+  const home = placeOnce(sentence, 'your home folder')
+  const said = home === sentence ? placeOnce(sentence, AGENT_FOLDER) : home
+  if (!ordinaryText(worksIn, 80)) return said
+  return said
+    .split(/(\u201c[^\u201d]*\u201d)/)
+    .map((p, i) =>
+      i % 2 === 1
+        ? p
+        : p
+            .replaceAll(AGENT_FOLDER, `the folder \u201c${worksIn}\u201d`)
+            .replaceAll(' where your agent works', ` in \u201c${worksIn}\u201d`),
+    )
+    .join('')
+}
+export const describeCommand = (...call: Parameters<typeof readCommand>): string | null =>
+  readCommand(...call)?.text ?? null
 
 /** Whether a search there goes through more than one folder of the owner's: their home, the top of the disk, or anything the home is in. */
 export function wideFolder(path: unknown, home: string | undefined): boolean {

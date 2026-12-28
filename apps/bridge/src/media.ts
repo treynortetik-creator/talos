@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, extname, isAbsolute, join, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
 import { runArgv } from './exec.ts'
@@ -23,6 +23,7 @@ import { foldName } from './guards/os-sandbox-folder.ts'
 import { withoutCameraData } from './jpeg-metadata.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
+import { withFilesBeside } from './page-files.ts'
 import { realFileOrNull } from './real-file.ts'
 import type { RelayHttp } from './relay-http.ts'
 import { isSameOneNameFile, openResolvedNoFollow, readRegularFile } from './safe-open.ts'
@@ -362,6 +363,23 @@ export class MediaStore {
     }
   }
 
+  /** A page with the files it names from its own folder written into it (page-files.ts). Each is judged and read as if it were sent itself. */
+  private withPageFiles(page: string, bytes: Uint8Array, sender?: Sender): Uint8Array {
+    const dir = dirname(page)
+    // Talos's own folder holds the files of every thread side by side: nothing is taken from there
+    if (inside(dir, realFileOrNull(this.p.home) ?? this.p.home, process.platform)) return bytes
+    return withFilesBeside(bytes, MAX_FILE_BYTES, (path, room) => {
+      try {
+        const checked = this.checkUploadable(join(dir, path), sender)
+        // the file itself, not only its name, is in the page's folder and of the same kind: a link out of it is left alone
+        if (checked.size > room || checked.realPath !== join(dir, path)) return null
+        return { bytes: this.readChecked(join(dir, path), checked, sender), mime: mimeFor(checked.realPath) }
+      } catch {
+        return null
+      }
+    })
+  }
+
   /**
    * Set in a key-less command-line process (R0754): the file goes to the live bridge, which reads it, uploads it and answers the ref.
    * This process still judges the path first; the bridge judges it again by the same rules.
@@ -392,9 +410,10 @@ export class MediaStore {
         ...(opts.mime ? { mime: opts.mime } : {}),
         ...(opts.kind ? { kind: opts.kind } : {}),
       })
-    const bytes = this.readChecked(path, { realPath, dev, ino }, opts.sender)
-    const sha = sha256Hex(bytes)
+    const own = this.readChecked(path, { realPath, dev, ino }, opts.sender)
     const mime = opts.mime ?? mimeFor(realPath)
+    const bytes = mime === 'text/html' ? this.withPageFiles(realPath, own, opts.sender) : own
+    const sha = sha256Hex(bytes)
     const id = newId('md')
     const name = opts.name === undefined ? ownFileName(realPath) : storedFileName(opts.name, realPath, mime)
     await this.http.putMedia(id, bytes, sha, mime, name)

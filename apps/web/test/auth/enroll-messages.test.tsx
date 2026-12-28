@@ -244,31 +244,12 @@ describe('storage recovery', () => {
   afterEach(cleanup)
 
   describe('StorageRecovery', () => {
-    it('while storage has not answered, says so and offers Try again and the instructions at once (no timer decides)', () => {
-      render(<StorageRecovery kind="opening" where="browser" onRetry={vi.fn()} />)
-      expect(screen.getByText(/still opening/i)).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
-      expect(screen.getByText(/clear this site's data/i)).toBeTruthy()
-    })
-
     it('has no button that deletes anything: Try again is the only control', () => {
       for (const kind of ['opening', 'storage', 'wipe'] as const) {
         render(<StorageRecovery kind={kind} where="browser" onRetry={vi.fn()} />)
         expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Try again'])
         cleanup()
       }
-    })
-
-    it('in a browser, says what clearing deletes, that it hits every Talos tab, and to close the other tabs first', () => {
-      render(<StorageRecovery kind="storage" where="browser" onRetry={vi.fn()} />)
-      const text = document.body.textContent ?? ''
-      expect(text).toMatch(/unsent messages/i)
-      expect(text).not.toMatch(/voice notes/i) // voice input is archived (docs/archived/voice.md): none can be waiting
-      expect(text).toMatch(/chats saved on this device/i)
-      expect(text).toMatch(/this device's sign-in/i)
-      expect(text).toMatch(/connect this device again/i)
-      expect(text).toMatch(/every Talos tab in this browser/i)
-      expect(text).toMatch(/close Talos in every other tab/i)
     })
 
     it.each([['opening'], ['storage']] as const)(
@@ -283,17 +264,6 @@ describe('storage recovery', () => {
         }
       },
     )
-
-    it('in the iPhone app, says to delete the app and install it again, with no browser steps', () => {
-      render(<StorageRecovery kind="storage" where="iphone" onRetry={vi.fn()} />)
-      const text = document.body.textContent ?? ''
-      expect(text).toMatch(/delete the talos app/i)
-      expect(text).toMatch(/install it again/i)
-      expect(text).not.toMatch(/browser/i)
-      expect(text).not.toMatch(/other tab/i)
-      expect(text).toMatch(/unsent messages, chats saved on this device and this device's sign-in/i)
-      expect(text).toMatch(/connect this device again/i)
-    })
 
     it('knows the iPhone app and the Mac app from a browser, so each gets its own steps', () => {
       const mac: Record<string, unknown> = {

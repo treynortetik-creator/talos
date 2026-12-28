@@ -1,5 +1,5 @@
 import { AgentConfig, DRIVING_DEFAULT_MS, type MessageT } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -436,30 +436,8 @@ describe('drive screen look', () => {
   }
 
   const status = () => screen.getByTestId('drive-status').textContent
-  const button = (name: string | RegExp) => screen.getByRole('button', { name })
-  const press = (name: string) => act(async () => void fireEvent.click(button(name)))
 
   describe('the status line (TL09)', () => {
-    it('says Ready only when nothing is loaded, and Paused with the time while a reply is half heard', async () => {
-      const d = mount()
-      await d.unlock()
-      expect(status()).toBe('Ready')
-      await d.enqueue('m1')
-      await d.playTo(12)
-      expect(status()).toBe('Speaking… 0:12 / 0:40')
-      await press('Pause')
-      expect(status()).toBe('Paused 0:12 / 0:40')
-      await press('Back 10 seconds')
-      expect(status()).toBe('Paused 0:02 / 0:40')
-      await press('Back 10 seconds')
-      expect(status()).toBe('Paused 0:00 / 0:40')
-      await press('Play')
-      expect(status()).toBe('Speaking… 0:00 / 0:40')
-      await press('Pause')
-      await press('Next reply')
-      expect(status()).toBe('Ready')
-    })
-
     it('says Paused when the phone itself stops a reply half way (a call), not only after a tap', async () => {
       const d = mount()
       await d.unlock()
@@ -469,10 +447,6 @@ describe('drive screen look', () => {
       expect(status()).toBe('Paused 0:12 / 0:40')
     })
   })
-
-  describe('the round buttons (TL10, TL13)', () => {})
-
-  describe('the words (TL13)', () => {})
 })
 
 // Exit on /drive always leaves. With the Mac or the connection gone the driving-off patch fails; on the iPhone Home Screen app

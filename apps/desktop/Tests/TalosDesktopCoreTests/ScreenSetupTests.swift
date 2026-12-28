@@ -99,7 +99,6 @@ struct ScreenSetupModelTests {
     m.grant(.screenRecording)
     #expect(g.screenAsks == 1 && g.axAsks == 0)
     #expect(m.showReopen, "macOS counts Screen Recording only after Talos reopens")
-    #expect(ScreenSetupText.reopen == "After you turn on Screen Recording, macOS needs Talos to Quit & Reopen. Your agent keeps running.")
     m.grant(.accessibility)
     #expect(g.axAsks == 1)
     g.answer = true

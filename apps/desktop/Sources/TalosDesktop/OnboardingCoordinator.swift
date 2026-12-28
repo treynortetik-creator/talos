@@ -62,6 +62,8 @@ final class OnboardingCoordinator: ObservableObject {
     var loadsTogether: () -> Bool = { false }
     /// Installs Claude when this Mac has none, beside `provision`. true: it was missing and is there now. False leaves it to `provision`.
     var getClaude: () async -> Bool = { false }
+    /// Hears how far Claude's download is; nil: no installer runs.
+    var onClaudeLoad: (@escaping @Sendable (ClaudeLoad?) -> Void) -> Void = { _ in }
     /// Whether the internet answers (any reply at all from GitHub counts).
     var isOnline: () async -> Bool = { true }
     /// "Update it" on an older agent folder: the installer's own apply, then the check that the agent's entry launches. `.ok` only when both pass.
@@ -741,6 +743,7 @@ final class OnboardingCoordinator: ObservableObject {
     OnboardingMarker.set(home: deps.home)  // the folder is about to be made: a quit from here on reopens this setup
     let progress: @Sendable (Int) -> Void = { pct in DispatchQueue.main.async { MainActor.assumeIsolated { self.progressed(pct) } } }
     let tools: @Sendable (ToolsSignal) -> Void = { s in DispatchQueue.main.async { MainActor.assumeIsolated { self.toolsSignal(s) } } }
+    deps.onClaudeLoad { [weak self] l in DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.send(.claudeLoads(l)) } } }
     let ignore = ignoreSpace
     ignoreSpace = false
     downloadTask = Task { [weak self] in

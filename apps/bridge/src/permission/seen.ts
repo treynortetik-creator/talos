@@ -1,8 +1,10 @@
 // What Talos itself sees in a call, put on the permission card the moment it is made (protocol permission-seen.ts): every finding of
 // the floor for a command, and for a file tool whether it writes a start-up, sign-in or agent file, also through a link.
-import { isAbsolute, normalize, resolve } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { basename, isAbsolute, normalize, resolve } from 'node:path'
 import {
   AGENT_FILE_FIND,
+  AGENT_SAYS_MAX,
   BLIND_FIND,
   type CardSeenT,
   controlFileFinds,
@@ -18,7 +20,16 @@ import {
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { WorkersReader } from '../worker/files.ts'
-import { commandFolders, commandLeads, isFolder, type Leads, landsAt, leads, programs } from './call-places.ts'
+import {
+  commandFolders,
+  commandLeads,
+  isFolder,
+  type Leads,
+  landsAt,
+  leads,
+  plainNames,
+  programs,
+} from './call-places.ts'
 import { commitAuthor } from './commit-author.ts'
 import { permissionFindings } from './explain-floor.ts'
 import { explainRequestOf, findingsOf } from './explainer.ts'
@@ -90,6 +101,20 @@ function writeFinds(input: unknown, cwd: string | undefined, userHome: string, a
   return [...out]
 }
 
+/** What is at the path a file is written to, links followed: nothing (`new`) or a file (`file`). Undefined: something else, or it can't be told. */
+function whatIsThere(input: unknown, cwd: string | undefined): 'new' | 'file' | undefined {
+  const p = (input as { file_path?: unknown } | null)?.file_path
+  if (typeof p !== 'string' || p === '' || p.length > PATH_MAX || (cwd === undefined && !isAbsolute(p)))
+    return undefined
+  const lands = landsAt(isAbsolute(p) ? p : resolve(cwd ?? '/', p))
+  if (lands === undefined) return undefined
+  try {
+    return lstatSync(lands).isFile() ? 'file' : undefined
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'new' : undefined
+  }
+}
+
 const leadFinds = (all: readonly Leads[]): string[] => [
   ...(all.includes('away') ? [READS_AWAY] : []),
   ...(all.includes('writes') ? [WRITES_AWAY] : []),
@@ -130,11 +155,24 @@ type Homes = Pick<BridgeContext['env'], 'home' | 'userHome' | 'claudeConfigDir'>
 const asProject = (home: string, thread: string | undefined): boolean =>
   thread !== undefined && new WorkersReader(home).read()?.threads[thread]?.launched?.project !== undefined
 
+/** What the agent wrote beside its command. The channel's call comes as JSON text; one that was cut has no words here. */
+function ownWords(input: unknown): string {
+  try {
+    const words = (typeof input === 'string' ? JSON.parse(input) : input)?.description
+    return typeof words === 'string' ? words.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
 /** `thread`: the proven thread whose session makes the call; none: Main. */
 export function seenIn(tool: string, input: unknown, cwd: string | undefined, env: Homes, thread?: string): CardSeenT {
   let finds: string[] = []
   let looks = false
+  let plain = false
   let author: CardSeenT['author']
+  let there: ReturnType<typeof whatIsThere>
+  let worksIn = ''
   let folders: (string | undefined)[] = tool === 'Bash' || READERS.has(tool) || WRITERS.has(tool) ? [cwd] : []
   const agentDirs = [env.home, ...(env.claudeConfigDir ? [env.claudeConfigDir] : [])]
   try {
@@ -151,19 +189,32 @@ export function seenIn(tool: string, input: unknown, cwd: string | undefined, en
       const git = all.filter((p) => isGitLook(p.words))
       looks = git.length > 0 && git.every((p) => gitOnlyLooks(p.words, p.cwd))
       if (git.length > 0 && !looks) finds.push(BLIND_FIND)
-      if (asProject(env.home, thread)) author = commitAuthor(command, cwd, env.userHome, env.home)
+      if (asProject(env.home, thread)) {
+        worksIn = basename(cwd ?? '')
+        author = commitAuthor(command, cwd, env.userHome, env.home)
+        plain = plainNames(command, cwd, env.userHome)
+      }
       if (all.some((p) => gitRunsOwn(p.words, p.cwd))) finds.push(PROJECT_CODE_FIND)
     } else if (tool.startsWith('mcp__')) finds = permissionFindings(tool, json).map((f) => f.why)
     else if (READERS.has(tool)) finds = readFinds(tool, JSON.parse(json), cwd, env.userHome)
-    else if (WRITERS.has(tool)) finds = writeFinds(JSON.parse(json), cwd, env.userHome, agentDirs)
+    else if (WRITERS.has(tool)) {
+      finds = writeFinds(JSON.parse(json), cwd, env.userHome, agentDirs)
+      if (tool === 'Write') there = whatIsThere(JSON.parse(json), cwd)
+    }
   } catch {
     // a preview that was cut does not parse: the app then searches its text for the same names
     if (tool === 'Bash') finds = [NOT_READ]
   }
   if (folders.some(inKeys)) finds.push(BLIND_FIND)
+  const says = tool === 'Bash' ? ownWords(input) : ''
   return {
     ...(env.userHome.length <= 300 ? { home: env.userHome } : {}),
+    ...(says !== '' && says.length <= AGENT_SAYS_MAX ? { says } : {}),
     ...(looks ? { git_looks: true as const } : {}),
+    ...(plain ? { plain_names: true as const } : {}),
+    ...(there === 'new' ? { new_file: true as const } : {}),
+    ...(there === 'file' ? { file_there: true as const } : {}),
+    ...(worksIn !== '' && worksIn.length <= 80 ? { works_in: worksIn } : {}),
     ...(author === undefined ? {} : { author }),
     finds: [...new Set(finds)].slice(0, 60),
   }

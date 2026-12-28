@@ -2,7 +2,7 @@
 // it, so a session that could write its tree would run its own code as the owner's guards. A session may read it and run it, never
 // change it: the file tools, a shell command, the Edit deny rules and the OS sandbox all cover the WHOLE tree.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { osSandboxSettings } from '../src/guards/os-sandbox.ts'
@@ -213,16 +213,16 @@ describe('pip never runs against the app python', () => {
 })
 
 // R1-7: with no real git a session's `git` is Apple's stub, which opens an install dialog from inside the session. The guard refuses it in
-// one plain line (the weekly commit rule only fires where git is installed).
+// one plain line, and make, cc and the rest of Apple's developer tools with it.
 describe('a git that is the stub is refused', () => {
   const sys = join(root, 'gitsys')
   mkdirSync(sys, { recursive: true })
   const stubGit = join(sys, 'git')
   writeFileSync(stubGit, '#!/bin/sh\nexit 1\n')
   chmodSync(stubGit, 0o755)
+  linkSync(stubGit, join(sys, 'make')) // Apple's stubs are one file with many names
   writeFileSync(join(sys, 'xcode-select'), '#!/bin/sh\nexit 2\n')
   chmodSync(join(sys, 'xcode-select'), 0o755)
-  const LINE = "git isn't installed on this Mac; Talos skips the weekly commit until it is."
   const run = (c: string, path: string, shim?: string) => {
     const saved = { PATH: process.env.PATH, TALOS_TEST_SHIM_GIT: process.env.TALOS_TEST_SHIM_GIT }
     process.env.PATH = path
@@ -244,9 +244,9 @@ describe('a git that is the stub is refused', () => {
       "bash -c 'git commit -m x'",
       'if true; then git add memory; fi',
       'timeout 5 git add memory',
-      'cd /tmp; git log',
+      'cd /tmp; make all',
     ])
-      expect(run(c, sys, stubGit)?.deny, c).toBe(LINE)
+      expect(run(c, sys, stubGit)?.deny, c).toMatch(/^(git|make) isn't installed on this Mac/)
   })
   test('a real git, and a command that only says git, are not refused', () => {
     const realDir = join(root, 'realgit')

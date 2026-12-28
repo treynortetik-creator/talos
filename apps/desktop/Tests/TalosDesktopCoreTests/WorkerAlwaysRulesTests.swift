@@ -109,7 +109,7 @@ struct WorkerAlwaysRulesTests {
 
   @Test func theThreadsRulesLandInPermissionsAllow() throws {
     let s = try WorkerSpec.build(inputs(["Bash(git status)", "Bash(echo \\(hi\\))"]))
-    #expect(allow(s) == ["Bash(git status)", "Bash(echo \\(hi\\))", "mcp__talos-app__no_answer"], "and the tool that only settles a message")
+    #expect(allow(s) == ["Bash(git status)", "Bash(echo \\(hi\\))"] + WorkerSpec.noteTools, "and the tools that only ask or note")
   }
 
   @Test func theyJoinTheGuardsAllowRulesAndAnAllowThatIsNotAListRefusesTheStart() throws {
@@ -122,12 +122,12 @@ struct WorkerAlwaysRulesTests {
     let listed = try guards(#"{"allow":["Bash(ls)"]}"#)
     let odd = try guards(#"{"allow":"Bash(ls)"}"#)
     defer { for d in [listed, odd] { try? FileManager.default.removeItem(atPath: d) } }
-    #expect(allow(try WorkerSpec.build(inputs(["Bash(git status)"], talosHome: listed))) == ["Bash(ls)", "Bash(git status)", WorkerSpec.noAnswerTool])
+    #expect(allow(try WorkerSpec.build(inputs(["Bash(git status)"], talosHome: listed))) == ["Bash(ls)", "Bash(git status)"] + WorkerSpec.noteTools)
     #expect(throws: WorkerSpec.BuildError.fenceUnmergeable) { try WorkerSpec.build(inputs(["Bash(git status)"], talosHome: odd)) }
   }
 
   @Test func validateTakesExactlyTheRulesTheSupervisorWroteAndNoOther() throws {
-    let stored = ["Bash(git status)", "Bash(echo \u{00e9})"], expected = stored + [WorkerSpec.noAnswerTool]
+    let stored = ["Bash(git status)", "Bash(echo \u{00e9})"], expected = stored + WorkerSpec.noteTools
     let spec = try WorkerSpec.build(inputs(stored))
     try spec.validate(allow: expected)
     let wrong: [Any] = [

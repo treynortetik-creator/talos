@@ -21,6 +21,7 @@ import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import { readNonce, takeRest, takeWarm } from '../worker/files.ts'
+import { endStoppedTurn } from '../worker/first-reads.ts'
 import { goneOn, holdsOpen, messageWaits } from '../worker/waiting.ts'
 import {
   decideControl,
@@ -174,6 +175,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
     messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
+    endStoppedTurn: (id, since, pointer) => endStoppedTurn(p.home, id, since, p.clock.now(), pointer),
     goneOn: (id, at) => goneOn(p.home, id, at),
     holdsOpen: (id) => p.threads() === null || holdsOpen(p.home, id), // null: config.json cannot be read now
     handoff: {
@@ -208,7 +210,17 @@ export function createSdkRunner(p: SdkWiringPieces) {
       audit: p.audit,
       ...(p.onUsage ? { emit: p.onUsage } : {}),
     }),
-    ...(ownerCard ? { toolAsks: ownerCard } : {}),
+    ...(ownerCard
+      ? {
+          toolAsks: {
+            ...ownerCard,
+            ask: (a) => {
+              live.asked(a.thread, a.toolUseID)
+              ownerCard.ask(a)
+            },
+          },
+        }
+      : {}),
     ...(p.hubSock
       ? {
           first: firstTurnPort({

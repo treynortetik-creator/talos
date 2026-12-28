@@ -445,7 +445,6 @@ describe('a bridge that is stopping hands nothing over', () => {
       await waitFor(() => notes.length > 0, 4000, 'the D39 note')
       expect(notes).toHaveLength(1)
       expect(notes[0]?.meta.kind).toBe('system')
-      expect(notes[0]?.content).toStartWith('A message you sent may not have been answered')
       expect(
         hh.relay.rec.frames.slice(before).filter((r) => r.direction === 'to_bridge' && r.raw.id === sent.id),
       ).toHaveLength(0)

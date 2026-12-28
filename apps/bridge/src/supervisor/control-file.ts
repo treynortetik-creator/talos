@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto'
 import {
   closeSync,
   constants,
+  existsSync,
   linkSync,
   lstatSync,
   openSync,
+  readFileSync,
   renameSync,
   unlinkSync,
   utimesSync,
@@ -26,6 +28,18 @@ export const CONTROL_WORDS = [
   /** The Mac app's "Quit and stop": the owner's Stop, marked so the next open may lift it (#1655). */
   'stop-quit',
 ] as const
+/** 'owner' (or an unreadable marker), 'agent' (a stop run from a session or a terminal), or 'none' when Main is not stopped. */
+export function stopMarkerKind(home: string): 'none' | 'owner' | 'agent' {
+  const path = join(home, SUPERVISOR_FILES.stopped)
+  if (!existsSync(path)) return 'none'
+  try {
+    return /^stopped-by: agent (?:session|terminal)$/m.test(readFileSync(path, 'utf8').slice(0, 256))
+      ? 'agent'
+      : 'owner'
+  } catch {
+    return 'owner'
+  }
+}
 export function stoppedAfter(home: string, requestedAt: number): boolean {
   const marker = readSmallFile(join(home, SUPERVISOR_FILES.stopped), 256)
   return marker.kind === 'data' && Date.parse(marker.text.split('\n')[0] ?? '') > requestedAt

@@ -27,6 +27,7 @@ import {
   type ValidateResult,
   WAKE_ID_PREFIX,
 } from '@talos-app/protocol'
+import { ASK_AWAKE, claimAwakeQuestion } from '../awake-question.ts'
 import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
 import { closeReplaced as closeReplacedCard, refuseCardLater, sendCard } from '../card-replace.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
@@ -395,12 +396,14 @@ export async function endCard(
     .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
   this.chronos()?.invalidate()
   await this.refresh().catch(() => {})
+  const made = ScheduleCardPayload.safeParse(row.binding.payload)
+  const asks = ok && made.success && made.data.change.op === 'create' && claimAwakeQuestion(ctx)
   await ctx
     .emit(
       systemNotification({
         thread: cardThread(ctx, row),
         text: ok
-          ? `Card ${cardId} → PRIMARY. The bridge applied it: ${text} Nothing for you to do.`
+          ? `Card ${cardId} → PRIMARY. The bridge applied it: ${text} ${asks ? `It runs only while this Mac is awake, so now ${ASK_AWAKE}` : 'Nothing for you to do.'}`
           : cardProblemForAgent(cardId, text),
         ts: this.iso(),
         id: `${cardId}-applied`,

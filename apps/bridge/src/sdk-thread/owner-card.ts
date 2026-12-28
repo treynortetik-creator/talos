@@ -42,6 +42,7 @@ export type OwnerCardDeps = {
         state: ApprovalState
         prompt?: string
         reason?: string
+        by?: 'talos'
       },
     ): void
   }
@@ -285,6 +286,12 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
       })
       sock.on('error', () => declined('no_hub'))
       sock.on('close', () => declined('closed'))
+    },
+    passed(thread, toolUseID, tool, why) {
+      d.audit?.('sdk_no_card', { thread, tool: tool.slice(0, 60), why })
+      d.trace?.approval(thread, {
+        ...{ requestId: toolUseID, toolUseId: toolUseID, tool, state: 'accept', reason: why, by: 'talos' },
+      })
     },
     withdrawn(thread, toolUseID) {
       const k = key(thread, toolUseID)

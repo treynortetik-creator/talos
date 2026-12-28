@@ -5,7 +5,7 @@
 //  - an ask is kept in a map by its tool use id until the owner's answer comes (`answer`), or it is withdrawn (the SDK's abort signal
 //    fired, the turn ended: `withdrawTurn`, or the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled
 //    tool execution.";
-//  - a project's look at its own thread is allowed at once (`readsOwnThread`);
+//  - a project's look at its own thread is allowed at once (`readsOwnThread`), and so are the few calls no-card.ts knows;
 //  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
 // AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
 // ExitPlanMode uses the ordinary one-call approval. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
@@ -18,6 +18,7 @@ import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-
 import type { PermissionOpensT, SdkApprovalDecisionT, SdkElicitationT, SdkQuestionT } from '@talos-app/protocol'
 import { realFileSync } from '../real-file.ts'
 import { sdkUserInputAnswers, userInputQuestions } from './ask-questions.ts'
+import { noCardReason } from './no-card.ts'
 import { permissionResultFromDecision, toSessionPermissionUpdates } from './permissions.ts'
 import type { SdkMessage } from './port.ts'
 import { fromJob } from './steer.ts'
@@ -80,6 +81,8 @@ export type ToolAskContext = {
   talosHome?: string
   /** The session was started as a project, and since when its thread is its own is known (projects.ts): it reads its own thread without a card. Absent: false. */
   project?(): boolean
+  /** What says that a call needs no card (no-card.ts): the mode Main runs in now, the settings files of the session, and the folders closed to a project. Absent: every call gets one. */
+  noCard?: { main(): string | undefined; settings(): string[]; closed(): string[] | undefined }
   /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
   helperRuns?(agentId: string): boolean
 }
@@ -157,6 +160,8 @@ export function warningsFor(updates: PermissionUpdate[], ctx: ToolAskContext): s
 export type ToolAskSink = {
   ask(a: ToolAsk): void
   withdrawn(thread: string, toolUseID: string): void
+  /** The call went through without an ask, and why (no-card.ts): for the raw feed and the log. */
+  passed?(thread: string, toolUseID: string, tool: string, why: string): void
 }
 
 export type ToolAsks = {
@@ -190,6 +195,12 @@ export type ToolAsks = {
   withdrawAll(): number
   /** A turn ended: every ask goes but those of background helpers that still run. `stopped` (the owner's Stop): all of them. */
   withdrawTurn(stopped?: boolean): void
+  /** The folder a call of the session starts in, by Claude Code's own word, just before it may ask (reply-hold.ts). Only a Claude session says it. */
+  noteFolder(toolUseID: string, cwd: string): void
+  /** Every message of the session: which calls the step that runs now holds, in their order. A helper's are not among them. */
+  noteStep(m: SdkMessage): void
+  /** Before the reply `toolUseID` goes out: waits for the calls before it in its step that wait for the owner. True: one of them got no yes. */
+  refusedBefore(toolUseID: string): Promise<boolean>
   /** Runs `note`, which reads news of the background tasks, and withdraws the asks of the helpers that ran before it and no longer do. */
   noting<T>(note: () => T): T
   /** How many asks that wait are the agent's own, not a helper's. */
@@ -231,6 +242,9 @@ const readsOwnThread = (
   o.defaultToNo !== true &&
   (o as { matchedAskRule?: unknown }).matchedAskRule === undefined
 
+/** What is read of a stream event, a message and a block of one. */
+type Frame = { type?: string; id?: unknown; message?: Frame; content?: unknown; content_block?: Frame }
+
 type Waiting = {
   ask: ToolAsk
   options: CallbackOptions
@@ -247,8 +261,15 @@ export function createToolAsks(
   ctx: ToolAskContext,
 ): ToolAsks {
   const waiting = new Map<string, Waiting>()
+  const folders = new Map<string, string>()
   let raised = false
   let stayed = false
+  /** The step that runs now (one message of the model's): its calls in order, and how those that asked the owner end: true is a no. */
+  let step: { id: unknown; calls: string[]; refused: Map<string, Promise<boolean>> } = {
+    id: undefined,
+    calls: [],
+    refused: new Map(),
+  }
   const ofLiveHelper = (w: Waiting): boolean => w.ask.agentId !== undefined && ctx.helperRuns?.(w.ask.agentId) === true
 
   const withdraw = (id: string): boolean => {
@@ -315,7 +336,20 @@ export function createToolAsks(
     return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers }, toolUseID }
   }
 
-  const canUseTool: CanUseTool = (toolName, toolInput, options) => {
+  const withoutCard = (tool: string, input: Record<string, unknown>, options: CallbackOptions): string | null => {
+    const at = folders.get(options.toolUseID)
+    if (!ctx.noCard || at === undefined) return null
+    return noCardReason({
+      ...{ tool, input, options, at, thread, folder: ctx.cwd(), mode: ctx.mode?.(), main: ctx.noCard.main() },
+      project: ctx.project?.() === true,
+      talosHome: ctx.talosHome ?? '',
+      settings: ctx.noCard.settings(),
+      closed: ctx.project?.() === true ? ctx.noCard.closed() : [],
+      ...(ctx.userHome === undefined ? {} : { userHome: ctx.userHome }),
+    })
+  }
+
+  const decide: CanUseTool = (toolName, toolInput, options) => {
     const toolUseID = options.toolUseID
     const helper =
       toolName !== 'AskUserQuestion' &&
@@ -344,6 +378,11 @@ export function createToolAsks(
       return Promise.resolve({ behavior: 'allow', updatedInput: toolInput, toolUseID })
     if (!sink) return Promise.resolve({ behavior: 'deny', message: NOT_LISTENED, toolUseID })
     if (options.signal.aborted) return Promise.resolve({ behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID })
+    const free = withoutCard(toolName, toolInput, options)
+    if (free !== null) {
+      sink.passed?.(thread, toolUseID, toolName, free)
+      return Promise.resolve({ behavior: 'allow', updatedInput: toolInput, toolUseID })
+    }
     withdraw(toolUseID) // the same id asked again: the first one is over
     return new Promise<PermissionResult>((resolve) => {
       const onAbort = () => void withdraw(toolUseID)
@@ -392,9 +431,42 @@ export function createToolAsks(
     })
   }
 
+  const canUseTool: CanUseTool = (toolName, toolInput, options) => {
+    const answer = decide(toolName, toolInput, options)
+    if (options.agentID === undefined)
+      step.refused.set(
+        options.toolUseID,
+        answer.then(
+          (r) => r?.behavior !== 'allow',
+          () => true,
+        ),
+      )
+    return answer
+  }
+
   return {
     canUseTool,
     askOwner,
+    noteFolder(toolUseID, cwd) {
+      folders.set(toolUseID, cwd)
+      // a step holds far fewer calls: the oldest are long decided
+      if (folders.size > 200) folders.delete(folders.keys().next().value as string)
+    },
+    noteStep(m) {
+      if (m.parent_tool_use_id != null) return
+      const ev = m.type === 'stream_event' ? (m.event as Frame | undefined) : undefined
+      const message =
+        ev?.type === 'message_start' ? ev.message : m.type === 'assistant' ? (m.message as Frame) : undefined
+      if (message && message.id !== step.id) step = { id: message.id, calls: [], refused: new Map() }
+      const blocks = ev?.type === 'content_block_start' ? [ev.content_block] : message?.content
+      for (const b of Array.isArray(blocks) ? (blocks as (Frame | undefined)[]) : [])
+        if (b?.type === 'tool_use' && typeof b.id === 'string' && !step.calls.includes(b.id)) step.calls.push(b.id)
+    },
+    async refusedBefore(toolUseID) {
+      const { calls, refused } = step
+      const before = calls.slice(0, Math.max(0, calls.indexOf(toolUseID)))
+      return (await Promise.all(before.map((id) => refused.get(id)))).includes(true)
+    },
     answer(toolUseID, nonce, decision, feedback, answers, unanswered) {
       const w = waiting.get(toolUseID)
       if (!w || w.ask.nonce !== nonce) return false

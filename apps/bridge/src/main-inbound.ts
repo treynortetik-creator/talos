@@ -45,6 +45,8 @@ function prepare(db: Database, now = Date.now()) {
     if (!fields.some((f) => f.name === 'also')) db.run('ALTER TABLE main_inbound ADD COLUMN also TEXT')
     // the uuid of the turn a row was put into by the supervisor (claimFirst), until it is known whether that turn's message arrived
     if (!fields.some((f) => f.name === 'direct')) db.run('ALTER TABLE main_inbound ADD COLUMN direct TEXT')
+    // when Main surely got the row: tells what a turn that is stopped had read (settleStopped)
+    if (!fields.some((f) => f.name === 'read_at')) db.run('ALTER TABLE main_inbound ADD COLUMN read_at INTEGER')
     db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
   }).immediate()
   prepared.add(db)
@@ -228,7 +230,62 @@ function openInbox(file: string): Database {
 export function firstWentIn(home: string, uuid: string): void {
   const db = openInbox(join(home, 'history.sqlite'))
   try {
-    db.query('UPDATE main_inbound SET landed=1 WHERE direct=?').run(uuid)
+    db.query('UPDATE main_inbound SET landed=1, read_at=? WHERE direct=?').run(Date.now(), uuid)
+  } finally {
+    db.close()
+  }
+}
+/** The newest row: a turn that starts now to read the inbox is there for everything up to it. 0: nothing waits, or it cannot be read. */
+export function newestInbound(home: string): number {
+  let db: Database | undefined
+  try {
+    db = new Database(join(home, 'history.sqlite'), { readonly: true })
+    return db.query<{ id: number | null }, []>('SELECT MAX(id) AS id FROM main_inbound').get()?.id ?? 0
+  } catch {
+    return 0
+  } finally {
+    db?.close()
+  }
+}
+/**
+ * The owner stopped Main's turn that began at `since`: what it had read is done for good, and so are the owner's own words it was started
+ * for (rows up to `upTo`) and had not read yet. No restart hands them out again or reports them as unanswered. What came later stays.
+ * Throws when it cannot be written.
+ */
+export function settleStopped(home: string, since: number, upTo: number): number {
+  const db = openInbox(join(home, 'history.sqlite'))
+  try {
+    prepare(db)
+    return db
+      .transaction(() => {
+        const rows = db
+          .query<{ id: number; notification: string; read: number }, [number, number]>(
+            `SELECT id, notification, (landed=1 AND read_at>=?1) IS TRUE AS read FROM main_inbound
+             WHERE read OR (id<=?2 AND landed IS NULL AND was_claimed IS NULL)`,
+          )
+          .all(since, upTo)
+          .map((r) => ({ ...r, meta: decodeNotification(r.notification)?.meta }))
+          .filter((r) => r.read || (r.meta && owesAnswer(r.meta)))
+        for (const { id, meta } of rows) {
+          removeHanded(db, id)
+          if (meta?.message_id)
+            db.query("UPDATE kv SET value=json_remove(value, ?) WHERE key='unanswered_v1' AND json_valid(value)").run(
+              `$."${meta.message_id}"`,
+            )
+        }
+        // what the turn had read and confirmed is no longer in the inbox, but still on record as unanswered
+        if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reply_debt'").get())
+          for (const { id } of db
+            .query<{ id: string }, [number]>(
+              "SELECT message_id AS id FROM reply_debt WHERE session='main' AND state IN ('open','nudged') AND at>=?",
+            )
+            .all(since))
+            db.query("UPDATE kv SET value=json_remove(value, ?) WHERE key='unanswered_v1' AND json_valid(value)").run(
+              `$."${id}"`,
+            )
+        return rows.length
+      })
+      .immediate()
   } finally {
     db.close()
   }
@@ -287,9 +344,9 @@ export function markLanded(ctx: BridgeContext, ids: readonly number[]) {
   try {
     ctx.store.db
       .query(
-        'UPDATE main_inbound SET landed=1, direct=NULL WHERE batch_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
+        'UPDATE main_inbound SET landed=1, read_at=?, direct=NULL WHERE batch_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
       )
-      .run(JSON.stringify(ids))
+      .run(ctx.clock.now(), JSON.stringify(ids))
   } catch (e) {
     ctx.log.warn('read messages not marked', { error: (e as Error).message })
   }
@@ -320,24 +377,28 @@ export function handedIn(ctx: BridgeContext, thread: string): number[] {
     return []
   }
 }
+/** Takes a row out for good, inside the caller's transaction. */
+function removeHanded(db: Database, id: number) {
+  const gone = db
+    .query<{ tokens: string }, [number]>(
+      "DELETE FROM main_inbound WHERE id=? RETURNING COALESCE(batch_id,'')||' '||COALESCE(also,'') AS tokens",
+    )
+    .get(id)
+    ?.tokens.trim()
+  // a token names its batch by a row: the row before keeps it too, so `ack_batch` with either still confirms what is left
+  if (gone)
+    db.query(
+      `UPDATE main_inbound SET also=COALESCE(also||' ','')||?
+       WHERE id=(SELECT MAX(id) FROM main_inbound WHERE batch_id IS NOT NULL AND id<?)`,
+    ).run(gone, id)
+}
 /** The post is out or in the outbox: these rows are done. Never throws; what could not be removed is confirmed with `ack_batch`, as before. */
 export function confirmHanded(ctx: BridgeContext, ids: readonly number[]) {
   const { db } = ctx.store
   try {
     db.transaction(() => {
-      for (const id of ids) {
-        const gone = db
-          .query<{ tokens: string }, [number]>(
-            "DELETE FROM main_inbound WHERE id=? AND batch_id IS NOT NULL RETURNING batch_id||' '||COALESCE(also,'') AS tokens",
-          )
-          .get(id)
-        // a token names its batch by a row: the row before keeps it too, so `ack_batch` with either still confirms what is left
-        if (gone)
-          db.query(
-            `UPDATE main_inbound SET also=COALESCE(also||' ','')||?
-             WHERE id=(SELECT MAX(id) FROM main_inbound WHERE batch_id IS NOT NULL AND id<?)`,
-          ).run(gone.tokens.trim(), id)
-      }
+      const handed = db.query('SELECT 1 FROM main_inbound WHERE id=? AND batch_id IS NOT NULL')
+      for (const id of ids) if (handed.get(id)) removeHanded(db, id)
     }).immediate()
   } catch (e) {
     ctx.log.warn('answered messages not confirmed', { error: (e as Error).message })

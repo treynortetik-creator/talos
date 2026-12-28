@@ -16,6 +16,7 @@ import { mcpKey, mcpMissingNote, type StallMode, skipStands, stallStep, userMcpS
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
 import { forgetChild, type Rec } from './rec.ts'
+import { withReplyHold } from './reply-hold.ts'
 import { applySavedResumeBoundary } from './resume-at.ts'
 import { bounded, type NotifyResult, TimedOut } from './runner-util.ts'
 import { reapChild, sayStartFailed, spawnChild } from './session-child.ts'
@@ -149,7 +150,11 @@ export async function launchTry(
     rec.mode = options.permissionMode
     options = {
       ...withHelperRules(
-        withCronWatch(options, rec, () => rec.gen === gen),
+        withReplyHold(
+          withCronWatch(options, rec, () => rec.gen === gen),
+          rec.asks,
+          () => rec.gen === gen,
+        ),
         plan.rules,
       ),
       ...askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id),

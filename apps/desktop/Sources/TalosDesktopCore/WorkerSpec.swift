@@ -494,9 +494,9 @@ public struct WorkerSpec: Equatable, Sendable {
     // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover
     // with the extra lock on, an edit rule that names a path is left out (it would make that path a sandbox write root); the check below expects the same list
     // and a project's own lookup, which knows the owner's switch, and the search of its own chat: never a card (the bridge's PROJECT_TOOLS)
-    // and "no answer needed", which sends nothing and only settles a message: never a card (one of the bridge's CHANNEL_TOOLS)
+    // and Talos's own tools that only ask the owner, or show or note something in Talos: never a card (noteTools)
     let always = GuardsSettings.lockedAlwaysRules(i.alwaysAllow, lockOn: i.osSandbox != nil)
-      + [Self.noAnswerTool]
+      + Self.noteTools
       + (i.project != nil ? ["mcp__talos-app__memory_lookup", "mcp__talos-app__search_messages"] : [])
     guard let allowed = WorkerAlwaysRules.adding(always, to: fenced) else { throw BuildError.fenceUnmergeable }
     fenced = allowed
@@ -560,7 +560,8 @@ public struct WorkerSpec: Equatable, Sendable {
     return out
   }
 
-  static let noAnswerTool = "mcp__talos-app__no_answer"
+  /// The same tools as in the bridge's CHANNEL_TOOLS, without the inbox, the reply and Help.
+  public static let noteTools = ["no_answer", "job_steps", "card", "card_result", "set_status", "wake_me"].map { "mcp__talos-app__" + $0 }
 
   /// The thread's instructions (WORKER.md) as the value of `--append-system-prompt`. Text that starts like a flag or a channel spec
   /// starts on a new line instead, so neither the CLI nor `validate` can read it as one, and the thread still starts.

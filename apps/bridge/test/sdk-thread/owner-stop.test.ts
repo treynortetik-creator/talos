@@ -7,11 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import { openHistory } from '../../src/history-store.ts'
 import { LATE_STOP_LINE, OWNER_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeStop } from '../../src/worker/files.ts'
+import { WorkerStore } from '../../src/worker/store.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -80,9 +82,18 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     const x = await rig()
     expect(x.w.runner.stateOf('trip')).toBe('running')
     x.posts.length = 0
+    const { db } = openHistory(join(x.home, 'history.sqlite'))
+    const store = new WorkerStore(db)
+    const at = Date.parse(x.turn())
+    for (const [id, woke_at] of [['m_story', at] as const, ['m_later', at + 1] as const]) {
+      const notification = { content: id, meta: { kind: 'text', trust: 'owner', thread_id: 'trip' } }
+      store.addRoute({ message_id: id, thread_id: 'trip', notification, woke_at, deadline_at: at, cold: true })
+    }
     x.stop()
     await x.w.tick()
     await flush()
+    expect(store.unclaimed('trip').map((r) => r.message_id)).toEqual(['m_later']) // the stopped one is never given out again
+    db.close()
     expect(x.sdk.last().interrupts).toBe(1)
     expect(x.posts).toEqual([['trip', OWNER_STOP_LINE]])
     expect(x.w.runner.stateOf('trip')).toBe('idle') // the session stays up, its turn is over

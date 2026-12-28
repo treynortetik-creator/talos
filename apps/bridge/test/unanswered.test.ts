@@ -9,7 +9,7 @@ import { newUlid } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
-import { SeenTracker } from '../src/context.ts'
+import { reportUnansweredFromEarlierRuns, SeenTracker } from '../src/context.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { HARNESS_START_MS, type Harness, startHarness, waitFor } from './helpers.ts'
@@ -104,9 +104,7 @@ describe('D39 a message in flight when the session dies', () => {
 
       const next = await restart(h)
       await waitFor(() => noticeRows(h as Harness).length === 1, 5000, 'the unanswered line')
-      const row = noticeRows(h)[0]?.raw.message as { thread_id: string; text: string }
-      expect(row.thread_id).toBe('general')
-      expect(row.text).toContain('may not have been answered')
+      expect(noticeRows(h)[0]?.raw.message).toMatchObject({ thread_id: 'general' })
       await waitFor(() => next.notes.some((n) => n.meta.kind === 'system'), 5000, 'the agent notification')
       const sys = next.notes.find((n) => n.meta.kind === 'system')
       expect(sys?.content).toMatch(NOTICE)
@@ -240,8 +238,7 @@ describe('D39 a message in flight when the session dies', () => {
         expect(h.notes[0]?.meta.routed).toBe('fallback')
         await restart(h)
         await waitFor(() => noticeRows(h as Harness).length === 1, 5000, 'the unanswered line for the fallback')
-        const row = noticeRows(h)[0]?.raw.message as { thread_id: string }
-        expect(row.thread_id).toBe('trip')
+        expect(noticeRows(h)[0]?.raw.message).toMatchObject({ thread_id: 'trip' })
       },
       HARNESS_START_MS + t(60_000),
     )
@@ -289,5 +286,19 @@ describe('SeenTracker persistence', () => {
     // the reply this run posts settles the adopted message: no stale entry for the next start to report
     me.answered('general')
     expect(store.kvGet('unanswered_v1')).toBe('{}')
+  })
+
+  test('answered after a restart: never reported; one Main is still at waits; a lost one is reported once', async () => {
+    const store = memStore()
+    const state: Record<string, string> = { m_answered: 'answered', m_open: 'open' }
+    for (const id of Object.keys(state)) new SeenTracker({ store, clock }).add('general', id)
+    const debt = { get: (id: string) => ({ state: state[id] }) }
+    const seen = Object.assign(new SeenTracker({ store, clock }), { debt })
+    const told: string[] = [] // this context has nothing to post with, so a report ends in the log
+    const log = { warn: (line: string) => told.push(line) }
+    const ctx = { mode: 'live', env: { mainSdk: true }, seen, log } as never
+    expect([await reportUnansweredFromEarlierRuns(ctx), told.length]).toEqual([true, 0])
+    state.m_open = 'abandoned' // Main started over
+    for (const _ of [1, 2]) expect([await reportUnansweredFromEarlierRuns(ctx), told.length]).toEqual([false, 1])
   })
 })

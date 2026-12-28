@@ -101,7 +101,7 @@ export function askStates(items: readonly TraceRaw[]): Map<string, Ask> {
     if (e.type === 'tool') {
       const a = asAsk(e.approval)
       if (a) m.set(id, a)
-    } else if (e.type === 'approval_request') {
+    } else if (e.type === 'approval_request' && e.by !== 'talos') {
       m.set(id, asAsk(e.decision) ?? 'pending')
     }
   }
@@ -182,13 +182,15 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
     case 'approval_request': {
       const ask = asAsk(e.decision) ?? (id ? asks.get(id) : undefined) ?? 'pending'
       const tool = str(e.tool)
-      const prompt = str(e.prompt) ? cap(str(e.prompt) as string, SUMMARY_CHARS * 2).text : undefined
+      const free = e.by === 'talos'
+      const said = str(e.prompt) ?? (free ? str(e.reason) : undefined)
+      const prompt = said ? cap(said, SUMMARY_CHARS * 2).text : undefined
       return {
         ...base,
         kind: 'ask',
         label: tool ? asked(toolPhrase(tool), ask) : 'Asked for permission',
         ...(tool || prompt ? { details: detailsOf(tool, prompt) } : {}),
-        chip: askChip(ask),
+        chip: free ? { text: 'You weren’t asked', tone: 'ok' } : askChip(ask),
       }
     }
     case 'user_input_request':

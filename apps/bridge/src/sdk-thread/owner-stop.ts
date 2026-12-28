@@ -17,6 +17,11 @@ export function ownerStopTurn(text: string | undefined): string | undefined {
 
 /** The one line the thread gets: the words the pane thread's owner stop already uses. */
 export const OWNER_STOP_LINE = 'You stopped your agent'
+/** In every other thread whose message the stopped turn had read and not answered. */
+export const STOPPED_ELSEWHERE_LINE = 'You stopped your agent before it answered this.'
+/** What the agent reads of that line, with the owner's next message: Claude Code reports an open permission question to it as declined. */
+export const OWNER_STOP_AGENT_TEXT =
+  'The owner pressed Stop and ended your turn. A permission question that was open then was closed by the Stop: the owner did not say no to it. Leave that work alone and do not offer to try it again unless the owner asks.'
 /** The same where another agent than Claude answers. */
 export const stoppedLine = (name: string): string => `You stopped ${name}`
 

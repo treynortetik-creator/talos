@@ -24,6 +24,12 @@ export function approvalWords(mode: string | undefined): string | undefined {
   return Object.hasOwn(MODE_WORDS, mode) ? MODE_WORDS[mode] : mode
 }
 
+/** The same for a thread: a project under a Main on Auto works in its own folder without asking, though its session's own mode asks. */
+export const threadApprovalWords = (mode: string | undefined, main: string | undefined, project: boolean) =>
+  project && mode === 'default' && main === 'auto'
+    ? 'Works in its own folder, asks before other changes'
+    : approvalWords(mode)
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** This thread's jobs: a job with no thread belongs to the default thread. */

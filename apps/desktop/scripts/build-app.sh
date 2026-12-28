@@ -122,7 +122,7 @@ cp "$BIN" "$APP/Contents/MacOS/Talos"
 # its deployment target (the OS carries the Swift runtime), so every rpath into an Xcode toolchain or the home folder goes, in
 # every slice; /usr/lib/swift and @loader_path stay. scripts/rpath-scrub-test.sh holds this.
 if [ "$CONFIG" = release ]; then
-  bash "$(dirname "$0")/rpath-scrub.sh" "$APP/Contents/MacOS/Talos" || { echo "build-app: could not take the build Mac's rpaths out of the app" >&2; exit 1; }
+  bash "$HERE/scripts/rpath-scrub.sh" "$APP/Contents/MacOS/Talos" || { echo "build-app: could not take the build Mac's rpaths out of the app" >&2; exit 1; }
 fi
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUM/" Resources/Info.plist.template > "$APP/Contents/Info.plist"
 # The clone this app was built from: Create, Adopt and Choose run its install.sh and bridge (the path may hold any character, so it goes in with plutil, which takes the value as one argument; not sed, and not PlistBuddy, whose command string has quotes of its own). The physical path: the app refuses a clone that is a link.

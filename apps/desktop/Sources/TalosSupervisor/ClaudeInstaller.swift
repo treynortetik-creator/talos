@@ -21,7 +21,15 @@ public struct ClaudeInstaller: Sendable {
   public var bash = "/bin/bash"
   /// The bun inside the app: it stands in for `zstd`, which a Mac does not have. nil (a development build): the script does as it always did.
   public var bun: String? = BundledTools.dir.map { $0 + "/bun" }
-  public var timeout: Double = 600
+  /// The most the whole run may take. A download that still grows is not cut off; one where nothing came for `stall` seconds is.
+  public var timeout: Double = 3600
+  public var stall: Double = 600
+  /// Where the script loads Claude from: asked for the size of the file, for the page.
+  public var downloads = "https://downloads.claude.ai/claude-code-releases"
+  /// How far the download is, about once a second; nil when the installer is over.
+  public var onLoad: @Sendable (ClaudeLoad?) -> Void = { _ in }
+  /// Ends the script when Talos quits, and what a crashed Talos left.
+  var children = SetupChildren.shared
   /// Where Claude Code lands (`~/.local/bin/claude`); checked after the script ran.
   public var expectedBinary: String
   public var workDir: String
@@ -56,20 +64,33 @@ public struct ClaudeInstaller: Sendable {
       log("claude installer: checksum \(got) is not the pinned one")
       return "The Claude Code installer inside this Talos is not the one it was released with, so Talos did not run it. Reinstall Talos, then press Retry."
     }
+    CloneProvisioner.sweepStale(".talos-claude-", in: workDir)
     let dir = workDir + "/.talos-claude-" + UUID().uuidString
     do { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
       log("claude installer: could not make \(dir): \(error.localizedDescription)")
       return "Talos couldn't make a folder to run the Claude Code installer in. Press Retry. \(last)"
     }
     defer { try? FileManager.default.removeItem(atPath: dir) }
+    defer { onLoad(nil) }
+    let watch = ClaudeDownloadWatch(home: env["HOME"] ?? NSHomeDirectory(), size: serverSize, tell: onLoad)
+    children.endLeftovers()
+    switch waitForOthers(watch) {
+    case .none: break
+    case .installed: return nil
+    case .stillAtIt: return ClaudeCodeUpgrade.busy
+    }
     let tools = zstdStandIn(in: dir)
     let r = MacProxy.eitherWay(env) {
       var e = Self.minimalEnv($0)
       if let tools { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
-      return ProcessRunner.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout, killGroup: true)
+      watch.startsOver()
+      return children.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout) {
+        watch.look()
+        return Date().timeIntervalSince(watch.grewAt) < stall
+      }
     }
     if r.timedOut {
-      log("claude installer: stopped after \(Int(timeout)) s")
+      log("claude installer: stopped: nothing came for \(Int(stall)) s, or \(Int(timeout)) s were over")
       return "Installing Claude Code took too long and was stopped. Press Retry. \(last)"
     }
     guard r.ok else {
@@ -81,6 +102,33 @@ public struct ClaudeInstaller: Sendable {
       return "The Claude Code installer finished, but Claude Code is not where it should be. Press Retry. \(last)"
     }
     return nil
+  }
+
+  private enum Others { case none, installed, stillAtIt }
+
+  /// An installer Talos did not start (the person's own) loads into the same file: it is left alone, and Talos waits until it is over.
+  private func waitForOthers(_ watch: ClaudeDownloadWatch) -> Others {
+    guard watch.inUse() else { return .none }
+    log("claude installer: another one is at work, waiting for it")
+    let began = Date()
+    var quiet = 0  // between its steps nobody has the file open for a moment
+    while quiet < 3 {
+      if Date().timeIntervalSince(watch.grewAt) > stall { return .stillAtIt }
+      watch.look()
+      Thread.sleep(forTimeInterval: 1)
+      quiet = watch.inUse() ? 0 : quiet + 1
+    }
+    let made = (try? FileManager.default.attributesOfItem(atPath: expectedBinary))?[.modificationDate] as? Date
+    return made.map { $0 >= began } == true && FileManager.default.isExecutableFile(atPath: expectedBinary) ? .installed : .none
+  }
+
+  /// The size the server gives for a file of the installer's; nil when it does not say.
+  private func serverSize(_ name: String) -> Int? {
+    guard let url = ClaudeDownloadWatch.address(name, base: downloads), let scheme = URLComponents(string: url)?.scheme else { return nil }
+    let r = MacProxy.eitherWay(env) {
+      ProcessRunner.run(["/usr/bin/curl", "-q", "--proto", "=" + scheme, "-fsSI", "--max-time", "8", "--", url], env: Self.minimalEnv($0), timeout: 10)
+    }
+    return r.ok ? CloneProvisioner.contentLength(r.out) : nil
   }
 
   /// With a `zstd` on the PATH the script downloads Claude Code compressed (about 120 MB, not 350). A folder with one made of the app's own

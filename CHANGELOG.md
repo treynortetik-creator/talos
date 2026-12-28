@@ -1,5 +1,64 @@
 # Changelog
 
+## The Mac app says version 0.1.68
+
+- The entries below, down to version 0.1.66, are new in this version. Version 0.1.67 was not published on its own: its entries are new for you too.
+
+## Fewer questions for your permission
+
+- When your agent wants to ask you something with a card, it just asks. Before, Talos first asked whether it may use the card.
+- On "Auto", a project makes and changes files in its own folder without asking. Before, a small website took a question for every page. Deleting, moving and sending still ask, and so do files that can run by themselves and anything outside that folder.
+- Your agent no longer asks before it only looks at files, or at your schedules, threads, notes and Talos settings, on "Ask me" and on "Auto" alike. Names that sound like a password, a PIN or a key still ask, and so do web pages. A project still asks before it looks into your agent's own folder or that of another project or thread.
+- When your agent only asks a program for its version, such as "make --version", there is no question on "Ask me" and "Auto", and elsewhere the card stays calm.
+- To be asked for every file of a project again, choose "Ask me". "Behind the curtain" shows each of these steps, and why you weren't asked.
+- When your agent makes or changes a project's list of what it installs and runs ("package.json"), the question is the same calm one each time and says what that file is. When the change names something that would run by itself during an install, the card warns you.
+- Both need "Run my agent and threads without a window" to be on, in Talos on your Mac under Settings.
+
+## You see your agent's plan
+
+- When a job has three or more steps, or takes longer than a few minutes, your agent starts with its plan. It stands above the message box, in the main chat, in projects and in threads with Claude.
+- Your agent can change the plan while it works. What is finished stays marked.
+- When your agent stops with a plan still open, Talos reminds it once to put the plan right.
+- In a thread, your agent no longer asks before it notes its plan. ChatGPT, Gemini and Grok don't show a plan yet.
+
+## Smaller repairs
+
+- "Starting a session for this thread" goes away as soon as your agent works. Before, it could stay there while the plan already stood at 2 of 4.
+- When you write just as your agent finishes an answer, it can ask you for permission in its next answer too. Before, those questions never reached you and your agent said it couldn't do it. Stop works there again as well, and your message no longer gets lost if Talos restarts in that moment.
+- When you quit Talos during the first setup, its downloads stop too. Before, they went on alone, and each new start added one more, so setup got slower and slower. The page now shows how much of Claude is loaded and about how long it still takes.
+- When you press Stop in a project, your agent knows there too that you stopped it. Before, it said that a setting blocked it.
+- When your agent was also reading a message in another thread as you pressed Stop, that thread now says that you stopped it before it answered.
+- "Start a project" on the first screen only opens the form. Before, your agent also asked "What is it?" in the main chat, and that question stayed there.
+- A web page your agent sends shows with its colors and pictures, also when they are in files of their own beside it. Before, it could come without any style.
+- A question about a file that is already there says "Replaces", and names the folder it is in. Before, it said "Creates" and "somewhere in your home folder". In a project, a command is explained with the name of the project's folder.
+
+## The Mac app says version 0.1.67
+
+- The entries below, down to version 0.1.66, are new in this version.
+
+## What you stopped stays stopped
+
+- What you stopped stays stopped, also after an update or a restart. Before, your agent could start on the same message again after Talos restarted.
+- When you press Stop while your agent waits for your permission, the card says that you stopped it.
+- After such a Stop, your agent knows that you stopped it. Before, it could take the Stop for a no to its question and offer to try again.
+- Talos no longer says that messages "may not have been answered" when they were answered after a restart. Without an invite, it now tells you in the chat when a message really got lost.
+
+## Questions for your permission in plain words
+
+- A question for your permission says what the call does more often. When every step only looks, it says "Only reads files." or names what is read. When a call does two things, it names both.
+- When your agent asks to look at your schedules, threads, notes or Talos settings, the question says plainly that it only reads them.
+- When Talos can't check a call, the question says "Talos can't check this one." and, under it, what your agent says about it.
+- Without an invite, the small window's title says in plain words what your agent asks for. Before, it could show a tool's inner name.
+- Your agent no longer says "Done" while its question still waits, or after you pressed Deny.
+- A question about a new file is called "Make a file?". A look at the free space beside another step is named too, and nothing is said twice.
+
+## Also new
+
+- An agent you already had asks once whether your Mac should stay awake, when its next new schedule is saved and your Mac may go to sleep.
+- In the chat without an invite, a block of code or text to copy stands in a box of its own, without the ``` marks.
+- On a Mac without Apple's developer tools, your agent works on in threads and schedules too. Before, Apple's window "Install the command line developer tools?" could open in the middle of its work.
+- After a change to a switch, "To undo" calls the switch what Settings calls it, such as "Keep my Mac awake while plugged in".
+
 ## The Mac app says version 0.1.66
 
 - The entries below, down to version 0.1.65, are new in this version. Versions 0.1.63 to 0.1.65 were not published on their own: their entries are new for you too.

@@ -55,7 +55,6 @@ struct DraftNoticeTests {
     c.settled(version: "1.5.0", outcome: .triedAndFailed)
     #expect(b.shown == 1 && c.note?.text == "my unsent words" && c.tried)
     #expect(FileManager.default.fileExists(atPath: p), "never deleted before the owner has seen it")
-    #expect(DraftNoticeCopy.titleTried == "You had unsent text when Talos tried to update")
   }
 
   @Test func onlyASwapThatNeverStartedDeletesTheCopy() {

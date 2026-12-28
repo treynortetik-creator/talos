@@ -1,8 +1,8 @@
 // Where the names in a call really lead: links followed to the file behind them, and whether `npx <tool>` runs a tool the project
 // already has. Reads the disk a little and changes nothing; whatever can't be told counts as the worse case.
-import { existsSync, lstatSync, readFileSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
-import { commandWords, ordinaryFile, plainPlace } from '@talos-app/protocol'
+import { commandParts, ordinaryFile, plainPlace } from '@talos-app/protocol'
 
 /** A name in a call as a whole path; undefined when the folder it starts from is not known. */
 export function wholePath(name: string, cwd: string | undefined, home: string): string | undefined {
@@ -106,14 +106,15 @@ export function leads(
   return to.includes(undefined) ? 'untold' : undefined
 }
 
-/** The programs of a simple command with the folder each runs in (`cd` followed); [] when it is no simple command. */
+/** The programs of a simple command with the folder each runs in (`cd` followed); [] when it is no simple command. `patterns`: as commandParts reads them. */
 export function programs(
   command: string,
   cwd: string | undefined,
   home: string,
+  patterns = false,
 ): { words: string[]; cwd: string | undefined }[] {
   let at = cwd
-  return (commandWords(command) ?? []).map((words) => {
+  return (commandParts(command, patterns) ?? []).map(({ words }) => {
     // `cd -` and options lead to a folder that is not known here
     if (words[0] === 'cd') at = words[1]?.startsWith('-') ? undefined : wholePath(words[1] ?? '~', at, home)
     return { words, cwd: at }
@@ -127,8 +128,32 @@ const VERB_FIRST = /^(git|npx|grep)$/
 /** The folders a command runs in: the agent's own, and each one `cd` goes to. */
 export const commandFolders = (command: string, cwd: string | undefined, home: string): (string | undefined)[] => [
   cwd,
-  ...programs(command, cwd, home).map((p) => p.cwd),
+  ...programs(command, cwd, home, true).map((p) => p.cwd),
 ]
+
+const PATTERN = /[*?[]/
+/**
+ * Whether the command has patterns and every name one of them can bring is plain: no link, nothing that reads like a secret. All names of
+ * the folder are looked at, not only those that match; one the shell leaves out (a leading dot) is not. A folder that can't be read is a no.
+ */
+export function plainNames(command: string, cwd: string | undefined, home: string): boolean {
+  const patterns = programs(command, cwd, home, true).flatMap(({ words: [program, ...args], cwd: from }) =>
+    // what `find` is given in quotes is its own to read (protocol permission-words.ts)
+    program === 'find' ? [] : args.filter((w) => PATTERN.test(w)).map((w) => wholePath(w, from, home)),
+  )
+  return (
+    patterns.length > 0 &&
+    patterns.every((path) => {
+      if (path === undefined || PATTERN.test(dirname(path))) return false
+      try {
+        const all = readdirSync(dirname(path), { withFileTypes: true })
+        return all.every((e) => e.name.startsWith('.') || (plainPlace(e.name) && !e.isSymbolicLink()))
+      } catch {
+        return false
+      }
+    })
+  )
+}
 
 /** What the names in a simple command lead to. `target`: a place that a copy or a move must not reach through a link. */
 export function commandLeads(
@@ -137,7 +162,7 @@ export function commandLeads(
   home: string,
   target: (to: string) => boolean,
 ): Leads[] {
-  return programs(command, cwd, home).flatMap(({ words: [program = '', ...args], cwd: from }) => {
+  return programs(command, cwd, home, true).flatMap(({ words: [program = '', ...args], cwd: from }) => {
     const names = args.flatMap((w, at) => (w.startsWith('-') || w.length > 1000 ? [] : [{ w, at }]))
     // `cp` and `mv` put a file at the last name, or in it under its own name when that is a folder
     const last = /^(cp|mv)$/.test(program) && names.length > 1 ? (names.at(-1)?.w as string) : undefined

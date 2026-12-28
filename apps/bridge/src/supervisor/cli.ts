@@ -32,7 +32,7 @@ import { findTranscript } from '../session-transcript.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
 import { connectOnce } from './api-reach.ts'
-import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
+import { CONTROL_WORDS, queueControl, stopMarkerKind, stoppedAfter } from './control-file.ts'
 import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
@@ -950,25 +950,15 @@ export async function applyControl(
   if (ask === 'stop' || ask === 'stop-quit' || ask === 'stop-session' || ask === 'stop-terminal') {
     const text = stopMarkerAfter(home, ask)
     if (text !== undefined) writePrivate(stoppedFlag, text)
-    await main.stop()
+    await main.stop(ask === 'stop' ? { byOwner: true } : {})
   } else if (ask === 'start' || ask === 'start-anyway' || ask === 'start-agent' || ask === 'start-agent-anyway') {
     if (ask.startsWith('start-agent') && stopMarkerKind(home) === 'owner') return
     rmSync(stoppedFlag, { force: true })
     await main.start({ anyway: ask.endsWith('-anyway') })
   }
 }
-/** 'owner' (or an unreadable marker), 'agent' (a stop run from a session or a terminal), or 'none' when Main is not stopped. */
-export function stopMarkerKind(home: string): 'none' | 'owner' | 'agent' {
-  const path = join(home, SUPERVISOR_FILES.stopped)
-  if (!existsSync(path)) return 'none'
-  try {
-    return /^stopped-by: agent (?:session|terminal)$/m.test(readFileSync(path, 'utf8').slice(0, 256))
-      ? 'agent'
-      : 'owner'
-  } catch {
-    return 'owner'
-  }
-}
+export { stopMarkerKind }
+
 const CONTROL_MAX_BYTES = 64
 
 /**

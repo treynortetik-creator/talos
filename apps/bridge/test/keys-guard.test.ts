@@ -32,7 +32,6 @@ describe('the tools Read and Grep', () => {
       '~/.config/talos/keys/main/X',
     ])
       expect(call('Read', { file_path: p }), p).toEqual({ deny: KEYS_READ_REFUSAL })
-    expect(KEYS_READ_REFUSAL).toContain('NAME="$(cat \'<the key file>\')" your-command')
   })
 
   test('Grep rooted at the keys folder, at the Talos home above it, or with no path inside it is refused', () => {

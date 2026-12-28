@@ -9,6 +9,7 @@ import {
   OS_SANDBOX_TITLE,
   SETTINGS_PLACES,
   STOCK_THEME_IDS,
+  SWITCH_NAMES,
 } from '@talos-app/protocol'
 import { shareSheetAvailable } from '../../lib/nativeShare.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
@@ -82,7 +83,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   notifications: [
     'push alerts ping per thread',
     ['chat-sounds', 'Chat sounds', 'sound beep noise tap pluck mute audio volume'],
-    ['master', 'Chat notifications', 'push alerts mute silence turn off'],
+    ['master', SWITCH_NAMES['notifications.master'], 'push alerts mute silence turn off'],
     ['quiet-on', 'Quiet hours', 'sleep night do not disturb mute silence schedule start end'],
     ['names', 'Show thread names', 'notifications push preview privacy lock screen'],
     ['message-text', 'Show message text in browser notifications', 'push preview privacy lock screen words'],
@@ -123,7 +124,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['default-thread', 'Default thread', 'main chat where things go'],
     ['timezone', 'Timezone', 'time zone clock hour travel'],
   ],
-  'thread-sessions': ['', ['thread-sessions-on', 'Allow threads to have their own agent', 'separate helper']],
+  'thread-sessions': ['', ['thread-sessions-on', SWITCH_NAMES.dedicated, 'separate helper']],
   'other-agents': [
     'chatgpt openai codex astra another agent company',
     ['chatgpt', 'ChatGPT', 'openai codex astra sign in account plan sign out login'],

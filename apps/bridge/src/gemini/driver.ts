@@ -25,7 +25,7 @@ import { closedPlaces, folderClosed, guardedIn, placeClosed, under } from '../ot
 import { obj, passedEnv } from '../other-agents/stream.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { loginEnvOf } from '../supervisor/login-env-file.ts'
-import { CHANNEL_TOOLS, LOOKUP_TOOL } from '../supervisor/worker-allow.ts'
+import { LOOKUP_TOOL, OTHER_AGENT_TOOLS } from '../supervisor/worker-allow.ts'
 import { appData, geminiHome, googleSignIn, signedIn } from './account.ts'
 import { type Fence, fenceHolds, fenceText, nameCloses, SANDBOX } from './fence.ts'
 import { stopOf } from './limits.ts'
@@ -38,7 +38,7 @@ const NAME = 'Gemini'
 const SERVER = 'talos-app'
 /** Our tools, by the names they have in Google's program. */
 const ours = (project = false) =>
-  [...CHANNEL_TOOLS, ...(project ? [LOOKUP_TOOL] : [])].map((t) => t.slice(`mcp__${SERVER}__`.length))
+  [...OTHER_AGENT_TOOLS, ...(project ? [LOOKUP_TOOL] : [])].map((t) => t.slice(`mcp__${SERVER}__`.length))
 /** Where the program asks its models. */
 const GOOGLE_SERVER = 'https://daily-cloudcode-pa.googleapis.com/'
 const toolName = (t: string): string => `mcp_${SERVER}_${t}`

@@ -610,6 +610,11 @@ itself, `wake_me`, and stops: its session can then be parked, so a long wait hol
 - **The list.** A name and 2 to 8 short steps, in history.sqlite; at most one open job per thread. The agent marks the step it
   is at finished with one line about the result; the last one finishes the job. A thread session's job is its own thread's, as
   the hub proved it.
+- **When the plan changes.** `steps` takes the place of every step that is not finished; finished ones stay, 8 in all. It finishes nothing, so a
+  Stop of the owner's and a step that a restart cut off stay on record.
+- **It has to be true.** A Claude session without a window that ends its turn with an open list is reminded once for each state of it
+  (`step-jobs/reminder.ts`), not while a card waits or something it started still runs. The turn this starts gets no other reminder.
+  The tool needs no card in Main and its threads. ChatGPT, Gemini and Grok threads do not have it.
 - **After a restart.** A minute after the bridge starts, each job left open is looked at. When its session is known to do
   nothing and no card of the thread waits for the owner, the session is woken once with a `kind=wake`, `trust=agent` item: the
   list, the step it is at, any card that was answered with no `card_result` since, and the order to look first whether the step

@@ -143,13 +143,16 @@ if want_tool python; then
   LOADABLE="$(find "$PYT" -name '*.so' -o -name '*.dylib')"
   [ -z "$LOADABLE" ] || die "the python tree has loadable libraries, which an ad hoc signed build cannot load: $LOADABLE"
   if find -E "$PYT" -iregex '.*/(pip|pip[0-9.]*|pip-[^/]*|ensurepip|setuptools[^/]*)' | grep -q .; then die "pip, setuptools or ensurepip is still in the python tree"; fi
-  # agent-bin: what an agent's python3, pip3 and git are (BundledPython.apply puts it first on PATH). One refusal text, for it and for pip.
+  # agent-bin: what an agent's python3, pip3, git, make, cc ... are (BundledPython.apply puts it first on PATH, and env.sh there again in every
+  # command of a session). One refusal text, for it and for pip.
   REFUSAL="$HERE/Resources/python-agent/refusal.txt"
   mkdir -p "$PYT/agent-bin"
   install -m 0755 "$HERE/Resources/python-agent/python3" "$PYT/agent-bin/python3"
   install -m 0755 "$HERE/Resources/python-agent/git" "$PYT/agent-bin/git"
   install -m 0644 "$REFUSAL" "$PYT/agent-bin/refusal.txt"
-  ln -s python3 "$PYT/agent-bin/pip3"
+  install -m 0644 "$HERE/Resources/python-agent/env.sh" "$PYT/agent-bin/env.sh"
+  while read -r t; do ln -s git "$PYT/agent-bin/$t"; done < "$HERE/Resources/python-agent/names.txt"
+  for t in python pip pip3; do ln -s python3 "$PYT/agent-bin/$t"; done
   ln -s python3 "$PYT/agent-bin/python$PYM"
   printf '[externally-managed]\nError=%s\n %s\n' "$(sed -n 1p "$REFUSAL")" "$(sed -n 2p "$REFUSAL")" > "$PYT/lib/python$PYM/EXTERNALLY-MANAGED"
   chmod -R go-w "$PYT"

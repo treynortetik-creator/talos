@@ -77,6 +77,22 @@ struct OnboardingFlowTests {
     #expect(f.apply(.startPressed) == [.startAgent])
   }
 
+  @Test func theNumberMovesWithClaudesDownloadWhileTalossOwnStands() {
+    var f = OnboardingFlow(together: true)
+    f.apply(.getStarted)
+    f.apply(.downloadProgress(pct: 10))
+    var meter = ClaudeLoad.Meter()
+    func load(_ mb: Int, at: Double, again: Bool = false) -> ClaudeLoad {
+      let p = DownloadProgress(received: mb * 1_000_000, total: 120_000_000)
+      return ClaudeLoad(bytes: p, left: meter.left(p, now: at), again: again)
+    }
+    f.apply(.claudeLoads(load(28, at: 0)))
+    f.apply(.claudeLoads(load(30, at: 5)))
+    #expect(f.shownPct == 14 && f.claudeLine == "Loading Claude: 30 of 120 MB. About 4 minutes left.")
+    f.apply(.claudeLoads(load(1, at: 6, again: true)))
+    #expect(f.shownPct == 14 && f.claudeLine?.contains("start again") == true && f.claudeLine?.contains("left") == false)
+  }
+
   @Test func aSetupQuitWhileThingsLoadComesBackToItsQuestion() {
     for (step, open) in [(OnboardingFlow.Step.join, true), (.ready, true), (.readiness, true), (.readiness, false)] {
       let saved = SetupResume(step: step, inviteChoice: open, joined: false)

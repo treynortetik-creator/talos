@@ -30,6 +30,8 @@ struct TalosApp: App {
   // and the menu under the Talos head are views that observe what they show themselves (`MenuBarLabel`, `StatusMenuContent`),
   // and the windows do the same. `MenuSceneSourceTests` keeps it so.
   private let modelOnce: LazyOnce<SupervisorController>
+  /// Hears the app's quit for what setup started.
+  @MainActor private static var setupChildrenQuit: NSObjectProtocol?
   private var model: SupervisorController { modelOnce.value }
   private var status: StatusCoordinator { .shared }
   private var web: WebController { .shared }
@@ -58,6 +60,9 @@ struct TalosApp: App {
         home: NSHomeDirectory(), configured: FileManager.default.fileExists(atPath: SupervisorController.configPath), door: door)
     }
     _ = SetupResume.load(home: NSHomeDirectory())  // an invite link past its time goes at launch, setup opened or not
+    // what setup downloads and installs ends with Talos, and a crash's leftovers are found again
+    SetupChildren.shared.keepNotes(in: AutoSetup.appFolder(home: NSHomeDirectory()))
+    Self.setupChildrenQuit = PhoneSignInQuit.observe { SetupChildren.shared.endAll() }
     // A Mac without Apple's developer tools has no python3 but their stub: the app's own is copied to <Talos home>/python in the
     // background, and every launch's environment names it (`BundledPython.current`). With the tools, nothing changes.
     if let tree = PythonInstaller.appTree(toolsInstalled: { CloneProvisioner.commandLineToolsInstalled() }) {

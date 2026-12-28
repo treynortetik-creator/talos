@@ -1,6 +1,6 @@
 // The live permission card (docs/CLAUDE-CODE.md C3.2, C3.9). Claude Code asked to run a tool; the bridge turned the request into
 // this card. The same card on a computer and a phone: a plain title and one sentence made from the real call (plain-call.ts), else
-// Talos's explanation, else a line that says Talos can't tell. Every warning stands on the face. The exact call and the agent's own
+// Talos's explanation, else a line that says Talos can't check it, with the agent's own words under it. Every warning stands on the face. The exact call and the agent's own
 // words, always in quotes, are behind Details, which opens in place. One tap answers (owner, 2026-11-21: "If I click Approve, it's
 // approved"); nothing has to be opened first, and what is signed is the card as the bridge composed it, whatever words are drawn.
 // Allow exists only when the card is exactly what the bridge composed (permissionCardAllowsPrimary, the same function the bridge
@@ -36,6 +36,7 @@ import {
   toolOf,
 } from '@talos-app/protocol'
 import {
+  agentSays,
   authorWords,
   connectorFields,
   explainedMore,
@@ -46,6 +47,7 @@ import {
   plainAction,
   plainSentence,
   plainWarnings,
+  saysAlso,
   withoutPaths,
 } from '@talos-app/protocol/plain-call'
 import { faceWords, saysItself, talosToolWordsOf } from '@talos-app/protocol/talos-tool-words'
@@ -193,6 +195,11 @@ export function PermissionCardLive(props: Props) {
       : doubt && shown.kind === 'ready' && !unexplained(shown.explain.sentence)
         ? shown.explain.sentence
         : null
+  // not where the agent's words and the call contradict each other
+  const says = face.kind === 'unknown' && !contradicted ? agentSays(card, other) : null
+  // the agent and the AI's reading say the same: once, in the words that say more
+  const agent = says !== null && unchecked !== null && saysAlso(unchecked, card.seen?.says ?? '') ? null : says
+  const reading = agent !== null && unchecked !== null && saysAlso(card.seen?.says ?? '', unchecked) ? null : unchecked
   const change = own !== null && sure === 'said' ? fileChange(card) : null
   const action = isConnector(toolOf(card) ?? '') && own === null && !words ? plainAction(card) : null
   const { fields, left } = connectorFields(card)
@@ -237,10 +244,10 @@ export function PermissionCardLive(props: Props) {
         {revealHidden(title)}
       </h3>
       {doubt ? warned : null}
-      <FaceLine face={face} />
-      {unchecked === null ? null : (
+      <FaceLine face={face} agent={agent} />
+      {reading === null ? null : (
         <p data-testid="permission-unchecked" className="mt-2 text-sm text-text [overflow-wrap:anywhere]">
-          An AI's reading, not confirmed by Talos: {revealHidden(withoutPaths(unsigned(unchecked)))}
+          An AI's reading, not confirmed by Talos: {revealHidden(withoutPaths(unsigned(reading)))}
         </p>
       )}
       {action ? (
@@ -371,7 +378,7 @@ type Face =
   | { kind: 'unknown' }
 
 /** Two lines are kept free for a sentence that may still come, so the buttons stay where they are. */
-function FaceLine({ face }: { face: Face }) {
+function FaceLine({ face, agent }: { face: Face; agent: string | null }) {
   if (face.kind === 'none') return null
   return (
     <div aria-live="polite" className={cn('mt-1 text-sm', face.kind !== 'fixed' && 'min-h-10')}>
@@ -380,7 +387,14 @@ function FaceLine({ face }: { face: Face }) {
           Working out what this does…
         </p>
       ) : face.kind === 'unknown' ? (
-        <WarningLine testId="permission-explain-failed" text={EXPLAIN_FAILED_TEXT} />
+        <>
+          <WarningLine testId="permission-explain-failed" text={EXPLAIN_FAILED_TEXT} />
+          {agent === null ? null : (
+            <p data-testid="permission-agent-says" className="mt-1 text-text [overflow-wrap:anywhere]">
+              {revealHidden(agent)}
+            </p>
+          )}
+        </>
       ) : (
         <p
           data-testid={face.kind === 'fixed' ? 'permission-plain-sentence' : 'permission-explain-sentence'}

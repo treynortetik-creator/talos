@@ -23,13 +23,14 @@ public struct RunResult: Equatable, Sendable {
 
 public enum ProcessRunner {
   /// `started` gets the child's pid once it runs and `exited` is called when it has gone, so a watcher can tell which child a caller
-  /// waits on (WorkerTickWatch.swift).
+  /// waits on (WorkerTickWatch.swift). `everySecond` (the own-group run only) is asked while the child runs; false ends it as the time limit does.
   public static func run(
     _ argv: [String], env: [String: String]? = nil, cwd: String? = nil, timeout: Double = 10,
-    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false, input: Data? = nil
+    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false, input: Data? = nil,
+    everySecond: () -> Bool = { true }
   ) -> RunResult {
     // `input` is standard input (a secret that must not be in the arguments); only the own-group run feeds it
-    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited, input: input) }
+    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited, input: input, everySecond: everySecond) }
     guard let exe = argv.first else { return RunResult(status: 127, stdout: Data(), stderr: Data(), timedOut: false) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
@@ -91,7 +92,7 @@ extension ProcessRunner {
   /// that outlived its leader and holds the pipes is ended too). Output is read to its end like `run`.
   static func runInOwnGroup(
     _ argv: [String], env: [String: String]?, cwd: String?, timeout: Double, started: ((Int32) -> Void)?, exited: (@Sendable () -> Void)?,
-    input: Data? = nil
+    input: Data? = nil, everySecond: () -> Bool = { true }
   ) -> RunResult {
     func failed(_ why: String) -> RunResult { RunResult(status: 127, stdout: Data(), stderr: Data(why.utf8), timedOut: false) }
     guard let exe = argv.first else { return failed("") }
@@ -169,8 +170,14 @@ extension ProcessRunner {
     var timedOut = false
     var done = reaped()
     let deadline = Date().addingTimeInterval(timeout)
+    var nextAsk = Date()
     while !done {
-      if Date() >= deadline {
+      var goesOn = true
+      if Date() >= nextAsk {
+        goesOn = everySecond()
+        nextAsk = Date().addingTimeInterval(1)
+      }
+      if Date() >= deadline || !goesOn {
         timedOut = true
         killpg(pid, SIGTERM)
         let grace = Date().addingTimeInterval(2)

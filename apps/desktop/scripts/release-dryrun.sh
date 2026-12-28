@@ -45,10 +45,10 @@ bash scripts/python-signature-check.sh "$APP" || die "the bundled python is not 
 before="$(cd "$APP" && find . | LC_ALL=C sort)"
 env -i HOME="$OUT" "$PY" -I -c 'import argparse, asyncio, csv, ctypes, email.message, http.client, json, logging, plistlib, shutil, sqlite3, ssl, subprocess, tarfile, urllib.request, uuid, xml.etree.ElementTree, zipfile, zoneinfo' \
   || die "the bundled python does not run from inside the app"
-# what an agent finds as python3: it runs, refuses pip with the one text, and pip's own marker says the same
+# what an agent finds as python3: it runs, refuses pip with the one text, and pip's own marker says the same (PATH=/bin: this Mac's own python would get the call)
 AGENT="$APP/Contents/Resources/python/agent-bin"
-env -i HOME="$OUT" "$AGENT/python3" -c 'import sys' || die "the agent's python3 does not run a script"
-rc=0; said="$(env -i HOME="$OUT" "$AGENT/pip3" install x 2>&1)" || rc=$?  # it is meant to fail; set -e must not end the run
+env -i HOME="$OUT" PATH=/bin "$AGENT/python3" -c 'import sys' || die "the agent's python3 does not run a script"
+rc=0; said="$(env -i HOME="$OUT" PATH=/bin "$AGENT/pip3" install x 2>&1)" || rc=$?  # it is meant to fail; set -e must not end the run
 [ "$rc" = 1 ] && [ "$said" = "$(cat Resources/python-agent/refusal.txt)" ] || die "the agent's pip3 is not refused as it must be (exit $rc): $said"
 grep -qF -- "$(sed -n 2p Resources/python-agent/refusal.txt)" "$APP"/Contents/Resources/python/lib/python3.*/EXTERNALLY-MANAGED \
   || die "EXTERNALLY-MANAGED does not carry the refusal text"

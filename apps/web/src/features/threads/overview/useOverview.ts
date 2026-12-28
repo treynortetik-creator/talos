@@ -1,6 +1,6 @@
 // The store reads behind the thread Overview page.
 import type { MessageT, ScheduleT, ThreadT } from '@talos-app/protocol'
-import { leadThreadFor, ownValue } from '@talos-app/protocol'
+import { isSdkMainState, leadThreadFor, otherAgent, ownValue, projectOf } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useStore } from 'zustand'
 import { useTalos } from '../../../lib/client.ts'
@@ -8,7 +8,7 @@ import { useShownThread } from '../../../lib/threadWindow.ts'
 import { useSchedTime } from '../../schedules/shared.tsx'
 import { useSessionController } from '../../session/store.ts'
 import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
-import { ago, approvalWords, schedulesCount, threadJobs } from './data.ts'
+import { ago, schedulesCount, threadApprovalWords, threadJobs } from './data.ts'
 
 const NO_MESSAGES: readonly MessageT[] = []
 
@@ -35,7 +35,10 @@ export function useSummary(thread: ThreadT): string[] {
   const messages = useThreadMessages(thread.id)
   const { jobs, known, t } = useThreadJobs(thread.id)
   const jobsHere = useThreadAgent(thread.id)?.jobs ?? true
-  const mode = approvalWords(running?.permission_mode)
+  const main = useStore(ctl.store, (s) => s.state)
+  // a record of its own: only a Main without a window says its mode to the threads (bridge no-card.ts)
+  const free = isSdkMainState(main) && !!projectOf(thread) && !otherAgent(thread)
+  const mode = threadApprovalWords(running?.permission_mode, main?.permission_mode, free)
   const last = [...messages].reverse().find((m) => m.author === 'owner' || m.author === 'agent')
   const active = last ? ago(last.created_at, t.now) : ''
   return [

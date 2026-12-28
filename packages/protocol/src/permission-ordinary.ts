@@ -7,7 +7,7 @@ import { controlFileFinds } from './permission-seen.ts'
 
 /** Names that point at passwords, keys and the like, in a path, a search or an address. */
 export const SECRET_LIKE =
-  /passw|passcode|passphrase|secret|credential|token|api[\s_-]?key|private[\s_-]?key|keychain|wallet|id_(?:rsa|dsa|ecdsa|ed25519)|(?:^|[/\s'"])cookies(?:\.\w+)?(?=$|[/\s'"])|login[\s_-]?data|\.netrc|library\/messages|chat\.db|\.(?:pem|p12|pfx|key|kdbx|env)(?![a-z])/i
+  /passw|passcode|passphrase|secret|credential|token|api[\s_-]?key|private[\s_-]?key|keychain|wallet|id_(?:rsa|dsa|ecdsa|ed25519)|recovery[\s_-]?(?:codes?|keys?|phrases?)|seed[\s_-]?phrase|(?<![a-z\d])pin(?:[\s_-]?codes?)?(?![a-z])|(?:^|[/\s'"])cookies(?:\.\w+)?(?=$|[/\s'"])|login[\s_-]?data|\.netrc|library\/messages|chat\.db|\.(?:pem|p12|pfx|key|kdbx|env|ovpn|jks|gpg)(?![a-z])/i
 /** A folder or file whose name starts with a dot: settings of programs, sign-ins, histories. `.` and `..` are not. */
 const DOT_PATH = /(?:^|[/\s=:])\.[^./\s]/
 const LIBRARY = /(?:^|\/)Library(?:\/|$)/i
@@ -17,15 +17,18 @@ export const plainPlace = (path: string): boolean =>
 
 /** `after`: the mark between this program and the one before it ('' for the first). */
 type Part = { words: string[]; piped: boolean; after: string }
-/** The programs of a simple command line, and which a pipe feeds; null for anything a shell would do more with. */
-export function commandParts(command: string): Part[] | null {
+/**
+ * The programs of a simple command line, and which a pipe feeds; null for anything a shell would do more with. `patterns`: a word may begin
+ * with `*`, `?` or `[` too; it can become any name, also one that starts like an option, so only for a program whose options all just read.
+ */
+export function commandParts(command: string, patterns = false): Part[] | null {
   // a card's text has a mark where the call has a line break or a run of blanks (hook-render.ts): no part of a name, and what follows is a command of its own
   if (/[\u23CE\u240D\u27E8\u27E9]/.test(command)) return null
   if (command.length > 300 || permissionVisibleText(command) !== command) return null
   const text = command.replace(/(\s)2>(?:&1|\/dev\/null)(?=\s|$)/g, '$1')
   const parts: Part[] = [{ words: [], piped: false, after: '' }]
   // a run of plain characters, 'anything', "no $ ` \ !" or a space after a backslash, glued together; a word may not begin with * ? or [
-  const word = /(?![*?[])(?:[^\s'"\\$`|&;<>(){}#!]|'[^']*'|"[^"\\$`!]*"|\\ )+/y
+  const word = /(?:[^\s'"\\$`|&;<>(){}#!]|'[^']*'|"[^"\\$`!]*"|\\ )+/y
   const joint = /&&|\|\||[|;]/y
   for (let at = 0; at < text.length; ) {
     if (text[at] === ' ') {
@@ -37,6 +40,7 @@ export function commandParts(command: string): Part[] | null {
     const w = word.exec(text)?.[0]
     const j = w === undefined ? joint.exec(text)?.[0] : undefined
     if (w !== undefined) {
+      if (!patterns && /^[*?[]/.test(w)) return null
       const read = w.replace(/'([^']*)'|"([^"]*)"|\\( )/g, '$1$2$3')
       // the shell opens up `~` only when it stands bare: in quotes it is a folder of that name, not the home folder
       if (read.startsWith('~') && !/^~[\w.-]*(?:\/|$)/.test(w)) return null
@@ -120,9 +124,24 @@ const PROGRAMS: Readonly<Record<string, (args: Args, piped: boolean) => boolean>
   git: ([sub, ...rest]) => sub !== undefined && Object.hasOwn(GIT, sub) && (GIT[sub]?.(rest) ?? false),
 }
 
+/**
+ * Programs that, asked for their version and nothing else, print it and stop, with the short forms of the question. Not `yarn`, `pnpm`, `cargo`
+ * and the like: there a file of the project can choose what answers, and bring it from the internet first.
+ */
+const VERSIONED: Readonly<Record<string, RegExp>> = {
+  ...Object.fromEntries('git swift clang gcc cc brew ffmpeg'.split(' ').map((n) => [n, /^--version$/])),
+  ...Object.fromEntries('make node npm bun ruby perl php'.split(' ').map((n) => [n, /^(?:--version|-v)$/])),
+  ...Object.fromEntries('python python3 pip pip3 curl'.split(' ').map((n) => [n, /^(?:--version|-V)$/])),
+}
+/** `make --version`: nothing else in the command, so there is nothing it could run. */
+export const asksVersion = (words: readonly string[]): boolean =>
+  words.length === 2 &&
+  Object.hasOwn(VERSIONED, words[0] ?? '') &&
+  VERSIONED[words[0] as string]!.test(words[1] as string)
+
 /** Whether one program with its words is on the short list above. `piped`: it reads what the one before it writes. */
 export const ordinaryPart = ([name = '', ...args]: readonly string[], piped: boolean): boolean =>
-  Object.hasOwn(PROGRAMS, name) && (PROGRAMS[name]?.(args, piped) ?? false)
+  asksVersion([name, ...args]) || (Object.hasOwn(PROGRAMS, name) && (PROGRAMS[name]?.(args, piped) ?? false))
 
 /** Whether every program in the command and every word given to it is on the short list above. */
 export const ordinaryCommand = (command: string): boolean =>

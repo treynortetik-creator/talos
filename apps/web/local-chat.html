@@ -11,6 +11,7 @@ strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap:
 .choices {display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .6rem} .choices button {font: inherit; padding: .5rem .9rem; overflow-wrap: anywhere}
 table {border-collapse: collapse; white-space: normal} th, td {border: 1px solid color-mix(in srgb, currentColor 30%, transparent); padding: .3rem .6rem; text-align: left; vertical-align: top}
 .table {overflow-x: auto; margin: .5rem 0}
+pre {overflow-x: auto; margin: .5rem 0; padding: .6rem .8rem; border-radius: .4rem; background: color-mix(in srgb, currentColor 8%, transparent); font-size: .85rem}
 #files {margin: .5rem 0 0; font-size: .8rem; opacity: .7}
 #work {display: flex; align-items: center; gap: .8rem; margin: 0 0 .8rem} #work button {font: inherit; font-size: .85rem}
 /* Empty, it keeps its place: nothing above it jumps while somebody presses */
@@ -82,15 +83,26 @@ function marks(text) {
 }
 const cells = line => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll('\\|', '|'))
 const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
-// Its tables as tables: a line with | and a line of dashes under it with as many parts. Everything between them, and all of a ``` part, as marks
+// Its tables as tables: a line with | and a line of dashes under it with as many parts. A part between two ``` lines as a block without them, also
+// while its end is missing. Everything else as marks
 function body(text) {
   const lines = text.split('\n'), out = []
-  let plain = [], fenced = false
+  let plain = []
   const flush = () => { if (plain.length) out.push(...marks(plain.join('\n'))); plain = [] }
   for (let i = 0; i < lines.length; i++) {
-    if (/^\s*```/.test(lines[i])) fenced = !fenced
+    const [, indent, fence] = /^(\s*)(`{3,})[^`]*$/.exec(lines[i]) ?? []
+    if (fence) {
+      const code = []
+      while (++i < lines.length && !(lines[i].trim().startsWith(fence) && /^`+$/.test(lines[i].trim())))
+        code.push(lines[i].startsWith(indent) ? lines[i].slice(indent.length) : lines[i])
+      flush()
+      const pre = document.createElement('pre')
+      pre.textContent = code.join('\n')
+      out.push(pre)
+      continue
+    }
     const next = lines[i + 1] ?? ''
-    const isTable = !fenced && lines[i].includes('|') && next.includes('|') && RULE.test(next) && cells(next).length === cells(lines[i]).length
+    const isTable = lines[i].includes('|') && next.includes('|') && RULE.test(next) && cells(next).length === cells(lines[i]).length
     if (!isTable) { plain.push(lines[i]); continue }
     flush()
     const table = document.createElement('table'), box = document.createElement('div')

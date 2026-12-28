@@ -14,8 +14,10 @@ public enum PtyRunner {
     case couldNotRun(String)
   }
 
-  public static func run(_ argv: [String], env: [String: String], timeout: Double) -> Outcome {
-    execute(argv, env: env, timeout: timeout, prompted: nil).outcome
+  public static func run(
+    _ argv: [String], env: [String: String], timeout: Double, started: ((Int32) -> Void)? = nil, exited: (() -> Void)? = nil
+  ) -> Outcome {
+    execute(argv, env: env, timeout: timeout, prompted: nil, started: started, exited: exited).outcome
   }
 
   /// A line to send once the command has printed its prompt. The bytes are written once, through the pty only (never argv or env),
@@ -43,7 +45,9 @@ public enum PtyRunner {
     return PromptedResult(outcome: r.outcome, wrote: r.wrote)
   }
 
-  private static func execute(_ argv: [String], env: [String: String], timeout: Double, prompted: Prompted?) -> (outcome: Outcome, wrote: Bool) {
+  private static func execute(
+    _ argv: [String], env: [String: String], timeout: Double, prompted: Prompted?, started: ((Int32) -> Void)? = nil, exited: (() -> Void)? = nil
+  ) -> (outcome: Outcome, wrote: Bool) {
     guard let exe = argv.first else { return (.couldNotRun("no command"), false) }
     var master: Int32 = -1
     var slave: Int32 = -1
@@ -67,6 +71,8 @@ public enum PtyRunner {
       close(master)
       return (.couldNotRun("could not start \(exe) (error \(rc))"), false)
     }
+    started?(pid)
+    defer { exited?() }
     // our own copy of the master, made BEFORE the reader starts: the reader closes `master` when it stops, and a dup taken after that
     // could land on a number the system had reused. A write through this copy can never reach another file.
     let writeFd = prompted == nil ? -1 : dup(master)

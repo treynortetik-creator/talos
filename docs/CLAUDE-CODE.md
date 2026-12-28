@@ -301,7 +301,8 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
   - **The sentence** is, in this order: fixed words filled only from the call, used only when the call reads one way and every part of
     it is known, whole and ordinary text (an unknown field, a hidden or look-alike character, a quote mark, a path with `..`, a web address with a
     query: no fixed words); the plain explanation (C3.10), only for a call Talos recognizes as one that just shows or looks up something; else
-    "Talos can't tell what this does. If you're not sure, press Deny.", with Deny as the main button and Allow as "Allow anyway". The agent's own words are never the title or the sentence.
+    "Talos can't check this one.", with Deny as the main button and Allow as "Allow anyway", and under it what the agent wrote about the command: "Your agent says: “…”" (`Card.seen.says`; not where the explanation contradicts it). The agent's own words are never the title or the sentence.
+    A command whose every step is known to read and nothing else, but has no words for each of them, says "Only reads files."; with a pattern such as `*` only when the Mac looked at the names it can bring (`Card.seen.plain_names`), and never beside a finding.
   - **Warnings stand on the face, never only in Details:** deletes, an email that can't be taken back, installs, sends over the
     internet, a change to a start-up, sign-in or agent file (`packages/protocol/src/permission-seen.ts`; the bridge also follows links for a file
     tool, not for a command), every finding of the floor (`Card.seen`, below), an explanation that finds more than the fixed words say,
@@ -310,7 +311,7 @@ own session (a thread session is not a channel). Claude Code does run `Permissio
     what it calls itself; any other tool is quoted by its whole name. A folder is "your" folder only under the home the bridge names, and a name with odd characters is called unusual.
   - **No code on the face, ever** (owner, 2026-12-24: "we don't show code in this app"). No command, field name, JSON or whole path: those stand
     in Details, complete. So the danger has to be said in words. Everyday commands and well-known connector look-ups have a sentence of Talos's own (`packages/protocol/src/permission-words.ts`, `permission-ordinary.ts`, `lookup-words.ts`). Everything else, and every call with a hidden part, a link, or no `Card.seen` (an older Mac), says that Talos can't
-    tell. A finding that Talos can't read a part is one sentence: "Talos can't see everything this does." A call that names a password or a key says so.
+    check it. A finding that Talos can't read a part is one sentence: "Talos can't see everything this does." A call that names a password or a key says so.
     Of a connector's fields only those that mean something to a person stand there (To, Title, Message, Amount, Looks for).
   - **A file change is shown only for texts people write** (`fileChange.ts`: txt, md, rtf, csv): what is replaced and with what, or the new
     text, the first lines of each, how many more there are and how it ends. For a program or a settings file only the sentence and a warning.
@@ -394,8 +395,8 @@ non-technical owner can decide without reading the command. **It is advice besid
   sentence stands behind "An AI's reading, not confirmed by Talos:", Deny becomes the main button and Allow reads "Allow anyway". The tag is in Details.
 - **Never blocks.** The card goes out at once with `explain: {status:'pending'}`; the explanation follows as a `card.update` 1 to 3
   seconds later. Allow and Deny work before it arrives; an explanation that arrives after the card was answered or closed is dropped.
-  If the explainer fails, times out (8 s) or answers anything but the exact format, the card says "Talos can't tell
-  what this does. If you're not sure, press Deny.", unless the floor (below) has something to say about the command: then the card shows the floor's tag with a sentence made from the floor alone ("Talos could not get a plain explanation, but it
+  If the explainer fails, times out (8 s) or answers anything but the exact format, the card says "Talos can't check
+  this one.", unless the floor (below) has something to say about the command: then the card shows the floor's tag with a sentence made from the floor alone ("Talos could not get a plain explanation, but it
   sees that this deletes files."). A pending explanation older than 15 s on the phone reads the same way.
 - **Runs on your own Claude CLI** (your plan; no API key, no bill; an `ANTHROPIC_API_KEY` in the environment is removed for this run).
   Found the way the live launch finds it: `claude` on the bridge's PATH. None found: no explainer, cards exactly as before.

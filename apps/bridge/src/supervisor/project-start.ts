@@ -59,6 +59,10 @@ const LOCKED_COMMANDS =
 const COMMIT_NAME =
   'Before your first commit, run `git config user.name` and `git config user.email`, each as a command by itself with nothing added. If one is empty, ask the owner once which name and address to use for this project and set both with `git config`. Never take the address of the Claude sign-in for it.'
 
+/** What goes without a card (sdk-thread/no-card.ts), so the agent takes that way first. */
+const AUTO_WRITES =
+  "While the owner's setting is Auto, files you make or change in your folder with your file tools, and plain folders you make with `mkdir`, may go through without a question. Hidden files, files a tool runs or takes up by itself (such as `package.json`), other commands that change something and every change outside the folder still ask. Just looking at files mostly goes without a question, but not in folders that are closed to you."
+
 /** A project's opening text. `locked`: its commands run in the lock. */
 export const projectOpening = (
   id: string,
@@ -70,6 +74,7 @@ export const projectOpening = (
   [
     `You are the session for the Talos project "${id}". Work in its folder.`,
     `Keep ${stateFile} current (under 8,000 characters) and read it first after a restart. Use your file tools for it, not a command: most commands ask the owner first. What a switch lets you do is how it is today: don't note it as a rule.`,
+    AUTO_WRITES,
     `If ${HANDOVER_FILE} is in the folder, read it before your first answer: it says where things stand.`,
     'Your own thread: `read_thread` gives what was written since it became a project. For what is older add `older: true`; the owner is asked first.',
     p.lookup

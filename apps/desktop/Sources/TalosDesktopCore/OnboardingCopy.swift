@@ -20,14 +20,14 @@ public enum OnboardingCopy {
 
   // 2 Getting Talos ready
   public static let readyTitle = "Getting Talos ready"
-  public static let readyBody = "This can take several minutes. It goes on by itself, so you can do something else."
+  public static let readyBody = "This can take several minutes. It goes on by itself: you don\u{2019}t have to quit Talos or do anything."
   /// While that runs, macOS announces the login items and checks what was downloaded: none of it asks the person for anything.
-  public static let readyNotes = "macOS may show a few notes about Talos meanwhile. You don\u{2019}t have to do anything."
+  public static let readyNotes = "macOS may show a few notes about Talos meanwhile. You can close them."
   /// On the page after it: those notes stay at the top right of the screen, over whatever is there, until somebody closes them.
   public static let notesOnTop = "macOS may show three notes about Talos at the top right. You can close them."
   /// The one line under the invite and the sign-in while Talos still loads behind them.
-  public static func loading(pct: Int) -> String { "Talos is still loading: \(pct)%. macOS may show notes about it. You can close them." }
-  public static func loadingThenInvite(pct: Int) -> String { "Talos is still loading: \(pct)%. Then it uses your invite." }
+  public static func loading(pct: Int) -> String { "Talos is still loading: \(pct)%. It goes on by itself, so you don\u{2019}t have to quit. You can close the notes macOS shows about it." }
+  public static func loadingThenInvite(pct: Int) -> String { "Talos is still loading: \(pct)%. It goes on by itself, so you don\u{2019}t have to quit. Then it uses your invite." }
   public static let inviteNow = "Joining with your invite\u{2026}"
   /// Kept back until the sign-in is over.
   public static let loadingOffline = "The internet is gone. Talos waits for it, then goes on by itself."

@@ -3,10 +3,12 @@
 // SDK thread runner both call this; each only gathers its own facts (was it a real end, is something running, did the owner stop it).
 import { join } from 'node:path'
 import { readJsonFile } from './fsutil.ts'
+import { newestInbound, settleStopped } from './main-inbound.ts'
 import { WakeSeen } from './main-wake.ts'
 import { type Debt, withDebt } from './reply-debt.ts'
 import { type Decision, decideAtTurnEnd, nudgeLine, reminderLine } from './reply-debt-decide.ts'
 import type { Clock, SdkMessage } from './sdk-thread/port.ts'
+import { PlanReminder } from './step-jobs/reminder.ts'
 import { MainTaskTracker } from './supervisor/main-task-tracker.ts'
 
 /** After a background job ended, the agent is told of it and answers in a turn of its own: this long is left for that turn to begin. */
@@ -154,6 +156,12 @@ function judgeTurnEnd(i: TurnEndInput): { kind: Decision['kind']; waiting: Waite
   )
 }
 
+/** The turn is over for the reply debt too: no extra pass, nothing held, nothing newer. Then a plan left open is the next thing (step-jobs/reminder.ts). */
+const settled = (
+  kind: Decision['kind'],
+  i: Pick<TurnEndInput, 'real' | 'ownerStopped' | 'superseded' | 'held'>,
+): boolean => (kind === 'none' || kind === 'answered') && i.real && !i.ownerStopped && !i.superseded && !i.held
+
 /** A turn starts in a session that was quiet: what an earlier turn or a dead session left there too long ago is given up. */
 function dropLeftovers(home: string, now: () => number, session: string, heldUntil: HeldUntil): void {
   withDebt(home, now, (d) => void d.owed(session, heldUntil), undefined)
@@ -172,6 +180,8 @@ export type MainDebtHost = {
   /** The host has a newer message queued, or is stopping (the gate adds the Mac's fresh wake file). */
   superseded: () => boolean
   nudge: (line: string) => boolean
+  /** The Stop is on record: the turn's own marker says so too, so that no start goes on with it. */
+  stopNoted: () => void
 }
 
 /**
@@ -180,11 +190,15 @@ export type MainDebtHost = {
  */
 export class MainDebtGate {
   private stopped = false
+  /** The running turn: when it began, and the newest inbox row it was started to read (0: it was started for something else). */
+  private turn = { since: 0, upTo: 0 }
+  private from: number | undefined
   private waiting = NOTHING
   /** The last turn left its messages to the next one (a newer message, a sub-agent, the extra pass), so none of them is a leftover. */
   private carried = false
   private readonly wakes = new WakeSeen()
   private readonly still = new StillLines()
+  private readonly plans = new PlanReminder()
   constructor(private readonly h: MainDebtHost) {}
   private get d() {
     return this.h.deps()
@@ -195,10 +209,31 @@ export class MainDebtGate {
     return this.stopped
   }
 
-  /** The owner pressed Stop: when a turn is running its result is not a turn that ended in silence. Returns what `then` returns. */
+  /**
+   * The owner pressed Stop: when a turn is running its result is not a turn that ended in silence, and its messages are done, on record
+   * before anything can restart. Returns what `then` returns.
+   */
   interrupted<T>(busy: boolean, then: () => T): T {
-    if (busy) this.stopped = true
+    if (busy) {
+      this.stopped = true
+      try {
+        settleStopped(this.h.home(), this.turn.since, this.turn.upTo)
+      } catch {
+        this.d.audit('main_stop_not_settled') // the turn is stopped all the same; a restart may hand its message out again
+      }
+      this.h.stopNoted()
+    }
     return then()
+  }
+
+  /** `reads`: the turn is started to read the inbox. */
+  private began(reads: boolean, since = this.d.wallMs()): void {
+    this.turn = { since, upTo: reads ? newestInbound(this.h.home()) : 0 }
+  }
+
+  /** The next turn goes on with one that a restart cut and that began at `since`: a Stop is for what that one had read too. */
+  goesOn(since: number | undefined): void {
+    this.from = since
   }
 
   /**
@@ -208,6 +243,7 @@ export class MainDebtGate {
    */
   stopEnded(next: boolean): boolean {
     if (next) this.h.asked() // a question of this turn is not one of the next
+    if (next) this.began(true, this.turn.since) // the queued line tells Main to read; what this turn left unanswered goes on with it
     if (next && this.stopped) {
       this.stopped = false
       const home = this.h.home()
@@ -223,6 +259,8 @@ export class MainDebtGate {
 
   /** A new run starts: what an earlier one read is the restart report's business (but see `startOver`), and the wake file as it stands is already known. */
   begin(home: string): void {
+    this.stopped = false // a Stop whose turn ended with the last run
+    this.from = undefined
     this.carried = false
     this.waiting = NOTHING
     this.wakes.start(home)
@@ -240,8 +278,10 @@ export class MainDebtGate {
   }
 
   /** A turn starts while none was running. Called before its message goes in, so all it can read is newer. */
-  turnStarts(): void {
+  turnStarts(reads = false): void {
     const carried = this.carried
+    this.began(reads, carried ? this.turn.since : this.from)
+    this.from = undefined
     this.carried = false
     if (!carried) dropLeftovers(this.h.home(), () => this.d.wallMs(), 'main', this.h.heldUntil)
   }
@@ -253,6 +293,7 @@ export class MainDebtGate {
     const real = result === undefined || (result.subtype === 'success' && result.is_error !== true && !failedLine)
     const superseded = this.h.superseded() || this.freshWake(this.h.home())
     this.carried = true // the extra pass is typed inside the step below, while its transaction holds the file
+    const held = this.h.held()
     const { kind, waiting } = judgeTurnEnd({
       home: this.h.home(),
       now: () => this.d.wallMs(),
@@ -261,7 +302,7 @@ export class MainDebtGate {
       asked: this.h.asked(),
       ownerStopped: stopped,
       superseded,
-      held: this.h.held(),
+      held,
       heldUntil: this.h.heldUntil,
       waited: this.waiting,
       nudge: this.h.nudge,
@@ -269,6 +310,12 @@ export class MainDebtGate {
     })
     this.waiting = waiting
     this.carried = kind === 'wait' || waiting.size > 0 || (real && superseded)
+    this.plans.turnEnded(settled(kind, { real, ownerStopped: stopped, superseded, held }), {
+      home: this.h.home(),
+      session: 'main',
+      runs: (since) => this.h.heldUntil(since) === Number.POSITIVE_INFINITY,
+      type: this.h.nudge,
+    })
   }
 
   /**
@@ -304,6 +351,7 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
   private readonly waits = new WeakMap<R, { waited: Waited; timer: unknown; still: StillLines }>()
   /** The session being judged: its extra pass may start a turn inside that step, whose transaction holds the file (a second write waits 5 s). */
   private judging: R | null = null
+  private readonly plans = new WeakMap<R, PlanReminder>()
   constructor(private readonly h: SdkDebtHost<R>) {}
 
   private tracker(rec: R): MainTaskTracker {
@@ -403,6 +451,8 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
     const waited = this.waits.get(rec)?.waited
     this.stopWaiting(rec)
     let typed = false
+    const superseded = this.h.superseded(rec)
+    const held = tasks.holdsCompletion()
     this.judging = rec
     const { kind, waiting } = judgeTurnEnd({
       home: p.homePaths.home,
@@ -411,8 +461,8 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
       real,
       asked,
       ownerStopped,
-      superseded: this.h.superseded(rec),
-      held: tasks.holdsCompletion(),
+      superseded,
+      held,
       heldUntil: (at) => tasks.heldUntil(at),
       waited,
       nudge: (text) => (typed = this.h.nudge(rec, text)),
@@ -423,6 +473,14 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
       this.waits.set(rec, { waited: waiting, timer: null, still: new StillLines() })
       this.plan(rec)
     }
-    return typed
+    const plans = this.plans.get(rec) ?? new PlanReminder()
+    this.plans.set(rec, plans)
+    const reminded = plans.turnEnded(settled(kind, { real, ownerStopped, superseded, held }), {
+      home: p.homePaths.home,
+      session: rec.id,
+      runs: (since) => tasks.heldUntil(since) === Number.POSITIVE_INFINITY,
+      type: (text) => this.h.nudge(rec, text),
+    })
+    return typed || reminded
   }
 }

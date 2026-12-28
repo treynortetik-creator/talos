@@ -210,7 +210,7 @@ struct ThreadStateSpecTests {
     let t = try FenceTree()
     defer { t.cleanup() }
     let s = try build(t, hook: Self.staged())
-    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir) + [WorkerSpec.noAnswerTool])
+    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir) + WorkerSpec.noteTools)
     let deny = perms(s)["deny"] as? [String] ?? []
     for r in rules(t.agentDir, tail: "/*") { #expect(deny.contains(r), "\(r)") }
     #expect(!deny.contains { $0.contains("state.md/**") }, "\(deny)")

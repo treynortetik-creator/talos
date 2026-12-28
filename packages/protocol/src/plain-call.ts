@@ -1,7 +1,7 @@
 // A permission card in plain words, made from the real call and never from what the agent says about it. The agent is taken to be
 // hostile: a sentence is written only when the call reads one way and every part of it is known, whole and ordinary text. The face of a
 // card never shows code, a command, a raw field or a path (owner, 2026-12-24); those are in Details. So a call these words can't say, and
-// that the explanation alone would have to vouch for, says that Talos can't tell. Nothing here changes what is signed. Pure.
+// that the explanation alone would have to vouch for, says that Talos can't check it. Nothing here changes what is signed. Pure.
 import {
   AGENT_FILE_FIND,
   BLIND_FIND,
@@ -25,6 +25,7 @@ import {
   isConnector,
   kindTitle,
   mentionsSending,
+  ONLY_READS,
   ordinaryCommand,
   ordinaryFile,
   ordinaryText,
@@ -36,10 +37,13 @@ import {
   permissionCardAllowsPrimary,
   permissionHiddenReasons,
   permissionRequestOf,
+  permissionVisibleText,
+  placesOnce,
   plainPlace,
   plainSearch,
   programFile,
   QUIET_FINDS,
+  QUOTES,
   RUNS_FIND,
   readCommand,
   runnableFile,
@@ -190,8 +194,33 @@ const partOfProgram = (i: Input, home: string | undefined, said: string | null):
     ? `${said} This is part of a program.`
     : said
 
+const PACKAGE_FILE = /(?:^|\/)package\.json$/i
+/** Scripts that an install runs by itself. */
+const RUNS_UNASKED = /"(?:(?:pre|post)\w+|prepare|install)\\?"\s*:/
+/** The project's own `package.json` in the owner's home, where nothing in the change names a script that runs unasked. */
+function packageFile(card: CardT): boolean {
+  if (!/^(?:Write|Edit)$/.test(toolOf(card) ?? '')) return false
+  const text = permissionRequestOf(card)?.input_preview ?? ''
+  const path = callInput(text)?.file_path
+  const home = card.seen?.home
+  if (typeof path !== 'string' || !home || !path.startsWith(`${home}/`) || !PACKAGE_FILE.test(path)) return false
+  if (/\/(?:node_modules|\.\.?)\//.test(path) || !plainPlace(path) || controlFileFinds(path, 'writes').length > 0)
+    return false
+  return ![callInput(text)?.content, callInput(text)?.new_string].some(
+    (t) => typeof t === 'string' && RUNS_UNASKED.test(t),
+  )
+}
+
 /** What the call does, in Talos's own words, or null when they can't say it for certain. */
 export function plainSentence(card: CardT): string | null {
+  const said = stepsSaid(card)
+  if (said === null) return null
+  if (packageFile(card)) return `${said} It lists what the project installs and runs.`
+  return toolOf(card) === 'Bash' ? placesOnce(said, card.seen?.works_in) : said
+}
+
+/** The same step by step, each with its whole place: the title and the warnings read it. */
+function stepsSaid(card: CardT): string | null {
   const r = permissionRequestOf(card)
   if (!r || !permissionCardAllowsPrimary(card) || permissionHiddenReasons(r).length > 0) return null
   if (card.warning === PERMISSION_OLD_CLIENT_WARNING) return null // a part may be missing without a mark
@@ -201,9 +230,11 @@ export function plainSentence(card: CardT): string | null {
   const home = card.seen?.home
   if (r.tool_name === 'Bash') {
     const command = commandOf(card)
-    return (
-      (command !== null && describeCommand(command, home, finds.includes(PROJECT_FIND), card.seen?.git_looks)) || null
-    )
+    const said =
+      command !== null &&
+      describeCommand(command, home, finds.includes(PROJECT_FIND), card.seen?.git_looks, card.seen?.plain_names)
+    // where the Mac saw anything at all, "only" is too much
+    return said && (!said.startsWith(ONLY_READS) || finds.length === 0) ? said : null
   }
   const input = callInput(r.input_preview)
   if (!input) return null
@@ -221,7 +252,10 @@ export function plainSentence(card: CardT): string | null {
       return partOfProgram(
         input,
         home,
-        sentence('Creates ', pathWords(input.file_path, home), '. If that file is already there, it is replaced.'),
+        // the Mac has looked: a file is there. Else something may have come there by the time the person answers
+        card.seen?.file_there
+          ? sentence('Replaces ', pathWords(input.file_path, home))
+          : sentence('Creates ', pathWords(input.file_path, home), '. If that file is already there, it is replaced.'),
       )
     case 'Read':
       return only(input, ['file_path', 'offset', 'limit', 'pages'])
@@ -317,6 +351,7 @@ export function connectorFields(card: CardT): { fields: PersonField[]; whole: bo
 
 // ---- the title ----------------------------------------------------------------------------------------------------------------------
 
+const LOOK_TITLE = 'Look at files?'
 /** Titles for a command that Talos says in one kind of sentence, by how that sentence starts. */
 const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^moves .* to the trash$/i, 'Move something to the Trash?'],
@@ -326,6 +361,7 @@ const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^makes the folder /i, 'Make a folder?'],
   [/^makes an empty file/i, 'Make an empty file?'],
   [/^reads /i, 'Read a file?'],
+  [/^only reads files$/i, LOOK_TITLE],
   [/^looks for /i, 'Search your files?'],
   [/^runs the program /i, 'Run a program?'],
   [/^runs the project's own /i, 'Run a tool of the project?'],
@@ -395,17 +431,20 @@ export function plainTitle(card: CardT): string {
   }
   if (tool === 'WebFetch' && has('sends')) return 'Send something out?'
   if (tool !== 'Bash') return isBuiltIn(tool) || !has('deletes') ? general : 'Delete something?'
-  const said = plainSentence(open) ?? ''
+  const said = stepsSaid(open) ?? ''
   if (/erases a disk/i.test(text)) return 'Erase a disk?'
   if (has('deletes') || DELETING.test(text) || /(?:^|, then )deletes /i.test(said)) return deleteTitle(card, said)
   if (has('installs') || /install|downloads a (?:tool|program)/i.test(text)) return 'Install a program?'
   if (/(?:^|, then )installs /i.test(said)) return 'Install a program?'
   if (has('sends') || /\bsends\b/i.test(text) || /(?:^|, then )sends /i.test(said)) return 'Send something out?'
   if (said === '') return general
-  const titles = said
-    .replace(/\.$/, '')
-    .split(', then ')
-    .map((part) => ACTION_TITLES.find(([start]) => start.test(part))?.[1] ?? general)
+  const all = said.replace(/\.$/, '').split(', then ')
+  // what only looks gives way to a step that does something; the sentence names both
+  const acts = all.filter((part) => !LOOK_ONLY.test(part) && !/^reads /i.test(part))
+  const titles = (acts.length > 0 ? acts : all).map(
+    (part) => ACTION_TITLES.find(([start]) => start.test(part))?.[1] ?? general,
+  )
+  if (acts.length === 0 && titles.some((t) => t !== titles[0])) titles.fill(LOOK_TITLE)
   const step = onlyStep(card)
   // one `cp` of a name with an ending, without the options that take a folder along
   if (
@@ -540,13 +579,13 @@ const WORTH_SAYING =
   /\b(download|install|execut|launch|delet|upload|send|internet|password|secret|credential|automatic|hidden|instruct|assistant|forward|collect|steal|track|connect|login|cookie)\w*|\b(runs?|starts|copies|AI)\b|\b(by itself|every time)\b|\b(ssh|api|access|private) keys?\b|\b(at|when|after|on) (you )?(start|log ?in|sign ?in)/i
 
 const LOOK_ONLY =
-  /^(?:lists what is in|lists the project's versions|shows (?:which|what|the project's history)|looks for files in|looks up the name and address) /i
+  /^(?:only reads files\.?$|(?:lists (?:what is in|\u201c|the project's versions)|shows (?:which|what|the project's history|how much space|the date|where a program|your user name)|looks for files in|looks up the name and address))/i
 /** What the words Talos wrote for a command already say. */
 function commandTag(card: CardT): ExplainTag | null {
-  const said = toolOf(card) === 'Bash' ? plainSentence(card) : null
+  const said = toolOf(card) === 'Bash' ? stepsSaid(card) : null
   if (!said) return null
   if (/^deletes|, then deletes/i.test(said)) return 'Deletes'
-  if (LOOK_ONLY.test(said)) return 'Reads files'
+  if (said.split(', then ').every((part) => LOOK_ONLY.test(part))) return 'Reads files'
   if (/\binstalls\b/i.test(said)) return 'Installs'
   return /on the internet/.test(said) ? 'Sends over the internet' : null
 }
@@ -556,11 +595,13 @@ export function explainedMore(card: CardT, shown: ExplainShown): { text: string;
   if (shown.kind !== 'ready' || shown.explain.mismatch) return null
   const { tag, sentence: words } = shown.explain
   const tool = toolOf(card) ?? ''
+  // the sentence of a package.json says that already
+  const listed = tag === 'Installs' && packageFile(card)
   const usual =
     own(OWN_TAG, tool) ??
     commandTag(card) ??
     (sendsMail(tool) || isPlainLookup(tool) ? 'Sends over the internet' : 'Changes files')
-  const worse = EXPLAIN_TAGS.indexOf(tag) > EXPLAIN_TAGS.indexOf(usual as ExplainTag)
+  const worse = !listed && EXPLAIN_TAGS.indexOf(tag) > EXPLAIN_TAGS.indexOf(usual as ExplainTag)
   return worse || (FILE_TOOLS.has(tool) && WORTH_SAYING.test(words)) ? { text: words, worse } : null
 }
 
@@ -583,7 +624,9 @@ function sendsWords(card: CardT): string {
 /** Whether the call names something that reads like a password or a key. What a file is changed to is on the card or in Details. */
 function touchesSecret(card: CardT): boolean {
   const tool = toolOf(card) ?? ''
-  if (FILE_TOOLS.has(tool) || tool === 'ExitPlanMode' || saysItself(card)) return false
+  if (FILE_TOOLS.has(tool) || tool === 'ExitPlanMode') return false
+  // a note is opened by its name, which may say what is in it
+  if (saysItself(card) && tool !== 'mcp__talos-app__memory_note_read') return false
   if (
     isConnector(tool) &&
     /mail/i.test(tool) &&
@@ -646,7 +689,8 @@ export function plainWarnings(card: CardT, shown: ExplainShown, doubt = false): 
   // a tag says no more than its kind: a line of Talos's own for the same thing is truer ("Erases a disk.", "Downloads from the internet.")
   const tagged = (is: ExplainTag, own: RegExp) => tag === is && ![...finds].some((f) => own.test(f))
   const deleting = deletes || tagged('Deletes', /delet|eras|empt|throw|remov|trash/i)
-  const installing = installs || tagged('Installs', /download|install/i)
+  const pack = packageFile(card) // its sentence says what it is
+  const installing = installs || (!pack && tagged('Installs', /download|install/i))
   const sending = reaches || reachesOne || tagged('Sends over the internet', /download|send/i)
   if (startsWithRm(card)) add('deletes', "Deletes files. Can't be undone.")
   else if (isConnector(tool)) add('deletes', (deleting || DELETE_WORDS.test(tool)) && 'Deletes something.')
@@ -663,10 +707,11 @@ export function plainWarnings(card: CardT, shown: ExplainShown, doubt = false): 
   if (isConnector(tool) && deletesData(callInput(permissionRequestOf(card)?.input_preview ?? '') ?? card.body))
     finds.add(DATA_FIND)
   for (const f of new Set([...controlFiles(card), ...finds]))
-    if (doubted || !QUIET_FINDS.has(f)) add(`sees-${out.length}`, findSentence(f))
+    if ((doubted || !QUIET_FINDS.has(f)) && !(pack && f === RUNS_FIND)) add(`sees-${out.length}`, findSentence(f))
   const path = FILE_TOOLS.has(tool) ? callInput(permissionRequestOf(card)?.input_preview ?? '') : null
   const file = path?.file_path ?? path?.notebook_path
-  const known = typeof file === 'string' && (ordinaryFile(file) || programFile(file, card.seen?.home) !== null)
+  const known =
+    pack || (typeof file === 'string' && (ordinaryFile(file) || programFile(file, card.seen?.home) !== null))
   if (typeof file === 'string' && !known && !out.some((w) => w.id.startsWith('sees-'))) add('settings', SETTINGS_TEXT)
   if (LOOKS.has(tool)) {
     const input = callInput(permissionRequestOf(card)?.input_preview ?? '')
@@ -685,6 +730,32 @@ export function plainWarnings(card: CardT, shown: ExplainShown, doubt = false): 
     (card.default_no === true || card.warning === PERMISSION_DEFAULT_NO_WARNING) && PERMISSION_DEFAULT_NO_TEXT,
   )
   return out
+}
+
+/**
+ * What the agent says about a command that Talos can't check, always behind whose words they are; null when there is nothing a person
+ * could read whole there: no words, or code. Details has all of it.
+ */
+export function agentSays(card: CardT, who = 'Your agent'): string | null {
+  // a wide gap would put the rest on a line of its own, like words of Talos's
+  const said = withoutPaths(permissionVisibleText(card.seen?.says ?? ''))
+    .replace(/ {2,}/g, ' ')
+    .trim()
+  if (said === '' || READS_AS_CODE.test(said)) return null
+  return `${who} says: \u201c${said.replace(QUOTES, '"')}\u201d`
+}
+
+const wordsOf = (text: string): string[] =>
+  (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((w) => !/^(?:the|an?|this|it|is|that|your|my)$/.test(w))
+    .map((w) => w.replace(/s$/, ''))
+/** Whether `text` holds every word of `part` in the same order, and both or neither say a "not": then `part` adds nothing. */
+export function saysAlso(text: string, part: string): boolean {
+  const no = /\b(?:not?|never|nothing|without|\w+n['\u2019]t)\b/i
+  if (no.test(text) !== no.test(part)) return false
+  const left = wordsOf(part)
+  for (const w of wordsOf(text)) if (w === left[0]) left.shift()
+  return left.length === 0
 }
 
 /** Whose name and address the project's history keeps for a commit. */

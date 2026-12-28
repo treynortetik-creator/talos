@@ -338,7 +338,13 @@ export class QuestionAsks {
       if (!ctx.ledger.expire(id)) continue
       ctx.expiry?.cancel(id)
       ctx.transport
-        .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: id, state: 'expired', reason }))
+        .sendDurable(
+          cardUpdateFrame(ctx.clock.now(), {
+            card_id: id,
+            state: 'expired',
+            reason: ctx.session.closedWhy(row.thread_id, row.created_at, reason),
+          }),
+        )
         .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     }
     ask.cards.clear()

@@ -1,7 +1,10 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.32-cli
+## 1.2.1-cli to 1.2.34-cli
 
+- 1.2.34-cli: `.claude/rules/talos-defaults.md` says that a job with three or more steps starts with a plan the owner sees (`job_steps` of the Talos app).
+- 1.2.34-cli: the `talos-interview` skill posts nothing after "Start a project": the app opens the form for it. The version is raised so an install that sealed 1.2.33-cli takes it.
+- 1.2.33-cli: on a Mac without Apple's developer tools, `hooks/pre-tool-guard.py` stops not only `git` but every one of Apple's stubs (`make`, `cc`, `/usr/bin/python3` ...) before the install window opens, and says what works instead. A Python, pip or git of your own gets the call.
 - 1.2.32-cli: the setup interview asks one question at a time: "How should I talk to you?" waits until the reminder's card and the question about staying awake are answered. The first reminder's card says "Save reminder". `scripts/test-chronos-timer.sh` skips the two cases that need Chronos when `apps/chronos` is not beside the kit. The version is raised so an install that sealed 1.2.31-cli takes it.
 - 1.2.31-cli: the `talos-interview` skill fits a computer without a Talos server: a small window on the Mac asks for the yes to the first reminder, and a project is worked on in the same chat. The version is raised so an install that sealed 1.2.30-cli takes it.
 - 1.2.30-cli: the setup interview (`SETUP-INTERVIEW.md`, the `talos-interview` skill) asks the name and what to take off the owner's plate, offers one reminder that fits, and only then asks the other three questions. A question answered "later" is kept (`asks` in `.agent-state/onboarding.json`) and `hooks/session-start.py` names it on another day, at most once a day. `scripts/onboarding-state.py record` moves to the first wave without answers, so an interview begun in an earlier version goes on where it was. While the interview is open, nothing else comes between its questions. The version is raised so an install that sealed 1.2.29-cli takes it.

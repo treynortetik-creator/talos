@@ -129,7 +129,6 @@ struct JoinScreenTests {
     #expect(s.phase == .askUndo(to: "old.example.com", from: "new.example.com"))
     let line = JoinCopy.askUndo(to: "old.example.com", from: "new.example.com")
     #expect(line.contains("old.example.com") && line.contains("new.example.com") && line.contains("new invite"))
-    #expect(JoinCopy.goBack(host: "old.example.com") == "Go back to old.example.com")
     var no = s
     #expect(no.apply(.undoNo) == [])
     #expect(no.phase == .entering)

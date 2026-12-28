@@ -30,9 +30,13 @@ public enum AgentFolderInstaller {
       let moved = rename(dir, aside) == 0
       log("\(dir) is what a stopped setup left: \(moved ? "moved to \(aside)" : "it could not be moved (error \(errno))")")
     }
-    let r = ProcessRunner.run(
-      ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir, restored: restored), env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout,
-      killGroup: true)
+    let argv = ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir, restored: restored)
+    // a folder that is being made ends with Talos: the next run puts it aside and starts anew. One with something of the person's in it is
+    // never cut short half way.
+    let fresh = mark.map { !existed && (try? String(contentsOfFile: $0, encoding: .utf8)) == dir } ?? false
+    let r = fresh
+      ? SetupChildren.shared.run(argv, env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout)
+      : ProcessRunner.run(argv, env: ClaudeEnvScrub.scrub(env), cwd: repo, timeout: timeout, killGroup: true)
     if r.timedOut {
       log("installer timed out after \(Int(timeout))s for \(dir): \(r.err.suffix(400))")
       return CreateRun(

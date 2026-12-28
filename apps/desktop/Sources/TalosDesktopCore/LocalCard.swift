@@ -42,8 +42,9 @@ public struct LocalCard: Equatable, Sendable {
     }
     if kind == "permission" {
       // missing or in a form this app does not know: the question stands there all the same
-      let finds = ((o["seen"] as? [String: Any])?["finds"] as? [Any])?.compactMap { $0 as? String } ?? []
-      return permission(id: id, title: title, yes: yes, card: c, fields: fields, finds: finds, canonical: canonical)
+      let beside = o["seen"] as? [String: Any]
+      let finds = (beside?["finds"] as? [Any])?.compactMap { $0 as? String } ?? []
+      return permission(id: id, title: beside?["title"] as? String ?? title, yes: yes, card: c, fields: fields, finds: finds, canonical: canonical)
     }
     var details: [String] = []
     // a new job's own words first: the body begins with its settings
@@ -89,7 +90,7 @@ public struct LocalCard: Equatable, Sendable {
   /// The bridge's fixed note (`PERMISSION_DEFAULT_NO_WARNING`); the app's page puts the same words in its place (`PERMISSION_DEFAULT_NO_TEXT`).
   private static let defaultNo =
     "Claude Code asks you to look closely at this one, so it is not approved from a notification and Deny comes first."
-  /// Plain words for Claude's own tools. The tool's own name stands in the part that scrolls.
+  /// Plain words for Claude's own tools; any other call has the page's title, which the bridge sends beside the card. The tool's own name stands in the part that scrolls.
   private static let permissionTitles = [
     "Bash": "Run a command on this Mac?", "Write": "Write a file on this Mac?", "Edit": "Change a file on this Mac?",
     "MultiEdit": "Change a file on this Mac?", "NotebookEdit": "Change a file on this Mac?", "Read": "Read a file on this Mac?",

@@ -91,15 +91,20 @@ export const MAIN_LOGIN_ENV: ReadonlySet<string> = new Set([
 ])
 
 /**
- * The Mac app's own python (BundledPython.swift: only on a Mac without Apple's tools), for the kit's hooks and the PATH line they
- * write for Bash commands. Taken only when it really lies in the Talos home's `python`, which no session may write: a login
+ * The Mac app's own python (BundledPython.swift: only on a Mac without Apple's tools), for the kit's hooks, and the file beside it that
+ * puts its folder first in every Bash command. Taken only when it really lies in the Talos home's `python`, which no session may write: a login
  * profile cannot name another.
  */
 function appPythonEnv(shellEnv: Record<string, string>): Record<string, string> {
   const { TALOS_PYTHON: python, TALOS_APP_HOME: home } = shellEnv
   const tree = python && home ? realFileOrNull(join(home, 'python')) : null
   if (!python || !tree || !realFileOrNull(python)?.startsWith(tree + sep)) return {}
-  return { TALOS_PYTHON: python, UV_PYTHON_PREFERENCE: shellEnv.UV_PYTHON_PREFERENCE || 'only-managed' }
+  const envFile = realFileOrNull(join(tree, 'agent-bin', 'env.sh'))
+  return {
+    TALOS_PYTHON: python,
+    UV_PYTHON_PREFERENCE: shellEnv.UV_PYTHON_PREFERENCE || 'only-managed',
+    ...(envFile?.startsWith(tree + sep) ? { CLAUDE_ENV_FILE: envFile } : {}),
+  }
 }
 
 export function buildMainEnv(

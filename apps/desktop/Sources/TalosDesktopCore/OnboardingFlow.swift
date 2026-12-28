@@ -122,6 +122,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case toolsNeedSpace(have: Int64)
     case toolsDone
     case downloadProgress(pct: Int)
+    /// How far Claude's download is; nil: its installer is over.
+    case claudeLoads(ClaudeLoad?)
     case downloadOffline
     case downloadFailed(SetupFailure)
     /// While Talos's code still loads: Claude is on this Mac, new enough, and says whether somebody is signed in (nil: it did not say).
@@ -320,13 +322,26 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// Talos's code still loads (or has stopped) behind the page on screen.
   public var loading: Bool { together && download != .done && (step == .join || step == .readiness) }
 
+  private var claudeLoad: ClaudeLoad?
+  /// The most of Claude's download that was here, 0 to 1.
+  private var claudeShare = 0.0
+
+  /// What the bar shows: the steps that are done, and Claude's download, which runs beside them, as it comes in. Below 62 Claude is not in.
+  public var shownPct: Int { pctNow < 62 ? min(61, pctNow + Int(17 * claudeShare)) : pctNow }
+
+  /// Claude's download in numbers, while it runs.
+  public var claudeLine: String? {
+    guard !claudeIn, pctNow < 62, case .running = download else { return nil }
+    return claudeLoad?.line
+  }
+
   /// The one line about what goes on behind the page.
   public var loadingLine: String? {
     if joinHeld { return OnboardingCopy.inviteLater }
     guard loading else { return invitePending ? OnboardingCopy.inviteNow : nil }
     if case .offline = download { return OnboardingCopy.loadingOffline }
-    guard case .running(let pct) = download else { return OnboardingCopy.loadingStopped }
-    return invitePending ? OnboardingCopy.loadingThenInvite(pct: pct) : OnboardingCopy.loading(pct: pct)
+    guard case .running = download else { return OnboardingCopy.loadingStopped }
+    return invitePending ? OnboardingCopy.loadingThenInvite(pct: shownPct) : OnboardingCopy.loading(pct: shownPct)
   }
 
   /// `choseLocalSetup`: the owner chose, earlier in this setup, to go on without a server (kept across a relaunch by `OnboardingMarker`).
@@ -576,6 +591,11 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .ready || step == .appleTools || loading, case .running(let old) = download else { return [] }
       if step == .appleTools { step = .ready }
       download = .running(pct: max(old, min(100, max(0, pct))))
+      return []
+
+    case .claudeLoads(let l):
+      claudeLoad = l
+      claudeShare = max(claudeShare, l?.bytes.fraction ?? 0)
       return []
 
     case .downloadOffline:
@@ -1168,7 +1188,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     let l = OnboardingCopy.rowClaude
     switch claude {
     case .checking where readFailed: return .init(label: l, tone: .bad, detail: OnboardingCopy.rowUnreadable)
-    case .checking where loading && !claudeIn: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowGettingClaude)
+    case .checking where loading && !claudeIn: return .init(label: l, tone: .idle, detail: claudeLine ?? OnboardingCopy.rowGettingClaude)
     case .checking where loading && savedSignIn == true: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowSignedInWaits)
     case .checking: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowChecking)
     case .installing: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowInstalling)

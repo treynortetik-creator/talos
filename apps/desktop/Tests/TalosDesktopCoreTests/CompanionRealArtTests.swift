@@ -12,7 +12,7 @@ import TalosTestSupport
 @MainActor
 @Suite("Companion real art")
 struct CompanionRealArtTests {
-  static let dir = URL(fileURLWithPath: companionResourcesDir, isDirectory: true)
+  static let dir = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Resources/companion", isDirectory: true).standardized
 
   @Test(arguments: [1, 2], [false, true])
   func theRealArtLoadsThroughLoadedAtlas(scale: Int, mini: Bool) {

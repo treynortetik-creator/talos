@@ -127,7 +127,7 @@ struct OnboardingRootView: View {
       case .broughtBack: BroughtBackScreen(flow: flow, extras: extras, actions: actions)
       case .ready:
         switch flow.download {
-        case .offline(let p): OfflineScreen(flow: flow, pct: p, extras: extras, actions: actions)
+        case .offline: OfflineScreen(flow: flow, pct: flow.shownPct, extras: extras, actions: actions)
         case .failed(_, let failure): StoppedScreen(flow: flow, failure: failure, actions: actions)
         default: ReadyScreen(flow: flow, extras: extras, actions: actions)
         }
@@ -227,8 +227,11 @@ private struct ReadyScreen: View {
             muted(OnboardingCopy.readyNotes, size: 14).padding(.top, 4)
           }
         }
-        // one bar for the whole step, and no time: the work comes in jumps, so any guess at the rest was wrong
-        OBBar(pct: pct, label: "Setup progress")
+        // one bar for the whole step, and a time only for Claude's download: the rest comes in jumps, so any guess at it was wrong
+        VStack(alignment: .leading, spacing: 8) {
+          OBBar(pct: flow.shownPct, label: "Setup progress")
+          if let line = flow.claudeLine { muted(line, size: 14).accessibilityIdentifier("setup-claude-load") }
+        }
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(OnboardingFlow.readyLines(pct: pct, done: flow.download == .done).enumerated()), id: \.offset) { i, state in
             HStack(spacing: 12) {

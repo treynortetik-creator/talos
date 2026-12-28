@@ -328,6 +328,16 @@ describe('a steer the turn did not fold in', () => {
     expect(r.sdk.children).toHaveLength(1)
   })
 
+  it('a question in the steer’s own turn reaches the owner when the CLI’s init has already named the steer', async () => {
+    const r = await held()
+    r.sdk.last().say({ type: 'system', subtype: 'init', session_id: SID(1), user_message_uuids: [r.sent()[1]?.uuid] })
+    await flush()
+    startCanUseTool(r.sdk.last().canUseTool as never, 'Bash', {}, { toolUseID: 't1' })
+    await flush()
+    expect(r.runner.asksOf('trip')?.pending()).toEqual(['t1'])
+    expect(r.store.map.get('trip')?.entry.turn_started_at).toBeTruthy() // what a Stop names
+  })
+
   it('a tool approval open in the steer’s own turn is not cut by the bound', async () => {
     const r = await held()
     r.sdk.last().say(toolUse())

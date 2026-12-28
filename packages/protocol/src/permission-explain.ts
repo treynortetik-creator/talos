@@ -13,7 +13,7 @@ export const ExplainTagSchema = z.enum(EXPLAIN_TAGS)
 export const EXPLAIN_SENTENCE_MAX = 700
 /** A pending explanation older than this (from the card's creation) is shown as failed: the update was lost or never sent. */
 export const EXPLAIN_GIVE_UP_MS = 15_000
-export const EXPLAIN_FAILED_TEXT = "Talos can't tell what this does. If you're not sure, press Deny."
+export const EXPLAIN_FAILED_TEXT = "Talos can't check this one."
 
 export const PermissionExplain = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

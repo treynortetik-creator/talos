@@ -218,6 +218,9 @@ export class LiveReply {
   private blocks = new Map<number, Block>()
   /** The reply the file shows: the one that began last. */
   private current: Block | undefined
+  /** The calls of the message, by their place in it, and the first of them that was put to the owner. */
+  private calls = new Map<string, number>()
+  private askedAt = Number.POSITIVE_INFINITY
   private lastWrite = Number.NEGATIVE_INFINITY
   private cancel: (() => void) | undefined
   private written = false
@@ -263,7 +266,9 @@ export class LiveReply {
     const index = typeof ev.index === 'number' ? ev.index : -1
     if (ev.type === 'content_block_start') {
       const b = ev.content_block
-      if (b?.type !== 'tool_use' || b.name !== REPLY_TOOL || typeof b.id !== 'string') return
+      if (b?.type !== 'tool_use' || typeof b.id !== 'string') return
+      this.calls.set(b.id, index)
+      if (b.name !== REPLY_TOOL) return
       const block = { id: b.id, buf: '', startedAt: this.now(), done: false }
       this.blocks.set(index, block)
       this.current = block
@@ -282,12 +287,27 @@ export class LiveReply {
     }
   }
 
+  /**
+   * The call `id` is put to the owner: a reply behind it in the same message was worded as if the answer were a yes, so it is not shown
+   * as it is written, also not after the answer. It comes as a message, or not at all (reply-hold.ts).
+   */
+  asked(id: string): void {
+    this.askedAt = Math.min(this.askedAt, this.calls.get(id) ?? Number.POSITIVE_INFINITY)
+    this.flush()
+  }
+
   /** The turn is over, interrupted, or the child is gone: nothing more is shown and the file goes. */
   end(): void {
     this.cancel?.()
     this.cancel = undefined
     this.blocks.clear()
+    this.calls.clear()
+    this.askedAt = Number.POSITIVE_INFINITY
     this.current = undefined
+    this.unwrite()
+  }
+
+  private unwrite(): void {
     if (this.written) removeFile(this.path)
     this.written = false
   }
@@ -310,12 +330,15 @@ export class LiveReply {
     this.cancel = undefined
     const b = this.current
     if (!b) return
+    if ((this.calls.get(b.id) ?? -1) > this.askedAt) {
+      this.unwrite()
+      return
+    }
     const got = readReplyInput(b.buf)
     // a second reply that has no thread or text yet leaves the finished first one standing until its own real message comes
     if (got.hidden !== true && (!got.thread || got.text === undefined)) return
     if (!got.thread || got.text === undefined || got.hidden === true) {
-      if (this.written) removeFile(this.path)
-      this.written = false
+      this.unwrite()
       return
     }
     this.lastWrite = this.now()
@@ -356,6 +379,10 @@ export class ThreadLiveReplies {
       this.of.set(thread, live)
     }
     live.onMessage(msg)
+  }
+
+  asked(thread: string, id: string): void {
+    this.of.get(thread)?.asked(id)
   }
 
   /** The thread's session is gone (Stop, crash, park, archive, restart): so is its file. */

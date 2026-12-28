@@ -76,6 +76,13 @@ it('shows bold and code marks from a reply as formatting, and anything else (HTM
   expect([...article.querySelectorAll('em, i')].map((em) => em.textContent)).toEqual(['a <i>b</i>', 'so'])
 })
 
+it('shows a code block without its marks, as text, also while its end is missing', async () => {
+  const text = 'Run:\n```sh\nls **a** <b>\n\n| a | b |\n```\nThen:\n```\nlast'
+  await open(async () => JSON.stringify({ thread: 'general', messages: [{ id: 'm', author: 'agent', text }] }))
+  expect(document.querySelector('article')?.innerHTML).toBe(
+    '<strong>Talos</strong>Run:<pre>ls **a** &lt;b&gt;\n\n| a | b |</pre>Then:<pre>last</pre>',
+  )
+})
 it('sends on Return, keeps Shift+Return as a new line, and leaves Return alone while a word is being composed', async () => {
   const frames: string[] = []
   const { draft } = await open(async (request) => {

@@ -62,7 +62,7 @@ function OpenJob({ job, onStopped }: { job: StepJobT; onStopped: () => void }) {
           {job.steps.map((step, i) => {
             const now = i === job.done
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a job's steps never change their order
+              // biome-ignore lint/suspicious/noArrayIndexKey: a step has no id, and its place is what it is known by
               <li key={i} aria-current={now ? 'step' : undefined} className="flex gap-3">
                 <span
                   aria-hidden="true"

@@ -30,8 +30,8 @@ export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 
   i.memory !== false && !i.project && i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
 
 /**
- * The worker's channel tools (the talos-app MCP server's inbox read and reply) and the read-only Help lookup
- * (`talos_help`, which must never wait on a card; the SDK Main gets these rules too): exactly these, never the
+ * The worker's channel tools (the talos-app MCP server's inbox read and reply), the plan, the tools that only ask or note, and the
+ * read-only Help lookup (`talos_help`, which must never wait on a card; the SDK Main gets these rules too): exactly these, never the
  * server's other tools.
  * Without an allow rule a headless session has nobody to ask and the call is refused, so the session ends its turn without ever
  * picking up the message (a real run, 2026-12). Claude Code's own rule strings, as for every other rule here.
@@ -41,7 +41,16 @@ export const CHANNEL_TOOLS: readonly string[] = [
   'mcp__talos-app__reply',
   'mcp__talos-app__no_answer',
   'mcp__talos-app__talos_help',
+  // the plan the owner sees above the message box: a note that approves, sends and changes nothing else (tools/job-steps.ts)
+  'mcp__talos-app__job_steps',
+  // they only ask the owner, or show or note something in Talos: a card before a card would ask twice
+  'mcp__talos-app__card',
+  'mcp__talos-app__card_result',
+  'mcp__talos-app__set_status',
+  'mcp__talos-app__wake_me',
 ]
+/** What an agent that is not Claude has of them (ChatGPT, Gemini, Grok): the messages and Help, not the plan and not the cards. */
+export const OTHER_AGENT_TOOLS: readonly string[] = CHANNEL_TOOLS.slice(0, 4)
 
 /** `fleet_send`, pre-allowed for the fleet lead thread only: a non-bypass lead with no phone in reach would otherwise wait on a card nobody sees. */
 export const FLEET_SEND_TOOL = 'mcp__talos-app__fleet_send'

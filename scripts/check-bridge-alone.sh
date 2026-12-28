@@ -10,8 +10,20 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 fail() { echo "bridge-alone: $1" >&2; exit 1; }
 BUN="$(command -v bun)" || fail "bun is needed"
 SHA="$(git -C "$REPO" rev-parse --verify "${1:-HEAD}^{commit}")" || fail "no such commit"
-T="$(mktemp -d "${TMPDIR:-/tmp}/bridge-alone.XXXXXX")" || fail "no temp folder"
-T="$(cd "$T" && pwd -P)" # its real path
+# An import looks through every folder above for packages, and a Mac has none there: what is found by accident would hide what is missing. A CI
+# job's TMPDIR can lie in a home folder that has some, so /tmp is next.
+packages_above() { # packages_above <real path>: the node_modules in a folder above it, if any
+  local d="$1"
+  while [ "$d" != / ]; do d="$(dirname "$d")"; [ ! -e "${d%/}/node_modules" ] || { echo "${d%/}/node_modules"; return 0; }; done
+  return 1
+}
+for base in "${TMPDIR:-/tmp}" /tmp; do
+  T="$(mktemp -d "$base/bridge-alone.XXXXXX")" || fail "no temp folder"
+  T="$(cd "$T" && pwd -P)" # its real path
+  above="$(packages_above "$T")" || break
+  rmdir "$T"
+done
+[ -z "$above" ] || fail "$above lies above the temp folder, so a missing package could be found there; set TMPDIR to another folder"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/tree" "$T/home/agent" "$T/home/tmp" "$T/bin" || fail "no temp folder"
 ln -s "$BUN" "$T/bin/bun"

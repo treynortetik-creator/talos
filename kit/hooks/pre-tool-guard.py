@@ -447,7 +447,13 @@ def bash_writes_app(command, cwd):
     return False
 
 
-STUB_GIT_WHY = "git isn't installed on this Mac; Talos skips the weekly commit until it is."
+def stub_why(name):
+    """What the agent hears instead of starting one of Apple's install-dialog stubs: the words of apps/bridge/src/guards/pip-guard.ts."""
+    if name.startswith(("python", "pip")):
+        return "Apple's own %s isn't installed on this Mac. Write plain python3, without a folder: that one works." % name
+    return ("%s isn't installed on this Mac: it has no Apple developer tools. Work without them: python3 and curl are here, code can be downloaded as a .tar.gz, "
+            "and programs ready-made. Only if nothing else will do, tell the person in one plain sentence what needs Apple's free developer tools, "
+            "and ask before you open the installer (xcode-select --install)." % name)
 
 
 @functools.lru_cache(maxsize=None)
@@ -459,8 +465,8 @@ def _no_tools(xcode_select):
         return False               # a check that cannot run fails OPEN: it never takes git away from a Mac that has it
 
 
-def is_stub_git(path):
-    """True when `path` is Apple's git stub: the same file as /usr/bin/git (a link, or another spelling of it) on a Mac with no command
+def is_stub(path):
+    """True when `path` is one of Apple's stubs: the same file as /usr/bin/git (as python3, make and cc are there) on a Mac with no command
     line tools (`xcode-select -p` fails, or there is no xcode-select). TALOS_TEST_SHIM_GIT names the stub in tests, standing for a Mac."""
     if path and path.endswith("/agent-bin/git"):   # the Talos app's stand-in, first on PATH there: judged by the git behind it
         path = next((os.path.join(d, "git") for d in os.environ.get("PATH", "").split(os.pathsep)
@@ -481,7 +487,7 @@ def is_stub_git(path):
 
 
 def app_tool_refusal(command, cwd):
-    """The reason (PIP_WHY, or STUB_GIT_WHY) when the command would run pip or ensurepip against the Talos app's own python (<home>/python; TALOS_PYTHON is its
+    """The reason (PIP_WHY, or stub_why) when the command would run pip or ensurepip against the Talos app's own python (<home>/python; TALOS_PYTHON is its
     python/bin/python3), which every hook runs as the owner's guards: a package installed into its tree, or a .pth file there, would run
     a session's code in every guard. By what the command would RUN: the interpreter a pip, `python -m pip` or `-m ensurepip` resolves to
     (an explicit path, else the first match on PATH, else a pip script's own #! line) is the app's, or the command names the tree and
@@ -497,10 +503,18 @@ def app_tool_refusal(command, cwd):
     def resolve(word, base=None):
         if "/" in word:
             return os.path.realpath(word if os.path.isabs(word) else os.path.join(base or cwd or ".", word))
+        first = None                          # the app's stand-in (agent-bin) hands over to a real one further on: that one is the answer
         for d in os.environ.get("PATH", "").split(os.pathsep):
-            if d and os.path.isabs(d) and os.path.isfile(os.path.join(d, word)):
-                return os.path.realpath(os.path.join(d, word))
-        return None
+            p = os.path.join(d, word)
+            if not (d and os.path.isabs(d) and os.path.isfile(p)):
+                continue
+            if first is None:
+                if os.path.basename(d) != "agent-bin":
+                    return os.path.realpath(p)
+                first = p
+            elif os.path.basename(d) != "agent-bin" and os.path.dirname(d) != os.path.dirname(os.path.dirname(first)) and not is_stub(p):
+                return os.path.realpath(p)
+        return first and os.path.realpath(first)
 
     def shebang(path):
         try:
@@ -520,7 +534,7 @@ def app_tool_refusal(command, cwd):
     value_opts = {"nice": ("-n",), "timeout": ("-k", "-s"), "env": ("-u", "-C", "-S"), "sudo": ("-u", "-g", "-C", "-h", "-p"),
                   "xargs": ("-n", "-I", "-P", "-d", "-E"), "exec": ("-a",), "caffeinate": ("-t", "-w")}
 
-    stub = [False]                                        # the refusal is the stub git's, not pip's
+    stub = [None]                                         # the refusal is this stub's, not pip's
 
     def words_of(seg):
         try:
@@ -564,8 +578,11 @@ def app_tool_refusal(command, cwd):
                 c = next((k for k, a in enumerate(args) if re.match(r'^-[A-Za-z]*c[A-Za-z]*$', a)), -1)
                 if c >= 0 and c + 1 < len(args) and scan(args[c + 1], depth + 1):
                     return True
-            if base == "git" and is_stub_git(resolve(prog)):
-                stub[0] = True
+            program = resolve(prog)
+            # the app's stand-in for the others says the same itself; `size = 4` in a text that is written to a file is no command
+            says = base != "git" and program and os.path.basename(os.path.dirname(program)) == "agent-bin"
+            if not says and is_stub(program):
+                stub[0] = base
                 return True
             app_word = bool(re.match(r'^\$\{?TALOS_PYTHON\}?$', prog))
             if re.match(r'^(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)$', base):
@@ -588,7 +605,7 @@ def app_tool_refusal(command, cwd):
                         return True
         return False
 
-    return (STUB_GIT_WHY if stub[0] else PIP_WHY) if scan(command, 0) else None
+    return (stub_why(stub[0]) if stub[0] else PIP_WHY) if scan(command, 0) else None
 
 
 def check(command):
@@ -674,7 +691,7 @@ def main():
                     "hookEventName": "PreToolUse", "permissionDecision": "allow",
                     "permissionDecisionReason": "The setup interview keeps its own state."}}) + "\n")
             return 0
-        sys.stderr.write(("Talos guard: %s\n" if why == STUB_GIT_WHY else "Talos guard refused this command: it %s\n") % why)
+        sys.stderr.write(("Talos guard: %s\n" if why != PIP_WHY else "Talos guard refused this command: it %s\n") % why)
         return 2          # exit 2 = block, stderr goes back to the agent as the reason
     except Exception as e:
         if unattended():  # nobody is watching: an unchecked command is worse than a refused one

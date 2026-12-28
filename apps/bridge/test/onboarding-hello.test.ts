@@ -1,10 +1,13 @@
 // The agent's hidden first hello (src/onboarding-hello.ts): once, never after the owner wrote, only from the app's local request file
 // and never from a client, as the agent's message with buttons, and without moving any "since the owner spoke" record.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { START_CHOICES, START_QUESTION } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
+import { desktopJsonPath } from '../src/app-managed.ts'
+import { claimAwakeQuestion } from '../src/awake-question.ts'
 import { HELLO_FILE, HELLO_KV, onboardingText, pollOnboardingHello, readRequest } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -132,6 +135,21 @@ describe('the setup hello', () => {
     const n = hellos(h)[0]
     expect(n?.meta).toMatchObject({ trust: 'system', kind: 'onboarding' })
     expect(n?.content).toContain('not from the owner')
+  })
+
+  test('staying awake is asked once with the first job, unless the hello did or the Mac stays awake', () => {
+    const home = mkdtempSync(join(tmpdir(), 'talos-awake-'))
+    const file = desktopJsonPath(home)
+    mkdirSync(dirname(file), { recursive: true })
+    const asks = (awake: boolean, hello: string) => {
+      writeFileSync(file, JSON.stringify({ keep_awake_on_ac: awake }))
+      const kv = new Map([[HELLO_KV, JSON.stringify({ state: hello })]])
+      const store = { kvGet: (k: string) => kv.get(k), kvSet: (k: string, v: string) => kv.set(k, v) }
+      const ctx = { store, env: { userHome: home }, clock: { now: () => 0 } } as never
+      return [claimAwakeQuestion(ctx), claimAwakeQuestion(ctx)]
+    }
+    expect(asks(false, 'not_new')).toEqual([true, false])
+    expect([...asks(false, 'sent'), ...asks(true, 'not_new')]).not.toContain(true)
   })
 
   test('the since-owner-spoke records do not move', async () => {

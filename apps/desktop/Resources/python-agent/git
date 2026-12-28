@@ -1,17 +1,18 @@
 #!/bin/sh
-# What `git` is on a Mac without Apple's developer tools, where /usr/bin/git is a stub that opens an install window. This folder is first
-# on the PATH of everything the Talos app starts. A real git further on (Homebrew's, or Apple's once the tools are there) gets the call,
-# handed over with exec; with none it says so in one line and ends like a command that is not found. TALOS_TEST_SHIM_GIT: tests only.
-stub=${TALOS_TEST_SHIM_GIT:-/usr/bin/git}
+# What `git`, and under their own names `make`, `cc` and the rest of Apple's developer tools (names.txt), are on a Mac without those tools,
+# where the ones in /usr/bin are stubs that open an install window. This folder is first on the PATH of everything the Talos app starts, and
+# of every command in its sessions (env.sh). A real one further on (Homebrew's, or Apple's once the tools are there) gets the call, handed
+# over with exec; with none it says what works instead and ends like a command that is not found. TALOS_TEST_SHIM_GIT: tests only.
+n=${0##*/}
 set -f
 IFS=:
 for d in $PATH; do
   case $d in */agent-bin | */agent-bin/) continue ;; /*) ;; *) continue ;; esac
-  g=$d/git
+  g=$d/$n
   [ -f "$g" ] && [ -x "$g" ] || continue
-  if [ "$g" -ef "$stub" ]; then xcode-select -p >/dev/null 2>&1 || continue; fi
+  if [ "$g" -ef "/usr/bin/$n" ] || [ "$g" -ef "${TALOS_TEST_SHIM_GIT:-/usr/bin/git}" ]; then xcode-select -p >/dev/null 2>&1 || continue; fi
   # shellcheck disable=SC2093 # the first one takes over
   exec "$g" "$@"
 done
-echo "git isn't installed on this Mac." >&2
+echo "$n isn't installed on this Mac: it has no Apple developer tools. Work without them: python3 and curl are here, code can be downloaded as a .tar.gz, and programs ready-made. Only if nothing else will do, tell the person in one plain sentence what needs Apple's free developer tools, and ask before you open the installer (xcode-select --install)." >&2
 exit 127

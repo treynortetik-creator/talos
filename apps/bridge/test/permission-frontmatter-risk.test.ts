@@ -223,6 +223,7 @@ test('a card says that a write or an edit lands in a start-up or agent file, als
   expect(seenIn('Bash', { command: 'cat list.txt' }, d, env).finds).toEqual([
     'reads a different file, because a name here is a shortcut to another place',
   ])
+  expect(seenIn('Bash', { command: 'ls', description: 'x' }, d, env).says).toBe('x')
   writeFileSync(join(d, 'package.json'), '{"devDependencies":{"vitest":"5"}}')
   const npx = (command: string) => seenIn('Bash', { command }, d, env).finds
   expect(npx('npx vitest run')).toEqual(['runs a tool of this project'])

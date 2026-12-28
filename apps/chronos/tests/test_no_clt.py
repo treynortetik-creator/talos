@@ -97,14 +97,18 @@ class JobsKeepTheAppsPythonFirst(unittest.TestCase):
         script(os.path.join(app, "python3"), 'exec "%s" "$@"\n' % sys.executable)
         git = os.path.join(home, "app", "python", "agent-bin", "git")
         script(git, "exit 127\n")
-        e = Env([job("cmd", kind="command", command='command -v python3 git > "%s"' % out)])
+        python = os.path.join(os.path.dirname(git), "python3")          # the app's stand-in: a real python of the person's gets the call
+        script(python, "exit 1\n")
+        env_sh = os.path.join(os.path.dirname(git), "env.sh")
+        script(env_sh, "")
+        e = Env([job("cmd", kind="command", command='command -v python3 git > "%s"; echo "$CLAUDE_ENV_FILE" >> "%s"' % (out, out))])
         self.addCleanup(e.cleanup)
         os.remove(os.path.join(e.cfg["jobs_dir"], "cmd", "prompt.md"))
         env = e.env(CHRONOS_NOW=self.D + "T09:30", HOME=home, TALOS_PYTHON=os.path.join(app, "python3"))
         subprocess.run(["bash", TICK], env=env, capture_output=True, text=True, timeout=120)
         st = e.cfg["state_dir"]
         self.assertTrue(e.wait_for(lambda: os.path.exists(os.path.join(st, "ran-cmd-" + self.D)) and not os.path.isdir(os.path.join(st, "claim-cmd-" + self.D)), 30), "run did not finish")
-        self.assertEqual(open(out).read().split(), [os.path.join(app, "python3"), git])
+        self.assertEqual(open(out).read().split(), [python, git, env_sh])
 
     def test_scrubbed_env_keeps_talos_python(self):
         os.environ["TALOS_PYTHON"] = "/x/python/bin/python3"

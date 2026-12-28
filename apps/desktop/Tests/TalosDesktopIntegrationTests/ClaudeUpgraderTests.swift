@@ -1,4 +1,5 @@
 import Foundation
+import TalosTestSupport
 import Testing
 import TalosDesktopCore
 @testable import TalosSupervisor
@@ -95,5 +96,32 @@ struct ClaudeUpgraderTests {
     #expect(pid > 0)
     usleep(300_000)
     #expect(kill(pid, 0) != 0, "the grandchild is gone")
+  }
+
+  /// After a crash and at a quit: what setup started ends, by pid and start time; a process that only has such a pid is left alone.
+  @Test func whatSetupStartedEndsWithTalosAndNothingElseDoes() throws {
+    let dir = NSTemporaryDirectory() + "talos-children-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    func sleeper(_ all: SetupChildren) throws -> Int32 {
+      Thread.detachNewThread { _ = all.run(["/bin/sh", "-c", "sleep 30 & wait"], env: [:], timeout: 20 * waitScale) }
+      for _ in 0..<Int(400 * waitScale) {
+        if let n = try FileManager.default.contentsOfDirectory(atPath: dir).first(where: { $0.hasPrefix(SetupChildren.prefix) }) { return Int32(n.dropFirst(SetupChildren.prefix.count)) ?? 0 }
+        usleep(5_000)
+      }
+      return 0
+    }
+    let first = SetupChildren(folder: dir)
+    let pid = try sleeper(first)
+    let start = try #require(CutTurnProcs.start(pid))
+    let note = dir + "/" + SetupChildren.prefix + "\(pid)"
+    for (wrong, ends) in [(Int64(1), false), (0, true)] {
+      try "\(pid) \(start + wrong) 1 1".write(toFile: note, atomically: true, encoding: .utf8)  // of a Talos that is gone
+      SetupChildren(folder: dir).endLeftovers()
+      #expect(ProcessInspect.groupAlive(pid) != ends && !FileManager.default.fileExists(atPath: note))
+    }
+    let last = try sleeper(first)
+    first.endAll()
+    #expect(last > 0 && !ProcessInspect.groupAlive(last) && first.run(["/usr/bin/true"], env: [:], timeout: 5 * waitScale).status == 127)
   }
 }

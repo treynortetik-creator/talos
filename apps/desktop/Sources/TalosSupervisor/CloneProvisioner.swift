@@ -34,6 +34,8 @@ public struct CloneProvisioner: Sendable {
     case running
     /// Waiting on something outside Talos (the text is for the screen: what the owner has to do).
     case waiting(String)
+    /// A download that has come this far.
+    case loading(DownloadProgress)
     case done
     case failed(String)
   }
@@ -293,7 +295,7 @@ public struct CloneProvisioner: Sendable {
       free(real)
     }
     let parent = (dest as NSString).deletingLastPathComponent
-    sweepStaleStaging(in: parent)
+    Self.sweepStale(".talos-clone-", in: parent)
     let keep = Self.keptArchive(in: (config.recordFile as NSString).deletingLastPathComponent, tag: tag)
     dropKeptArchives(but: keep)
     if fm.fileExists(atPath: dest), !config.startOver {
@@ -305,7 +307,7 @@ public struct CloneProvisioner: Sendable {
       let made: String?
       if let sha = config.expectedSourceSHA256 {
         fresh = staging + "/src"
-        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git, keep: keep)
+        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git, keep: keep) { progress(.clone, .loading($0)) }
       } else if let git {
         fresh = staging
         made = cloneWithGit(git, tag: tag, want: want, into: staging)
@@ -360,7 +362,7 @@ public struct CloneProvisioner: Sendable {
     env["NODE_USE_SYSTEM_CA"] = "1"  // pnpm and bun trust the certificates this Mac trusts too (a company's own, #2506)
     env["TALOS_NO_HOOKS"] = "1"  // the clone's git hook installer runs git; on a Mac without the tools that opens Apple's dialog
     if config.pnpm == nil { env["TALOS_JS_RUNTIME"] = "bun" }
-    let check = ProcessRunner.run(
+    let check = SetupChildren.shared.run(
       ["/bin/bash", dest + "/install.sh", "--dry-run", "--no-app", "--yes", "--agent-dir", parent + "/preflight-agent"], env: env, cwd: dest,
       timeout: 300)
     switch AgentFolderSetup.createOutcome(status: check.timedOut ? nil : check.status, stderr: check.err) {
@@ -383,7 +385,7 @@ public struct CloneProvisioner: Sendable {
     } else {
       return fail(.dependencies, "Neither pnpm nor bun was found, and Talos's packages need one. Press Retry; if it keeps failing, reinstall Talos.")
     }
-    let deps = MacProxy.eitherWay(env) { ProcessRunner.run(installer, env: $0, cwd: dest, timeout: config.installTimeout) }
+    let deps = MacProxy.eitherWay(env) { SetupChildren.shared.run(installer, env: $0, cwd: dest, timeout: config.installTimeout) }
     guard deps.ok else {
       let why = deps.timedOut ? "Installing the packages took too long and was stopped." : "Installing the packages failed.\n\(Self.said(deps))"
       return fail(.dependencies, "\(why) The download is kept; press Retry.")
@@ -490,7 +492,7 @@ public struct CloneProvisioner: Sendable {
   private func cloneWithGit(_ git: String, tag: String, want: String, into staging: String) -> String? {
     let cl = MacProxy.eitherWay(config.env) {
       try? FileManager.default.removeItem(atPath: staging)  // what a first try that was stopped left
-      return ProcessRunner.run(
+      return SetupChildren.shared.run(
         [git] + gitArgs(["clone", "--quiet", "--branch", tag, "--single-branch", "--", config.repoURL, staging]), env: gitEnv($0),
         timeout: config.gitTimeout)
     }
@@ -537,7 +539,7 @@ public struct CloneProvisioner: Sendable {
     // --depth 1: a shallow checkout is one the apply script's --preflight refuses (a `.git/shallow` file steers git), so the update
     // could never use it, and a second run of this setup would not reuse it either.
     let f = MacProxy.eitherWay(config.env) {
-      ProcessRunner.run(
+      SetupChildren.shared.run(
         HardenedGit.fetchArgv(
           git: git, checkout: dir, url: config.repoURL, schemes: config.allowedSchemes.sorted(), options: ["--quiet"],
           refspecs: [commit]),
@@ -563,7 +565,7 @@ public struct CloneProvisioner: Sendable {
   /// capped), its sha256 equals the stamped one BEFORE anything was unpacked, and it is unpacked in `staging/src`, made read-only for
   /// everyone else, and marked with the commit. Else why not (nothing is kept by the caller). `keep`: the archive an earlier pass checked and
   /// left there is copied and used instead of a download when the copy has that sha256; one that has not is thrown away.
-  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String?, keep: String) -> String? {
+  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String?, keep: String, loading: (DownloadProgress) -> Void) -> String? {
     let fm = FileManager.default
     let url = Self.sourceArchiveURL(base: config.sourceBase, tag: tag)
     guard let scheme = URLComponents(string: url)?.scheme?.lowercased(), config.allowedSchemes.contains(scheme) else {
@@ -580,7 +582,7 @@ public struct CloneProvisioner: Sendable {
     if !takeKept(keep, to: file) || hash() != sha256 {
       unlink(keep)
       unlink(file)
-      if let why = fetchSource(url, scheme: scheme, tag: tag, to: file) { return why }
+      if let why = fetchSource(url, scheme: scheme, tag: tag, to: file, loading: loading) { return why }
       guard hash() == sha256 else {
         return "The download is not the one this version of Talos was released with (its checksum differs), so Talos did not unpack it. Nothing was kept. Press Retry; if it keeps failing, reinstall Talos."
       }
@@ -610,15 +612,36 @@ public struct CloneProvisioner: Sendable {
     return copyfile(kept, file, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_NOFOLLOW | COPYFILE_EXCL)) == 0
   }
 
+  /// The size in the last answer of a server's heads (the ones before it only sent curl on); nil when it names none.
+  static func contentLength(_ heads: String) -> Int? {
+    var size: Int?
+    for line in heads.split(whereSeparator: \.isNewline) {
+      if line.hasPrefix("HTTP/") { size = nil }
+      let f = line.split(separator: ":", maxSplits: 1)
+      if f.count == 2, f[0].lowercased() == "content-length" { size = Int(f[1].trimmingCharacters(in: .whitespaces)) }
+    }
+    return size
+  }
+
   /// nil: the archive is at `file`, not yet checked.
-  private func fetchSource(_ url: String, scheme: String, tag: String, to file: String) -> String? {
+  private func fetchSource(_ url: String, scheme: String, tag: String, to file: String, loading: (DownloadProgress) -> Void) -> String? {
     var args = [config.curl, "-q", "--proto", "=" + scheme, "-fsSL", "--max-time", String(Int(config.gitTimeout)), "--max-filesize", String(Self.sourceMaxBytes)]
     args += ["--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "20"]  // a line that went dead ends the try, so the page can say so
     if scheme == "https" { args += ["--proto-redir", "=https", "--tlsv1.2"] }
     args += ["-w", "%{http_connect}"]  // the proxy's own answer: with -f curl's words don't say whose 403 it was
-    let dl = MacProxy.eitherWay(config.env) {
-      ProcessRunner.run(args + ["-o", file, "--", url], env: ClaudeInstaller.minimalEnv($0), timeout: config.gitTimeout + 30)
+    let heads = file + ".heads"
+    var told: DownloadProgress?
+    let dl = MacProxy.eitherWay(config.env) { env in
+      SetupChildren.shared.run(args + ["-D", heads, "-o", file, "--", url], env: ClaudeInstaller.minimalEnv(env), timeout: config.gitTimeout + 30) {
+        var st = stat()
+        if lstat(file, &st) == 0, let total = (try? String(contentsOfFile: heads, encoding: .utf8)).flatMap(Self.contentLength) {
+          let p = DownloadProgress(received: Int(st.st_size), total: total)
+          if p.isNews(after: told) { told = p; loading(p) }
+        }
+        return true
+      }
     }
+    unlink(heads)
     if dl.timedOut { return "The download took too long and was stopped. Nothing was kept. Check the network connection, then press Retry." }
     guard dl.status == 0 else {
       if let why = MacProxy.blocked(dl.err, proxyAnswer: dl.out.trimmingCharacters(in: .whitespacesAndNewlines), address: url) { return why }
@@ -642,10 +665,10 @@ public struct CloneProvisioner: Sendable {
     return nil
   }
 
-  /// Staging folders a killed run left behind: ours by name, a day old.
-  private func sweepStaleStaging(in parent: String) {
+  /// Folders a run that was ended left behind: ours by name, a day old.
+  static func sweepStale(_ prefix: String, in parent: String) {
     let fm = FileManager.default
-    for name in (try? fm.contentsOfDirectory(atPath: parent)) ?? [] where name.hasPrefix(".talos-clone-") {
+    for name in (try? fm.contentsOfDirectory(atPath: parent)) ?? [] where name.hasPrefix(prefix) {
       let p = parent + "/" + name
       var st = stat()
       guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else { continue }

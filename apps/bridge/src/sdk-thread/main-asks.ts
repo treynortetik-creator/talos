@@ -19,6 +19,7 @@ import {
   writeMainAskCheck,
   writeMainLive,
 } from './main-ask-proof.ts'
+import { askRuleSettings } from './no-card.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 
 /** The thread id Main's asks carry (the trace's own name for Main, D5 of the plan). It is never sent to the hub. */
@@ -32,6 +33,8 @@ export class MainAsks {
   private sink: ToolAskSink | undefined
   private cwd = ''
   private home = ''
+  /** Main's own `--settings`: a file or its text. */
+  private settings: string | undefined
   /** The permission mode Main runs in now: the start's own, then what the CLI says (init, status) and what an accepted "allow for the session" set. */
   private mode: string | undefined
   constructor(
@@ -39,20 +42,30 @@ export class MainAsks {
     hasTurn: () => boolean,
     private readonly audit: (event: string, fields?: Record<string, string>) => void,
     helperRuns?: (agentId: string) => boolean,
+    /** A call is put to the owner. */
+    asked?: (toolUseID: string) => void,
+    /** A call went through without a card (no-card.ts). */
+    passed?: (toolUseID: string, tool: string, why: string) => void,
   ) {
     // the sink is built at each start (the bridge's home is known then); an ask before one reads as nobody there
     const delegate: ToolAskSink = {
       ask: (a) => {
         if (!this.sink) throw new Error('no card sink')
+        asked?.(a.toolUseID)
         this.sink.ask(a)
       },
       withdrawn: (t, id) => this.sink?.withdrawn(t, id),
+      passed: (t, id, tool, why) => {
+        passed?.(id, tool, why)
+        this.sink?.passed?.(t, id, tool, why)
+      },
     }
     const self = this
     this.asks = createToolAsks(cards ? delegate : undefined, MAIN_ASK_THREAD, hasTurn, {
       cwd: () => this.cwd,
       mode: () => this.mode,
       ...(helperRuns ? { helperRuns } : {}),
+      noCard: { main: () => this.mode, settings: () => askRuleSettings(this.settings, this.cwd), closed: () => [] },
       setMode: (m) => this.setMode(m, false),
       get talosHome() {
         return self.home
@@ -64,12 +77,13 @@ export class MainAsks {
    * One Main start: a new nonce for the hub's proof, the settings record it checks at every ask, and the card sink for this start's
    * bridge home. The record is left out when the folders cannot be read, so the hub refuses (never skips) the check.
    */
-  prepare(bridgeHome: string, agentDir: string, sources: readonly string[], mode?: string): void {
+  prepare(bridgeHome: string, agentDir: string, sources: readonly string[], mode?: string, settings?: string): void {
     this.cwd = agentDir
+    this.settings = settings
     this.mode = mode
     this.home = bridgeHome
     if (!this.cards) return
-    startMainLive(bridgeHome)
+    startMainLive(bridgeHome, mode)
     const folders = sessionSettingsFolders(agentDir, agentDir)
     if ('folders' in folders)
       writeMainAskCheck(bridgeHome, { v: 1, folders: folders.folders, sources: [...sources].sort().join(',') || null })
@@ -100,7 +114,14 @@ export class MainAsks {
     const live = this.cards ? readMainLive(this.home) : undefined
     if (live) {
       const start = processStartTime(pid)
-      writeMainLive(this.home, { v: 1, nonce: live.nonce, child: pid, ...(start ? { start } : {}) })
+      const { mode } = live
+      writeMainLive(this.home, {
+        v: 1,
+        nonce: live.nonce,
+        child: pid,
+        ...(start ? { start } : {}),
+        ...(mode ? { mode } : {}),
+      })
     }
   }
 
@@ -120,9 +141,14 @@ export class MainAsks {
     if (reportedMode) this.mode = reportedMode
     const live = this.cards && this.home ? readMainLive(this.home) : undefined
     if (live?.child) {
-      const { reportedMode: previous, ...identity } = live
+      const { reportedMode: previous, mode: was, ...identity } = live
       const next = confirmed ? reportedMode : undefined
-      if (previous !== next) writeMainLive(this.home, { ...identity, ...(next ? { reportedMode: next } : {}) })
+      if (previous !== next || was !== this.mode)
+        writeMainLive(this.home, {
+          ...identity,
+          ...(next ? { reportedMode: next } : {}),
+          ...(this.mode ? { mode: this.mode } : {}),
+        })
     }
   }
 

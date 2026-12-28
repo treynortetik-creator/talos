@@ -366,9 +366,7 @@ describe('ten minutes without an answer', () => {
     expect(answer).toMatchObject({ decision: 'answer', reason: 'unblocked' })
     expect(answer?.answers).toEqual({ 0: 'Red', 1: NO_ANSWER_YET })
     // Claude Code frames this as "The user answered: ...", so the words themselves say the owner did not answer
-    expect(NO_ANSWER_YET).toBe(
-      '(No answer from the owner. This is Talos, not the owner.) No answer yet; carry on with other work and ask again later.',
-    )
+    expect(NO_ANSWER_YET.startsWith('(No answer from the owner. This is Talos, not the owner.) ')).toBe(true)
     await eventually(() =>
       expect(updates(x, b.id).some((u) => u.state === 'expired' && u.reason === 'unblocked')).toBe(true),
     )

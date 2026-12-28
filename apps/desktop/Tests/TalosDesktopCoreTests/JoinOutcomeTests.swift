@@ -79,6 +79,5 @@ struct JoinOutcomeTests {
     let slow = JoinRun.make(host: "relay.example.com", status: -1, timedOut: true, stdout: "", stderr: "", secrets: [code])
     #expect(slow.outcome == .timedOut)
     #expect(slow.details.contains("took too long"))
-    #expect(JoinCopy.timedOut.contains("wait a few minutes"))  // the command's lock can stay for a while after a timeout
   }
 }

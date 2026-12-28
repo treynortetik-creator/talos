@@ -455,10 +455,19 @@ export class TraceStore {
    */
   approval(
     thread: string,
-    a: { requestId: string; toolUseId?: string; tool?: string; state: ApprovalState; prompt?: string; reason?: string },
+    a: {
+      requestId: string
+      toolUseId?: string
+      tool?: string
+      state: ApprovalState
+      prompt?: string
+      reason?: string
+      /** Nobody was asked: Talos let the call through, and `reason` says why (no-card.ts). */
+      by?: 'talos'
+    },
   ): void {
     if (!ThreadId.safeParse(thread).success) return
-    if (a.toolUseId && !a.toolUseId.startsWith('dialog:') && !a.toolUseId.startsWith('elicitation:')) {
+    if (a.toolUseId && !a.by && !a.toolUseId.startsWith('dialog:') && !a.toolUseId.startsWith('elicitation:')) {
       const m = this.asks.get(thread) ?? new Map<string, ApprovalState>()
       this.asks.set(thread, m)
       m.set(a.toolUseId, a.state)
@@ -472,6 +481,7 @@ export class TraceStore {
       ...(a.prompt ? { prompt: cutBytes(a.prompt, 8000).text } : {}),
       ...(a.reason ? { reason: cutBytes(a.reason, 8000).text } : {}),
       ...(a.state !== 'pending' ? { decision: a.state } : {}),
+      ...(a.by ? { by: a.by } : {}),
     })
   }
 

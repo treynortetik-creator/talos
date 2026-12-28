@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { composePermissionCard } from '@talos-app/protocol'
+import { saidWhole } from '@talos-app/protocol/plain-call'
 import {
   createExplainer,
   EXPLAIN_SYSTEM_PROMPT,
@@ -21,11 +23,7 @@ beforeEach(() => {
   setMode('ok')
 })
 const setMode = (m: string) => writeFileSync(join(dir, 'mode'), m)
-const say = (obj: unknown) =>
-  writeFileSync(
-    join(dir, 'stdout'),
-    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: JSON.stringify(obj) }),
-  )
+const say = (obj: unknown) => sayRaw(JSON.stringify(obj))
 const sayRaw = (text: string) =>
   writeFileSync(
     join(dir, 'stdout'),
@@ -61,18 +59,9 @@ const alive = (pid: number) => {
 
 describe('the model answers', () => {
   test('a good answer comes back as sentence, tag and mismatch', async () => {
-    say({
-      tag: 'Deletes',
-      mismatch: true,
-      sentence: 'Claude says it cleans up the build folder, but it also deletes your Downloads.',
-    })
-    const r = await make().explain(REQ)
-    expect(r).toEqual({
-      ok: true,
-      tag: 'Deletes',
-      mismatch: true,
-      sentence: 'Claude says it cleans up the build folder, but it also deletes your Downloads.',
-    })
+    const sentence = 'Claude says it cleans up the build folder, but it also deletes your Downloads.'
+    say({ tag: 'Deletes', mismatch: true, sentence })
+    expect(await make().explain(REQ)).toEqual({ ok: true, tag: 'Deletes', mismatch: true, sentence })
     expect(calls()).toBe(1)
   })
 
@@ -232,6 +221,21 @@ describe('the floor under the model', () => {
     const daily = { tool: 'Bash', input: 'git pull && python3 build.py', description: '' }
     say({ tag: 'Sends over the internet', mismatch: false, sentence: 'Builds the project.' })
     expect(await explainToCard(make(), daily)).toMatchObject({ mismatch: false })
+  })
+
+  test('no description is no contradiction where Talos itself says all of the call, and only there', async () => {
+    const doubts = { explain: async () => ({ ok: true, tag: 'Changes files', mismatch: true, sentence: 'x' }) as const }
+    const req = { tool: 'Write', input: '{}', description: '' }
+    expect(await explainToCard(doubts, req, undefined, true)).toMatchObject({ mismatch: false })
+    expect(await explainToCard(doubts, req)).toMatchObject({ mismatch: true })
+    expect(await explainToCard(doubts, { ...req, description: 'y' }, undefined, true)).toMatchObject({ mismatch: true })
+    const whole = (tool_name: string, input: object) => {
+      const request = { request_id: 'abcde', tool_name, description: '', input_preview: JSON.stringify(input) }
+      const about = { card_id: 'c_1', thread_id: 'g', now: 0, client_version: '99.0.0' }
+      return saidWhole({ ...composePermissionCard({ request, ...about }), seen: { home: '/Users/example', finds: [] } })
+    }
+    expect(whole('Write', { file_path: '/Users/example/Documents/a.txt', content: 'x' })).toBe(true)
+    expect(whole('Bash', { command: 'ls ~/Documents' })).toBe(false) // the agent could have described it
   })
 
   test('a call the floor cannot read is always a mismatch, at least Changes files, and says so', async () => {

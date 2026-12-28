@@ -16,7 +16,7 @@ import { DeviceStore } from './devices.ts'
 import { writeFileAtomic } from './fsutil.ts'
 import type { Inbound } from './inbound.ts'
 import { sdkMainState } from './main-wake.ts'
-import { windowFinds } from './permission/window-finds.ts'
+import { windowFinds, windowTitle } from './permission/window-finds.ts'
 
 // Only a plain owner message is meaningful here. In particular, the local app cannot supply unsigned relay metadata.
 const LocalMessage = MessageFrame.pick({
@@ -143,7 +143,7 @@ export async function startLocalChat(ctx: BridgeContext, inbound: Inbound) {
         // the binding itself: the app works out the hash it signs from what it shows. `seen` stands beside it and is not signed
         return Response.json({
           card: row?.binding ?? null,
-          ...(card ? { seen: { finds: windowFinds(card, other) } } : {}),
+          ...(card ? { seen: { title: windowTitle(card), finds: windowFinds(card, other) } } : {}),
         })
       }
       if (request.method === 'POST' && pathname === '/card') {

@@ -106,11 +106,13 @@ export function steerEcho<R extends SteerSeat>(
   if (m.parent_tool_use_id != null) return none
   const p = rec.steer.pending
   if (p === null) return none
+  const names = echoedUuids(m).includes(p)
   let started = false
   if (rec.steer.held && !rec.steer.started) {
-    // the steer's own turn begins with its first assistant, user or stream frame: from there it is an ordinary turn (a long tool call, an
-    // open approval) and the bound is off. Before it, other root frames re-arm the bound: it counts silence, not slow work.
-    started = m.type === 'assistant' || m.type === 'user' || m.type === 'stream_event'
+    // the steer's own turn begins with its first assistant, user or stream frame, or with an earlier frame that names it (the CLI's `init`
+    // does): from there it is an ordinary turn (a long tool call, an open approval) and the bound is off. Before it, other root frames
+    // re-arm the bound: it counts silence, not slow work.
+    started = m.type === 'assistant' || m.type === 'user' || m.type === 'stream_event' || (names && m.type !== 'result')
     if (started) {
       clock.clearTimeout(rec.steer.timer)
       rec.steer.started = true
@@ -126,7 +128,7 @@ export function steerEcho<R extends SteerSeat>(
     releaseSteer(rec, clock)
     return { changed: true, dropped: held, started: false }
   }
-  if (!echoedUuids(m).includes(p)) return { ...none, changed: started, started }
+  if (!names) return { ...none, changed: started, started }
   // taken: this turn folded it in, or the turn the CLI ran for it answers. A message that came after it is still owed.
   const after = rec.steer.after
   releaseSteer(rec, clock)

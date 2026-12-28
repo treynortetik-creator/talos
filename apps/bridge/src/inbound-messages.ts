@@ -1,7 +1,14 @@
 // Owner messages, one at a time and as a backlog after the Mac was offline.
 // Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
-import { type AttachmentRefT, leadThreadFor, type MessageT } from '@talos-app/protocol'
+import {
+  type AttachmentRefT,
+  isProjectOffer,
+  isStartQuestion,
+  leadThreadFor,
+  type MessageT,
+  START_PROJECT,
+} from '@talos-app/protocol'
 import { askAgainNotes } from './ask-again.ts'
 import { type AttachmentSource, attachmentDropNote } from './attachment-retry.ts'
 import { clockMeta, localTime } from './clock-meta.ts'
@@ -64,6 +71,23 @@ export function noteOwnerDevice(ctx: Pick<BridgeContext, 'store'>, it: Item): vo
   } catch {
     // a store that refuses the write: the revoke check then has no record and refuses
   }
+}
+
+/**
+ * "Start a project" on Talos's own button: the app opens the form for it by itself, so the agent gets no turn and asks nothing beside it.
+ * It hears of the tap with the owner's next message. Without a server there is no form, and the agent takes it from there.
+ */
+function openedProjectForm(ctx: BridgeContext, f: Of<'message'>): boolean {
+  if (!ctx.env.relayUrl || f.text !== START_PROJECT || !f.reply_to) return false
+  const asked = ctx.store.getMessage(f.reply_to)
+  if (!asked || asked.thread_id !== f.thread_id || !(isStartQuestion(asked) || isProjectOffer(asked))) return false
+  ctx.store.kvSet(
+    `agent_later:${f.client_msg_id}`,
+    `The owner tapped "${START_PROJECT}" and the app opened its form for it. That needs no answer here.`,
+  )
+  bumpLastOwnerTs(ctx, f.ts)
+  ctx.transport.sendEphemeral(receiptFrame(ctx.clock.now(), f.client_msg_id, 'seen'))
+  return true
 }
 
 export const messagesFrames = {
@@ -140,6 +164,7 @@ export const messagesFrames = {
     const prev = ctx.store.kvGet('last_owner_ts')
     const replyTo = this.replyContext(f)
     this.record(this.messageRow(it, f))
+    if (openedProjectForm(ctx, f)) return this.done(it, [f.client_msg_id])
     improveThreadName(ctx, f.thread_id, f.text)
     // An earlier message of this thread failed and is still to come: wait behind it for a limited time (inbound-reask.ts). Not seen and
     // not consumed, so the relay still holds it. A Run never waits: it is judged on its own age (onRun), and what waited before it

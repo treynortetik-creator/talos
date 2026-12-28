@@ -43,6 +43,17 @@ function line(raw: unknown, what: string, max: number): { text: string } | { err
   return [...one].length > max ? { error: `${what} is over ${max} characters.` } : { text: one }
 }
 
+/** Steps as the agent gave them, or what is wrong with one. */
+function stepLines(raw: readonly unknown[]): JobStep[] | { error: string } {
+  const steps: JobStep[] = []
+  for (const [i, s] of raw.entries()) {
+    const l = line(s, `Step ${i + 1}`, STEP_JOB_STEP_MAX)
+    if ('error' in l) return l
+    steps.push({ text: l.text })
+  }
+  return steps
+}
+
 /** The list as the agent reads it back. */
 function listText(j: StepJobRow): string {
   const at = doneOf(j)
@@ -90,13 +101,14 @@ export class StepJobs {
   /** The agent's tool, for `thread` (a thread session's is the one the hub proved). */
   run(thread: string, args: Record<string, unknown>): ToolOut {
     if (this.off) return no(UNAVAILABLE)
-    const { start, done, end } = args
-    if ([start, done, end].filter((x) => x !== undefined && x !== false).length > 1)
-      return no('Give only one of `start`, `done` and `end`. Nothing was changed.')
+    const { start, done, steps, end } = args
+    if ([start, done, steps, end].filter((x) => x !== undefined && x !== false).length > 1)
+      return no('Give only one of `start`, `done`, `steps` and `end`. Nothing was changed.')
     if (start !== undefined) return this.start(thread, start)
     const job = this.store.open(thread)
     if (!job) return this.noOpenJob(thread)
     if (done !== undefined) return this.finishStep(job, done)
+    if (steps !== undefined) return this.changeSteps(job, steps)
     if (end === true) {
       this.store.end(job.id, 'ended', this.ctx.clock.now())
       return yes(`Ended "${job.name}" with ${doneOf(job)} of ${job.steps.length} steps finished.`)
@@ -117,12 +129,8 @@ export class StepJobs {
     if ('error' in name) return no(`${name.error} Nothing was started.`)
     if (!Array.isArray(a.steps) || a.steps.length < STEP_JOB_MIN_STEPS || a.steps.length > STEP_JOB_MAX_STEPS)
       return no(`\`steps\` must be ${STEP_JOB_MIN_STEPS} to ${STEP_JOB_MAX_STEPS} short lines. Nothing was started.`)
-    const steps: JobStep[] = []
-    for (const [i, s] of a.steps.entries()) {
-      const l = line(s, `Step ${i + 1}`, STEP_JOB_STEP_MAX)
-      if ('error' in l) return no(`${l.error} Nothing was started.`)
-      steps.push({ text: l.text })
-    }
+    const steps = stepLines(a.steps)
+    if ('error' in steps) return no(`${steps.error} Nothing was started.`)
     const id = `${STEP_JOB_ID_PREFIX}${[...randomBytes(12)].map((x) => ID_ALPHABET[x % ID_ALPHABET.length]).join('')}`
     const had = this.store.open(thread)
     if (had)
@@ -133,8 +141,24 @@ export class StepJobs {
       return no('The job could not be saved. Nothing was started.')
     this.settled.add(id)
     return yes(
-      `Started "${name.text}". Do step 1 now, and call this with \`done\` as soon as it is finished, before you begin the next.`,
+      `Started "${name.text}". Do step 1 now, and call this with \`done\` as soon as it is finished, before you begin the next. If the plan changes, give \`steps\`: what is still to do.`,
     )
+  }
+
+  /** The plan changed: what is still to do is written anew, and what is finished stays, so the place is not lost. */
+  private changeSteps(job: StepJobRow, raw: unknown): ToolOut {
+    const at = doneOf(job)
+    const room = STEP_JOB_MAX_STEPS - at
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > room)
+      return no(
+        `\`steps\` must be 1 to ${room} short lines: the steps still to do. Nothing was changed. When nothing is left to do, give \`done\` for the step you are at, or \`end\`.`,
+      )
+    const rest = stepLines(raw)
+    if ('error' in rest) return no(`${rest.error} Nothing was changed.`)
+    const steps = [...job.steps.slice(0, at), ...rest]
+    if (!this.store.changeSteps(job.id, steps)) return this.noOpenJob(job.thread_id)
+    this.settled.add(job.id)
+    return yes(listText({ ...job, steps }))
   }
 
   private finishStep(job: StepJobRow, raw: unknown): ToolOut {

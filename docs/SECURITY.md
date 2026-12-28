@@ -33,7 +33,8 @@ everyone. The second half is for an IT person. This page describes a new install
 ## What asks you first, and what doesn't
 
 You choose how much your agent asks: **Auto** (what setup suggests), **Ask me**, or **Bypass**, which never asks. In Auto,
-Claude itself judges what is risky enough to ask about.
+Claude itself judges what is risky enough to ask about. A project that runs without a window makes and changes files in its own folder without
+asking. On Auto and on Ask me, just looking at files doesn't ask.
 
 | What                                                               | Does it ask?                                                                                               |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -44,6 +45,8 @@ Claude itself judges what is risky enough to ask about.
 | A small change to a job                                            | Yes, unless you always allow schedule changes.                                                             |
 | A one-time reminder your agent sets for itself                     | No.                                                                                                        |
 | Editing your agent's shared notes from a thread with its own agent | No.                                                                                                        |
+| On Auto: a project's files in its own folder                       | No. Deleting, commands, hidden files, files that can run and anything outside the folder still ask.        |
+| On Auto and Ask me: looking at files in your home folder           | No, when Talos can tell that it only looks. Names that sound like passwords or keys still ask.             |
 | Turning on "Fewer questions"                                       | You turn it on yourself. Your agent has no command for it, but could click the switch.                     |
 - One tap approves a card. Talos doesn't ask for Face ID each time.
 - "Lock Talos settings" makes your agent ask before it changes a setting. It is off until you turn it on. It is a rule your agent follows, not a wall.

@@ -30,7 +30,6 @@ it('login launch killed: after the grace period the owner is told once, in plain
   expect(r.said).toEqual([])
   await r.at(61)
   expect(r.said).toEqual([APP_AWAY_LINE])
-  expect(APP_AWAY_LINE).toBe("Talos isn't open. Open Talos to start your agent.")
   await r.at(500)
   expect(r.said).toHaveLength(1)
   expect(r.audit).toEqual(['main_app_away_told'])

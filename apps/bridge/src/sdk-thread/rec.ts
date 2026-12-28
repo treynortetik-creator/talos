@@ -7,8 +7,10 @@ import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../wor
 import { helperRuns } from './background-tasks.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
 import { saysFolderGone } from './folder-gone.ts'
+import { settingsFileFor } from './host-gate.ts'
 import type { SdkInput } from './input.ts'
 import type { McpSkip } from './mcp-stall.ts'
+import { askRuleSettings, closedFolders, mainModeNow } from './no-card.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import { askInstead, forgetCut, type TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
@@ -274,6 +276,11 @@ export function recAsks(
       // as the running session was started
       project: () => recs.get(id)?.entry.launched?.project !== undefined && thread(id)?.project?.since !== undefined,
       helperRuns: (agentId) => helperRuns(recs.get(id), agentId),
+      noCard: {
+        main: () => mainModeNow(talosHome),
+        settings: () => askRuleSettings(settingsFileFor(talosHome, id), recs.get(id)?.entry.cwd ?? '/'),
+        closed: () => closedFolders(talosHome, thread(id)?.project?.agentFolder === true),
+      },
       mode: () => recs.get(id)?.mode,
       setMode: (m) => {
         const r = recs.get(id)

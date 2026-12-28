@@ -1,6 +1,6 @@
 // An adopted Main's environment, from /proc/<pid>/environ: what its process really has.
 import { afterAll, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BILLING_ENV } from '../../src/claude-env.ts'
@@ -41,16 +41,17 @@ describe('Main’s environment: a fixed list from the login shell (Pantheon, Fab
 })
 
 describe('the Mac app’s own python (a Mac without Apple’s tools)', () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-mainpy-'))
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-mainpy-')))
   afterAll(() => rmSync(home, { recursive: true, force: true }))
   it('reaches Main from the Talos home’s own folder, and from nowhere else', () => {
-    mkdirSync(join(home, 'python', 'bin'), { recursive: true })
+    for (const d of ['bin', 'agent-bin']) mkdirSync(join(home, 'python', d), { recursive: true })
     const own = join(home, 'python', 'bin', 'python3.12')
     const other = join(home, 'python3')
-    for (const p of [own, other]) writeFileSync(p, '')
+    const envFile = join(home, 'python', 'agent-bin', 'env.sh')
+    for (const p of [own, other, envFile]) writeFileSync(p, '')
     const get = (TALOS_PYTHON: string) => buildMainEnv({ TALOS_APP_HOME: home, TALOS_PYTHON }, {})
-    expect(get(own)).toMatchObject({ TALOS_PYTHON: own, UV_PYTHON_PREFERENCE: 'only-managed' })
-    expect(get(other).TALOS_PYTHON).toBeUndefined()
+    expect(get(own)).toMatchObject({ TALOS_PYTHON: own, CLAUDE_ENV_FILE: envFile })
+    expect(get(other)).not.toHaveProperty('CLAUDE_ENV_FILE')
   })
 })
 

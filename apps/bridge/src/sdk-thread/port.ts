@@ -195,6 +195,8 @@ export interface SdkThreadPort extends SdkHostPort {
   paneHolds?(threadId: string): boolean
   /** Does a message still wait for this thread's session (worker/waiting.ts)? Null, or no such function: unknown, taken as yes. */
   messageWaits?(threadId: string): boolean | null
+  /** The owner stopped the turn that began at `since`: its messages are done for good (worker/first-reads.ts `endStoppedTurn`). */
+  endStoppedTurn?(threadId: string, since: number, pointer: boolean): void
   /** Did the owner tap Go on for the turn that was cut then (worker/waiting.ts)? The message that comes is that tap's. */
   goneOn?(threadId: string, cutAt: string): boolean
   /** Is a card, a set wake or a job in steps of this thread still open (worker/waiting.ts)? True also when that cannot be told. */

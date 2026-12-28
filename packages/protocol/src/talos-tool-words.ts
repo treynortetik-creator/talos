@@ -187,14 +187,15 @@ const JOB_TITLES = [
   'Mark a step of the longer job as done?',
   'Close the longer job before it is finished?',
   'Look at the steps of the longer job?',
+  'Change the plan of the longer job?',
 ]
 const JOB_LINE_MAX = 260 // a step's result may have 200 characters
 
 /** A call of `job_steps`: the job and its steps one below the other, or what happens to the job that is open. */
 function jobWords(input: Record<string, unknown>): TalosToolWords | undefined {
-  const { thread_id, start, done, end, ...rest } = input
+  const { thread_id, start, done, steps: plan, end, ...rest } = input
   if (Object.keys(rest).length > 0 || (end !== undefined && typeof end !== 'boolean')) return undefined
-  if ([start, done, end || undefined].filter((v) => v !== undefined).length > 1) return undefined
+  if ([start, done, plan, end || undefined].filter((v) => v !== undefined).length > 1) return undefined
   const parts: [string, unknown][] = []
   let title = JOB_TITLES[end ? 2 : 3] as string
   if (start !== undefined) {
@@ -206,6 +207,10 @@ function jobWords(input: Record<string, unknown>): TalosToolWords | undefined {
   } else if (done !== undefined) {
     title = JOB_TITLES[1] as string
     parts.push(['Result', done])
+  } else if (plan !== undefined) {
+    if (!Array.isArray(plan) || plan.length > STEP_JOB_MAX_STEPS) return undefined
+    title = JOB_TITLES[4] as string
+    parts.push(...plan.map((s): [string, unknown] => ['Still to do', s]))
   }
   if (thread_id !== undefined) parts.push(['In thread', thread_id])
   if (parts.some(([, v]) => typeof v !== 'string')) return undefined
@@ -245,9 +250,20 @@ export function talosToolWordsOf(card: CardT): TalosToolWords | undefined {
 /** Talos's tools that only read chats or notes, or pass on the words the card shows: with the parts that change nothing a person decides. */
 const SAYS_ITSELF: ReadonlyMap<string | undefined, readonly string[]> = new Map([
   [TITLES.handoff, ['type', 'task', 'to_thread_id']],
+  [TITLES.list_threads, []],
   [TITLES.memory_lookup, []],
+  [TITLES.memory_note_read, ['root']],
   [TITLES.read_thread, ['limit', 'before']],
+  [TITLES.schedules_list, []],
   [TITLES.search_messages, ['from', 'limit']],
+  [TITLES.settings_read, []],
+])
+/** What a tool that takes nothing, or only which one is meant, reads: its title alone doesn't say that it changes nothing. */
+const ONLY_READ: ReadonlyMap<string | undefined, string> = new Map([
+  [TITLES.list_threads, 'Only reads the list of your threads.'],
+  [TITLES.memory_note_read, 'Only reads one of your notes.'],
+  [TITLES.schedules_list, 'Only reads your reminders and other scheduled jobs.'],
+  [TITLES.settings_read, 'Only reads your Talos settings.'],
 ])
 
 /** Such a call, shown whole in Talos's own words: no AI's reading of it changes the card, and a word in it is only a word. */
@@ -313,6 +329,7 @@ export function faceWords(
   { title, lines }: TalosToolWords,
   threadName?: (id: string) => string | undefined,
 ): FaceWords {
+  const reads = ONLY_READ.get(title)
   const out: string[] = []
   let more = false
   let unsure = false
@@ -339,7 +356,10 @@ export function faceWords(
     } else if (key === 'thread_id' && title === TITLES.read_thread && /^"/.test(json)) {
       const name = threadName?.(json.slice(1, -1))
       out.push(`Thread: ${text(name === undefined ? json : `"${name}"`)}`)
-    } else if (key === 'older' && title === TITLES.read_thread) {
+    } else if (key === 'id' && title === TITLES.schedules_list && /^"/.test(json)) out.push(`Job: ${text(json)}`)
+    else if (key === 'path' && title === TITLES.memory_note_read && /^"/.test(json))
+      out.push(`Note: ${text(json.replace(/^".*\/(?=[^/]+"$)/s, '"'))}`)
+    else if (key === 'older' && title === TITLES.read_thread) {
       if (json === 'true') out.push('Also what was written before it became a project')
       else more = true
     } else if (key === 'Why') out.push(`Why, in your agent's words: ${text(json)}`)
@@ -349,6 +369,8 @@ export function faceWords(
   }
   if (title === KEEP_JOB)
     out.push("After a restart your agent goes on from this list. A yes here doesn't approve the steps themselves.")
+  // beside a part without a name this would be more than Talos knows
+  if (reads !== undefined && !unsure) out.unshift(reads)
   if (more) out.push('There is a little more to this in Details.')
   return {
     title: cancels

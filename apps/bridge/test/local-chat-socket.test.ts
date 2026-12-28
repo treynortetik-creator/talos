@@ -70,7 +70,8 @@ it("without a server only the Mac app's own signed answer decides a schedule car
 it('the small window shows what the page shows', async () => {
   const run = join(mkdtempSync(join(tmpdir(), 'talos-chat-')), 'run')
   const request = { request_id: 'abcde', tool_name: 'Bash', description: '', input_preview: 'rm -rf build' }
-  const card = composePermissionCard({ request, card_id: 'c_1', thread_id: 'g', now: Date.now() })
+  const client_version = '99.0.0'
+  const card = composePermissionCard({ request, card_id: 'c_1', thread_id: 'g', now: Date.now(), client_version })
   const row = { id: 'c_1', binding: bindingFrom(card), expires_at: card.expires_at }
   const permission = { askedHere: () => true, windowLooked: () => {}, cardOf: () => card }
   const config = { config: { default_thread: 'g' }, thread: () => undefined }
@@ -80,7 +81,7 @@ it('the small window shows what the page shows', async () => {
     const headers = { authorization: `Bearer ${readFileSync(join(run, 'chat-token'), 'utf8')}` }
     const got = await fetch('http://localhost/card?asks=1', { unix: join(run, 'chat.sock'), headers } as never)
     const finds = expect.arrayContaining(["Deletes files. Can't be undone."])
-    expect(await got.json()).toEqual({ card: row.binding, seen: { finds } })
+    expect(await got.json()).toEqual({ card: row.binding, seen: { title: 'Delete a folder?', finds } })
   } finally {
     chat?.close()
     rmSync(join(run, '..'), { recursive: true, force: true })

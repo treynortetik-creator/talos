@@ -105,6 +105,7 @@ struct AgentFolderPanel: View {
         case .none: note("   \(l.step.title)")
         case .running: note("…  \(l.step.title)")
         case .waiting(let text): note("…  \(text)").foregroundStyle(.orange)
+        case .loading(let p): note("…  \(l.step.title): \(p.line)")
         case .done: note("✓  \(l.step.title)")
         case .failed: note("✗  \(l.step.title)").foregroundStyle(.red)
         }

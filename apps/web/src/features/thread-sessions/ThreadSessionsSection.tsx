@@ -6,6 +6,7 @@ import {
   DedicatedConfigStrict,
   dedicatedPatchIssue,
   dedicatedSettings,
+  SWITCH_NAMES,
   threadSessionsAllowed,
   trustOn,
 } from '@talos-app/protocol'
@@ -63,7 +64,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
       {(status || enabled) && (
         <div className="flex min-h-11 items-center justify-between gap-3">
           <label htmlFor="thread-sessions-on" className="text-sm font-medium">
-            Allow threads to have their own agent
+            {SWITCH_NAMES.dedicated}
           </label>
           <Switch
             id="thread-sessions-on"

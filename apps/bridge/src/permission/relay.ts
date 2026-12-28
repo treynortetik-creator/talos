@@ -596,7 +596,7 @@ export class PermissionRelay {
     const { ctx } = this
     const p = this.pending.get(row.id)
     if (p) this.drop(row.id, p.requestId, reason)
-    const told = reason === 'timeout' && p ? timedOut(p) : reason
+    const told = reason === 'timeout' && p ? timedOut(p) : ctx.session.closedWhy(row.thread_id, row.created_at, reason)
     if (!ctx.ledger.expire(row.id)) return
     ctx.expiry?.cancel(row.id)
     ctx.transport

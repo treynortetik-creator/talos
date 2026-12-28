@@ -2,7 +2,7 @@ import Foundation
 
 /// Where the setup's one progress bar stands for each step of `CloneProvisioner`. The steps do not take equal time (the download and
 /// the packages are most of it), so each has its own share. The bar only ever moves forward: `percent` of a step that has begun is the
-/// share that step started at, and a finished step's share is where the next begins.
+/// share that step started at (a download moves on through its share as it loads), and a finished step's share is where the next begins.
 public enum ProvisionProgress {
   /// (starts at, ends at), in percent. The agent's own folder follows the provisioner (`agentFolder`; its one installer run adds the scheduler too), then `extras`.
   static let shares: [CloneProvisioner.Step: (Int, Int)] = [
@@ -18,6 +18,7 @@ public enum ProvisionProgress {
     guard let s = shares[step] else { return 0 }
     switch state {
     case .done: return s.1
+    case .loading(let p): return s.0 + Int(Double(s.1 - s.0) * (p.fraction ?? 0))
     default: return s.0
     }
   }

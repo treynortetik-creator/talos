@@ -12,14 +12,22 @@ import { type ProjectCheck, writeProjectCheck } from '../worker/project-settings
 export const MAIN_ASK_KEY = '_main'
 const LIVE_FILE = 'live.json'
 
-export type MainLive = { v: 1; nonce: string; child: number | null; start?: string; reportedMode?: string }
+export type MainLive = {
+  v: 1
+  nonce: string
+  child: number | null
+  start?: string
+  reportedMode?: string
+  /** The mode Main runs in: the start's own until the CLI reports one, then the last that was reported or set (no-card.ts). */
+  mode?: string
+}
 
 const livePath = (home: string) => join(workerDir(home, MAIN_ASK_KEY), LIVE_FILE)
 
 /** A new nonce for this Main start; the record is written 0600 where the hub reads it. Returns the nonce. */
-export function startMainLive(home: string): string {
+export function startMainLive(home: string, mode?: string): string {
   const nonce = randomBytes(24).toString('hex')
-  writeMainLive(home, { v: 1, nonce, child: null })
+  writeMainLive(home, { v: 1, nonce, child: null, ...(mode ? { mode } : {}) })
   return nonce
 }
 
@@ -31,7 +39,7 @@ export function writeMainLive(home: string, live: MainLive): void {
 
 /** The record, or undefined when there is none (no SDK host is running Main) or it is not that shape. */
 export function readMainLive(home: string): MainLive | undefined {
-  let r: { v?: unknown; nonce?: unknown; child?: unknown; start?: unknown; reportedMode?: unknown } | undefined
+  let r: { [K in keyof MainLive]?: unknown } | undefined
   try {
     const text = smallText(livePath(home), 4096, true)
     if (text === null) return undefined
@@ -48,6 +56,7 @@ export function readMainLive(home: string): MainLive | undefined {
     child,
     ...(typeof r.start === 'string' ? { start: r.start } : {}),
     ...(typeof r.reportedMode === 'string' ? { reportedMode: r.reportedMode } : {}),
+    ...(typeof r.mode === 'string' ? { mode: r.mode } : {}),
   }
 }
 

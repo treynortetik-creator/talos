@@ -32,7 +32,7 @@ import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
-import { claimFirst, claimMainInbound, queueMainInbound } from '../../src/main-inbound.ts'
+import { claimFirst, claimMainInbound, markLanded, queueMainInbound } from '../../src/main-inbound.ts'
 import { MAIN_CONTEXT_FILE, MAIN_POINTER, raiseMainWake } from '../../src/main-wake.ts'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { withDebt } from '../../src/reply-debt.ts'
@@ -685,6 +685,22 @@ it('continues a taken owner turn after a supervisor halt, unless it finished dur
   }
 })
 
+it('a message whose turn the owner stopped is not handed out again, one that came later is', async () => {
+  const w = world()
+  await w.host.start()
+  const { db } = openHistory(join(w.home, 'history.sqlite'))
+  const say = (content: string) => queueMainInbound(db, w.home, { content, meta: { trust: 'owner', kind: 'text' } })
+  say('Write a story')
+  await w.host.tick()
+  await flush()
+  const { messages } = claimMainInbound(db, undefined, 'reader')
+  markLanded({ store: { db }, clock: { now: w.deps.wallMs } } as BridgeContext, [Number(messages[0]?.delivery_id)])
+  say('What time is it?')
+  await w.host.stop({ byOwner: true })
+  expect(claimMainInbound(db, undefined, 'reader').messages.map((m) => m.content)).toEqual(['What time is it?'])
+  db.close()
+})
+
 it('goes on with a message the cut turn had read, and does not call it a new one', async () => {
   const w = world()
   await w.host.start()
@@ -693,17 +709,17 @@ it('goes on with a message the cut turn had read, and does not call it a new one
   await w.host.tick()
   await flush()
   claimMainInbound(history.db, undefined, 'reader')
-  history.db.run('UPDATE main_inbound SET landed=1')
-  history.close()
+  history.db.run('UPDATE main_inbound SET landed=1, read_at=?', [w.deps.wallMs()])
   w.host.halt()
   await w.host.idle()
-  const next = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
+  const next = new MainSdkHost({ ...w.deps, wallMs: () => w.deps.wallMs() + 9 }, w.home, w.sdk.queryFn)
   await next.start()
   await flush()
   const said = JSON.stringify(w.sdk.last().inputs)
   expect(said).toContain('Continue where you left off.')
   expect(said).not.toContain('New messages are waiting')
-  await next.stop()
+  await next.stop({ byOwner: true })
+  expect(claimMainInbound(history.db, undefined, 'reader').messages).toEqual([]) // stopped after the restart: not handed out again
 })
 
 it('raises one stuck notice when a running stream falls silent and clears it on progress', async () => {
