@@ -73,12 +73,15 @@ Anything that sends, posts, pays or deletes for the owner needs his tap first. M
 ```
 card  thread_id: "inbox"   kind: "email"   risk: "high"   origin: "chat"
       title: "Send the reply to the landlord"
-      primary_label: "Send"   kill_label: "Kill draft"
+      primary_label: "Send"   kill_label: "Don't send"
       destination: [{label: "To", value: "the landlord"}]
       body: "Hi, the heating is still broken. Can someone come on Friday?"
 ```
 
-He sees a card with the draft, a Send button and a Kill draft button. `kind` is one of email, message, deploy, publish, purchase,
+He sees a card with the draft, a Send button and a Don't send button. The no is in plain words, never "Kill". Where Talos itself
+will ask when you do it, as with a delete on "Ask me" and "Auto", make no card first: one question, not two.
+
+`kind` is one of email, message, deploy, publish, purchase,
 decision, generic; `destination` is required unless the kind is decision or generic. If he always allows that kind, the answer is
 "approved without a card": go ahead.
 

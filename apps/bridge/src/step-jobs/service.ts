@@ -24,6 +24,7 @@ import { fail as no, type ToolOut, yes } from '../schedules/service-shared.ts'
 import { mainActivity, workerActivity } from '../session-activity.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { WorkerStore } from '../worker/store.ts'
+import { OWN_PLAN_NAME, type OwnPlan, takeOwnPlans } from './own-plan.ts'
 import { cutOffThreads, type JobStep, STEP_JOBS_OFF_KEY, type StepJobRow, StepJobStore } from './store.ts'
 
 /** After a start, answers and messages that waited come first: a job is looked at only this long after it. */
@@ -35,6 +36,9 @@ const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const UNAVAILABLE =
   "Jobs with several steps aren't available on this computer right now. Keep your own place in this job, and use `card` as always."
 const doneOf = (j: { steps: JobStep[] }) => j.steps.filter((s) => s.result !== undefined).length
+
+const newJobId = () =>
+  `${STEP_JOB_ID_PREFIX}${[...randomBytes(12)].map((x) => ID_ALPHABET[x % ID_ALPHABET.length]).join('')}`
 
 /** One visible line (hidden characters written out), or what is wrong with it. */
 function line(raw: unknown, what: string, max: number): { text: string } | { error: string } {
@@ -52,6 +56,20 @@ function stepLines(raw: readonly unknown[]): JobStep[] | { error: string } {
     steps.push({ text: l.text })
   }
   return steps
+}
+
+/** A plan from the agent's own program as the owner sees it: finished steps first, each cut to its length, the part around the step it is at. */
+function ownSteps(plan: OwnPlan): JobStep[] {
+  const all = plan.steps.flatMap((s) => {
+    const chars = [...visibleMetaText(s.text.replace(/\s+/g, ' ').trim())]
+    if (chars.length === 0) return []
+    const text =
+      chars.length > STEP_JOB_STEP_MAX ? `${chars.slice(0, STEP_JOB_STEP_MAX - 1).join('')}…` : chars.join('')
+    return [{ text, ...(s.done ? { result: 'finished' } : {}) }]
+  })
+  const steps = [...all.filter((s) => s.result !== undefined), ...all.filter((s) => s.result === undefined)]
+  const from = Math.max(0, Math.min(doneOf({ steps }) - 1, steps.length - STEP_JOB_MAX_STEPS))
+  return steps.slice(from, from + STEP_JOB_MAX_STEPS)
 }
 
 /** The list as the agent reads it back. */
@@ -131,7 +149,7 @@ export class StepJobs {
       return no(`\`steps\` must be ${STEP_JOB_MIN_STEPS} to ${STEP_JOB_MAX_STEPS} short lines. Nothing was started.`)
     const steps = stepLines(a.steps)
     if ('error' in steps) return no(`${steps.error} Nothing was started.`)
-    const id = `${STEP_JOB_ID_PREFIX}${[...randomBytes(12)].map((x) => ID_ALPHABET[x % ID_ALPHABET.length]).join('')}`
+    const id = newJobId()
     const had = this.store.open(thread)
     if (had)
       return no(
@@ -174,6 +192,31 @@ export class StepJobs {
     return yes(
       `Step ${at + 1} of ${steps.length} is finished. Next: ${steps[at + 1]?.text}\nThis is a note, not an approval: if the next step sends, posts, pays or deletes, it needs its own card.`,
     )
+  }
+
+  /** What an agent's own program says its plan is now: the whole list, so it takes the place of the one before. */
+  private ownPlan(thread: string, plan: OwnPlan) {
+    const t = this.ctx.config.thread(thread)
+    if (!t || t.archived) return
+    const now = this.ctx.clock.now()
+    const steps = ownSteps(plan)
+    const done = doneOf({ steps })
+    const open = this.store.open(thread)
+    if (open?.name === OWN_PLAN_NAME) {
+      this.settled.add(open.id)
+      const finished = (s: JobStep[]) => JSON.stringify(s.filter((x) => x.result !== undefined))
+      if (steps.length === 0) this.store.end(open.id, 'ended', now)
+      else if (done === steps.length) this.store.setSteps(open.id, steps, 'done', now)
+      else if (finished(steps) !== finished(open.steps)) this.store.setSteps(open.id, steps, 'open', now)
+      else this.store.changeSteps(open.id, steps)
+      return
+    }
+    if (steps.length < STEP_JOB_MIN_STEPS || done === steps.length) return
+    const last = this.store.latest(thread)
+    if (last?.state === 'stopped' && plan.at <= last.changed_at) return // written before the owner stopped it
+    if (open) this.store.end(open.id, 'ended', now) // of the agent that answered here before
+    const id = newJobId()
+    if (this.store.add({ id, thread_id: thread, name: OWN_PLAN_NAME, steps }, now)) this.settled.add(id)
   }
 
   /** The owner's Stop in the app: the job ends for good; what is finished stays finished. */
@@ -250,6 +293,8 @@ export class StepJobs {
    */
   async tick(): Promise<void> {
     const now = this.ctx.clock.now()
+    if (!this.off && !this.ctx.closing && !this.ctx.superseded)
+      for (const p of takeOwnPlans(this.ctx.paths.home)) this.ownPlan(p.thread, p.plan)
     if (this.off || this.sending || this.ctx.closing || this.ctx.superseded || now - this.startedAt < PICK_UP_AFTER_MS)
       return
     this.sending = true

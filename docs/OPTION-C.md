@@ -584,6 +584,7 @@ itself, `wake_me`, and stops: its session can then be parked, so a long wait hol
   characters once hidden, control and bidi characters are shown as visible escapes (`visibleMetaText`).
 - **Whose.** A thread session's wake is set over the hub (`rpc` `wake_me`) for the thread its connection proved, never one the
   request names; main's are main's own and show in the default thread. A session cancels only its own; the owner any.
+  The owner's Stop ends all of the stopped session's own, with one line where it was pressed.
 - **How it is kept.** Each wake is a one-shot session job in the scheduler, id `talos-wake-` and 12 characters, written by the bridge with no card: it only wakes the session that set it. The note lives only in the bridge's own row (`wake_me` in history.sqlite): a job
   in that id range with no row is never delivered, and is deleted. No card can create or edit a job in that range.
 - **Firing.** The note goes out as `kind=wake`, `trust=agent`: "You asked to be woken: <note>". A thread's wake is never main's: when its session can't take it it is dropped, and the owner and main are told.

@@ -9,8 +9,9 @@ import WidgetKit
 /// with it. Nothing here is logged.
 enum HomeListKeys {
     private static let service = "app.talos.widgets"
-    /// The owner's list; the widgets Talos and Today have kinds of their own.
+    /// The owner's list; the widget Talos has a kind of its own.
     static let widgetKind = "TalosHomeList"
+    static let todayKind = "TalosHomeToday"
 
     private static func query(_ keyId: String?) -> [CFString: Any]? {
         guard let group = NativeKeyStore.group() else { return nil }

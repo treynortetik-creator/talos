@@ -329,7 +329,7 @@ struct CloneProvisionerTests {
     defer { w.cleanUp() }
     #expect(w.provisioner().run() == .ok(clone: w.dest))
     let bun = try String(contentsOfFile: w.home + "/bun.log", encoding: .utf8)
-    #expect(bun.contains("install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge") && bun.contains("cwd=\(w.dest)") && bun.contains("hooks=1"), "\(bun)")
+    #expect(bun.contains("install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge --omit=dev") && bun.contains("cwd=\(w.dest)") && bun.contains("hooks=1"), "\(bun)")
     #expect(!FileManager.default.fileExists(atPath: w.home + "/pnpm.log"))
     let inst = try String(contentsOfFile: w.home + "/installer.log", encoding: .utf8)
     #expect(inst.contains("js=bun") && inst.contains("hooks=1"), "the clone's installer is told to use bun and to skip git hooks: \(inst)")
@@ -356,7 +356,7 @@ struct CloneProvisionerTests {
     }).run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
     let log = try String(contentsOfFile: w.home + "/claude-install.log", encoding: .utf8)
-    #expect(log.contains("args=2.1.328") && log.contains("secret=") && !log.contains("secret=hunter2"), "the pinned version, no owner secrets: \(log)")
+    #expect(log.contains("args=2.1.328") && log.contains("first=2.1.328") && log.contains("secret=") && !log.contains("secret=hunter2"), "the pinned version, loaded first too, no owner secrets: \(log)")
     #expect(steps.states(.claude) == [.running, .done])
     #expect(!FileManager.default.fileExists(atPath: w.home + "/curl.log"), "the installer script was not downloaded: the bundled copy ran")
     // already there: the installer is not run again
@@ -670,7 +670,7 @@ struct AutoCloneWorld {
       home + "/bundle/claude-install.sh",
       """
       #!/bin/bash
-      echo "args=$* secret=${OWNER_SECRET:-}" >> "\(home)/claude-install.log"
+      echo "args=$* secret=${OWNER_SECRET:-} first=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest)" >> "\(home)/claude-install.log"
       \(fail ? "echo 'simulated installer failure' >&2; exit 1" : "")
       mkdir -p "$HOME/.local/bin" && printf '#!/bin/bash\necho claude\n' > "$HOME/.local/bin/claude" && chmod +x "$HOME/.local/bin/claude"
       """)

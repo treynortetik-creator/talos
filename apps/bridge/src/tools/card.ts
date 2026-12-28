@@ -23,7 +23,7 @@ import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
 import { ASKED_AGAIN, stepCutOff } from '../step-jobs/service.ts'
 import { assertFrameFits, type DurableResult, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
 import { mintRisk } from '../trust.ts'
-import { killLabelProblem } from './card-kill-label.ts'
+import { killLabelProblem, plainNo } from './card-kill-label.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 import { confirmAnswered, confirmedNote, snapshotUnanswered, uploadAll } from './send.ts'
@@ -57,7 +57,7 @@ export const card: ToolRecord = {
   instructions: null,
   told: [],
   description:
-    'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. A card has two buttons, approve and kill. For a choice between options, use `choices` in reply.',
+    'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. A card has two buttons, yes and no. For a choice between options, use `choices` in reply.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -68,7 +68,7 @@ export const card: ToolRecord = {
       kill_label: {
         type: 'string',
         description:
-          'The kill button: a plain cancel of at most three words with no comma, starting with Kill, Cancel, Dismiss, Stop, Abort, No or Not now, and naming the target, e.g. "Kill draft". Never an option the owner might pick: anything else is refused.',
+          'The no button, in plain words the owner would say: "No, keep it", "Don\'t send", "Not now", "Cancel order". At most three words, starting with No, Not now, Don\'t, Cancel, Dismiss, Stop or Abort. Never "Kill". Never an option the owner might pick: anything else is refused.',
       },
       risk: {
         type: 'string',
@@ -233,7 +233,7 @@ export const card: ToolRecord = {
             : (args.fields ?? []),
         attachments,
         primary_label: args.primary_label,
-        kill_label: args.kill_label,
+        kill_label: plainNo(String(args.kill_label)),
         risk: forceHigh ? 'high' : mintRisk(ctx.config.config, String(args.kind), args.risk),
         origin: hbJob ? 'background' : origin,
         payload_hash: `sha256:${'0'.repeat(64)}`,

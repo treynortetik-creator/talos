@@ -25,8 +25,10 @@ type Source = Record<string, string | undefined>
 /** The file in DATA_DIR, mode 0600. Whoever has it can read everything the relay stores. */
 export const OWN_FILE_NAME = 'server-keys.json'
 
-/** How long the first invite of such a server lives. Only the owner sees it, in the host's log or in their own Talos. */
+/** How long a code the owner's Mac made for such a server lives. It is in the host's variables only. */
 export const OWN_INVITE_TTL_MS = 30 * 24 * 3600_000
+/** How long an invite the server made itself lives: its link is in the host's log, and logs are kept and passed on. */
+export const LOG_INVITE_TTL_MS = 24 * 3600_000
 
 type Kept = {
   data_key?: string
@@ -203,7 +205,7 @@ export function ownInvite(file: string, now: number): { code: string; expiresAt:
   const good = kept.join_code && JOIN_CODE_RE.test(kept.join_code) ? kept.join_code : undefined
   const end = kept.join_code_expires_at
   if (good && end !== undefined && end > now) return { code: good, expiresAt: end }
-  const made = { code: good && end === undefined ? good : newCode(), expiresAt: now + OWN_INVITE_TTL_MS }
+  const made = { code: good && end === undefined ? good : newCode(), expiresAt: now + LOG_INVITE_TTL_MS }
   writeKept(file, { ...kept, join_code: made.code, join_code_expires_at: made.expiresAt })
   return made
 }

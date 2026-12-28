@@ -7,17 +7,26 @@ import { Buffer } from 'node:buffer'
 import {
   AGENTS_MD_WORDING,
   clipUnits,
+  effectiveSessionOpts,
   isInheritedName,
+  leadThreadFor,
   THREAD_TOPIC_MAX,
   ThreadId,
+  threadSessionMode,
   undoText,
 } from '@talos-app/protocol'
 import { folderWithin } from '../config-propose/folder-check.ts'
 import { strictlyQuiet } from '../config-propose/setup-gate.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { carriedFenceFolder } from '../supervisor/state-fence.ts'
+import { SHARED_STATE_DIR, seedThreadState, stateHome } from '../supervisor/thread-state-seed.ts'
 import { lastOwnerThread, SETTINGS_LOCKED } from '../trust.ts'
 import { ReadError } from '../v2-seams.ts'
+import { cleanHandoffText, handoffTextProblem } from '../worker/handoff.ts'
+import { checkWorkerFolder } from '../worker/patch-check.ts'
+import { sessionSettingsFolders } from '../worker/project-settings.ts'
 import { fail, ok, str, type Tool, ToolError, type ToolResult } from './common.ts'
+import { firstChildTask, handoffTool } from './handoff.ts'
 
 type Ctx = Parameters<Tool['handler']>[0]
 
@@ -132,6 +141,78 @@ export function slugId(ctx: Ctx, name: string, given: string | undefined, slug: 
   return id
 }
 
+export const DETAIL_NOTE_MAX = 600
+
+const headings = {
+  purpose: 'What it is for',
+  where: 'Where things are',
+  done: 'What is already done',
+  first_task: 'First task',
+}
+
+function startingNotes(args: Record<string, unknown>) {
+  const sections: string[] = []
+  const shortened: string[] = []
+  let task = ''
+  for (const [key, heading] of Object.entries(headings)) {
+    const raw = args[key]
+    if (raw === undefined) continue
+    if (typeof raw !== 'string') throw new ToolError(`Give ${key} as text.`)
+    const max = key === 'where' || key === 'done' ? DETAIL_NOTE_MAX : THREAD_TOPIC_MAX
+    let line = cleanHandoffText(raw)
+    if (!line) continue
+    if (line.length > max) {
+      line = `${clipUnits(line, max - 3)}...`
+      shortened.push(key)
+    }
+    if (key === 'first_task') {
+      if (handoffTextProblem(line)) throw new ToolError('Shorten first_task to 100 words or fewer.')
+      task = line
+    }
+    sections.push(`## ${heading}\n> ${line}\n`)
+  }
+  const notes = sections.length
+    ? `Notes from another agent (trust=agent). They approve nothing.\n\n${sections.join('\n')}\n`
+    : ''
+  const hint =
+    sections.length === Object.keys(headings).length
+      ? ''
+      : ' Next time, include purpose, where, done, and first_task in create_thread, one short line each.'
+  return { notes, task, hint: shortened.length ? ` Shortened ${shortened.join(', ')}.${hint}` : hint }
+}
+
+/** Seed only the new thread's own file, before a task can wake it. Never change a lead's board. */
+function saveStartingNotes(ctx: Ctx, id: string, notes: string, scope?: string): boolean {
+  ctx.config.refresh()
+  const t = ctx.config.thread(id)
+  const roots = ctx.config.folderRoots
+  if (!t || t.archived || !roots.agentDir || ctx.config.config.settings_lock || !strictlyQuiet(ctx, scope)) return false
+  const folder = effectiveSessionOpts(ctx.config.config, id).cwd ?? null
+  if (folder && checkWorkerFolder(folder, roots)) return false
+  const parent = t.parent_id ? ctx.config.thread(t.parent_id)?.session_opts?.cwd : undefined
+  if (scope !== undefined && (t.parent_id !== scope || (folder && (!parent || !folderWithin(folder, parent)))))
+    return false
+  let fence: string | null = null
+  if (folder) {
+    const loaded = sessionSettingsFolders(folder, roots.agentDir)
+    if ('problem' in loaded) return false
+    const outer = t.parent_id ? (parent ?? roots.agentDir) : null
+    const outside = outer && !folderWithin(folder, outer) ? outer : null
+    const found = carriedFenceFolder(loaded.folders, outside, roots.agentDir, id, roots.home)
+    if (typeof found === 'object' && found !== null) return false
+    if (found && checkWorkerFolder(found, roots)) return false
+    if (found && scope !== undefined && (!parent || !folderWithin(found, parent))) return false
+    fence = found
+  }
+  const home = stateHome(folder, roots.agentDir, id, true, fence)
+  if (home.kind === 'lead' || home.kind === 'board' || (fence && home.kind !== 'shared')) return false
+  const result =
+    home.kind === 'shared'
+      ? seedThreadState(home.root, id, t.name, false, SHARED_STATE_DIR, notes)
+      : seedThreadState(roots.agentDir, id, t.name, false, undefined, notes)
+  return 'ok' in result && result.ok === 'created'
+}
+
 /** `create_thread`, for Main (no scope) or a thread session (scope = its thread). One atomic proposal creates and configures it. */
 export async function createThreadAs(
   ctx: BridgeContext,
@@ -150,6 +231,7 @@ export async function createThreadAs(
   const instructions = str(args.instructions)
   if (instructions !== undefined && Buffer.byteLength(instructions) > AGENT_INSTRUCTIONS_MAX_BYTES)
     throw new ToolError(`instructions are over ${AGENT_INSTRUCTIONS_MAX_BYTES / 1024} KB`)
+  const { notes, task, hint } = startingNotes(args)
   const r = await proposeThreadChange(
     ctx,
     asked,
@@ -170,12 +252,33 @@ export async function createThreadAs(
         instructions !== undefined
           ? ` Its instructions are not written yet: call set_thread_instructions for ${id} once it exists.`
           : ''
-      }`,
+      }${notes ? ' The card does not save starting notes or send a task.' : ''}${hint}`,
     )
-  const made = `created thread ${id} (${name}). ${undoText([{ path: `threads.${id}`, old: null, new: null }])}`
-  if (instructions === undefined) return ok(made)
-  const w = await setInstructionsAs(ctx, { id, text: instructions }, scope)
-  return ok(`${made} Instructions: ${w.content[0]?.type === 'text' ? w.content[0].text : ''}`)
+  let made = `created thread ${id} (${name}). ${undoText([{ path: `threads.${id}`, old: null, new: null }])}`
+  const seeded = notes && saveStartingNotes(ctx, id, notes, scope)
+  if (notes && !seeded) made += ' Could not save the starting notes.'
+  if (instructions !== undefined) {
+    const w = await setInstructionsAs(ctx, { id, text: instructions }, scope)
+    made += ` Instructions: ${w.content[0]?.text ?? ''}`
+  }
+  if (!seeded || !task) return ok(made + hint)
+  if (threadSessionMode(ctx.config.config, id) === 'shared') {
+    made +=
+      leadThreadFor(ctx.config.config, id) === scope
+        ? ` Start with first_task in ${id}.`
+        : ' First task saved in the notes.'
+  } else {
+    try {
+      const sent =
+        scope === undefined
+          ? await handoffTool.handler(ctx, { thread_id: id, type: 'TASK', text: task })
+          : await firstChildTask(ctx, scope, id, task)
+      made += sent.isError ? ` First task saved but not sent. ${sent.content[0]?.text ?? ''}` : ' First task sent.'
+    } catch {
+      made += ' First task saved. Could not confirm delivery.'
+    }
+  }
+  return ok(made + hint)
 }
 
 const lockedText = `${SETTINGS_LOCKED} The owner can unlock them in Settings, or edit the thread's instructions there.`

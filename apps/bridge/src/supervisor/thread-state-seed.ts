@@ -154,7 +154,7 @@ export function stateRuleSpot(
 }
 
 /** The seed text: `name` is the thread's display name (its id when it has none), flattened to one short line. */
-export function threadStateTemplate(id: string, name: string | null | undefined): string {
+export function threadStateTemplate(id: string, name: string | null | undefined, notes = ''): string {
   // eslint-free: strip control characters (a name is config text and lands in a heading)
   const label =
     [...(name ?? '')]
@@ -167,7 +167,7 @@ export function threadStateTemplate(id: string, name: string | null | undefined)
 READ FIRST after any restart or compaction. Rule: update THIS file the same turn anything here changes (an owner ask, a
 decision, a landing, a hold). Keep it under 8,000 characters; history goes in the thread or a log, not here.
 
-## Owner asks open (newest first, dated)
+${notes}## Owner asks open (newest first, dated)
 ## Waiting on the owner
 ## In flight
 ## CI (optional: leave empty if this thread does no builds)
@@ -186,6 +186,7 @@ export function seedThreadState(
   name: string | null | undefined,
   dry = false,
   sub = STATE_DIR,
+  notes = '',
 ): { ok: 'created' | 'exists' } | { problem: string } {
   const dir = join(agentDir, sub)
   const file = threadStatePath(agentDir, id, sub)
@@ -227,7 +228,7 @@ export function seedThreadState(
         } catch {}
         return { problem: `${dir} is not the folder's own ${sub} folder` }
       }
-      writeSync(fd, threadStateTemplate(id, name))
+      writeSync(fd, threadStateTemplate(id, name, notes))
     } finally {
       closeSync(fd)
     }

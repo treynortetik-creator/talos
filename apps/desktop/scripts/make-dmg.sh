@@ -88,7 +88,8 @@ for _ in $(seq 30); do [ -s "$MOUNTED/.DS_Store" ] && break; sleep 1; done
 sync
 unmount || die "could not close the image; eject \"$VOLUME\" in Finder and try again"
 
-hdiutil convert "$WORK/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$OUT" || die "hdiutil could not compress the image"
+# LZMA: a quarter smaller than zlib, and every macOS since 10.15 opens it (Talos needs 14)
+hdiutil convert "$WORK/rw.dmg" -quiet -format ULMO -o "$OUT" || die "hdiutil could not compress the image"
 codesign --force --sign "$ID" --timestamp "$OUT" || die "codesign could not sign the image"
 codesign --verify --strict "$OUT" || die "the image's signature does not verify"
 

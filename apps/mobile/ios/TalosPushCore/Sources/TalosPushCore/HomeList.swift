@@ -94,8 +94,17 @@ public enum HomeList {
         /// How the agent was, and when this phone heard it.
         public private(set) var day: HomeDay?
         public private(set) var heardAt: Date?
+        /// The list a widget without a choice of its own showed first, by widget size: it keeps that one. Optional, for copies older than it.
+        public private(set) var first: [String: String]?
 
         public init() {}
+
+        /// nil: the size is free again, and the next widget of that size starts anew.
+        public mutating func keep(first list: String?, size: String) {
+            var all = first ?? [:]
+            all[size] = list
+            first = all
+        }
 
         /// The lists as the owner left them, the one changed last first.
         public var shown: [List] {

@@ -7,7 +7,7 @@ import { AuthCore } from '../src/auth/core.ts'
 import { findJoinCodeHash } from '../src/auth/join-store.ts'
 import { forwardedHeaders, pickClientIp, pickLockoutKey } from '../src/client-ip.ts'
 import { loadEnv } from '../src/env.ts'
-import { fillEnv, OWN_INVITE_TTL_MS } from '../src/own-setup.ts'
+import { fillEnv } from '../src/own-setup.ts'
 import { createFakeServices } from './helpers/fake-services.ts'
 
 /** Runs once, beside a start, at its first write to the disk. */
@@ -63,7 +63,7 @@ it('offers its own invite only while no Mac has joined, and a new one once that 
   }
   const code = boot().code
   expect(boot().code).toBe(code)
-  now += OWN_INVITE_TTL_MS
+  now += 24 * 3600_000
   const late = boot()
   expect(late.code).not.toBe(code)
   const mac = Buffer.alloc(32, 7).toString('base64url')

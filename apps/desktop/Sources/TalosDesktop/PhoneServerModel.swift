@@ -48,6 +48,11 @@ final class PhoneServerModel: ObservableObject {
   private(set) var moved = false
   var hosts = PhoneHost.offered
 
+  @Published private(set) var mac = MacPhone(state: .checking)
+  @Published private(set) var sharing = false
+  private var checking: Task<Void, Never>?
+  private var pairingHere = false
+
   private var deps = Deps()
   private let defaults: UserDefaults
   private static let hostKey = "phoneServerHost"
@@ -60,6 +65,7 @@ final class PhoneServerModel: ObservableObject {
     if case .agent = stage { return }
     guard ![.moving, .connecting, .code].contains(stage) else { return }
     self.deps = deps
+    sharing = MacPhone.enabled(home: OwnServerPin.home)
     self.deps.pairing?.onEvent = { [weak self] in self?.paired($0) }
     address = defaults.string(forKey: Self.addressKey) ?? ""
     problem = nil
@@ -73,17 +79,50 @@ final class PhoneServerModel: ObservableObject {
     problem = nil
     copied = false
     stage = .steps(host)
-    Task { await loadCode() }
+    pairingHere = false
+    if host == .mac { checkMac() } else { Task { await loadCode() } }
+  }
+
+  func checkMac(_ action: MacPhone.Action = .check) {
+    guard stage == .steps(.mac) else { return }
+    checking?.cancel()
+    let home = OwnServerPin.home
+    mac = MacPhone(state: .checking)
+    checking = Task {
+      let reply = await MacPhone.ask(action, home: home)
+      guard !Task.isCancelled, stage == .steps(.mac) else { return }
+      sharing = MacPhone.enabled(home: home)
+      mac = reply
+      if case .enable(let name) = action, reply.state == .on, reply.name == name,
+        sharing, WebController.shared.onOwnServer {
+        pairingHere = true
+        stage = .code
+        newCode()
+      }
+    }
+  }
+
+  func allowPhone() {
+    guard let name = mac.name, [.ready, .changed, .on].contains(mac.state), WebController.shared.onOwnServer else {
+      mac = MacPhone(state: .failed)
+      return
+    }
+    checkMac(.enable(name))
   }
 
   func back() {
+    checking?.cancel()
     defaults.removeObject(forKey: Self.hostKey)
     problem = nil
     stage = .choose
   }
 
   private func loadCode(fresh: Bool = false) async {
-    code = await deps.code(fresh)
+    guard case .steps(let choice) = stage, choice != .mac else { return }
+    let host = stage
+    let value = await deps.code(fresh)
+    guard stage == host else { return }
+    code = value
     if code == nil { problem = PhoneServerCopy.noCode }
   }
 
@@ -154,6 +193,7 @@ final class PhoneServerModel: ObservableObject {
   }
 
   private func showCode() async {
+    pairingHere = false
     stage = .connecting
     await deps.follow()
     stage = .code
@@ -178,6 +218,7 @@ final class PhoneServerModel: ObservableObject {
 
   /// The page goes away: a code nobody confirmed ends with it, and the page makes a new one when it is opened again.
   func closed() {
+    checking?.cancel()
     guard stage == .code else { return }
     if pair != .connecting { deps.pairing?.cancel() }
     stage = .choose
@@ -187,7 +228,15 @@ final class PhoneServerModel: ObservableObject {
   private func paired(_ e: OnboardingFlow.Event) {
     guard stage == .code else { return }
     switch (e, pair) {
-    case (.pairLink(let l), .starting), (.pairLink(let l), .scan): pair = .scan(link: l)
+    case (.pairLink(let l), .starting), (.pairLink(let l), .scan):
+      if !pairingHere {
+        pair = .scan(link: l)
+      } else if let link = mac.phoneLink(l) {
+        pair = .scan(link: link)
+      } else {
+        deps.pairing?.cancel()
+        pair = .failed(OnboardingCopy.pairFailed)
+      }
     case (.pairExpires(let at), .scan):
       pairExpires = at
       if at == nil { pair = .starting }

@@ -15,7 +15,8 @@ export function HomeScreenButton({ widgetId }: { widgetId: string }) {
       Hold an empty spot on your Home Screen. Tap <b>Edit</b>, then <b>Add Widget</b>.
     </>,
     <>
-      Search for <b>Talos</b> and tap <b>Add Widget</b>. Your list is already in it.
+      Search for <b>Talos</b> and tap <b>Add Widget</b>. Your list is already in it. If it shows another one, hold it,
+      tap <b>Edit Widget</b> and choose yours.
     </>,
   ]
   return (

@@ -19,6 +19,8 @@ export const ownServerPaths = (home: string) => {
     tls: join(dir, 'tls.pem'),
     /** Chosen once: the address is part of the window's sign-in. */
     port: join(dir, 'port'),
+    phone: join(dir, 'phone-allowed'),
+    phoneState: join(dir, 'phone-state'),
     /** The code for the person's own server on the internet, made before that server exists; gone once a join is through. */
     code: join(dir, 'phone-code'),
     /** The devices of this server (this Mac's window), put aside while the Mac works with another one. */
@@ -70,6 +72,19 @@ export function ownServerUrl(home: string): string | undefined {
 /** The server this home works with is its own, which nothing but this Mac reaches. */
 export const onOwnServer = (env: { home: string; relayUrl: string | undefined }): boolean =>
   env.relayUrl !== undefined && env.relayUrl === ownServerUrl(env.home)
+
+// Only the app's phone page, while the running server reports the same port and the name the person approved.
+// The command still works exclusively with the pinned address. The page substitutes the phone address in the QR.
+export function ownPhoneReady(home: string): boolean {
+  const p = ownServerPaths(home)
+  const state = readJsonFile<{ state: string; name: string; port: number }>(p.phoneState)
+  return (
+    state?.state === 'on' &&
+    !!state.name &&
+    state.name === read(p.phone).trim() &&
+    ownServerUrl(home) === `https://127.0.0.1:${state.port}`
+  )
+}
 
 /** An address only a server inside the Mac app has, this port or an earlier one. */
 export const isOwnAddress = (url: string): boolean => /^https:\/\/127\.0\.0\.1:\d+$/.test(url)

@@ -11,6 +11,7 @@ import { turnEndedKey } from '../src/router/update-resend.ts'
 import { ownerStopWake } from '../src/sdk-thread/owner-stop.ts'
 import { SessionControls } from '../src/session/controls.ts'
 import { SDK_STOP_WORDS } from '../src/session/sdk-stop.ts'
+import { WakeMe } from '../src/wake-me/service.ts'
 import { takeWake } from '../src/worker-lifecycle/index.ts'
 
 const homes: string[] = []
@@ -173,13 +174,16 @@ describe('the owner’s stop on an SDK thread', () => {
     expect(wakeOf(t.home, 'work')).toBeNull()
   })
 
-  test('a wake waiting for the plan’s limit goes, and a state that cannot be read still gets the normal Stop', () => {
+  test('a wake waiting for the plan’s limit goes, one the agent set itself too with a line in the thread, and a state that cannot be read still gets the normal Stop', () => {
     const t = setup('live')
     writeFileSync(join(t.home, 'sdk-workers.json'), '{')
     const gone: string[] = []
-    const store = { open: () => [{ id: 'w', note: LIMIT_WAKE_NOTE }] }
-    t.ctx.schedules = { ctx: t.ctx, now: () => NOW, wakeMe: { store, drop: (id: string) => gone.push(id) > 0 } }
+    const own = { id: 'own', note: 'Look again', set_at: NOW }
+    const store = { open: () => [{ id: 'w', note: LIMIT_WAKE_NOTE }, own] }
+    const wakeMe = { store, drop: (id: string) => gone.push(id) > 0, dropOwn: WakeMe.prototype.dropOwn }
+    t.ctx.schedules = { ctx: t.ctx, now: () => NOW, wakeMe }
     expect(t.result(t.run({}))).toMatchObject({ ok: false, code: 'worker_unavailable' })
-    expect(gone).toEqual(['w'])
+    expect(gone).toEqual(['own', 'w'])
+    expect(t.notices).toHaveLength(1)
   })
 })

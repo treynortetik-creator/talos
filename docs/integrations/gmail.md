@@ -13,8 +13,7 @@ New connections no longer use a pasted script. To bring new mail in, add a **Zap
    mail after the first for 7 days.
 
 What the service reads passes through it on the way to your relay. Each service has its own plans and limits; check that
-yours includes the step that sends a web request. For a work account, ask your IT team first; Gmail on a work account has
-[its own setup](gmail_work.md) behind the work switch.
+yours includes the step that sends a web request. For a work account, see [Work mail](gmail_work.md).
 
 To send only mail you pick out, start with the service's trigger for new mail with a label instead. To label mail as it
 arrives, make one Gmail filter: **To** `you+talos@…` (your address with `+talos` before the @) → **Apply the label**

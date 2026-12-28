@@ -127,26 +127,25 @@ struct OnboardingFlowTests {
     #expect(!f.phoneConnected)
   }
 
-  @Test func keepAwakeIsAskedOnceForAnAgentFromACopyAndAgainAfterARestartUntilAnswered() {
+  @Test func restoredSetupFinishesWithoutAnAwakeQuestion() {
     var (f, effects) = OnboardingFlow.resumed(SetupResume(step: .awake, inviteChoice: false, joined: true), configured: true, choseLocalSetup: false, restored: true)
-    #expect(f.step == .awake && f.stepNumber == 3 && effects == [.startAgent])
+    #expect(f.step == .readiness && f.stepNumber == 2 && effects == [.checkReadiness, .startAgent])
     f.apply(.agentUp(hasServer: true, thisMacPinned: true))
-    f.apply(.back)
     #expect(f.step == .broughtBack)
-    f.apply(.broughtBackSeen)
-    #expect(f.apply(.keepAwake(true)) == [.keepAwake(true), .finish])
+    #expect(f.apply(.broughtBackSeen) == [.finish])
+    #expect(f.apply(.keepAwake(true)).isEmpty)
     #expect(f.apply(.keepAwake(false)).isEmpty && f.step == .hello, "a second press changes nothing")
   }
 
-  @Test func aFailedStartAtTheQuestionGoesBackToStartWithTheReason() {
+  @Test func anOlderSetupResumesAtStartAndReportsFailure() {
     let saved = SetupResume(step: .awake, inviteChoice: false, joined: false)
     var f = OnboardingFlow.resumed(saved, configured: true, choseLocalSetup: false).flow
-    #expect(f.apply(.keepAwake(true)).isEmpty && f.step == .awake, "no answer while Talos is still starting")
-    #expect(f.apply(.agentFailed("no")) == [.checkReadiness])
+    #expect(f.apply(.keepAwake(true)).isEmpty && f.step == .readiness, "no answer while Talos is still starting")
+    #expect(f.apply(.agentFailed("no")).isEmpty)
     #expect(f.step == .readiness && f.start == .failed("no"))
     var up = OnboardingFlow.resumed(saved, configured: true, choseLocalSetup: false).flow
     up.apply(.agentUp(hasServer: true, thisMacPinned: true))
-    #expect(up.apply(.keepAwake(true)) == [.keepAwake(true), .finish])
+    #expect(up.apply(.keepAwake(true)).isEmpty && up.apply(.chooseThisMacOnly) == [.finish])
     #expect(OnboardingFlow.answersQuestion(mouseClicks: nil) && !OnboardingFlow.answersQuestion(mouseClicks: 2))
   }
 

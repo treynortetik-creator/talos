@@ -54,15 +54,10 @@ export function useBell(): Bell & { now: number; news: NewsLine[]; fresh: boolea
   const threads = useTalos((s) => s.threads)
   const unread = useTalos((s) => s.unread)
   const news = useMemo(
-    () => buildNews({ threads, unread, messages, config, ...(readUpto ? { readUpto } : {}) }, bell.lines, seen.inbox),
-    [threads, unread, messages, config, readUpto, bell.lines, seen.inbox],
+    () => buildNews({ threads, unread, messages, config, ...(readUpto ? { readUpto } : {}) }, seen.inbox),
+    [threads, unread, messages, config, readUpto, seen.inbox],
   )
-  // a thread with new messages has its line already
-  const notices = useMemo(
-    () => bell.notices.filter((l) => l.kind === 'failed' || !news.some((n) => n.threadId === l.threadId)),
-    [bell.notices, news],
-  )
-  return { ...bell, notices, now, news, fresh: news.length + notices.length > 0 }
+  return { ...bell, now, news, fresh: news.length + bell.notices.length > 0 }
 }
 
 export const waitingWords = (n: number) => `Waiting for you, ${n}`

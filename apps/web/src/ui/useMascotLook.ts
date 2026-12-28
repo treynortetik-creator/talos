@@ -66,7 +66,8 @@ export function useLocalDate() {
 }
 
 type Posture = 'standing' | 'lie_down' | 'sleep_breathe' | 'get_up'
-export function useMascotPose(state: MascotState, moving: boolean) {
+/** `still`: nobody is here to see it, so no new idle move begins. */
+export function useMascotPose(state: MascotState, moving: boolean, still: boolean) {
   const sleeping = state === 'sleeping'
   const [posture, setPosture] = useState<Posture>(sleeping ? 'sleep_breathe' : 'standing')
   const [idle, setIdle] = useState(-1)
@@ -79,10 +80,10 @@ export function useMascotPose(state: MascotState, moving: boolean) {
   else if (!sleeping && posture === 'sleep_breathe') setPosture('get_up')
   const resting = moving && posture === 'standing' && state === 'pleased'
   useEffect(() => {
-    if (!resting) {
-      setIdle(-1)
-      return
-    }
+    if (!resting) setIdle(-1)
+  }, [resting])
+  useEffect(() => {
+    if (!resting || still) return
     let timer: ReturnType<typeof setTimeout>
     function schedule() {
       timer = setTimeout(
@@ -95,7 +96,7 @@ export function useMascotPose(state: MascotState, moving: boolean) {
     }
     schedule()
     return () => clearTimeout(timer)
-  }, [resting])
+  }, [resting, still])
   let pose: Pose = statePose[state]
   if (moving && posture !== 'standing') pose = posture
   else if (resting && idle >= 0) pose = idleVariety[idle] ?? 'idle'

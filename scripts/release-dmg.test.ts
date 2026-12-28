@@ -88,7 +88,7 @@ it('makes a signed image holding Talos, a link to Applications and the picture, 
   expect(layout).toContain('set position of item "Applications" to {320, 640}')
   expect(layout).toContain('set icon size of theOptions to 120')
   const calls = w.calls()
-  expect(calls).toMatch(/hdiutil convert .* -format UDZO /)
+  expect(calls).toMatch(/hdiutil convert .* -format ULMO /)
   expect(calls).toContain(`codesign --force --sign Developer ID Application: Example (ABCDE12345) --timestamp ${w.out}`)
   // the finished image was opened read-only and looked at, after it was signed
   expect(calls.indexOf('-readonly')).toBeGreaterThan(calls.indexOf('codesign --force'))

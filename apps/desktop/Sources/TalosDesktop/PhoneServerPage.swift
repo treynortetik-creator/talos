@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// "Use Talos on your phone", while this Mac has no server a phone can reach: an invite, or a server of the person's own at a host. Setup's
+/// "Use Talos on your phone": an invite, a server at a host, or this Mac over Tailscale. Setup’s
 /// phone step draws it in its own window (`flow`); Settings and the menu in `PhoneServerWindow`.
 struct PhoneServerPage: View {
   @ObservedObject var model: PhoneServerModel
@@ -17,6 +17,7 @@ struct PhoneServerPage: View {
     OBFrame(flow: flow, title: flow == nil ? PhoneServerCopy.windowTitle : OnboardingCopy.windowTitle) {
       switch model.stage {
       case .choose: choose
+      case .steps(.mac): macSteps
       case .steps(let host): steps(host)
       case .agent: working(model.agentLine, PhoneServerCopy.agentKeepOpen)
       case .moving: working(PhoneServerCopy.checking)
@@ -29,6 +30,10 @@ struct PhoneServerPage: View {
         VStack(spacing: 12) {
           setupHeading(PhoneServerCopy.done)
           muted(PhoneServerCopy.doneBody)
+          if model.sharing && !model.moved {
+            muted("For alerts on iPhone, add Talos to your Home Screen. Open it there and allow notifications.", size: 14)
+              .frame(maxWidth: 460)
+          }
         }
       }
     } footer: {
@@ -49,6 +54,10 @@ struct PhoneServerPage: View {
     case .steps:
       Button(OnboardingCopy.back, action: model.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
+      if model.stage == .steps(.mac), model.sharing {
+        PillRealClickButton(title: "Turn off access", width: 155) { model.checkMac(.off) }
+          .accessibilityIdentifier("phone-server-mac-off")
+      }
       Button(leave, action: finish).buttonStyle(PillStyle(kind: .outline))
     case .agent:
       Spacer()
@@ -80,7 +89,7 @@ struct PhoneServerPage: View {
       .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(OB.line, lineWidth: 1))
       HStack(spacing: PhoneChoiceLayout.gap) { ForEach(model.hosts, id: \.self, content: card) }
-      muted(PhoneServerCopy.noOthers, size: 13)
+      muted(PhoneServerCopy.macNote, size: 13)
     }
     .padding(.horizontal, PhoneChoiceLayout.sidePadding)
   }
@@ -104,13 +113,13 @@ struct PhoneServerPage: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(host.name).font(OB.body(PhoneChoiceLayout.titleSize, .semibold))
           Text(host.price).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted)
-          Text(host.minutes).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted)
+          Text(host == .mac && model.sharing ? "Manage access" : host.minutes).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted)
         }
         Spacer()
         Image(systemName: "chevron.right").foregroundStyle(OB.muted).accessibilityHidden(true)
       }
-      .padding(PhoneChoiceLayout.inner)
-      .frame(maxWidth: .infinity)
+      .padding(14)
+      .frame(maxWidth: .infinity, minHeight: 108)
       .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(OB.line, lineWidth: 2))
       .contentShape(RoundedRectangle(cornerRadius: 16))
@@ -120,6 +129,50 @@ struct PhoneServerPage: View {
     .accessibilityLabel("\(host.name). \(host.price). \(host.minutes).")
     .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier("phone-server-\(host.rawValue)")
+  }
+
+  private var macSteps: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      setupHeading("This Mac with Tailscale", size: 26)
+      muted("Keep this Mac awake. Personal use is free for up to 6 people as of Dec 27, 2026.", size: 14)
+      step(1, "Tailscale on this Mac", macDetail) {
+        VStack(alignment: .trailing, spacing: 4) {
+          if model.mac.state == .missing {
+            Link("Mac App Store", destination: URL(string: "https://apps.apple.com/us/app/tailscale/id1475387142")!)
+            Link("tailscale.com", destination: URL(string: "https://tailscale.com/download/mac")!)
+          } else if model.mac.state == .certificates {
+            Link("Open DNS settings", destination: URL(string: "https://login.tailscale.com/admin/dns")!)
+          }
+          if model.mac.state != .checking {
+            Button("Check again") { model.checkMac() }.buttonStyle(LinkStyle())
+          }
+        }
+        .font(OB.body(14, .medium)).foregroundStyle(OB.link)
+      }
+      step(2, "Tailscale on your phone", "Get Tailscale from your app store. Sign in with the same account and turn it on.") { EmptyView() }
+      step(3, model.mac.state == .on ? "Phone access is on" : "Allow phone access",
+        "Everyone on your Tailscale network can reach Talos. Each new device needs your approval.") {
+        if [.ready, .changed, .on].contains(model.mac.state) {
+          PillRealClickButton(title: model.mac.state == .on ? "Show code" : "Turn on access", primary: true, width: 156, action: model.allowPhone)
+            .accessibilityIdentifier("phone-server-mac-on")
+        }
+      }
+      step(4, "Scan the code with your phone", "Compare the four words. You can turn off access here later.") { EmptyView() }
+    }
+    .padding(.horizontal, PhoneChoiceLayout.sidePadding)
+  }
+
+  private var macDetail: String {
+    switch model.mac.state {
+    case .checking: return "Checking this Mac…"
+    case .missing: return "Get Tailscale, open it and sign in."
+    case .login: return "Open Tailscale, sign in and turn it on."
+    case .certificates: return "In the admin console, open DNS. Turn on MagicDNS. Under HTTPS Certificates, choose Enable HTTPS once."
+    case .changed: return "This Mac’s address changed. Turn on access again and scan a new code."
+    case .busy: return "Another app is using this address. Stop sharing it in Tailscale or go back and choose another option."
+    case .failed: return "Talos couldn’t check access. Open Tailscale and check again."
+    case .ready, .on: return "Signed in. If you rename this Mac, come back for a new code."
+    }
   }
 
   private func steps(_ host: PhoneHost) -> some View {

@@ -114,6 +114,13 @@ public final class Supervisor: @unchecked Sendable {
     set { eventLock.withLock { _onEvent = newValue } }
   }
 
+  private var _onStatus: (@Sendable () -> Void)?
+  /// `status` is another one now. Called on the supervisor's queue.
+  public var onStatus: (@Sendable () -> Void)? {
+    get { eventLock.withLock { _onStatus } }
+    set { eventLock.withLock { _onStatus = newValue } }
+  }
+
   public var status: Status { statusLock.withLock { _status } }
 
   public init(
@@ -815,7 +822,11 @@ public final class Supervisor: @unchecked Sendable {
       mainRuntimeChange: options.readsMainRuntime && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
       mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp, mainFellBack: mainRuntime.fellBack,
       launchedAgentDir: launch.flatMap { $0.agentDir.isEmpty ? nil : $0.agentDir })
-    statusLock.withLock { _status = s }
+    let changed = statusLock.withLock {
+      defer { _status = s }
+      return _status != s
+    }
+    if changed { onStatus?() }
   }
 
   /// `~/Library/Logs/Talos/supervisor.log`: event names and ids only, never screen text or content.

@@ -15,8 +15,7 @@ default for a new agent (the root `./install.sh`, the Mac app's Create, Windows 
 
 ## Turn on semantic search
 
-A new agent on a computer with the scheduler gets it by itself after its first answer, not on battery (`.index/.search-later` marks it as
-still to come, `.index/setup.log` says how the last try went). Until then search goes by words, and there is nothing to do. The
+A new agent gets it by itself ten minutes after its first answer, not on battery (`.index/.search-later` marks it as still to come, `.index/setup.log` says how the last try went). Until then search goes by words, and there is nothing to do. The
 commands below set it up at once.
 
 ```bash

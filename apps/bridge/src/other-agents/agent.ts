@@ -48,6 +48,10 @@ export type AgentModel = {
   older: boolean
 }
 
+/** When an agent makes a plan the owner sees, for its instructions. `tool`: what it keeps the plan with. */
+export const planWords = (tool: string): string =>
+  `A job with three or more steps, or longer than a few minutes, starts with your plan, before the first piece of work: write it with \`${tool}\`, in at most eight short steps in everyday words. The owner sees it above the message box and likes to. Mark each step as soon as it is finished, and change the plan when it changes; before you end your turn it must be true. Not for a question or a quick thing.`
+
 export type AgentStart = AgentFound & {
   folder: string
   /** The conversation to go on with; null: a new one. */
@@ -66,6 +70,8 @@ export type AgentStart = AgentFound & {
   say: (text: string) => void
   /** A line of Talos's own for the thread: no answer. */
   tell: (line: string) => void
+  /** The agent's program reported its plan: the whole list as it is now. */
+  plan: (steps: { text: string; done: boolean }[]) => void
   /** The owner's cards, for this start's child alone. */
   asks: AgentAsks
 }

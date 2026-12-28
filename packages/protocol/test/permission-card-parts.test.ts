@@ -22,6 +22,7 @@ import {
   permissionHiddenWarning,
   permissionVisibleText,
 } from '../src/index.ts'
+import { plainSentence } from '../src/plain-call.ts'
 import { permissionRuleProblem } from '../src/thread-folder-settings.ts'
 
 describe('permission asked why', () => {
@@ -248,21 +249,29 @@ describe('permission rule grammar', () => {
   })
 })
 
+const NOW = Date.parse('2026-10-28T15:00:00.000Z')
+const card = (preview: string, description = 'd', tool = 'Bash') =>
+  composePermissionCard({
+    request: { request_id: 'abcde', tool_name: tool, description, input_preview: preview },
+    card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E0',
+    thread_id: 'general',
+    now: NOW,
+    client_version: '2.1.312',
+  })
+
 describe('permission seen in full', () => {
   // Owner's rule (2026-11-05, 23:57): "If I can see what the approval is for, I should be able to approve anything from my phone."
   // A permission card is Allow-able whenever the whole call can be SHOWN: hidden, bidi, wide, non-ASCII and padded text is shown
   // as markers or as it is, never refused for its looks. Since 2026-11-13 a call Claude Code itself cut or hid, one with a
   // redacted part, or one past MAX_SHOWN keeps Allow too, with a note naming what is not shown; a card that is not exactly what
   // the bridge composed still has no Allow.
-  const NOW = Date.parse('2026-10-28T15:00:00.000Z')
-  const card = (preview: string, description = 'd', tool = 'Bash') =>
-    composePermissionCard({
-      request: { request_id: 'abcde', tool_name: tool, description, input_preview: preview },
-      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E0',
-      thread_id: 'general',
-      now: NOW,
-      client_version: '2.1.312',
-    })
+  it('a file card says what the Mac found in the folder', () => {
+    const c = card('{"file_path":"~/Documents/Notes/list.txt","content":"x"}', 'd', 'Write')
+    const place = '“list.txt” in the folder “Notes” in your Documents folder.'
+    expect(plainSentence({ ...c, seen: { finds: [], new_file: true } })).toBe(`Creates ${place}`)
+    expect(plainSentence({ ...c, seen: { finds: [], file_there: true } })).toBe(`Replaces ${place}`)
+    expect(plainSentence(c)).toBe(`Creates ${place} If that file is already there, it is replaced.`)
+  })
 
   describe('seen in full means approvable', () => {
     it('hidden and bidi characters are shown as [U+XXXX] markers in the call, the summary and the title, and Allow stays', () => {
@@ -323,14 +332,6 @@ describe('invisible classes', () => {
   // Unlisted invisible code points are what a padded command hides behind (permission-hook review R1-1): the shared invisible
   // check catches whole classes, not a list, and the app's revealHidden is built from the same source.
   const cp = (n: number) => String.fromCodePoint(n)
-  const card = (command: string) =>
-    composePermissionCard({
-      request: req(command),
-      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E0',
-      thread_id: 'general',
-      now: Date.parse('2026-10-28T15:00:00.000Z'),
-      client_version: '2.1.312',
-    })
   const req = (command: string) => ({
     request_id: 'abcde',
     tool_name: 'Bash',
@@ -348,18 +349,12 @@ describe('invisible classes', () => {
     })
     it('each is shown as a visible marker and the card keeps Allow: the owner sees every character (owner call)', () => {
       for (const n of [0xe0080, 0xe01f0, 0x13430, 0xfffc, 0x3164, 0x2800, 0x115f, 0x1160, 0xffa0]) {
-        const c = card(`git status${cp(n)}; rm -rf ~`)
+        const c = card(req(`git status${cp(n)}; rm -rf ~`).input_preview)
         expect(c.body, n.toString(16)).toContain(`[U+${n.toString(16).toUpperCase()}]`)
         expect(permissionCardAllowsPrimary(c), n.toString(16)).toBe(true)
       }
       // ANSI ESC as the raw character (a Bash command shown as text carries it unescaped)
-      const esc = composePermissionCard({
-        request: { ...req('x'), input_preview: `git status${cp(0x1b)}[2K; rm -rf ~` },
-        card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E0',
-        thread_id: 'general',
-        now: Date.parse('2026-10-28T15:00:00.000Z'),
-        client_version: '2.1.312',
-      })
+      const esc = card(`git status${cp(0x1b)}[2K; rm -rf ~`)
       expect(esc.body).toContain('[U+001B]')
       expect(permissionCardAllowsPrimary(esc)).toBe(true)
       expect(permissionHiddenReasons(req('git status; ls'))).toEqual([])

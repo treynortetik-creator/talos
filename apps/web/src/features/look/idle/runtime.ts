@@ -11,7 +11,7 @@ import { type IdsState, NewIdWatch } from './ids.ts'
 import { isPress, watchOwnerInput } from './input.ts'
 import { createIdleLayer } from './layer.ts'
 import { FramePacer } from './pace.ts'
-import { APPROACH_START_S, landingRect } from './timeline.ts'
+import { APPROACH_START_S, landingRect, STILL_S, TURNS_S } from './timeline.ts'
 
 export interface IdleStore {
   getState(): IdsState & { threads: ReadonlyArray<{ id: string }> }
@@ -140,7 +140,10 @@ export function startIdle(d: IdleDeps): IdleRuntime {
     layer.play(landingRect(vp), vp, frozen)
     const raf = d.raf ?? ((cb) => requestAnimationFrame(cb))
     const cancelRaf = d.cancelRaf ?? ((h) => cancelAnimationFrame(h))
-    const t0 = performance.now()
+    let t0 = performance.now()
+    let until = STILL_S
+    let front = true
+    let stoppedAt: number | null = null
     const pacer = new FramePacer()
     let handle: number | null = null
     let starter: ReturnType<typeof setTimeout> | null = null
@@ -160,22 +163,52 @@ export function startIdle(d: IdleDeps): IdleRuntime {
       const lower = pacer.drawn(cost)
       if (lower) stage.setQuality((typeof devicePixelRatio === 'number' ? devicePixelRatio : 1) * lower.quality)
     }
+    const stop = () => {
+      if (handle !== null) cancelRaf(handle)
+      handle = null
+      stoppedAt = performance.now()
+    }
     const tick = (ts: number) => {
       if (ended) return
+      const t = (ts - t0) / 1000
+      if (t >= until) {
+        draw(until)
+        return stop()
+      }
       handle = raf(tick)
-      if (pacer.shouldDraw(ts)) draw((ts - t0) / 1000)
+      if (pacer.shouldDraw(ts)) draw(t)
     }
+    // the window is not in front: the scene stands where it is, and goes on from there (for another four turns if those were over)
+    const away = () => {
+      front = false
+      if (handle !== null) stop()
+    }
+    const back = () => {
+      front = true
+      if (stoppedAt === null) return
+      const now = performance.now()
+      if ((stoppedAt - t0) / 1000 >= until) until += TURNS_S
+      t0 += now - stoppedAt
+      stoppedAt = null
+      handle = raf(tick)
+    }
+    d.win.addEventListener('blur', away)
+    d.win.addEventListener('focus', back)
     if (frozen) draw(d.frozenAt as number)
     // no frame is drawn while the picture shrinks and fades (the compositor does that): the loop starts when the camera starts to move
     else
       starter = setTimeout(() => {
         starter = null
-        if (!ended) handle = raf(tick)
+        if (ended) return
+        if (front) handle = raf(tick)
+        else stop()
       }, APPROACH_START_S * 1000)
     return {
       end() {
         if (ended) return
         ended = true
+        d.win.removeEventListener('blur', away)
+        d.win.removeEventListener('focus', back)
         if (starter !== null) clearTimeout(starter)
         if (handle !== null) cancelRaf(handle)
         layer.remove()

@@ -168,6 +168,8 @@ export type WorkerPlanRequest = {
    * plan keeps every deny rule, the connector switch and the plugin switches the full plan has: it only drops servers.
    */
   mcpOnlyTalos?: true
+  /** Servers still waiting at the end of a resumed start. */
+  mcpOmit?: readonly string[]
 }
 
 /** Why a start is going to be refused whatever happens (so a doomed start never parks another session to make room). */

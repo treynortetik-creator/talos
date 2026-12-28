@@ -3,7 +3,26 @@
 For a person who runs their own server and does not write code. Railway first, Render next. Checked against both hosts'
 documentation on 2026-12-27; neither template has been deployed from this page yet.
 
-## What a person does
+## This Mac with Tailscale
+
+Choose **Use Talos on your phone** and then **This Mac**. Keep the Mac on and awake.
+As of December 27, 2026, the [Personal plan](https://tailscale.com/pricing?plan=personal) is free for personal use by up to six people, with unlimited personal devices.
+
+1. Get Tailscale from the [Mac App Store](https://apps.apple.com/us/app/tailscale/id1475387142) or [tailscale.com](https://tailscale.com/download/mac). Open it, sign in and turn it on.
+   If Talos asks, open [DNS in the admin console](https://login.tailscale.com/admin/dns). Turn on MagicDNS, then choose **Enable HTTPS** under **HTTPS Certificates**.
+   Do this once. The certificate puts the Mac’s [network name in a public list](https://tailscale.com/docs/how-to/set-up-https-certificates). Press **Check again** in Talos.
+2. Get Tailscale on your phone. Use the same account and turn it on.
+3. On the Mac, press **Turn on access**. Everyone on your Tailscale network can reach the sign-in page. Each new device needs your approval.
+4. Scan the code with your phone’s camera. The first visit can take a minute. Check the four words on both screens. For [iPhone alerts](https://webkit.org/blog/13878/), add Talos to your Home Screen and allow notifications there.
+
+Return to **This Mac** to **Turn off access** or get a new code after a name change. To move to Railway, go back and choose **Railway**.
+The move turns off access through this Mac. Scan a new code and set up alerts again.
+
+The app uses [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) on HTTPS port 8444, outside the [ports Funnel allows](https://tailscale.com/docs/reference/tailscale-cli/funnel).
+It leaves other sites alone. The server starts a temporary connection on this Mac each time it runs, only for the approved name.
+A real phone still needs to confirm setup and alert delivery.
+
+## What a person does at a paid host
 
 1. In Talos on the Mac: choose the host and press **Copy code**.
 2. Press the host's button, sign in, choose the paid plan, paste the code where it asks for `JOIN_CODE`, press **Deploy**.
@@ -40,8 +59,8 @@ The address is public from the first minute, so being first must prove nothing. 
   is in no log.
 - **Without a code** the server makes one, keeps it in `server-keys.json` on its disk and writes the link in its log at each start
   until a Mac has joined. Both can be read only with the owner's login at the host.
-- Either lives 30 days from the first start. After that, a restart makes a new link; a code from the Mac is replaced by a new one from
-  the Mac, pasted into `JOIN_CODE`. A server whose keys were set by hand keeps the old rule: seven days, and `JOIN_CODE_EXPIRES_AT` is required.
+- A code from the Mac lives 30 days from the first start; after that the Mac makes a new one, pasted into `JOIN_CODE`. The link in the
+  log lives one day, since logs are kept and passed on; after that, a restart of the server makes a new link. A server whose keys were set by hand keeps the old rule: seven days, and `JOIN_CODE_EXPIRES_AT` is required.
 
 **The page in the app** gets the code from `talos-app own-server code`, which keeps it until a join worked ("New code" makes another), and runs `talos-app join --own` with
 the pasted address. If the pasted text already holds a code (the link from the log), that one is used.

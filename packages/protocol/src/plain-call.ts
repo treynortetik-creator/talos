@@ -252,10 +252,13 @@ function stepsSaid(card: CardT): string | null {
       return partOfProgram(
         input,
         home,
-        // the Mac has looked: a file is there. Else something may have come there by the time the person answers
         card.seen?.file_there
           ? sentence('Replaces ', pathWords(input.file_path, home))
-          : sentence('Creates ', pathWords(input.file_path, home), '. If that file is already there, it is replaced.'),
+          : sentence(
+              'Creates ',
+              pathWords(input.file_path, home),
+              card.seen?.new_file ? '.' : '. If that file is already there, it is replaced.',
+            ),
       )
     case 'Read':
       return only(input, ['file_path', 'offset', 'limit', 'pages'])

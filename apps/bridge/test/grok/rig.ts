@@ -67,7 +67,7 @@ export async function turns(play: Play, texts: string[], yes = (_: string) => tr
   let next = Promise.withResolvers<void>()
   const q = grok.start({
     ...(await grok.check(env(), home)),
-    ...{ folder: work, savedId, model: () => 'inherit', instructions: '', tell: () => {} },
+    ...{ folder: work, savedId, model: () => 'inherit', instructions: '', tell: () => {}, plan: () => {} },
     talosTools: { command: '/usr/bin/true', args: [], env: { TALOS_APP_WORKER_THREAD: 'trip' } },
     prompt: (async function* () {
       for (const text of texts) {

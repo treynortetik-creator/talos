@@ -32,6 +32,8 @@ import {
   OWNER_STOP_AGENT_TEXT,
   OWNER_STOP_LINE,
   STOPPED_ELSEWHERE_LINE,
+  WAKE_STOPPED_AGENT_TEXT,
+  WAKE_STOPPED_LINE,
 } from '../sdk-thread/owner-stop.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
 import { stopMarkerKind } from '../supervisor/control-file.ts'
@@ -144,14 +146,15 @@ export class SessionControls {
     }
     const sessionAction = f.action === 'stop' || f.action === 'compact'
     if (sessionAction && threadGone(ctx, f.thread_id)) {
-      if (f.action === 'stop') this.holdJob(f.thread_id, Date.parse(f.ts))
+      if (f.action === 'stop') this.holdJob(f.thread_id, f.thread_id, Date.parse(f.ts))
       this.record(f.control_id, { ok: false, code: 'worker_unavailable', text: 'That thread is gone or archived.' })
       finish()
       return
     }
     const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
     // whatever comes of this Stop below (no turn, another turn, Main not there): the job is not carried on
-    if (f.action === 'stop') this.holdJob(leadThreadFor(ctx.config.config, f.thread_id) ?? null, Date.parse(f.ts))
+    if (f.action === 'stop')
+      this.holdJob(leadThreadFor(ctx.config.config, f.thread_id) ?? null, f.thread_id, Date.parse(f.ts))
     const elsewhere = f.action === 'stop' ? this.owedElsewhere(f) : []
     // Stop also means "don't go on after the limit": the waiting wake goes, and Stop then runs its normal way
     const dropped = f.action === 'stop' && this.dropLimitWake(f, sdkLead)
@@ -345,12 +348,32 @@ export class SessionControls {
       })
   }
 
-  /** The owner's Stop: a job the session was at (null: Main's) is not carried on by itself, now or after a restart. `pressed`: when, in ms. */
-  private holdJob(thread: string | null, pressed = this.ctx.clock.now()): void {
+  /**
+   * The owner's Stop: a job the session was at (null: Main's) is not carried on by itself, now or after a restart, and a wake it had set
+   * itself goes too, with one line where Stop was pressed (`at`). Schedules stay. `pressed`: when, in ms.
+   */
+  private holdJob(thread: string | null, at: string, pressed = this.ctx.clock.now()): void {
+    this.dropWakes(thread, at, pressed)
     try {
       stepJobsOf(this.ctx).hold(thread, pressed)
     } catch (e) {
       this.ctx.log.warn('job not held after a stop', { thread, error: (e as Error).message }) // the stop itself stands
+    }
+  }
+
+  private dropWakes(thread: string | null, at: string, pressed: number): void {
+    const { ctx } = this
+    try {
+      const lane = thread === null ? { kind: 'main' as const } : { kind: 'thread' as const, thread }
+      // one set since a Stop that comes late (the Mac was asleep) stays; a minute is left for two clocks that differ
+      if (!ctx.schedules?.wakeMe.dropOwn(lane, pressed + 60_000) || !ctx.config.thread(at)) return
+      postSystemNotice(ctx, WAKE_STOPPED_LINE, {
+        thread: threadRef(ctx, at),
+        silent: true,
+        agentText: WAKE_STOPPED_AGENT_TEXT,
+      }).catch((e) => ctx.log.warn('stopped wake not told', { error: (e as Error).message }))
+    } catch (e) {
+      ctx.log.warn('wakes not dropped after a stop', { thread, error: (e as Error).message }) // the stop itself stands
     }
   }
 
@@ -378,7 +401,7 @@ export class SessionControls {
     const at = ctx.clock.now()
     noteTurnEnded(ctx, thread) // per thread: the update's offer is not made for a turn the owner ended
     ctx.seen.debt?.abandon(thread) // what the thread read and had not answered is the owner's to ask again: no wake, no row (#2058)
-    this.holdJob(target === 'main' ? null : thread)
+    this.holdJob(target === 'main' ? null : thread, thread)
     ctx.log.info('session control: stopped by owner', { thread_id: thread, at: new Date(at).toISOString() })
     if (target === 'main') {
       ctx.seen.noteStop(at)

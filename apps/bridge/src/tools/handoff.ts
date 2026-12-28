@@ -37,7 +37,36 @@ async function handoffToThread(ctx: BridgeContext, sourceId: string, targetId: s
   if (otherAgent(target) !== undefined) return fail('That thread takes no tasks from other threads.')
   if (leadThreadFor(config, sourceId) !== ctx.worker?.thread || (!ctx.worker && ctx.mode !== 'live'))
     return fail('Send from the thread this session answers.')
+  return recordThreadTask(ctx, sourceId, target, text, !ctx.worker)
+}
 
+/** Only at creation, after seeding the new child's file. Keep the proven parent as sender, even on the main bridge. */
+export async function firstChildTask(ctx: BridgeContext, parent: string, id: string, text: string) {
+  const t = ctx.config.thread(id)
+  if (
+    ctx.worker ||
+    ctx.mode !== 'live' ||
+    !t ||
+    t.parent_id !== parent ||
+    otherAgent(t) !== undefined ||
+    threadSessionMode(ctx.config.config, parent) !== 'dedicated' ||
+    threadSessionMode(ctx.config.config, id) !== 'dedicated'
+  )
+    return fail('The new sub-thread is unavailable.')
+  const away = ctx.leads?.unreachable(id)
+  if (away) return fail(away)
+  return recordThreadTask(ctx, parent, t, text, false)
+}
+
+async function recordThreadTask(
+  ctx: BridgeContext,
+  sourceId: string,
+  target: { id: string; name: string },
+  text: string,
+  fromMain: boolean,
+) {
+  const targetId = target.id
+  const config = ctx.config.config
   const verdict = ledgerOf(ctx).record(
     {
       id: `h_${newUlid()}`,
@@ -48,7 +77,7 @@ async function handoffToThread(ctx: BridgeContext, sourceId: string, targetId: s
       at: ctx.clock.now(),
       source: sourceId,
       source_message_id: newId('m'),
-      ...(ctx.worker ? {} : { from_main: true }),
+      ...(fromMain ? { from_main: true } : {}),
     },
     { timezone: config.timezone },
   )

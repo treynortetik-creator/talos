@@ -14,6 +14,11 @@ extension WorkerManager {
     var popup: [NeedsYouPopupItem]
     /// This copy holds `workers.lock`: it runs the thread sessions.
     var active = false
+
+    func shows(sameAs o: Published) -> Bool {
+      popup == o.popup && needsYou == o.needsYou && needsYouSaid == o.needsYouSaid && active == o.active
+        && file.threads.mapValues(\.state) == o.file.threads.mapValues(\.state)
+    }
   }
 
   /// The thread sessions as of the last tick. Never waits for the queue, so no caller (the main thread, the cooperative pool) can
@@ -28,6 +33,10 @@ extension WorkerManager {
     let waiting = rt.compactMapValues { waitingOn($0) }
     let said = waiting.filter { $0.value != WorkerNotice.refusedKind || ownerMessageStuck($0.key) }
     let p = Published(file: fileModel(), needsYou: waiting, needsYouSaid: said, popup: popupItems(), active: lockFd >= 0)
-    publishedLock.withLock { _published = p }
+    let same = publishedLock.withLock {
+      defer { _published = p }
+      return _published?.shows(sameAs: p) == true
+    }
+    if !same { onPublished?() }
   }
 }

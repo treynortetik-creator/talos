@@ -61,7 +61,7 @@ describe('the card tool and its kill button', () => {
       // the error tells the agent what to do instead
       // reply choices first (they work in every mode), AskUserQuestion only second
       expect(text(r), label).toMatch(/choices[\s\S]*AskUserQuestion/)
-      expect(text(r), label).toContain('Kill draft')
+      expect(text(r), label).toContain('No, keep it')
     }
     expect(created(h)).toHaveLength(0)
     expect(h.bridge.ctx.ledger.list('pending')).toHaveLength(0)
@@ -77,6 +77,7 @@ describe('the card tool and its kill button', () => {
       'Stop the deploy',
       'Abort send',
       'No',
+      'No, keep it',
       'Not now',
       'Deny',
       'decline',
@@ -85,6 +86,6 @@ describe('the card tool and its kill button', () => {
       const r = await h.bridge.callTool('card', decision(label))
       expect(r.isError, `${label}: ${text(r)}`).toBeFalsy()
     }
-    expect(created(h).map((c) => c.kill_label)).toHaveLength(10)
+    expect(created(h).map((c) => c.kill_label)).toEqual(expect.arrayContaining(['Cancel draft', 'No, keep it']))
   })
 })

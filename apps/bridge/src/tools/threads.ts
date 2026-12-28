@@ -8,6 +8,7 @@ import {
   projectOf,
   type SearchHitT,
   subThreadsOf,
+  THREAD_TOPIC_MAX,
   wrapExternal,
 } from '@talos-app/protocol'
 import { agentReads, type BridgeContext } from '../context.ts'
@@ -18,7 +19,7 @@ import { noteLinkedRead } from '../trust.ts'
 import { fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
 import { NOT_FOR_WORKERS, OWN_THREAD, type ToolRecord, WORKER_NO_THREAD, WORKER_READS_OWN_THREAD } from './define.ts'
 import { viaMain } from './schedules.ts'
-import { createThreadAs, proposeThreadChange, SETUP_PROPS, slugId } from './thread-setup.ts'
+import { createThreadAs, DETAIL_NOTE_MAX, proposeThreadChange, SETUP_PROPS, slugId } from './thread-setup.ts'
 
 export function slugify(name: string): string {
   const s = name
@@ -83,6 +84,9 @@ export async function runCreateThread(
   }
 }
 
+const startingNote = { type: 'string', maxLength: THREAD_TOPIC_MAX }
+const detailNote = { type: 'string', maxLength: DETAIL_NOTE_MAX }
+
 export const createThread: ToolRecord = {
   name: 'create_thread',
   group: 'core',
@@ -91,7 +95,7 @@ export const createThread: ToolRecord = {
   instructions: 'For a topic the owner will come back to for weeks, not for one task. Use a short noun name.',
   workerInstructions: '`parent_id` set to your own thread opens a sub-thread (a sub-thread cannot).',
   told: ['main'],
-  description: `Create a thread for a topic. A thread id is a lowercase letter, then up to 31 lowercase letters, digits or underscores (^[a-z][a-z0-9_]{0,31}$): no hyphens, no capitals, not "all". Leave id out and it is made from the name. Set it up in the same call: its own session, folder, model, MCP list, instructions, and a parent (a sub-thread). The result says whether it was made (the owner is told what changed and how to undo it) or waits on a card. Name and topic go through at once when the owner asked in the last two hours; its own session, folder, model and MCP list unless "Lock Talos settings" is on or something from outside reached you since they last spoke. Past 20 agent threads it adds a warning. In a thread's own session: \`parent_id\` must be your own thread, and the folder must be inside yours. The card shows in the default thread (yours, in a thread session).`,
+  description: `Create a thread for a topic. Fill in purpose (what it’s for), where (where things are), done (what’s already done), and first_task (what to do first). Use up to ${THREAD_TOPIC_MAX} characters each for purpose and first_task and ${DETAIL_NOTE_MAX} each for where and done. Longer notes are shortened. The new agent gets first_task as its first job. A thread id is a lowercase letter, then up to 31 lowercase letters, digits or underscores (^[a-z][a-z0-9_]{0,31}$): no hyphens, no capitals, not "all". Leave id out and it is made from the name. Set it up in the same call: its own session, folder, model, MCP list, instructions, and a parent (a sub-thread). The result says whether it was made (the owner is told what changed and how to undo it) or waits on a card. Name and topic go through at once when the owner asked in the last two hours; its own session, folder, model and MCP list unless "Lock Talos settings" is on or something from outside reached you since they last spoke. Past 20 agent threads it adds a warning. In a thread's own session: \`parent_id\` must be your own thread, and the folder must be inside yours. The card shows in the default thread (yours, in a thread session).`,
   liveOnly: true,
   inputSchema: {
     type: 'object',
@@ -104,6 +108,10 @@ export const createThread: ToolRecord = {
       },
       icon: { type: 'string' },
       topic: { type: 'string', description: 'One line on what goes in this thread (up to 200 characters).' },
+      purpose: startingNote,
+      where: detailNote,
+      done: detailNote,
+      first_task: startingNote,
       ...SETUP_PROPS,
       reason: { type: 'string', description: 'Why, in one line, shown on the card (up to 280 characters).' },
       thread_id: {

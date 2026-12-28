@@ -1,7 +1,7 @@
 // The popup's contents, the same on a computer and a phone. Every number here comes from `useBell`.
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { useTalos, useTalosClient, useTalosShallow } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
 import { noteOpen } from '../../lib/threadOpens.ts'
 import { cn } from '../../ui/cn.ts'
@@ -14,7 +14,7 @@ import { cardSnoozeEnd, SNOOZE_MS, setSnooze } from '../home/snooze.ts'
 import { backWordsAt, bringRowBack } from '../home/useRowSnooze.ts'
 import { SnoozeUntil } from '../inbox/SnoozeUntil.tsx'
 import { untilWords } from '../inbox/snoozeTimes.ts'
-import { MarkAllRead } from '../threads/MarkAllRead.tsx'
+import { listedUnread, MarkAllRead } from '../threads/MarkAllRead.tsx'
 import { readPoint } from '../threads/readSeq.ts'
 import type { BellLine, SnoozedLine } from './lines.ts'
 import { noteThreadOpened } from './opened.ts'
@@ -27,12 +27,12 @@ export function BellList() {
   const client = useTalosClient()
   const navigate = useNavigate()
   const { lines, notices, snoozed, news, now, fresh } = useBell()
+  const unread = useTalosShallow(listedUnread)
   const ghosts = useBellStore((s) => s.ghosts)
   const cards = useTalos((s) => s.cards)
   const timeZone = useTalos((s) => s.config?.timezone ?? 'UTC')
   const offset = useTalos((s) => s.clockOffset ?? 0)
   const [showSnoozed, setShowSnoozed] = useState(false)
-  const [markFailed, setMarkFailed] = useState(false)
   // the button that replaces the one just used gets the focus: Undo after an action, the line's menu after Undo
   const root = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -149,13 +149,9 @@ export function BellList() {
   drawn.sort((a, b) => order.current.indexOf(a.line.key) - order.current.indexOf(b.line.key))
 
   const markNotices = (ok: boolean) => {
-    setMarkFailed(!ok)
     if (!ok) return
-    for (const l of notices) {
-      if (l.kind === 'failed') markOpened(l.key.slice('card:'.length))
-      else noteThreadOpened(client, l.threadId)
-    }
-    if (news.some((n) => n.threadId === 'inbox')) noteThreadOpened(client, 'inbox')
+    for (const l of notices) markOpened(l.key.slice('card:'.length))
+    if (news.length) noteThreadOpened(client, 'inbox')
   }
 
   const row = (line: BellLine, g?: Ghost, held?: SnoozedLine) => {
@@ -240,7 +236,9 @@ export function BellList() {
         Notifications
       </h2>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
-        {drawn.length === 0 && !fresh ? <p className="m-0 px-3 py-4 text-sm text-text-2">Nothing new.</p> : null}
+        {drawn.length === 0 && !fresh ? (
+          <p className="m-0 px-3 py-4 text-sm text-text-2">Nothing needs your attention.</p>
+        ) : null}
         {drawn.length > 0 ? (
           <section aria-label="Needs you">
             <h3 className={HEAD}>Needs you</h3>
@@ -289,14 +287,9 @@ export function BellList() {
           </div>
         ) : null}
       </div>
-      {fresh ? (
+      {fresh || unread.length > 0 ? (
         <div className="border-t border-line">
-          {markFailed ? (
-            <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2">
-              Not connected, so nothing was marked read.
-            </p>
-          ) : null}
-          <MarkAllRead ids={news.map((n) => n.threadId)} onResult={markNotices} />
+          <MarkAllRead ids={[...unread, ...news.map((n) => n.threadId)]} onResult={markNotices} />
         </div>
       ) : null}
     </div>

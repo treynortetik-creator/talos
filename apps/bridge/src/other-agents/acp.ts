@@ -10,6 +10,7 @@ import type { Readable, Writable } from 'node:stream'
 import { DECLINED_MESSAGE } from '../sdk-thread/permissions.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import type { AgentStop } from '../sdk-thread/stop-reason.ts'
+import { isPlanReminder } from '../step-jobs/reminder.ts'
 import { type AgentModel, AgentNotReady, type AgentReady, AgentSignedOut, type AgentStart } from './agent.ts'
 import { askCard, type Call, shownWhole, TOO_LONG } from './cards.ts'
 import { gate, type Message, messages, obj } from './stream.ts'
@@ -338,6 +339,7 @@ export function startAcp(o: AgentStart, a: AcpAgent): SdkQuery {
       if (t.stopped) return endTurn('interrupted')
       const now = waiting
       waiting = []
+      t.answered = now.length > 0 && now.every((m) => isPlanReminder(m.text)) // Talos's own reminder: nobody waits for an answer
       await prompt(t, now)
     })()
   }

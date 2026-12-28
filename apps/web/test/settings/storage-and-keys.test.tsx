@@ -352,8 +352,8 @@ describe('saved keys', () => {
       const client = await mount()
       const row = (await screen.findByText('Weather key')).closest('li') as HTMLElement
       await userEvent.click(within(row).getByRole('button', { name: 'Replace Weather key' }))
+      fireEvent.change(await screen.findByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       client.secret.restart() // the Mac forgets the one-time field
-      fireEvent.change(screen.getByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       fireEvent.click(armed(screen.getByTestId('secret-save')))
       const note = await screen.findByTestId('saved-keys-note')
       expect(note.textContent).toMatch(/nothing was saved.*old value is unchanged/)
@@ -365,11 +365,11 @@ describe('saved keys', () => {
       const client = await mount()
       const rowEl = (await screen.findByText('Weather key')).closest('li') as HTMLElement
       await userEvent.click(within(rowEl).getByRole('button', { name: 'Replace Weather key' }))
+      fireEvent.change(await screen.findByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       const [only] = await client.secret.list()
       if (!only) throw new Error('no row')
       await client.secret.remove(only) // deleted from another device meanwhile
       client.secret.restart()
-      fireEvent.change(screen.getByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       fireEvent.click(armed(screen.getByTestId('secret-save')))
       const note = await screen.findByTestId('saved-keys-note')
       expect(note.textContent).toMatch(/nothing was saved/i)
@@ -379,8 +379,8 @@ describe('saved keys', () => {
       const client = await mount()
       const row = (await screen.findByText('Weather key')).closest('li') as HTMLElement
       await userEvent.click(within(row).getByRole('button', { name: 'Replace Weather key' }))
+      fireEvent.change(await screen.findByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       client.secret.next('unreadable')
-      fireEvent.change(screen.getByTestId('secret-field'), { target: { value: 'fake-second-value' } })
       fireEvent.click(armed(screen.getByTestId('secret-save')))
       expect((await screen.findByTestId('secret-error')).textContent).toBe("Your entry couldn't be read. Try again.")
       expect(screen.getByTestId('secret-field')).toBeTruthy()

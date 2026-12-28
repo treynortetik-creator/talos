@@ -87,9 +87,21 @@ extension AutoUpdater {
     }
   }
 
+  /// Only a phone request with uninterrupted quiet uses the phone timer for its two looks on each side of prepare.
+  /// Any hold returns the whole attempt to the usual pace.
+  var phoneDrivesUpdate: Bool {
+    guard forced, !graceOver, !forcedThreads.byOwner, !forcedBounced, memoryWait == nil,
+      forcedWait.looked == forcedWait.streak else { return false }
+    switch phase {
+    case .waiting, .final: return true
+    default: return false
+    }
+  }
+
   func phoneLook() {
     takePhoneRequest()
     publishPhone()
+    if phoneDrivesUpdate { tickLocked() }
   }
 
   /// On the updater's queue. Called at every change of the status too, so "updating" is written before the prepare holds the queue.

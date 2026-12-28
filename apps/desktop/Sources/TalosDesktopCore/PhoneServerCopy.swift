@@ -2,17 +2,18 @@ import Foundation
 
 /// Where a person can set up a Talos server of their own, for their phone. The words are the page's (PhoneServerPage.swift).
 public enum PhoneHost: String, CaseIterable, Sendable {
-  case railway, render
+  case railway, render, mac
 
   /// The address of the Talos template at Railway, made in Railway's dashboard (docs/server-templates.md). Empty: at Railway only the agent sets it up.
   public static let railwayTemplate = ""
 
-  /// The hosts with a way to a server: a page with a button, or the agent.
-  public static var offered: [PhoneHost] { allCases.filter { $0.page != nil || $0 == .railway } }
+  /// The hosts with a way to a server: a page, the agent, or the server in this app.
+  public static var offered: [PhoneHost] { allCases }
 
   /// What the button of step 2 opens.
   public var page: URL? {
     switch self {
+    case .mac: return nil
     case .railway: return Self.railwayTemplate.isEmpty ? nil : URL(string: Self.railwayTemplate)
     case .render: return URL(string: "https://render.com/deploy?repo=https://github.com/treynortetik-creator/talos")
     }
@@ -20,18 +21,21 @@ public enum PhoneHost: String, CaseIterable, Sendable {
 
   public var name: String {
     switch self {
+    case .mac: return "This Mac"
     case .railway: return "Railway"
     case .render: return "Render"
     }
   }
   public var price: String {
     switch self {
+    case .mac: return "Free personal plan"
     case .railway: return "About $5 a month"
     case .render: return "About $8 a month"
     }
   }
   public var minutes: String {
     switch self {
+    case .mac: return "With Tailscale"
     case .railway: return "About 8 minutes"
     case .render: return "About 10 minutes"
     }
@@ -39,12 +43,14 @@ public enum PhoneHost: String, CaseIterable, Sendable {
   /// What to choose on the host's page. JOIN_CODE is what the field is called there.
   public var choose: String {
     switch self {
+    case .mac: return ""
     case .railway: return "Sign in and pick the Hobby plan. Paste the code where it says JOIN_CODE, then press the button below it."
     case .render: return "Sign in and add a card. Type any name, paste the code where it says JOIN_CODE, then press the button at the bottom."
     }
   }
   public var addressEnd: String {
     switch self {
+    case .mac: return ""
     case .railway: return "up.railway.app"
     case .render: return "onrender.com"
     }
@@ -55,10 +61,10 @@ public enum PhoneServerCopy {
   public static let windowTitle = "Your phone"
   public static let title = "Use Talos on your phone"
   public static let button = "Use Talos on your phone\u{2026}"
-  public static let intro = "Your phone reaches this Mac through a small server on the internet. It takes a few minutes to set up."
+  public static let intro = "Choose where to run Talos. If you switch later, you’ll need to connect your phone again."
   public static let invite = "Got an invite?"
   public static let pasteInvite = "Paste it"
-  public static let noOthers = "Vercel and Netlify can\u{2019}t run it: Talos\u{2019}s server has to run all the time and keep its data on a disk."
+  public static let macNote = "If you use this Mac, keep it on and awake. Setup takes about 10 minutes."
   public static let notNow = "Not now"
 
   public static func stepsTitle(_ h: PhoneHost) -> String { "Your server at \(h.name)" }

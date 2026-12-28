@@ -18,6 +18,10 @@ final class ClaudeDownloadWatch {
   private var told: ClaudeLoad?
   private var loaded = false
   private var again = false
+  /// The small file did not turn out right in this run, and the installer loads the big one (355 MB) instead.
+  private(set) var fellBack = false
+  private var sawSmall = false
+  private var bigAlone: Int?
   private var meter = ClaudeLoad.Meter()
 
   init(home: String, size: @escaping (String) -> Int?, tell: @escaping (ClaudeLoad) -> Void) {
@@ -53,6 +57,7 @@ final class ClaudeDownloadWatch {
   func startsOver() {
     again = files(since: nil).contains { $0.bytes > 0 }
     (last, loaded, meter, grewAt, began) = (nil, false, .init(), Date(), Date())
+    (fellBack, sawSmall, bigAlone) = (false, false, nil)
   }
 
   /// One look, about once a second.
@@ -60,6 +65,11 @@ final class ClaudeDownloadWatch {
     let fresh = files(since: began)
     // the small file first: while it is there, the big one beside it is only what comes out of it
     guard let f = fresh.first(where: { $0.name.hasSuffix(".zst") }) ?? fresh.first else { return }
+    // the small file goes only after the big one was unpacked from it and checked: a big one that still grows then is a download
+    if f.name.hasSuffix(".zst") { (sawSmall, bigAlone) = (true, nil) } else if sawSmall {
+      if let had = bigAlone, f.bytes > had { fellBack = true }
+      bigAlone = f.bytes
+    }
     if f == last {
       // nothing arrives: the time that was left is not true any more
       if var t = told, t.left != nil, Date().timeIntervalSince(grewAt) > 10 { t.left = nil; say(t) }

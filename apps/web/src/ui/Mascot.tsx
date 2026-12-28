@@ -5,6 +5,7 @@
 //
 // Motion rules: `prefers-reduced-motion: reduce` always shows the still; only ONE mascot on the page plays at a time
 // (the largest visible one wins, ties go to the newest); a mascot that is offscreen or in a hidden tab shows its still.
+// While nobody is at Talos (inUse.ts) the clip is paused where it is, and goes on from there.
 // The state is always also given in words (`role="img"` + label, or `decorative` when the words are already next to it).
 // No clip is put on the page before the page's load event: a <video> holds that event until its media is ready, which on a
 // slow connection or a slow media stack held a whole page's load for seconds. Until then (and whenever it may not play) the
@@ -13,6 +14,7 @@ import { type CSSProperties, useEffect, useRef, useState, useSyncExternalStore }
 import { PHONE_QUERY, useMediaQuery } from '../features/settings/useMedia.ts'
 import { detectShell } from '../lib/native/detect.ts'
 import { cn } from './cn.ts'
+import { useInUse } from './inUse.ts'
 import { gazeSheets, type MascotState, pickClip, statePose } from './mascotClips.ts'
 import { useMascotGaze } from './useMascotGaze.ts'
 import { useLocalDate, useMascotPose, useSeasonalActive } from './useMascotLook.ts'
@@ -167,14 +169,21 @@ export function Mascot({
   const wants = !hidden && animate && !reduced && (statePose[state] === 'idle' || failed !== state)
   const loaded = usePageLoaded()
   const turn = useClipTurn(size, wants, root) && loaded
-  const { pose, ended } = useMascotPose(state, turn)
+  const still = !useInUse()
+  const { pose, ended } = useMascotPose(state, turn, still)
   const seasonalOn = useSeasonalActive()
   const clip = pickClip(pose, useLocalDate(), seasonal && seasonalOn)
   // The head follows the cursor only over a clip whose head a gaze sheet draws: the plain idle, and the Christmas idle with its hat.
   const sheet = gazeSheets.get(clip.name)
   const frame = useMascotGaze(root, turn && sheet !== undefined)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a clip put on the page while nobody is here waits too
+  useEffect(() => {
+    const video = root.current?.querySelector('video')
+    if (still) video?.pause()
+    else if (video?.paused && !video.ended) video.play()?.catch(() => {}) // refused: it stays the picture it is
+  }, [still, clip.name, turn, frame === null])
   if (hidden) return null
-  const still = `${BASE}-${clip.asset}.png`
+  const poster = `${BASE}-${clip.asset}.png`
   const style: CSSProperties & Record<string, string | number> = { width: size, height: size }
   if (state === 'speaking' && level !== undefined) style['--mascot-level'] = Math.max(0, Math.min(1, level))
   const a11y = decorative
@@ -202,7 +211,7 @@ export function Mascot({
       ) : turn && failed !== state ? (
         <video
           key={clip.name}
-          poster={still}
+          poster={poster}
           width={size}
           height={size}
           autoPlay
@@ -217,7 +226,7 @@ export function Mascot({
           <source src={source.src} type={source.type} onError={() => setFailed(state)} />
         </video>
       ) : (
-        <img src={still} alt="" width={size} height={size} draggable={false} />
+        <img src={poster} alt="" width={size} height={size} draggable={false} />
       )}
       {clip.accessory && <img src={`/brand/mascot/${clip.accessory}.svg`} alt="" draggable={false} />}
     </span>

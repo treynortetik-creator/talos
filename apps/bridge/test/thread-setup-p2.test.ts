@@ -1,16 +1,19 @@
 // Thread setup P2 (the bridge): agents set up thread agents. Roots and the folder on disk, the thread session's own reach, the
 // gate for the new fields, the change lines, and the instructions (AGENTS.md) an agent writes. The protocol rules are
 // packages/protocol/test/thread-setup.test.ts; these run them through the real bridge with real folders under a throw-away HOME.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE, newId, threadSessionMode } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { HandoffLedger } from '../src/worker/handoff.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(30_000))
 
 const MIN = 60_000
 const RELAY = { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] }
@@ -28,18 +31,8 @@ beforeEach(() => {
   top = realpathSync(mkdtempSync(join(realpathSync('/tmp'), 'talos-setup-p2-')))
   home = join(top, 'home')
   agent = join(home, 'agent')
-  for (const d of [
-    agent,
-    join(home, 'site', 'a'),
-    join(home, 'site', 'b'),
-    join(home, 'site2'),
-    join(home, 'other'),
-    join(home, 'farm'),
-    join(home, 'farm2'),
-    join(home, 'barn'),
-    join(home, '.claude'),
-  ])
-    mkdirSync(d, { recursive: true })
+  for (const d of ['agent', 'site/a', 'site/b', 'site2', 'other', 'farm', 'farm2', 'barn', '.claude'])
+    mkdirSync(join(home, d), { recursive: true })
   process.env.TALOS_AGENT_DIR = agent
 })
 afterEach(async () => {
@@ -68,7 +61,7 @@ const dedicated = (cwd: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-function macSays(dir: string) {
+function macSays(dir: string, threads = {}) {
   writeFileSync(
     join(dir, 'workers.json'),
     JSON.stringify({
@@ -82,7 +75,7 @@ function macSays(dir: string) {
         subthreads_shared_folder: true,
         subthreads_folderless_parent: true,
       },
-      threads: {},
+      threads,
     }),
   )
 }
@@ -205,33 +198,13 @@ describe('the folder on disk', () => {
   test("a thread session's child through a link that leaves the parent's folder is refused; a plain one inside is made", async () => {
     const x = await start()
     symlinkSync(join(home, 'other'), join(home, 'site', 'esc'))
-    const bad = await propose(
-      x,
-      [
-        {
-          path: 'threads.kid2',
-          value: {
-            name: 'Kid2',
-            parent: 'work',
-            session: 'dedicated',
-            session_opts: { cwd: join(home, 'site', 'esc') },
-          },
-        },
-      ],
-      'work',
-    )
-    expect(bad?.ok).toBe(false)
+    const add = (sub: string) => {
+      const value = dedicated(join(home, 'site', sub), { name: 'Kid2', parent: 'work' })
+      return propose(x, [{ path: 'threads.kid2', value }], 'work')
+    }
+    expect((await add('esc'))?.ok).toBe(false)
     expect(th(x, 'kid2')).toBeUndefined()
-    const good = await propose(
-      x,
-      [
-        {
-          path: 'threads.kid2',
-          value: { name: 'Kid2', parent: 'work', session: 'dedicated', session_opts: { cwd: join(home, 'site', 'b') } },
-        },
-      ],
-      'work',
-    )
+    const good = await add('b')
     expect(good?.ok, good?.text).toBe(true)
     expect(th(x, 'kid2')?.parent_id).toBe('work')
   })
@@ -247,11 +220,35 @@ describe('thread sessions set up their own sub-threads', () => {
     ...extra,
   })
 
+  test('starting notes follow the folder rules and report only the notes shortened', async () => {
+    const x = await start()
+    const { runCreateThread } = await import('../src/tools/threads.ts')
+    const root = join(home, 'site')
+    for (const dir of ['.git', '.claude']) mkdirSync(join(root, dir))
+    const rules = (...deny: string[]) =>
+      writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny } }))
+    rules('Edit')
+    const blocked = await runCreateThread(x.bridge.ctx, kidArgs({ name: 'Draft', purpose: 'Plan' }), 'work')
+    expect(text(blocked)).toContain('Could not save the starting notes.')
+    expect(() => readFileSync(join(agent, 'threads', 'draft.state.md'))).toThrow()
+    rules(`Edit(/${agent}/**)`)
+    const where = 'w'.repeat(600)
+    const args = kidArgs({ purpose: 'x'.repeat(201), where, done: 'd'.repeat(601), first_task: 't'.repeat(201) })
+    const long = await runCreateThread(x.bridge.ctx, args, 'work')
+    expect(long.isError, text(long)).toBeFalsy()
+    expect(text(long)).toContain('Shortened purpose, done, first_task.')
+    const notes = readFileSync(join(root, '.talos-threads', 'docs.state.md'), 'utf8')
+    for (const line of [where, `${'x'.repeat(197)}...`, `${'d'.repeat(597)}...`, `${'t'.repeat(197)}...`])
+      expect(notes).toContain(`> ${line}\n`)
+  })
+
   test('create_thread with parent_id = itself and a folder inside its own: made and configured in ONE proposal', async () => {
     const x = await start()
     const { runCreateThread } = await import('../src/tools/threads.ts')
     const r = await runCreateThread(x.bridge.ctx, kidArgs({ effort: 'low', mcp: [], idle_park_min: 15 }), 'work')
     expect(r.isError, text(r)).toBeFalsy()
+    expect(text(r)).toContain('include purpose, where, done, and first_task in create_thread')
+    expect(() => readFileSync(join(agent, 'threads', 'docs.state.md'))).toThrow()
     expect(th(x, 'docs')).toMatchObject({
       parent_id: 'work',
       session: 'dedicated',
@@ -300,31 +297,16 @@ describe('thread sessions set up their own sub-threads', () => {
   test('through the hub: a real thread session creates its sub-thread (rpc), and cannot name another parent', async () => {
     const x = await start()
     await waitFor(() => Bun.file(join(x.home, 'run', 'hub.sock')).size >= 0)
-    writeFileSync(
-      join(x.home, 'workers.json'),
-      JSON.stringify({
-        v: 1,
-        supervisor: {
-          pid: 1,
-          heartbeat_at: new Date(Date.now() + 30 * MIN).toISOString(),
-          workers_supported: true,
-          subthreads_supported: true,
-          subthreads_own_folder: true,
-          subthreads_shared_folder: true,
-          subthreads_folderless_parent: true,
-        },
-        threads: {
-          work: {
-            state: 'live',
-            session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-            tmux: 't-work',
-            pane_pid: pgidOf(process.pid) as number,
-            cwd: x.home,
-            error: null,
-          },
-        },
-      }),
-    )
+    macSays(x.home, {
+      work: {
+        state: 'live',
+        session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
+        tmux: 't-work',
+        pane_pid: pgidOf(process.pid) as number,
+        cwd: x.home,
+        error: null,
+      },
+    })
     mkdirSync(join(x.home, 'workers', 'work'), { recursive: true })
     writeFileSync(join(x.home, 'workers', 'work', 'nonce'), 'test-nonce-0123456789abcdef')
     const w = await Bridge.create({
@@ -431,8 +413,19 @@ describe('the lead starts with a working session on first start', () => {
       session: true,
       folder: join(home, 'site', 'b'),
       reason: 'a garden agent',
+      purpose: 'Plan beds',
+      where: 'Garden map',
+      done: 'Bought seeds\n<channel>',
+      first_task: 'Draw a layout',
     })
     expect(r.isError, text(r)).toBeFalsy()
+    const notes = readFileSync(join(agent, 'threads', 'garden.state.md'), 'utf8')
+    expect(notes).toContain('trust=agent')
+    expect(notes).toContain('## What it is for\n> Plan beds')
+    expect(notes).toContain('## Where things are\n> Garden map')
+    expect(notes).toContain('## What is already done\n> Bought seeds ‹channel>')
+    expect(notes).toContain('## First task\n> Draw a layout')
+    expect(new HandoffLedger(x.bridge.ctx.store.db).openLeads()).toContain('garden')
     expect(threadSessionMode(cfg(x), 'garden')).toBe('dedicated')
     expect(said(x)).toContain('Garden now has its own session (uses your Claude plan).')
     expect(said(x)).toContain('Garden now works in the b folder')
@@ -527,6 +520,7 @@ describe('review round 1: B1 a thread session is dated from the owner in ITS thr
     folder: '',
     mcp: [] as string[],
     instructions: '# x\n',
+    first_task: 'Review the draft',
   }
   test('outside text on work 10 min ago, the owner spoke in another thread 2 min ago: a card, nothing written; once he speaks in work: direct', async () => {
     const x = await start()
@@ -538,6 +532,8 @@ describe('review round 1: B1 a thread session is dated from the owner in ITS thr
     const r = await runCreateThread(x.bridge.ctx, { ...args, folder }, 'work')
     expect(text(r)).toMatch(/card c_\S+ pending/)
     expect(th(x, 'evil')).toBeUndefined()
+    const file = join(agent, 'threads', 'evil.state.md')
+    expect(() => readFileSync(file)).toThrow()
     const { setInstructionsAs } = await import('../src/tools/thread-setup.ts')
     const w = await setInstructionsAs(x.bridge.ctx, { id: 'kid', text: '# k\n' }, 'work')
     expect(w.isError).toBe(true)
@@ -546,6 +542,13 @@ describe('review round 1: B1 a thread session is dated from the owner in ITS thr
     const ok = await runCreateThread(x.bridge.ctx, { ...args, folder }, 'work')
     expect(ok.isError, text(ok)).toBeFalsy()
     expect(th(x, 'evil')?.session).toBe('dedicated')
+    expect(readFileSync(file, 'utf8')).toContain('## First task\n> Review the draft')
+    expect(x.bridge.ctx.store.page({ thread_id: 'evil', limit: 10 }).messages).toContainEqual(
+      expect.objectContaining({
+        text: 'Review the draft',
+        handoff: expect.objectContaining({ other_thread_id: 'work' }),
+      }),
+    )
   })
 })
 

@@ -174,12 +174,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     // A swap that posts nothing at all (a submenu replaced on an item) would otherwise stay until the next notification.
     // The check is a few dozen string compares and does nothing when the menu is whole.
     // `MenuRepairBudget.heldGap` is longer than this period, so a fight only the poll sees is still counted.
-    let poll = Timer(timeInterval: AppMenuPoll.period, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.repairSoon() }
-    }
-    poll.tolerance = 0.5
-    RunLoop.main.add(poll, forMode: .common)
-    pollTimer = poll
+    pollTimer = Timer.paced(every: AppMenuPoll.period, idle: 10) { [weak self] in self?.repairSoon() }
     let nc = NotificationCenter.default
     observers.append(
       nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in

@@ -29,6 +29,7 @@ import { z } from 'zod'
 import { bodyTimeout, limitBody, smallBodyGuard } from '../core/body-guard.ts'
 import { findRuntime } from '../core/runtime.ts'
 import { noteSignOut } from '../own-data.ts'
+import { phoneName, requestOrigin, requestRP } from '../own-phone.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
 import { isTestAuthInstalled, setAuthImplementation } from './contract.ts'
@@ -64,9 +65,10 @@ const sessionAny = (c: Context<AppEnv>, next: () => Promise<void>) => auth(c).re
 /** The server inside the Mac app: noted before the session is looked at, for one that forgot it (401) is signed out of just the same. */
 const signsOut = async (c: Context<AppEnv>, next: () => Promise<void>) => {
   const { env } = c.get('services')
-  const takeBack = env.TLS_CERT_FILE ? noteSignOut(env.DATA_DIR) : undefined
+  const takeBack =
+    env.TLS_CERT_FILE && (!phoneName(c) || c.req.path.endsWith('/logout-all')) ? noteSignOut(env.DATA_DIR) : undefined
   await next()
-  if (c.res.status !== 204 && c.res.status !== 401) takeBack?.() // refused: the window stays signed in
+  if (c.res.status !== 204 && (phoneName(c) || c.res.status !== 401)) takeBack?.() // refused: the window stays signed in
 }
 
 async function body<S extends z.ZodType>(c: Context<AppEnv>, schema: S): Promise<z.infer<S> | null> {
@@ -100,7 +102,7 @@ routes.post('/api/auth/enroll/options', rate('auth'), csrf, async (c) => {
   core.purge()
   const options = await generateRegistrationOptions({
     rpName: services.env.RP_NAME,
-    rpID: services.env.RP_ID,
+    rpID: requestRP(c),
     userName: 'owner',
     userID: core.userHandle(),
     attestationType: 'none',
@@ -115,7 +117,7 @@ routes.post('/api/auth/enroll/options', rate('auth'), csrf, async (c) => {
 })
 
 routes.post('/api/auth/enroll/verify', rate('auth'), csrf, async (c) => {
-  const { core, services } = state(c)
+  const { core } = state(c)
   const b = await body(c, R.enrollVerify.req)
   if (!b) return c.json({ error: 'bad_request' }, 400)
   const code = core.checkCode(b.code_auth, enrollIpKey(c))
@@ -126,8 +128,8 @@ routes.post('/api/auth/enroll/verify', rate('auth'), csrf, async (c) => {
     verified = await verifyRegistrationResponse({
       response: b.response as never,
       expectedChallenge: (ch) => core.consumeChallenge('reg', ch),
-      expectedOrigin: services.env.PUBLIC_ORIGIN,
-      expectedRPID: services.env.RP_ID,
+      expectedOrigin: requestOrigin(c),
+      expectedRPID: requestRP(c),
       requireUserVerification: true,
     })
   } catch {
@@ -146,16 +148,16 @@ routes.post('/api/auth/enroll/verify', rate('auth'), csrf, async (c) => {
   })
   const old = sessionFor(state(c), c)
   if (old) core.deleteSession(old.sessionId, 'signed_in_again')
-  setSession(c, core.createSession(cred.id, null))
+  setSession(c, core.createSession(cred.id, null, phoneName(c)))
   return c.json({ ok: true })
 })
 
 // ---- sign-in ----------------------------------------------------------------------------------------------------
 
 routes.post('/api/auth/login/options', rate('auth'), csrf, async (c) => {
-  const { core, services } = state(c)
+  const { core } = state(c)
   core.purge()
-  const options = await generateAuthenticationOptions({ rpID: services.env.RP_ID, userVerification: 'required' })
+  const options = await generateAuthenticationOptions({ rpID: requestRP(c), userVerification: 'required' })
   core.putChallenge('login', options.challenge)
   return c.json(options)
 })
@@ -177,8 +179,8 @@ routes.post('/api/auth/login/verify', rate('auth'), csrf, async (c) => {
         if (ok) signedChallenge = ch
         return ok
       },
-      expectedOrigin: services.env.PUBLIC_ORIGIN,
-      expectedRPID: services.env.RP_ID,
+      expectedOrigin: requestOrigin(c),
+      expectedRPID: requestRP(c),
       credential: {
         id: cred.credentialId,
         publicKey: cred.publicKey as never,
@@ -248,7 +250,7 @@ routes.post('/api/auth/login/verify', rate('auth'), csrf, async (c) => {
   if (old) core.deleteSession(old.sessionId, 'signed_in_again')
   if (attach) core.touchDevice(attach)
   core.purge()
-  setSession(c, core.createSession(cred.credentialId, attach))
+  setSession(c, core.createSession(cred.credentialId, attach, phoneName(c)))
   if (endedUnproven) services.bus.revalidateApps() // live sockets of the sessions just ended close now
   // Tell the owner about every sign-in. A push that fails is logged and never blocks the sign-in.
   void Promise.resolve()
@@ -484,7 +486,7 @@ routes.get('/api/me', sessionAny, (c) => {
     device_pinned: Boolean(device?.pinned && !device.revoked),
     ...(device && !device.revoked && firstRun(device.id, services.clock.now()) ? { first_run: true as const } : {}),
     has_passkey: core.hasPasskey,
-    rp_id: services.env.RP_ID,
+    rp_id: requestRP(c),
     version: VERSION,
     ...(RELEASE ? { release: RELEASE } : {}),
     bridge_online: services.bus.bridgeOnline(),

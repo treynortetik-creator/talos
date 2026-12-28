@@ -317,6 +317,8 @@ public final class WorkerManager: @unchecked Sendable {
   /// The narrowing mode the main session, as it was launched, runs in (`MainNarrowed`, WorkerMainNarrowed.swift); nil = none, or not known here.
   public var mainRunsNarrowed: (@Sendable () -> String?)?
   public var onEvent: (@Sendable (Event) -> Void)?
+  /// What a person is shown of the thread sessions is another one now: a popup, a wait, a session's state. Called on the workers' queue.
+  public var onPublished: (@Sendable () -> Void)?
   /// Posts one plain line into a thread through the bridge (`talos-app post <thread> <text>`). Blocking; called off the worker
   /// queue. `talos-app post` takes no message key, so a timeout (`unknown`) is never retried: it may have been sent. nil = this build can't post (the notice then shows only in the Mac app).
   public var postNotice: (@Sendable (_ thread: String, _ text: String) -> PostOutcome)?

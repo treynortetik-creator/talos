@@ -1,7 +1,11 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.35-cli
+## 1.2.1-cli to 1.2.36-cli
 
+- 1.2.36-cli: a new agent no longer waits for semantic search (about 230 MB) and the reranker model (571 MB) when the scheduler could not be added during setup, or is not Talos's own. `install.sh --memory-search-later` now leaves both for later there too; before, it downloaded both on the spot.
+- 1.2.36-cli: a scheduler that belongs to nobody (no record of Talos's, no job, nothing that starts it), as an uninstall leaves it, no longer counts as the owner's own: `install.sh` renames its `config.json` to `config.json.old-<time>` and makes a new one.
+- 1.2.36-cli: `scripts/memory/refresh-index.sh`, run as the daily job, leaves the search of an agent that is less than an hour old for later: the Talos app sets it up ten minutes after the first answer.
+- 1.2.36-cli: the `talos-using` skill says the no on a card in plain words, and that a card is not made before something the Talos app asks about itself.
 - 1.2.35-cli: `BOOTSTRAP.md` and the `talos-interview` skill know that a Mac without an invite has the whole app: cards, threads and the project screen work there, and the way to a phone is the page "Use Talos on your phone". `uninstall.sh` also stops the Talos server inside the Mac app. The version is raised so an install that sealed 1.2.34-cli takes it.
 - 1.2.34-cli: `.claude/rules/talos-defaults.md` says that a job with three or more steps starts with a plan the owner sees (`job_steps` of the Talos app).
 - 1.2.34-cli: the `talos-interview` skill posts nothing after "Start a project": the app opens the form for it. The version is raised so an install that sealed 1.2.33-cli takes it.

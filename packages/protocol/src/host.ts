@@ -6,15 +6,14 @@ export const HOST_MAC_FEATURE = 'host/mac'
 export const HOST_WINDOWS_FEATURE = 'host/windows'
 export const HOST_LINUX_FEATURE = 'host/linux'
 
-/** Where a phone comes up on a Mac whose Talos server is the one inside the Mac app: nothing but that Mac reaches it. */
-export const PHONE_NEEDS_SERVER =
-  'For your phone, Talos needs a server on the internet. You can set one up in about 10 minutes, or paste an invite.'
+/** Where a phone comes up on a Mac whose Talos server is the one inside the Mac app: the phone page also manages Tailscale. */
+export const PHONE_NEEDS_SERVER = 'Use this Mac with Tailscale, choose a paid server, or paste an invite.'
 /** The Settings page with the button of the same name, which opens the steps (PhoneServerPage.swift). */
 export const PHONE_SERVER_BUTTON = 'Use Talos on your phone'
 export const PHONE_SERVER_PAGE = '/settings/mac-accounts'
 /** Told to the agent beside the two above. The press is the person's (own-server-railway.ts): the server costs money. */
 export const PHONE_SERVER_OFFER =
-  'Offer to do it for them: there, under Railway, they press "Let your agent do it". It costs about $5 a month at Railway, and they sign in and pick the plan themselves. You can\'t press it, and never ask for a password, a token or a card.'
+  'For free personal use, offer This Mac with Tailscale. The Mac must stay awake. For a paid server, offer to do it for them: there, under Railway, they press "Let your agent do it". It costs about $5 a month at Railway, and they sign in and pick the plan themselves. You can\'t press it, and never ask for a password, a token or a card.'
 
 export type Host = 'mac' | 'windows' | 'linux'
 

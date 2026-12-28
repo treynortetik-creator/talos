@@ -1,5 +1,6 @@
 // "Mark all read", at the foot of the bell's list.
 import type { ThreadT } from '@talos-app/protocol'
+import { useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { readUpTo } from './readSeq.ts'
 import { hasRow } from './useThreads.ts'
@@ -16,24 +17,32 @@ export function listedUnread(s: {
     .map(([id]) => id)
 }
 
-/** Every thread listed under "New" is read up to the newest frame this device has seen; one `thread.read` each. It never answers a card. */
+/** Mark each thread up to its newest message on this device. Pending cards stay open. */
 export function MarkAllRead({ ids, onResult }: { ids: readonly string[]; onResult: (ok: boolean) => void }) {
   const client = useTalosClient()
+  const [failed, setFailed] = useState(false)
   return (
-    <button
-      type="button"
-      data-testid="mark-all-read"
-      aria-label="Mark all read"
-      onClick={() => {
-        const st = client.store.getState()
-        // Nothing is cleared that the relay did not get: offline, every badge stays and the bell says why.
-        let ok = true
-        for (const id of ids) if (!client.markThreadRead(id, readUpTo(st, id), { needConnection: true })) ok = false
-        onResult(ok)
-      }}
-      className="min-h-11 w-full text-sm font-semibold hover:bg-surface-2"
-    >
-      Mark all read
-    </button>
+    <>
+      {failed && (
+        <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2">
+          Not connected, so nothing was marked read.
+        </p>
+      )}
+      <button
+        type="button"
+        data-testid="mark-all-read"
+        aria-label="Mark all read"
+        onClick={() => {
+          const st = client.store.getState()
+          let ok = true
+          for (const id of ids) if (!client.markThreadRead(id, readUpTo(st, id), { needConnection: true })) ok = false
+          setFailed(!ok)
+          onResult(ok)
+        }}
+        className="min-h-11 w-full text-sm font-semibold hover:bg-surface-2"
+      >
+        Mark all read
+      </button>
+    </>
   )
 }

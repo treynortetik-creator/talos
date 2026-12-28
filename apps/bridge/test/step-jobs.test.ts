@@ -6,6 +6,17 @@ import { stepJobsOf } from '../src/step-jobs/service.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 let h: Harness
+const email = {
+  thread_id: 'general',
+  kind: 'email',
+  title: 'Send the invoice',
+  primary_label: 'Send',
+  kill_label: 'Kill draft',
+  risk: 'low',
+  origin: 'chat',
+  destination: [{ label: 'To', value: 'someone@example.com' }],
+  body: 'The invoice is attached.',
+}
 afterEach(async () => h?.stop())
 
 test('an OK given in an earlier step does not let a later one through', async () => {
@@ -16,17 +27,7 @@ test('an OK given in an earlier step does not let a later one through', async ()
     return r.content[0]?.text ?? ''
   }
   const raise = async () => {
-    const r = await h.bridge.callTool('card', {
-      thread_id: 'general',
-      kind: 'email',
-      title: 'Send the invoice',
-      primary_label: 'Send',
-      kill_label: 'Kill draft',
-      risk: 'low',
-      origin: 'chat',
-      destination: [{ label: 'To', value: 'someone@example.com' }],
-      body: 'The invoice is attached.',
-    })
+    const r = await h.bridge.callTool('card', email)
     const id = /card (c_[0-9A-HJKMNP-TV-Z]{26}) pending/.exec(r.content[0]?.text ?? '')?.[1]
     expect(id, r.content[0]?.text).toBeDefined()
     return (await h.relay.expectFrame('card.create', (f) => f.card.id === id, { direction: 'from_bridge' })).card
@@ -57,17 +58,6 @@ test('an email that is always allowed asks again in a step a restart cut off', a
   h = await startHarness({
     config: (c) => ({ ...c, always_allow, threads: [...c.threads, { ...c.threads[0]!, ...other }] }),
   })
-  const email = {
-    thread_id: 'general',
-    kind: 'email',
-    title: 'Send the invoice',
-    primary_label: 'Send',
-    kill_label: 'Kill draft',
-    risk: 'low',
-    origin: 'chat',
-    destination: [{ label: 'To', value: 'someone@example.com' }],
-    body: 'The invoice is attached.',
-  }
   const said = async (b: Pick<Bridge, 'callTool'>, tool: string, args: Record<string, unknown>) =>
     (await b.callTool(tool, args)).content[0]?.text ?? ''
   const start = { name: 'Invoices', steps: ['Send it', 'Send it again', 'Tell you'] }

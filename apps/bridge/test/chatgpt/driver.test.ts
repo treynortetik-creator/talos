@@ -15,6 +15,7 @@ import type { SdkThreadPort } from '../../src/sdk-thread/port.ts'
 import { CUT_TWICE_LINE } from '../../src/sdk-thread/rerun.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
+import { stepJobsOf } from '../../src/step-jobs/service.ts'
 import { offeredAgents, whoAnswers } from '../../src/thread-agents.ts'
 import { callTool } from '../../src/tools/index.ts'
 import { newNonce, writeNonce } from '../../src/worker-lifecycle/index.ts'
@@ -153,6 +154,11 @@ it('a message in is one reply out through our own reply tool, admitted by the re
   await idle()
   const said = heard()
   expect(JSON.stringify(said.find((x) => x.tool === 'read_inbound'))).toContain('What is in this folder?')
+  // the plan Codex reports is the one the owner sees; it has no list of ours beside it
+  const jobs = stepJobsOf(h.bridge.ctx)
+  await jobs.tick() // here the bridge itself looks once an hour
+  await waitFor(() => jobs.store.open('trip') !== undefined, 5_000, 'the plan')
+  expect(jobs.forApp()[0]).toMatchObject({ name: 'ChatGPT’s plan', steps: ['Look', 'Count', 'Tell you'], done: 1 })
   const replies = h.relay.frames.filter((f) => f.direction === 'from_bridge' && f.frame.type === 'reply')
   expect(replies.map((f) => (f.frame as { message: { text: string } }).message.text)).toEqual(['Two files are here.'])
   expect(posts).toEqual([]) // answered: its last words are not posted as well

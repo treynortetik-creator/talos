@@ -344,7 +344,7 @@ describe('spend meter', () => {
             used_usd: 412,
             limit_usd: 1000,
             period: 'monthly',
-            as_of: iso(-3 * 60_000),
+            as_of: iso(-3.5 * 60_000), // not on the minute: the panel's clock is up to 5 s behind
           },
         ],
       })

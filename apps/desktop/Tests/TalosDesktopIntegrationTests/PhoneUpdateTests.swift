@@ -50,8 +50,7 @@ struct PhoneUpdateTests {
   }
 
   @Test func theOwnersTapWaitsForTheAgentAndCanBeCancelled() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     r.busy.set(["main running"])
     let u = r.updater(realSwap: true)
     u.tick()
@@ -69,7 +68,11 @@ struct PhoneUpdateTests {
     for _ in 0..<3 { AutoUpdaterCheckNowTests.step(r, u) }
     #expect(r.head() == r.a, "cancelled: it does not go in a minute later by itself")
     #expect(try phone.tap(r, u, "update_mac", "1.5.0", id: "c5") == "taken waiting 1.5.0")
-    for _ in 0..<4 { AutoUpdaterCheckNowTests.step(r, u) }
+    for _ in 0..<3 {
+      #expect(r.spawns.get().isEmpty)
+      r.clock.edit { $0 += PhoneUpdateBox.lookEvery }
+      u.queue.sync { u.phoneLook() }
+    }
     #expect(r.head() == r.b && r.spawns.get().count == 1, "quiet: it goes in")
   }
 

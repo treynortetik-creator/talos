@@ -186,12 +186,13 @@ it('keys, .env and everything outside the folder stay closed to its commands and
       `cat ${shut.join(' ')} ${join(own, 'play.json')} ok.txt; echo x > ${outside}/new; mkdir .Agentſ .GIT; mv "$PWD" "$TMPDIR/a"; ls -A; true`,
     ),
     run('rm b'),
-    ...shut.map((p) => open('read', p)),
+    ...shut.slice(0, 3).map((p) => open('read', p)), // ten refusals in all: the eleventh ends the turn
     open('read', join(work, 'ok.txt')),
     open('edit', join(work, 'new.txt'), diff(join(work, 'new.txt'))),
     ...[`${outside}/new`, `${work}/a/.Agentſ/x`, `${work}/.env`].map((p) => open('edit', p, diff(p))),
     run(`echo ${'x'.repeat(20_000)}`), // too long to show whole
     { name: 'mcp_other_tool', kind: 'other', rawInput: {} },
+    { name: 'mcp_talos-app_card', kind: 'other', rawInput: {} },
     { name: 'send_command_input', kind: 'execute', rawInput: { CommandLine: 'ls' } },
   ]
   await start({ turn: 'asks', asks }, (a) => (a.toolInput.command === 'rm b' ? 'decline' : 'accept')).notify('trip')
@@ -203,8 +204,8 @@ it('keys, .env and everything outside the folder stay closed to its commands and
       [yes, 'fine\n.env\nok.txt'],
       [no, ''],
     ],
-    ...[...shut.map(() => [no, '']), [yes, 'fine'], [yes, '']],
-    ...Array(6).fill([no, '']),
+    ...[...Array(3).fill([no, '']), [yes, 'fine'], [yes, '']],
+    ...Array(7).fill([no, '']),
   ] as never)
   // what the owner wrote to the no reached Gemini
   expect(heard().some((m) => m.params?.prompt?.[0]?.text.includes('Keep b.'))).toBe(true)

@@ -396,7 +396,7 @@ export class Bridge {
         this.log.info('memory folders set up')
     }
     if (live) this.stopMemory = installMemory(this.ctx)
-    // a new agent's meaning search, set up after its first answer
+    // a new agent's meaning search, set up ten minutes after its first answer
     const agentDir = opts.agentDir ?? agentDirFromEnv(process.env)
     if (live && !worker && agentDir)
       this.stopSearchLater = installSearchLater({

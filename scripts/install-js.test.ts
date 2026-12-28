@@ -63,7 +63,7 @@ describe('install.sh installs the clone packages as copies', () => {
     const linux = install(world(false), { TALOS_JS_RUNTIME: 'bun', TALOS_INSTALL_OS: 'Linux' })
     expect(linux.calls).toBe('bun install --frozen-lockfile --ignore-scripts --backend=copyfile')
     const mac = install(world(false), { TALOS_JS_RUNTIME: 'bun', TALOS_INSTALL_OS: 'Darwin' })
-    expect(mac.calls).toBe('bun install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge')
+    expect(mac.calls).toBe('bun install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge --omit=dev')
     const linked = install(world(true), { TALOS_JS_RUNTIME: 'bun', TALOS_INSTALL_OS: 'Linux' })
     expect(linked.calls).toBe('bun install --force --frozen-lockfile --ignore-scripts --backend=copyfile')
   })

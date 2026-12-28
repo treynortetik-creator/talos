@@ -31,7 +31,7 @@ import {
   WakeId,
 } from '@talos-app/protocol'
 import { postSystemNotice, threadRef } from '../context.ts'
-import { wakeNotification } from '../notify.ts'
+import { LIMIT_WAKE_NOTE, wakeNotification } from '../notify.ts'
 import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
@@ -275,6 +275,15 @@ export class WakeMe {
     if (!this.store.remove(id, OPEN_WAKE_STATES)) return false
     void this.svc.enqueue(() => this.deleteJob(id))
     return true
+  }
+
+  /**
+   * The owner's Stop ends what the session had set itself, up to `until`: true when there was such a wake. The wait for the plan's limit is
+   * Talos's own and has a way of its own (limit-reset.ts `stopLimitWake`).
+   */
+  dropOwn(lane: WakeLane, until: number): boolean {
+    const own = this.store.open(laneKey(lane)).filter((w) => w.note !== LIMIT_WAKE_NOTE && w.set_at <= until)
+    return own.filter((w) => this.drop(w.id)).length > 0
   }
 
   /** Deletes the scheduler's job for a wake; a job that is already gone counts as deleted. */

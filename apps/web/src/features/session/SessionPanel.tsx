@@ -20,6 +20,7 @@ import { Link } from '../../ui/link.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { AgentStatusMark, AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
 import { chipLabel, EMPTY_TEXT, STATUS_WORD } from '../agents/logic.ts'
+import { useNow } from '../cards/util.ts'
 import { AddToolButton } from '../mcp-add/AddToolButton.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
 import { AGENT_TOOLS_ANCHOR } from '../settings/settingsIndex.ts'
@@ -531,7 +532,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
   const state = useStore(ctl.store, (s) => s.state)
   const inventory = useStore(ctl.store, (s) => s.inventory)
   const phase = useStore(ctl.store, (s) => s.phase)
-  const now = useStore(ctl.store, (s) => s.now)
+  const now = useNow(5000)
   const last = useStore(ctl.store, (s) => s.last)
   // An agent Stop is announced by its own row (docs/SUBAGENTS.md 6.2), never here as well.
   const waiting = useStore(ctl.store, (s) => Object.values(s.pending).some((p) => !p.agentId))

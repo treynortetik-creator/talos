@@ -13,6 +13,9 @@ const KILL_START = /^(?:kill|cancel|dismiss|stop|abort|no|don['’]t|do not|not 
 /** A plain decline on its own: allowed as the whole label only, never followed by what is declined. */
 const BARE_DECLINE = /^(?:deny|decline|reject)$/iu
 
+/** The plain no to a delete. It has a comma, and names no option. */
+const KEEP = /^no, (?:keep|leave) (?:it|them|this|that|everything)$/iu
+
 /** A kill label is a short phrase: three words at most, and nothing that lists or explains (a comma, semicolon, colon). */
 const KILL_MAX_WORDS = 3
 
@@ -20,12 +23,15 @@ const KILL_MAX_WORDS = 3
 export const PICK_ELSEWHERE_WORDS =
   "A pick between options is not a card: put the options in `reply` `choices` (1 to 4 short answers the app shows as buttons; the tap comes back as the owner's message), or, where you have it, ask with AskUserQuestion."
 
+/** What the owner reads on the button: never "Kill", which an agent told by an older Talos still writes. */
+export const plainNo = (label: string): string => label.trim().replace(/^kill\b/iu, 'Cancel')
+
 /** The error text for a kill_label an agent may not use, or null when it is fine. */
 export function killLabelProblem(label: unknown): string | null {
   const text = typeof label === 'string' ? label.trim() : ''
   const words = text.split(/\s+/).filter(Boolean).length
-  if (BARE_DECLINE.test(text)) return null
+  if (BARE_DECLINE.test(text) || KEEP.test(text)) return null
   if (text !== '' && KILL_START.test(text) && !/[,;:]/.test(text) && words <= KILL_MAX_WORDS) return null
-  const shown = text === '' ? 'is empty' : `"${text}" is not a plain kill or cancel`
-  return `kill_label ${shown}. The kill button ends the card and tells you "kill", so it must be a bare Deny, Decline or Reject, or start with Kill, Cancel, Dismiss, Stop, Abort, No or Not now, have no comma, run to three words at most and name the target, e.g. "Kill draft". It can never be one of the owner's options. ${PICK_ELSEWHERE_WORDS}`
+  const shown = text === '' ? 'is empty' : `"${text}" is not a plain no`
+  return `kill_label ${shown}. The kill button ends the card and tells you "kill", so it must be a bare Deny, Decline or Reject, "No, keep it", or start with No, Not now, Don't, Cancel, Dismiss, Stop or Abort, have no other comma and run to three words at most, e.g. "Cancel order". It can never be one of the owner's options. ${PICK_ELSEWHERE_WORDS}`
 }

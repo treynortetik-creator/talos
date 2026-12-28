@@ -289,7 +289,7 @@ out="$(bash "$KIT/uninstall.sh" --agent-dir --yes 2>&1)"; rc=$?
 }
 
 part_owners_chronos(){
-# ---- 3e. the owner's own Chronos is left alone by a DIRECT kit call too (no root installer in front of it)
+# ---- 3e. the owner's own Chronos is left alone by a DIRECT kit call too (no root installer in front of it; launchctl may be asked, never told)
 for CASE in handmade otherpath; do
   fresh_home "h3e$CASE"; A="$HOME/agent"
   bash "$KIT/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || no "(setup) 3e $CASE agent install failed"
@@ -301,7 +301,7 @@ for CASE in handmade otherpath; do
   out="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing 2>&1)"; rc=$?
   a_rec="$(cat "$HOME/.config/talos/chronos-dir" 2>/dev/null || echo none)"
   { [ "$rc" = 0 ] && [ "$(cat "$CHRONOS_CONFIG")" = "$b_cfg" ] && [ "$(cat "$HOME/.config/chronos/jobs.json")" = "$b_jobs" ] && [ "$a_rec" = "$b_rec" ] \
-    && ! grep -q 'chronos-session-start' "$A/.claude/settings.json" && [ ! -e "$SB/launchctl.calls" ]; } \
+    && ! grep -q 'chronos-session-start' "$A/.claude/settings.json" && ! grep -Eqsv '^launchctl print(-disabled)? ' "$SB/launchctl.calls"; } \
     && ok "a direct kit call over a Chronos of the owner's ($CASE): no jobs, no hook, no move, config and record as they were" || no "a direct kit call changed the owner's Chronos ($CASE, rc=$rc)" "$(printf '%s' "$out" | tail -4)"
   { <<<"$out" grep -q 'left alone' && <<<"$out" grep -q -- '--reinstall-chronos'; } && ok "...and says it left it alone and how to opt in ($CASE)" || no "no 'left alone' / --reinstall-chronos hint ($CASE)" "$(printf '%s' "$out" | tail -4)"
   out="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing --set-chronos-workspace 2>&1)"; rc=$?

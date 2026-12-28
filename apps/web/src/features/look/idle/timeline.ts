@@ -7,7 +7,8 @@
 //   approach  1.4 -  2.6   the camera closes in on the patch
 //   play      2.6 -  8.6   the figures pass the cup (one loop of the rig: 6 s)
 //   pull      8.6 - 11.0   the camera pulls back to the whole upright jar
-//   turn     11.0 -  ...   a slow turn, eased in over 2 s then 12 degrees a second, until the owner comes back
+//   turn     11.0 - 132.0  a slow turn, eased in over 2 s then 12 degrees a second: four times round
+//   still   132.0 -  ...   it stands as it did before the turn, and no frame is drawn, until the owner comes back
 import {
   closeDistance,
   easeInOut,
@@ -56,6 +57,10 @@ export const PULL_S = 2.4
 export const TURN_START_S = PULL_START_S + PULL_S
 const TURN_RAMP_S = 2
 const TURN_RAD_PER_S = (12 * Math.PI) / 180
+/** Four times round: two minutes. */
+export const TURNS_S = (4 * 2 * Math.PI) / TURN_RAD_PER_S
+/** When the jar stands still: its front is back where the turn began. */
+export const STILL_S = TURN_START_S + TURN_RAMP_S / 2 + TURNS_S
 
 /** How much further round the jar has turned `s` seconds into the turn: eased in over the ramp, then steady. */
 export function turnAngle(s: number): number {

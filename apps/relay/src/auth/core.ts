@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import type { JwkP256T } from '@talos-app/protocol'
 import { b64urlDecode, bridgeKeyId, enrollCodeId, randomBytes } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
-import { OWN_INVITE_TTL_MS, ownInvite } from '../own-setup.ts'
+import { LOG_INVITE_TTL_MS, OWN_INVITE_TTL_MS, ownInvite } from '../own-setup.ts'
 import type { RelayServices } from '../services.ts'
 import {
   type JoinOutcome,
@@ -74,6 +74,9 @@ export const DEVICE_USE_RETRY_MS = 60_000
 /** The same failed session bookkeeping is logged at most this often, not once per request. */
 const SESSION_WRITE_LOG_MS = 60_000
 
+// A cookie sent to the old DNS name after a rename must never work at the new name or on the Mac's pinned listener.
+const sessionIdFor = (token: string, phone?: string) => sha256(phone ? `${phone}\0${token}` : token)
+
 export class AuthCore {
   /** When this process last wrote each device's last-used time, so a busy socket does not ask the database every frame. */
   private deviceUseSeen = new Map<string, number>()
@@ -114,7 +117,7 @@ export class AuthCore {
   private offerOwnInvite(file: string): void {
     const { code, expiresAt } = ownInvite(file, this.now())
     revokeOtherJoinCodes(this.db, code, this.now())
-    seedJoinCode(this.db, code, this.now(), expiresAt, OWN_INVITE_TTL_MS)
+    seedJoinCode(this.db, code, this.now(), expiresAt, LOG_INVITE_TTL_MS)
     process.stdout.write(
       `Your Talos server is ready. Copy this link into Talos on your Mac, and show it to nobody: ${this.services.env.PUBLIC_ORIGIN}/join#c=${code}\n`,
     )
@@ -408,14 +411,14 @@ export class AuthCore {
   // ---- sessions --------------------------------------------------------------------------------------------------
 
   /** Creates a session and returns the cookie value (only its sha256 is stored). */
-  createSession(credentialId: string | null, deviceId: string | null): string {
+  createSession(credentialId: string | null, deviceId: string | null, phone?: string): string {
     const token = newToken(32)
     const now = this.now()
     this.db
       .prepare(
         'insert into auth_sessions (id, credential_id, device_id, created_at, last_seen_at, expires_at) values (?, ?, ?, ?, ?, ?)',
       )
-      .run(sha256(token), credentialId, deviceId, now, now, now + this.ttlMs)
+      .run(sessionIdFor(token, phone), credentialId, deviceId, now, now, now + this.ttlMs)
     return token
   }
 
@@ -423,7 +426,7 @@ export class AuthCore {
    * WP-N0: the session a setup code buys in a native shell. Unpinned and passkey-less (`credential_id` null). One per
    * code: any session an earlier call made for this code is deleted in the same transaction, so two never coexist.
    */
-  createSessionForCode(codeId: string): string {
+  createSessionForCode(codeId: string, phone?: string): string {
     const token = newToken(32)
     const now = this.now()
     this.db.transaction(() => {
@@ -432,7 +435,7 @@ export class AuthCore {
         .prepare(
           'insert into auth_sessions (id, credential_id, device_id, created_at, last_seen_at, expires_at, enroll_code_id) values (?, null, null, ?, ?, ?, ?)',
         )
-        .run(sha256(token), now, now, now + this.ttlMs, codeId)
+        .run(sessionIdFor(token, phone), now, now, now + this.ttlMs, codeId)
     })()
     return token
   }
@@ -461,9 +464,9 @@ export class AuthCore {
    * stored times alone: when the relay cannot write, a live session stays good until its stored limits (it does not slide),
    * and one past them is refused although its row is still there.
    */
-  lookupSession(token: string | null): SessionRow | null {
+  lookupSession(token: string | null, phone?: string): SessionRow | null {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null
-    const id = sha256(token)
+    const id = sessionIdFor(token, phone)
     const r = this.db.prepare('select * from auth_sessions where id = ?').get(id) as
       | { id: string; credential_id: string | null; device_id: string | null; last_seen_at: number; expires_at: number }
       | undefined
@@ -494,9 +497,9 @@ export class AuthCore {
    * session that ran out. For a caller that only wants to know "is this the owner's live session" (the attest route's
    * rate bucket), where a refresh or a deletion would be a hole an unauthenticated caller could use.
    */
-  peekSession(token: string | null): { id: string; deviceId: string | null } | null {
+  peekSession(token: string | null, phone?: string): { id: string; deviceId: string | null } | null {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null
-    const id = sha256(token)
+    const id = sessionIdFor(token, phone)
     const r = this.db.prepare('select device_id, last_seen_at, expires_at from auth_sessions where id = ?').get(id) as
       | { device_id: string | null; last_seen_at: number; expires_at: number }
       | undefined
@@ -619,9 +622,9 @@ export class AuthCore {
     const now = this.now()
     return r && (now >= r.expires_at || now - r.last_seen_at > this.idleMs) ? 'expired' : null
   }
-  endedReasonForToken(token: string | null): SessionEndReason | null {
+  endedReasonForToken(token: string | null, phone?: string): SessionEndReason | null {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null
-    return this.endedReason(sha256(token))
+    return this.endedReason(sessionIdFor(token, phone))
   }
 
   // ---- WebAuthn challenges ---------------------------------------------------------------------------------------

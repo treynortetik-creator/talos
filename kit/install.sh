@@ -480,6 +480,16 @@ CHRONOS_DIR=""; CHRONOS_RUNTIME=""; CHRONOS_RAN=0; CHRONOS_FOREIGN=0; SCHED_FAIL
 # the clone an older kit made (it ran Chronos from there): left alone, as it may hold changes of the owner's
 OLD_VENDOR="${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
+# one that belongs to nobody (chronos_leftover) goes aside, so what follows makes a new one as on a new Mac. Nothing in it is deleted.
+if [ "$DO_CHRONOS" = 1 ] && [ "$EXPLICIT" != 1 ] && [ -d "$CHRONOS_BUNDLED" ] && [ -f "$CFG" ] && [ -f "$KIT/scripts/install-chronos-scope.sh" ] \
+  && . "$KIT/scripts/install-chronos-scope.sh" && chronos_leftover "$CFG"; then
+  _aside="$CFG.old-$(date +%Y%m%d-%H%M%S)"
+  if [ "$DRY" = 1 ]; then plan "put the settings of a scheduler nobody uses aside ($CFG) and make a new one"; CFG="$_aside"
+  elif [ ! -e "$_aside" ] && mv "$CFG" "$_aside"; then
+    say "   A scheduler was left on this Mac: no jobs in it, and nothing runs it. Talos makes a new one; the old settings are in $_aside"
+    [ ! -e "$HOME/.chronos/PAUSED" ] || mv "$HOME/.chronos/PAUSED" "$HOME/.chronos/PAUSED.old-$(date +%Y%m%d-%H%M%S)" || true   # (a pause of the old one would hold the new one)
+  fi
+fi
 # a scheduler this run makes (or finishes) for the whole Talos, which has a bridge to run its jobs: chronos_make_ours below
 CHRONOS_NEW=0
 if [ "${TALOS_ROOT_INSTALL:-0}" = 1 ] && [ "$EXPLICIT" != 1 ] && { [ ! -f "$CFG" ] || [ "$FINISHING" = 1 ]; }; then CHRONOS_NEW=1; fi
@@ -835,13 +845,15 @@ fi
 # ---------------------------------------------------------------- 6. semantic memory search (opt-in)
 if [ "$MEMSEARCH" = 1 ]; then
   step "Semantic memory search ($EMBED model)"
-  [ "$DO_JOBS" = 1 ] && [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv/.talos-memory-ok" ] || SEARCH_LATER=0
+  # with or without the scheduler: the bridge starts it (apps/bridge/src/memory/search-later.ts), the scheduler's job is only a second chance
+  MODELS_LATER="$SEARCH_LATER"
+  [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv/.talos-memory-ok" ] || SEARCH_LATER=0
   [ "$SEARCH_LATER" != 1 ] || say "   later, by itself, after this agent's first answer; until then search goes by words. Now: bash $AGENT_DIR/scripts/memory/setup.sh"
   if [ "$SEARCH_LATER" = 1 ] && [ "$DRY" != 1 ]; then
     _mrc=0
     mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.wanted" && printf '%s\n' "$EMBED" > "$AGENT_DIR/.index/.search-later"
     # the job is the second chance (scripts/memory/refresh-index.sh sets the search up while .search-later is there)
-    if [ "$SCHED_FAILED" = 1 ]; then :
+    if [ "$SCHED_FAILED" = 1 ] || [ "$DO_JOBS" != 1 ]; then :
     elif "$PY" "$KIT/scripts/talos-jobs.py" enable talos-memory-index >/dev/null 2>&1; then say "   talos-memory-index: on (the daily refresh)"
     else say "   could not turn on talos-memory-index; python3 $AGENT_DIR/scripts/talos-jobs.py enable talos-memory-index"; fi
   elif [ "$DRY" = 1 ]; then
@@ -904,10 +916,10 @@ elif [ "$RERANKER" = 1 ] || [ "$RERANKER" = auto ]; then
   step "Reranker model (recall.py --rerank)"
   _rr_gate=(); [ "$RERANKER" = auto ] && _rr_gate=(--if-enough-memory)
   _rr_dir="${XDG_DATA_HOME:-$HOME/.local/share}/talos/models/bge-reranker-v2-m3-int8"
-  if [ "$RERANKER" = auto ] && [ "$DO_JOBS" = 1 ] && [ ! -s "$_rr_dir/onnx/model_int8.onnx" ]; then
+  if [ "$RERANKER" = auto ] && { [ "$DO_JOBS" = 1 ] || [ "${MODELS_LATER:-0}" = 1 ]; } && [ ! -s "$_rr_dir/onnx/model_int8.onnx" ]; then
     # nobody waits for 571 MB that a new agent has no use for yet: the daily index job fetches it (scripts/memory/refresh-index.sh).
-    # Without that job, or with the model already on this computer, it goes on below as ever.
-    say "   reranker: later, by itself, once this agent has 50 notes (about 571 MB). Now: bash $AGENT_DIR/scripts/memory/fetch-reranker.sh"
+    # Without that job a setup that waits for nothing (--memory-search-later) leaves it out too. With the model already on this computer it goes on below.
+    say "   reranker: later, $([ "$DO_JOBS" = 1 ] && echo "by itself, once this agent has 50 notes" || echo "when this computer has Talos's scheduler") (about 571 MB). Now: bash $AGENT_DIR/scripts/memory/fetch-reranker.sh"
     [ "$DRY" = 1 ] || { mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.rerank-later"; }
   elif [ "$DRY" = 1 ]; then bash "$KIT/scripts/memory/fetch-reranker.sh" --dry-run ${_rr_gate[@]+"${_rr_gate[@]}"}
   else

@@ -59,7 +59,7 @@ public final class AutoUpdater: @unchecked Sendable {
     /// The health gate: how long the swap waits for the new app's own healthy report before it puts the previous app back.
     public var healthWait: Double = 300
     /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift); the others: the quick looks (AutoUpdaterLooks.swift).
-    public var launchLookEvery: Double = 5, finalLookEvery: Double = 2, settleLookEvery: Double = 2, healthySteadyFor: Double = 20
+    public var launchLookEvery: Double = 5, finalLookEvery: Double = 0.25, settleLookEvery: Double = 2, healthySteadyFor: Double = 20
     /// Where a release's source tarball is, for a code folder without git (first setup's own place). A test names a file:// one.
     public var sourceBase: String = CloneProvisioner.publicReleases
     /// This app's own copy of install.sh, which checks a release where there is no git to read the release's own.
@@ -321,7 +321,11 @@ public final class AutoUpdater: @unchecked Sendable {
     queue.async { self.cancelLaunchLook(); self.startSettleLooks() }  // setup finished in this run: the timer takes over from the launch look
     let t = DispatchSource.makeTimerSource(queue: queue)
     t.schedule(deadline: .now() + Self.firstLookAfter, repeating: options.quietPoll)
-    t.setEventHandler { [weak self] in self?.tickLocked() }
+    // One timer at a time counts quiet looks, even when both timers fire together.
+    t.setEventHandler { [weak self] in
+      guard let self, self.phone.timer == nil || !self.phoneDrivesUpdate else { return }
+      self.tickLocked()
+    }
     timer = t
     t.resume()
     startPhoneLooks()

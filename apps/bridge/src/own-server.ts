@@ -1,4 +1,4 @@
-// `talos-app own-server on|off|status|code|new-code|railway`: the Talos server inside the Mac app, for a person without an invite. It serves this Mac only
+// `talos-app own-server on|off|status|code|new-code|railway`: the Talos server inside the Mac app, for a person without an invite. The Mac connects locally
 // (127.0.0.1, https with a certificate made here) and runs as a LaunchAgent of its own, so it goes on while the window is closed and
 // after a restart of the Mac. The Mac app runs `on` at each launch: nothing changes while all is as it should be, and after an update
 // the new server takes over. `off` gives the Mac its chat window back, with everything in it. TALOS_APP_OWN_SERVER=0 (bridge.env) switches it off.
@@ -213,9 +213,16 @@ export async function ownServerOff(
   env: BridgeEnv,
   d: Omit<OwnServerDeps, 'init' | 'publicKey'> = {},
 ): Promise<string | undefined> {
+  // A move, removal or explicit off also withdraws the permission. Undo never publishes a server.
+  let failure: string | undefined
+  try {
+    rmSync(ownServerPaths(env.home).phone, { force: true })
+  } catch {
+    failure = 'Talos could not clear phone access on this Mac.'
+  }
   const { backend } = backendOf(env, d, async () => false)
-  if (!isOurs(readOr(backend.path), env.home)) return undefined
-  return (await backend.stop?.('', ''))?.fail
+  if (!isOurs(readOr(backend.path), env.home)) return failure
+  return (await backend.stop?.('', ''))?.fail ?? failure
 }
 
 /**

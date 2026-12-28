@@ -64,6 +64,7 @@ import { mainRecorders } from './main-sdk-recorders.ts'
 import { startRefusalLine } from './main-sdk-refusal.ts'
 import { MainInUse, mainSettings } from './main-sdk-settings.ts'
 import { MainSteerMove } from './main-steer-move.ts'
+import { stopHookHasWork, writeNoTasks } from './main-stop-hooks.ts'
 import { API_UNREACHABLE_LINE, MainStreamWatch } from './main-stream-watch.ts'
 import { MainTurnMarker } from './main-turn-marker.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
@@ -480,7 +481,12 @@ export class MainSdkHost {
         options,
         withReplyHold(options, this.asked.asks, () => started !== undefined && started === this.child),
       )
-      this.last.watch(options, fewer?.last === true, () => started === this.child && this.nothingWaits())
+      this.last.watch(options, fewer?.last === true, () => {
+        if (started !== this.child || !this.nothingWaits()) return false
+        const tasks = this.agents?.backgroundState().live !== false
+        if (stopHookHasWork({ agentDir: cfg.agentDir, env: options.env ?? {}, given: own, tasks })) return false
+        return writeNoTasks(bridgeHome, this.state.sessionId, Math.floor(this.d.wallMs()))
+      })
       const input = sdkInput()
       options.spawnClaudeCodeProcess = mainSpawn({
         active: () => !this.halted && this.input === input,
@@ -686,8 +692,12 @@ export class MainSdkHost {
       }
     })
   }
-  /** The owner's turn runs, and no message waits, was queued behind it or is on its way: it may end at its last reply. */
+  /**
+   * The owner's turn runs, and no message waits, was queued behind it or is on its way: it may end at its last reply. Nor did it take in a
+   * second message: one reply confirms all that was read in its thread, so nobody would notice that the second had no answer yet.
+   */
   private nothingWaits() {
+    if (this.steerMove.tookOne) return false
     if (!this.busy || !this.foreground || this.halted || this.owed || this.queuedPointer) return false
     return this.queueAge?.isEmpty() === true && !this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home)
   }

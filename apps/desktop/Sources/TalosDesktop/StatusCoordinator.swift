@@ -112,7 +112,8 @@ final class StatusCoordinator: ObservableObject {
     WebController.shared.onModalKeepOut = { CompanionController.shared.setKeepOut($0, composer: $1, controls: $2) }  // a sheet or a control in the page: he steps off it
     WebController.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)
     SuperviseAgentHost.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)  // "stopping" shows at once
-    schedule(2) { $0.recompute() }
+    model.$status.removeDuplicates().sink { [weak self] _ in onMainLoop { self?.recompute() } }.store(in: &bag)
+    timers.append(Timer.paced(every: 2, idle: 10) { [weak self] in self?.recompute() })
     schedule(5) { $0.readBridge() }
     schedule(60) { $0.pollRelay() }
     readBridge()

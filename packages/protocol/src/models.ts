@@ -549,7 +549,7 @@ export const Card = z.object({
   attachments: z.array(AttachmentRef).max(10).default([]),
   warning: z.string().max(160).optional(), // e.g. "Goes outside this app. Can't be unsent."
   primary_label: z.string().max(32), // "Send", "Deploy to prod", "Pay $40", "Approve"
-  kill_label: z.string().max(32), // must name the target: "Kill draft", "Kill deploy"
+  kill_label: z.string().max(32), // the no button: "No, keep it", "Cancel order"
   allow_edit: z.boolean().default(true),
   allow_revise: z.boolean().default(true),
   risk: z.enum(['low', 'high']), // high = leaves the app / irreversible / spends / deletes: a label (wording, never from the lock screen); no passkey

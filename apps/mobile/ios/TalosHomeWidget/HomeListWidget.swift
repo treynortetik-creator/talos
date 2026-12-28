@@ -1,4 +1,4 @@
-// Ported from t3code apps/mobile-nitro/ios/ReactNitroWidgets/HomeWidget.swift (the picker, the timeline, the list rows and TopFittingStack), HomeWidgetInteractions.swift (the tap), commit e783df70, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
+// Ported from t3code apps/mobile-nitro/ios/ReactNitroWidgets/HomeWidget.swift (the picker, the timeline, the list rows), HomeWidgetInteractions.swift (the tap), commit e783df70, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 import AppIntents
 import SwiftUI
 import TalosPushCore
@@ -90,6 +90,8 @@ struct TickHomeListItem: AppIntent {
 
     func perform() async throws -> some IntentResult {
         await HomeListSync.shared.tap(.init(element: element, item: item, text: text, done: done, at: HomeList.stamp()), list: list, keyId: keyId)
+        // iOS draws only the widget that was tapped again: the same item can stand in the other one too
+        for kind in [HomeListKeys.widgetKind, HomeListKeys.todayKind] { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         return .result()
     }
 }
@@ -101,7 +103,8 @@ struct HomeListEntry: TimelineEntry {
         case list(HomeList.List, keyId: String)
         /// The agent deleted the list.
         case gone
-        /// No Mac with a key: signed out, the Mac removed, or a phone not yet unlocked since a restart.
+        /// No Mac with a key: signed out, the Mac removed, or a phone not yet unlocked since a restart. Or nothing heard with the key
+        /// there is: the server refuses it.
         case closed
         case none
         /// What iOS draws on a locked phone: no word of any list.
@@ -119,18 +122,45 @@ struct HomeListProvider: AppIntentTimelineProvider {
     /// Also what a locked phone shows (TalosHomeWidgetBundle), so it never holds a word of a list.
     func placeholder(in _: Context) -> HomeListEntry { HomeListEntry(date: Date(), content: .locked) }
 
-    func snapshot(for configuration: HomeListConfiguration, in _: Context) async -> HomeListEntry { await entry(configuration) }
-
-    func timeline(for configuration: HomeListConfiguration, in _: Context) async -> Timeline<HomeListEntry> {
-        Timeline(entries: [await entry(configuration)], policy: .after(Date().addingTimeInterval(Self.every)))
+    func snapshot(for configuration: HomeListConfiguration, in context: Context) async -> HomeListEntry {
+        // Apple's Add Widget screen: when no widget keeps this size's list any more, the new one starts anew
+        if context.isPreview, await Self.isFree(context.family) { await HomeListSync.shared.keep(first: nil, size: "\(context.family)") }
+        return await entry(configuration, context)
     }
 
-    private func entry(_ configuration: HomeListConfiguration) async -> HomeListEntry {
+    func timeline(for configuration: HomeListConfiguration, in context: Context) async -> Timeline<HomeListEntry> {
+        Timeline(entries: [await entry(configuration, context)], policy: .after(Date().addingTimeInterval(Self.every)))
+    }
+
+    /// No widget of this size without a choice of its own is on the Home Screen. False when iOS does not say.
+    private static func isFree(_ family: WidgetFamily) async -> Bool {
+        await withCheckedContinuation { done in
+            WidgetCenter.shared.getCurrentConfigurations { answer in
+                let all = try? answer.get()
+                done.resume(returning: all.map { all in
+                    !all.contains {
+                        $0.kind == HomeListKeys.widgetKind && $0.family == family
+                            && $0.widgetConfigurationIntent(of: HomeListConfiguration.self)?.list == nil
+                    }
+                } ?? false)
+            }
+        }
+    }
+
+    /// A widget added the normal way comes with an empty choice, and iOS does not say which widget asks: all of one size share the list
+    /// the first of them showed, and keep it when another list changes or theirs is deleted.
+    private func entry(_ configuration: HomeListConfiguration, _ context: Context) async -> HomeListEntry {
         guard !HomeListSync.macs().isEmpty else { return HomeListEntry(date: Date(), content: .closed) }
         await HomeListSync.shared.refresh()
+        let silent = await HomeListSync.shared.silent()
         var id = configuration.list?.id
-        if id == nil { id = await HomeListQuery().defaultResult()?.id }
-        guard let id else { return HomeListEntry(date: Date(), content: .none) }
+        if id == nil { id = await HomeListSync.shared.first(size: "\(context.family)") }
+        if id == nil {
+            id = await HomeListQuery().defaultResult()?.id
+            if let id, !context.isPreview { await HomeListSync.shared.keep(first: id, size: "\(context.family)") }
+        }
+        guard let id else { return HomeListEntry(date: Date(), content: silent.isEmpty ? .none : .closed) }
+        if silent.contains(where: { id.hasPrefix("\($0)|") }) { return HomeListEntry(date: Date(), content: .closed) }
         for mac in HomeListSync.macs() {
             if let list = await HomeListSync.shared.kept(mac).shown.first(where: { HomeListEntity.id(mac, $0.id) == id }) {
                 return HomeListEntry(date: Date(), content: .list(list, keyId: mac.keyId))
@@ -231,26 +261,44 @@ private struct Rows: View {
     let keyId: String
     let style: HomeListStyle
 
+    /// More rows than this never fit, whatever the text size.
+    private static let most = 8
+
     /// Every row of every element, with its place, so rows that do not fit are left out one by one.
     private enum Row: Hashable {
         case note(String)
         case item(HomeList.Tick)
+
+        var done: Bool { if case .item(let tick) = self { tick.done } else { false } }
     }
 
+    /// As the agent wrote them, what is done after all the rest.
     private var rows: [Row] {
-        list.elements.enumerated().flatMap { place, element -> [Row] in
+        let all = list.elements.enumerated().flatMap { place, element -> [Row] in
             switch element {
             case .text(let words): return [.note(words)]
             case .list(let items): return items.enumerated().map { .item(.init(element: place, item: $0.offset, text: $0.element.text, done: $0.element.done)) }
             case .other: return []
             }
         }
+        return all.filter { !$0.done } + all.filter(\.done)
     }
 
     var body: some View {
-        TopFittingStack(spacing: 0) {
+        let rows = rows
+        // the most rows that fit whole, so a widget never shows half a row
+        ViewThatFits(in: .vertical) {
+            ForEach((0...min(rows.count, Self.most)).reversed(), id: \.self) { top(rows, $0) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+        .privacySensitive()
+    }
+
+    private func top(_ rows: [Row], _ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: list.title).font(HomeListStyle.title(14)).foregroundStyle(style.ink).lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 5)
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            ForEach(Array(rows.prefix(count).enumerated()), id: \.offset) { _, row in
                 switch row {
                 case .note(let words): Text(verbatim: words).font(HomeListStyle.words(13)).foregroundStyle(style.quiet).lineLimit(2).padding(.vertical, 3)
                 case .item(let now):
@@ -263,9 +311,11 @@ private struct Rows: View {
                     .toggleStyle(TickStyle(style: style))
                 }
             }
+            if count < rows.count {
+                Text(verbatim: "\(rows.count - count) more").font(HomeListStyle.words(12)).foregroundStyle(style.quiet).padding(.top, 1)
+            }
         }
-        .clipped()
-        .privacySensitive()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -280,26 +330,5 @@ struct TickStyle: ToggleStyle {
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
-    }
-}
-
-/// Stacks rows from the top and leaves out every row from the first one that does not fit whole, so a widget never shows half a row.
-private struct TopFittingStack: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        var y = bounds.minY
-        var full = false
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            full = full || y + size.height > bounds.maxY + 0.5
-            // every subview must be placed: one that does not fit goes outside the clipped bounds
-            subview.place(
-                at: CGPoint(x: bounds.minX, y: full ? bounds.maxY + 1000 : y), anchor: .topLeading,
-                proposal: ProposedViewSize(width: bounds.width, height: size.height))
-            if !full { y += size.height + spacing }
-        }
     }
 }

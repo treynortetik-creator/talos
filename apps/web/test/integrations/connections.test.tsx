@@ -7,12 +7,23 @@ import { ConnectionDetail, IntegrationsScreen, IntegrationWizard } from '../../s
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { makeItem, renderWith, setup } from '../cards/helpers.tsx'
 
-// The Gmail setup screen asks for a search and a forward label: the script the owner copies must carry them.
-describe('gmail script fields', () => {
-  async function openSetup() {
+describe('mail setup', () => {
+  it('offers connectors for work mail without creating a connection', async () => {
     const client = setup()
-    // Gmail on a work account is the one that still sets up with a script (a personal one is retired); as a personal card, the work switch is not in the way
-    client.api.catalog = async () => listSetupSpecs().map((s) => ({ ...s, category: 'personal' as const }))
+    client.api.catalog = async () => listSetupSpecs()
+    const create = vi.spyOn(client.api.connections, 'create')
+    renderWith(<IntegrationWizard integrationId="gmail_work" onDone={() => {}} />, client)
+    const link = await screen.findByRole('link', { name: /work mail/ })
+    expect(link.getAttribute('href')).toBe('https://claude.ai/settings/connectors')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('keeps the search and forward label in a legacy script', async () => {
+    const client = setup()
+    const mail = listSetupSpecs().find((s) => s.id === 'gmail') as SetupSpecT
+    client.api.catalog = async () => [
+      { ...mail, retired: '', connect: [...mail.connect, { type: 'script', template_id: 'gmail' }] },
+    ]
     const create = client.api.connections.create.bind(client.api.connections)
     client.api.connections.create = async (body) => ({
       ...(await create(body)),
@@ -21,25 +32,15 @@ describe('gmail script fields', () => {
     })
     const user = userEvent.setup()
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
-    renderWith(<IntegrationWizard integrationId="gmail_work" onDone={() => {}} />, client)
+    renderWith(<IntegrationWizard integrationId="gmail" onDone={() => {}} />, client)
     await user.click(await screen.findByRole('button', { name: 'Next' }))
-    const copy = async () => {
-      await user.click(await screen.findByRole('button', { name: /^(Copy script|Copied)$/ }))
-      return String(write.mock.calls.at(-1)?.[0])
-    }
-    await screen.findByRole('button', { name: 'Copy script' })
-    return { copy, user }
-  }
-
-  describe('Gmail setup: the copied script', () => {
-    it('carries the search and the forward label the owner typed', async () => {
-      const { copy } = await openSetup()
-      fireEvent.change(screen.getByLabelText('Gmail search (optional)'), { target: { value: ' in:inbox label:Shop ' } })
-      fireEvent.change(screen.getByLabelText('Forward label (optional)'), { target: { value: "Bo's mail" } })
-      const script = await copy()
-      expect(script).toContain("QUERY: 'in:inbox label:Shop',")
-      expect(script).toContain("FORWARD_LABEL: 'Bo\\'s mail',")
-    })
+    const copy = await screen.findByRole('button', { name: 'Copy script' })
+    fireEvent.change(screen.getByLabelText('Gmail search (optional)'), { target: { value: ' in:inbox label:Shop ' } })
+    fireEvent.change(screen.getByLabelText('Forward label (optional)'), { target: { value: "Team's mail" } })
+    await user.click(copy)
+    const script = String(write.mock.calls.at(-1)?.[0])
+    expect(script).toContain("QUERY: 'in:inbox label:Shop',")
+    expect(script).toContain("FORWARD_LABEL: 'Team\\'s mail',")
   })
 
   describe('Going back from the test screen', () => {

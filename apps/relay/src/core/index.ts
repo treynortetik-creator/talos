@@ -68,6 +68,7 @@ import {
 } from '../auth/contract.ts'
 import { authState } from '../auth/state.ts'
 import { forwardedHeaders } from '../client-ip.ts'
+import { phoneName, requestOrigin } from '../own-phone.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
 import { aasaDocument } from './aasa.ts'
@@ -150,8 +151,7 @@ routes.use('*', async (c, next) => {
   set('Permissions-Policy', 'microphone=(), camera=(), geolocation=(), payment=()')
   set('Cross-Origin-Opener-Policy', 'same-origin')
   set('Cross-Origin-Resource-Policy', 'same-origin')
-  if ((h.get('content-type') ?? '').includes('text/html'))
-    set('Content-Security-Policy', appCsp(c.get('services').env.PUBLIC_ORIGIN))
+  if ((h.get('content-type') ?? '').includes('text/html')) set('Content-Security-Policy', appCsp(requestOrigin(c)))
 })
 
 // Media responses without their own policy, including 401 and 404, get the sandbox CSP.
@@ -251,7 +251,7 @@ function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
   const { TRUST_PROXY_HOPS: hops, IGNORE_X_REAL_IP: ignore } = c.get('services').env
   const headers = forwardedHeaders((n) => c.req.header(n), c.get('services').env)
-  return clientIp(headers, incoming?.socket?.remoteAddress, hops, ignore)
+  return clientIp(headers, incoming?.socket?.remoteAddress, phoneName(c) ? 1 : hops, !!phoneName(c) || ignore)
 }
 
 const wsSessions = new WeakMap<Request, Session>()

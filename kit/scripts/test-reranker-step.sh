@@ -56,6 +56,10 @@ install_run rc1 1 0 --with-memory-search --reranker-auto
 { [ "$RC" = 0 ] && [ "$(M)" = kept ] && [ "$(probed)" = no ] && <<<"$OUT" grep -q 'not downloaded; search works without it. Retry:'; } \
   && ok "fetch rc 1: marker kept, the retry line printed, no probe, install still exits 0" || no "rc 1 wrong (rc=$RC marker=$(M) probed=$(probed))" "$(printf '%s' "$OUT" | tail -5)"
 
+install_run appsetup 0 0 --with-memory-search --memory-search-later --reranker-auto
+{ [ "$RC" = 0 ] && [ ! -e "$LOG/fetch.calls" ] && [ -e "$A/.index/.search-later" ] && [ -e "$A/.index/.rerank-later" ]; } \
+  && ok "the app's setup with no scheduler: neither model is fetched, both are left for later" || no "a model was fetched during setup (rc=$RC)" "$(printf '%s' "$OUT" | tail -5)"
+
 install_run nosearch 0 0 --reranker-auto
 { [ "$RC" = 0 ] && [ "$(M)" = gone ] && [ ! -e "$LOG/fetch.calls" ] && <<<"$OUT" grep -q 'reranker: skipped (semantic search is not set up). Add it later: bash .*scripts/memory/setup.sh --rerank'; } \
   && ok "--reranker-auto without search: one skip line, nothing fetched, no marker" || no "auto without search wrong (rc=$RC marker=$(M))" "$(printf '%s' "$OUT" | tail -5)"

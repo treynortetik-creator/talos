@@ -204,6 +204,9 @@ if (import.meta.main) {
       note('item/completed', { item: { type: 'fileChange', id: 'change', status: 'completed' } })
       words('I am looking.', 'commentary')
       if (play.turn === 'reply') {
+        const step = (text: string, status: string) => ({ step: text, status })
+        const plan = [step('Look', 'completed'), step('Count', 'inProgress'), step('Tell you', 'pending')]
+        note('turn/plan/updated', { explanation: null, plan })
         await tool('read_inbound', {})
         await tool('reply', { thread_id: 'trip', text: 'Two files are here.' })
       }

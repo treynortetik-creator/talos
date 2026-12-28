@@ -2,8 +2,8 @@ import Foundation
 
 /// The new first-run screens as a state machine: Welcome, Getting Talos ready (with its Apple-tools and offline variants), Sign in,
 /// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, then the app's own hello. Whether this Mac
-/// stays awake is the agent's question, after the first reminder (apps/bridge/src/onboarding-hello.ts); only an agent from a copy, which gets no
-/// hello, still has the screen for it. Pure: it holds no process and no window. Every event
+/// stays awake is the agent's question after the first schedule. The old awake step still decodes for interrupted setups.
+/// Pure: it holds no process and no window. Every event
 /// is a fact the app learned or a button the owner pressed; `apply` answers with the things the app must now do (`Effect`), so a test
 /// can say "this press starts that and nothing else". The real work (fetching Talos, Claude's sign-in, the phone pairing) is the
 /// existing machinery, driven by `OnboardingCoordinator`.
@@ -383,12 +383,6 @@ public struct OnboardingFlow: Equatable, Sendable {
         return (f, [.startDownload])
       }
       f.download = .done
-      // only the question was left: it is asked again, and Talos is started behind it (the answer waits for that start)
-      if saved.step == .awake {
-        f.step = .awake
-        f.start = .starting
-        return (f, [.startAgent])
-      }
       if !saved.joined, saved.step == .join || (saved.step == .readiness && f.needsInviteChoice) {
         f.step = .join
         return (f, [])
@@ -556,7 +550,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .broughtBackSeen:
       guard step == .broughtBack else { return [] }
-      return askAwake()  // no hello comes for an agent from a copy, so nobody else would ask
+      return finishSetup()
 
     case .toolsAsked:
       // only while the download is running: a late message from a download that already stopped or finished is not news
@@ -823,12 +817,6 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .agentUp(let hasServer, let pinned):
-      // the start behind the question after a restart: it can be answered now
-      if step == .awake, start == .starting {
-        start = .idle
-        phoneLinkAvailable = hasServer
-        return []
-      }
       guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
       if choseLocalSetup, !hasServer { return afterStart() }
@@ -845,21 +833,17 @@ public struct OnboardingFlow: Equatable, Sendable {
       return afterStart()
 
     case .agentFailed(let message):
-      guard step == .readiness || step == .awake, start == .starting else { return [] }
-      let asking = step == .awake
-      step = .readiness
+      guard step == .readiness, start == .starting else { return [] }
       stopping = false
       start = .failed(message)
-      return asking ? [.checkReadiness] : []
+      return []
 
     case .agentNeedsSignIn:
-      guard step == .readiness || step == .awake, start == .starting else { return [] }
-      let asking = step == .awake
-      step = .readiness
+      guard step == .readiness, start == .starting else { return [] }
       start = .idle
       signIn = .idle
       claude = .signIn
-      return asking ? [.checkReadiness] : []
+      return []
 
     case .startAgainPressed:
       guard step == .readiness, case .failed = start else { return [] }
@@ -1071,13 +1055,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     step = .hello
     start = .idle  // whatever start led here is over
     return [.finish]
-  }
-
-  /// The last screen for an agent from a copy.
-  private mutating func askAwake() -> [Effect] {
-    step = .awake
-    start = .idle  // whatever start led here is over
-    return []
   }
 
   private mutating func backToStart() -> [Effect] {

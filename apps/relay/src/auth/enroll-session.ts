@@ -10,6 +10,7 @@
 // only its hash is ever stored.
 import { routes as R } from '@talos-app/protocol'
 import { type Context, Hono } from 'hono'
+import { phoneName } from '../own-phone.ts'
 import type { AppEnv } from '../services.ts'
 import { implFor, sessionFor } from './impl.ts'
 import { authState } from './state.ts'
@@ -42,7 +43,7 @@ enrollSessionRoutes.post(
     // Rotate like enroll/verify: the session that came with this request (if any) dies.
     const old = sessionFor(st, c)
     if (old) st.core.deleteSession(old.sessionId, 'signed_in_again')
-    const token = st.core.createSessionForCode(code.codeId)
+    const token = st.core.createSessionForCode(code.codeId, phoneName(c))
     c.header('Set-Cookie', sessionCookie(token, sessionTtlMs(st.services.env) / 1000))
     return c.json({ ok: true })
   },

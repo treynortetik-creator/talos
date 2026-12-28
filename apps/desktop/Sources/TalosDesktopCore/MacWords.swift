@@ -113,7 +113,7 @@ public enum MacWords {
 
   /// Accounts, while no Talos server is joined, next to the "Join a server..." button (#2347).
   public static let phoneNeedsServer =
-    "Your phone needs a Talos server on the internet. Press Use Talos on your phone for one of your own, or join with an invite link."
+    "Press Use Talos on your phone to use this Mac with Tailscale, choose a paid server, or paste an invite."
 
   // MARK: Setup only (technical words allowed here)
 

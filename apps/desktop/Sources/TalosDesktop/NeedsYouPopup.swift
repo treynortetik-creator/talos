@@ -256,11 +256,12 @@ final class NeedsYouPopupController {
   }
   private var shown: [String: Shown] = [:]
   private var timer: Timer?
+  private var interval: TimeInterval = 0.5
 
   init(coordinator: NeedsYouPopupCoordinator) { self.coordinator = coordinator }
 
   /// The live wiring: the manager's offers, the status coordinator's quiet hours, and the manager's answer to a click.
-  convenience init(source workers: NeedsYouPopupSource, quiet: @escaping () -> Bool?, interval: TimeInterval = 0.5) {
+  convenience init(source workers: NeedsYouPopupSource, quiet: @escaping () -> Bool?, interval: TimeInterval = 0.5, idle: TimeInterval = 5) {
     let c = NeedsYouPopupCoordinator(
       offers: { workers.popupOffers() }, quiet: quiet, now: { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
       mainName: { MainActor.assumeIsolated { StatusCoordinator.shared.agentName } },
@@ -269,10 +270,9 @@ final class NeedsYouPopupController {
         workers.popupAnswer(thread: thread, dialogId: id, action: action) { r in DispatchQueue.main.async { back.value(r) } }
       })
     self.init(coordinator: c)
-    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-      // the timer fires on the main run loop: no hop through a task, which would also wait for whatever holds the main actor
-      MainActor.assumeIsolated { self?.tick() }
-    }
+    // A new question comes as an event (`SupervisorController.somethingChanged`); the clock is for what runs out while a popup is up.
+    self.interval = interval
+    timer = Timer.paced(every: interval, idle: idle, mode: .default, quiet: { [weak self] in self?.panels.isEmpty != false }) { [weak self] in self?.tick() }
   }
 
   /// The event a button's action is judged by (a real click). Tests bring their own.
@@ -317,6 +317,7 @@ final class NeedsYouPopupController {
     }
     place(popups.map { ($0.item.dialog.id, $0.item.thread == Supervisor.mainPopupThread) }, fresh: fresh)
     for panel in fresh { orderFront(panel) }  // after it stands where it belongs: none flashes at the bottom left
+    if !panels.isEmpty, let timer, timer.fireDate.timeIntervalSinceNow > interval { timer.fireDate = Date(timeIntervalSinceNow: interval) }
   }
 
   /// Top right of the main screen, stacked downward, the oldest on top; Main's own popup (its development-channels warning) is centred

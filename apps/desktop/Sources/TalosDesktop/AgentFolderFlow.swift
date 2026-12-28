@@ -44,7 +44,21 @@ final class AgentFolderFlow: ObservableObject {
     private let lock = NSLock()
     private var hears: (@Sendable (ClaudeLoad?) -> Void)?
     func listen(_ f: @escaping @Sendable (ClaudeLoad?) -> Void) { lock.withLock { hears = f } }
-    func tell(_ l: ClaudeLoad?) { lock.withLock { hears }?(l) }
+    func tell(_ l: ClaudeLoad?) {
+      lock.withLock { () -> (@Sendable (ClaudeLoad?) -> Void)? in
+        turn.heard(l, now: ProcessInfo.processInfo.systemUptime)
+        return hears
+      }?(l)
+    }
+
+    // Claude has the line to itself first: the person signs in while the rest loads (`CloneProvisioner.Config.claudeFirst`).
+    private var turn = ClaudeLoad.Turn()
+    func began() { lock.withLock { turn.began(now: ProcessInfo.processInfo.systemUptime) } }
+    func over() { lock.withLock { turn.over() } }
+    /// Blocks while Claude has its turn.
+    func waitForClaude() {
+      while lock.withLock({ turn.goesOn(now: ProcessInfo.processInfo.systemUptime) }) { usleep(200_000) }
+    }
   }
 
   /// What the flow needs from the world. The defaults are the app's own; tests hand in a scratch clone and environment.
@@ -376,12 +390,14 @@ final class AgentFolderFlow: ObservableObject {
     let make = deps.provision
     let lists = SupervisorController.talosHome(cfg: model.supervisor.currentConfig(), env: model.launchEnv) + "/auto-update/code-files"
     let upgrader = deps.makeUpgrader
+    let loads = deps.claudeLoads
     let run = deps.runProvisioner
     let unfinished = !model.configured
     let outcome = await fetch.run {
       await Task.detached { () -> Provisioned? in
         guard var config = make() else { return nil }
         config.claudeUpgrader = upgrader?()
+        config.claudeFirst = { loads.waitForClaude() }
         config.fileLists = lists
         config.startOver = unfinished
         let report: @Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void = { s, st in
@@ -431,7 +447,12 @@ final class AgentFolderFlow: ObservableObject {
   /// Claude Code, when this Mac has none, while the Talos code is fetched. true: it was missing and is there now.
   func getClaude() async -> Bool {
     guard let make = deps.makeUpgrader else { return false }
-    return await Task.detached { make().installMissing() }.value
+    let loads = deps.claudeLoads
+    loads.began()  // before anything else is asked for: the download of Talos's code looks at it
+    return await Task.detached {
+      defer { loads.over() }
+      return make().installMissing()
+    }.value
   }
 
   /// The clone this app was built from, when it is there and whole; else nil (and the reason in the setup log).

@@ -25,6 +25,11 @@ export const OWNER_STOP_AGENT_TEXT =
 /** The same where another agent than Claude answers. */
 export const stoppedLine = (name: string): string => `You stopped ${name}`
 
+/** After a Stop that also ended a timer the agent had set itself (`wake_me`). */
+export const WAKE_STOPPED_LINE = 'Your agent won’t wake itself later either. Your schedules stay.'
+export const WAKE_STOPPED_AGENT_TEXT =
+  'The owner’s Stop also ended every wake_me timer you had set. Do not set one for that work again unless the owner asks.'
+
 /** The line for a stop that came after its turn ended. */
 export const LATE_STOP_LINE = 'That stop came after the turn ended, so nothing was stopped.'
 

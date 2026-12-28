@@ -36,6 +36,7 @@ it('only a yes on a card runs a command or deletes; keys, .env and all outside t
     edit('ok.txt'),
     edit('ok.txt', 'delete'),
     other,
+    { ...other, tool: { ...other.tool, tool_name: 'talos-app__card' } },
     { ...other, tool: { ...other.tool, tool_name: 'talos-app__reply' } },
   ]
   const { cards, results } = await turns({ calls: [...calls, ...more] }, ['Go.'], (c) => c === all)
@@ -48,7 +49,7 @@ it('only a yes on a card runs a command or deletes; keys, .env and all outside t
     ...Array(3).fill([no, '']),
     [yes, 'fine'],
     [no, 'fine'], // read by the stand-in all the same: the folder's own file
-    [no, ''],
+    ...Array(2).fill([no, '']),
     [yes, ''],
   ])
   expect(results[0]?.subtype).toBe('success')

@@ -219,10 +219,12 @@ function command(sb: Sandbox, args: string[], env: Record<string, string>, opts:
   return [cmd as string, argv as string[], options] as const
 }
 function result(sb: Sandbox, r: { status: number | null; stdout: string; stderr: string }) {
-  // no test may reach launchd: the stub on the sandbox PATH records any call, and a run that made one fails here
+  // no test may change launchd: the stub on the sandbox PATH records any call, and a run that made one fails here. Only the
+  // installer's two questions about the scheduler (does it run, did the owner turn it off) may be asked.
   const asked = readFileSync(sb.log, 'utf8')
     .split('\n')
     .filter((l) => l.startsWith('launchctl'))
+    .filter((l) => !/^launchctl (print-disabled gui\/\d+|print gui\/\d+\/io\.github\.chronos\.tick)$/.test(l))
   expect(asked, 'launchctl was called').toEqual([])
   return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr }
 }

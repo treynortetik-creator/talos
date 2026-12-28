@@ -87,6 +87,7 @@ export type SessionStoreState = {
   mcpServers: McpServerEntryT[] | undefined
   /** docs/SUBAGENTS.md 6.3: the last agents snapshot (`ready.session_agents` / `session.agents`), replaced wholesale. */
   agents: AgentsSnapshotT | undefined
+  /** This device's clock when anything here last changed; not a running clock. */
   now: number
   modOnline: boolean
   phase: Phase
@@ -308,14 +309,13 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const agentOf = new Map<string, string>()
   const agentOwner = new Map<string, string>() // agent id -> the control owning its row: an older Stop's late answer is ignored
 
-  const patch = (p: Partial<SessionStoreState>) =>
-    store.setState((s) => {
-      const n = { ...s, ...p }
-      // Heartbeats use relay time. Keep n.now on the device clock for the usage panel.
-      const relayNow = n.now + (client.store.getState().clockOffset ?? 0)
-      const modOnline = isModOnline(n.state, relayNow)
-      return { ...n, modOnline, phase: phaseOf(n.state, modOnline, relayNow) }
-    })
+  const withPhase = (n: SessionStoreState): SessionStoreState => {
+    // Heartbeats use relay time; n.now is on the device clock.
+    const relayNow = n.now + (client.store.getState().clockOffset ?? 0)
+    const modOnline = isModOnline(n.state, relayNow)
+    return { ...n, modOnline, phase: phaseOf(n.state, modOnline, relayNow) }
+  }
+  const patch = (p: Partial<SessionStoreState>) => store.setState((s) => withPhase({ ...s, ...p }))
 
   const outcomeFor = (controlId: string, o: Outcome): Partial<SessionStoreState> => {
     const agentId = agentOf.get(controlId)
@@ -547,7 +547,13 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
             }),
           ),
         ]
-        tick = setInterval(() => patch({ now: now(), ...freshLists() }), opts.tickMs ?? 5000)
+        // an agent that fell silent is seen here, within one look of its time; a look that finds nothing new tells nobody
+        tick = setInterval(() => {
+          const s = store.getState()
+          const n = withPhase({ ...s, now: now(), ...freshLists() })
+          if (n.phase !== s.phase || n.modOnline !== s.modOnline || n.threadInventories !== s.threadInventories)
+            store.setState(n)
+        }, opts.tickMs ?? 5000)
       }
       let done = false
       return () => {

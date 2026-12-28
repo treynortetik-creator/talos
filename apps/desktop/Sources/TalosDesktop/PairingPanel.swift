@@ -200,6 +200,14 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     contentView = stack
     let size = stack.fittingSize
     setContentSize(NSSize(width: max(440, size.width), height: size.height))
+    if case .confirm = c.phase { clearOfNotes() }
+  }
+
+  /// The four words stand clear of macOS's notes at the top right (`SetupPlace`); a window the owner has put further away stays there.
+  private func clearOfNotes() {
+    guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+    let clear = SetupPlace.origin(window: frame.size, visible: visible, covered: 0)
+    setFrameOrigin(NSPoint(x: min(frame.minX, clear.x), y: min(frame.minY, clear.y)))
   }
 
   // MARK: actions

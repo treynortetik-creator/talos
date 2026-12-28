@@ -208,8 +208,10 @@ final class SupervisorController: ObservableObject {
     needsYouPopups = NeedsYouPopupController(
       source: MainAndWorkersPopupSource(workers: box, main: sup),
       quiet: { MainActor.assumeIsolated { NeedsYouPopupController.statusQuiet() } })
-    refresh = Timer.commonRepeating(every: 1) { [weak self] _ in  // .common: the copy of the supervisor's status must move during a held quit (#1865)
-      MainActor.assumeIsolated { self?.refreshNow() }  // no Task hop: a modal loop nested in a main-queue callout never drains the main queue (shown in tests, #1865)
+    // A crash, a start, a question: at once. The timer is for what stands in files and announces nothing.
+    supervisor.onStatus = { [weak self] in onMainLoop { self?.somethingChanged() } }
+    refresh = Timer.paced(every: 1, idle: 5) { [weak self] in  // .common: the copy of the supervisor's status must move during a held quit (#1865)
+      self?.refreshNow()  // no Task hop: a modal loop nested in a main-queue callout never drains the main queue (shown in tests, #1865)
     }
     // The updater exists from the first launch, with its timer off until Talos is set up: Check for Updates answers before sign-in.
     prepareAutoUpdater()
@@ -265,12 +267,15 @@ final class SupervisorController: ObservableObject {
       holdsLock: supervisor.holdsSessionLock)
     let differ = reads != menuReads
     menuReads = reads
-    let open = WebController.shared.macPanel.isShown
-      || NSApp?.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is WebNSWindow) && !($0 is TerminalNSWindow) } == true
-    if !changed, differ || open { status = now }
+    if !changed, differ || Attendance.ownWindowOpen { status = now }
   }
 
-  /// The once-a-second look: the supervisor's status, whether a thread session runs, the thread sessions' menu line, and whether
+  private func somethingChanged() {
+    refreshNow()
+    needsYouPopups?.tick()
+  }
+
+  /// The once-a-second look (every 5 s while nobody is at Talos), and at once when the agent's state changes: the supervisor's status, whether a thread session runs, the thread sessions' menu line, and whether
   /// desktop.json now names another Talos home. Lock reads only; nothing here waits on a queue.
   func refreshNow() {
     showStatus()
@@ -311,6 +316,7 @@ final class SupervisorController: ObservableObject {
     // a worker stuck on a prompt gets one line in its own thread, through the same signed `talos-app post` main's notices use
     m.postNotice = { [weak sup] thread, text in sup?.postToThread(thread, text: text) ?? .failed }
     m.onEvent = { [weak self] e in Task { @MainActor in self?.handleWorker(e) } }
+    m.onPublished = { [weak self] in onMainLoop { self?.somethingChanged() } }
     // asked from the worker queue: nothing here waits for the main thread. False when there is no controller to ask.
     m.openTerminals = { [weak self] thread in
       guard self != nil else { return false }

@@ -12,13 +12,15 @@ import { rollbackFailedStart } from './core/db.ts'
 import { closeLinks } from './core/http-link.ts'
 import { installConsoleScrub, logHashKeyFor, scrubError } from './core/log.ts'
 import { fileFatalProblem, installFatalHandlers, watchRelayLoop } from './core/problems.ts'
+import { createWebPushTransport } from './core/push.ts'
 import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from './core/runtime.ts'
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
 import { ownDataLost, watchOwnData } from './own-data.ts'
+import { watchPhone } from './own-phone.ts'
 import { fillEnv, SetupRefused } from './own-setup.ts'
 import { buildApp } from './routes.ts'
-import type { RelayServices } from './services.ts'
+import type { PushTransport, RelayServices } from './services.ts'
 
 export { loadEnv } from './env.ts'
 export { migrate } from './migrate.ts'
@@ -50,7 +52,20 @@ export async function startRelay(
 ): Promise<RunningRelay> {
   const { TLS_CERT_FILE: cert, TLS_KEY_FILE: key } = opts.env
   const tls = cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined
-  const services = createRelayServices(opts)
+  const own =
+    tls &&
+    opts.host === '127.0.0.1' &&
+    process.platform === 'darwin' &&
+    opts.env.PUBLIC_ORIGIN === `https://127.0.0.1:${opts.env.PORT}`
+  // A push service needs the phone's HTTPS address as the subject. No browser alerts while access is off.
+  let phonePush: PushTransport | undefined
+  const transport: PushTransport = {
+    name: 'webpush',
+    async send(...args) {
+      return phonePush?.send(...args) ?? { ok: false, gone: false }
+    },
+  }
+  const services = createRelayServices(own && !opts.transport ? { ...opts, transport } : opts)
   try {
     await registerModules(services)
   } catch (e) {
@@ -108,6 +123,14 @@ export async function startRelay(
   const addr = server.address()
   const port = typeof addr === 'object' && addr ? addr.port : services.env.PORT
   services.log.info({ port }, 'relay listening')
+  const stopPhone =
+    own && port === services.env.PORT
+      ? watchPhone(services, app, REQUEST_TIMEOUT_MS, (subject) => {
+          const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = services.env
+          phonePush =
+            subject && publicKey && privateKey ? createWebPushTransport({ publicKey, privateKey, subject }) : undefined
+        })
+      : undefined
   const stopLoopWatch = watchRelayLoop(services, opts.loopWatch)
   return {
     services,
@@ -119,6 +142,7 @@ export async function startRelay(
       // no new connection while this one drains: a client coming straight back must reach the next relay, not this one (a
       // dropped dial is retried within the client's restart window)
       stopping = true
+      stopPhone?.()
       stopLoopWatch()
       runtimeOf(services).stop()
       // Say "restarting" (1012) so clients come straight back, give them up to 500 ms to finish closing, then terminate what

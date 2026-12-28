@@ -18,7 +18,7 @@ JS_BUN_ONLY=""; [ -n "$JS_BUN_COPY" ] || JS_BUN_ONLY="--filter=@talos-app/bridge
 js_linked() { [ -d "$REPO/node_modules" ] && [ -n "$(find "$REPO/node_modules" "$REPO/apps/bridge/node_modules" -type f -links +1 2>/dev/null | head -n 1)" ]; }
 js_force() { if js_linked; then printf '%s' --force; fi; }
 JS_FORCE_WORD=""; js_linked && JS_FORCE_WORD=" --force"   # the words name --force when the install will force (the plan, the failure line)
-if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}${JS_BUN_ONLY:+ $JS_BUN_ONLY}"; js_install_once() { local f; f="$(js_force)"; (cd "$REPO" && NODE_USE_SYSTEM_CA=1 TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"} ${JS_BUN_ONLY:+"$JS_BUN_ONLY"}); }
+if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}${JS_BUN_ONLY:+ $JS_BUN_ONLY --omit=dev}"; js_install_once() { local f; f="$(js_force)"; (cd "$REPO" && NODE_USE_SYSTEM_CA=1 TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"} ${JS_BUN_ONLY:+"$JS_BUN_ONLY" --omit=dev}); }
 else JS_INSTALL_WORDS="pnpm install --frozen-lockfile${JS_FORCE_WORD} --config.package-import-method=copy"; js_install_once() { local f; f="$(js_force)"; (cd "$REPO" && NODE_USE_SYSTEM_CA=1 pnpm install --frozen-lockfile ${f:+"$f"} --config.package-import-method=copy --config.confirm-modules-purge=false); }; fi
 # talos_net (kit/scripts/_talos_py.sh): once more without the proxy the Mac app took from the Mac's settings, when it failed with it
 command -v talos_net >/dev/null || talos_net() { "$@"; }   # sourced without _talos_py.sh

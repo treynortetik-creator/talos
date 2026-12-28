@@ -1,5 +1,5 @@
 // The bell's lists, pure. `lines` is what the owner has to answer or fix, and its length is the only number the bell shows anywhere.
-// `notices` have nothing to answer: they stand with the new messages and leave once their thread has been opened.
+// Failed approvals stay until the card or its thread has been opened.
 import {
   type CardT,
   cardExpiryMs,
@@ -44,7 +44,7 @@ export type SnoozedLine = BellLine & { row: HomeRow; back: number | undefined }
 
 export type Bell = {
   lines: BellLine[]
-  /** What did not go through, and a thread that says it waits but not for what. Never counted. */
+  /** What did not go through. Never counted. */
   notices: BellLine[]
   /** Everything snoozed, soonest back first. None of it is counted. */
   snoozed: SnoozedLine[]
@@ -322,7 +322,6 @@ export function buildBell(s: Input, o: BellOptions): Bell {
   // Main's own wait stands first, as its sign-in line does
   const mains = [...(signin ? [signin] : []), ...now.threads.filter((l) => l.kind === 'main')]
   const threads: BellLine[] = []
-  const vague: BellLine[] = []
   for (const l of now.threads) {
     if (l.kind === 'main') continue
     // the agent's own mark comes first, also while its session is stuck
@@ -332,16 +331,13 @@ export function buildBell(s: Input, o: BellOptions): Bell {
     if (since !== undefined) {
       if (!seen(stuckKey(l.threadId), Date.parse(since)))
         threads.push({ ...l, title: `${l.threadName} is stuck`, fact: 'Open it to restart it.' })
-    } else if (l.fact === '') {
-      const { row: _row, ...line } = l
-      vague.push(line)
-    } else threads.push(l)
+    } else if (l.fact) threads.push(l)
   }
   const lines = [...mains, ...now.unverified, ...now.cards, ...threads].filter(shown)
   const listed = new Set(lines.map((l) => l.key))
   return {
     lines,
-    notices: [...failed, ...vague].filter(shown),
+    notices: failed.filter(shown),
     snoozed: now.snoozed.filter((l) => !listed.has(l.key) && shown(l)),
   }
 }

@@ -6,14 +6,31 @@ import { clockTime } from '../../lib/format.ts'
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
+import { useWriteBlock } from '../settings/offline.ts'
 import { type Conn, type Spec, statusWord, useConnections, useDeliveries } from './data.ts'
 import { SlackReplyRow } from './SlackReplyRow.tsx'
 import { filterLabel, IDENTITY_LINE, identityOf } from './slackBot.ts'
 import { withAgent } from './template.tsx'
+import { useWorkGate, WorkEnableDialog } from './WorkEnable.tsx'
 
 // Apps Script modules (claim) and provisioned ones (Linear, Calendly): a new secret cannot reach the pasted script or
 // the vendor's webhook yet, so Rotate would silently break them. Re-claim support is a follow-up.
 const NO_ROTATE = new Set<string>(['gmail', 'gmail_work', 'gcal', 'forward', 'linear', 'calendly'])
+
+// Work mail no longer has a setup tile. Keep its switch with the saved connection.
+function WorkMailSwitch({ spec }: { spec: Spec }) {
+  const on = useWorkGate().isUnlocked(spec)
+  const readOnly = useWriteBlock() !== null
+  const [mode, setMode] = useState<'enable' | 'disable' | null>(null)
+  return (
+    <>
+      <Button variant="outline" onClick={() => setMode(on ? 'disable' : 'enable')}>
+        {on ? 'Turn off' : 'Turn on'} {spec.name}
+      </Button>
+      {mode && <WorkEnableDialog spec={spec} mode={mode} readOnly={readOnly} onClose={() => setMode(null)} />}
+    </>
+  )
+}
 
 export function ConnectionPanel({
   conn,
@@ -96,6 +113,7 @@ export function ConnectionPanel({
         <Button variant="outline" aria-expanded={showDeliveries} onClick={() => setShowDeliveries((v) => !v)}>
           Recent deliveries
         </Button>
+        {spec?.id === 'gmail_work' && conn.integration === 'gmail_work' && <WorkMailSwitch spec={spec} />}
         {canRotate ? (
           <Link
             className="inline-flex min-h-11 items-center text-accent-text underline"

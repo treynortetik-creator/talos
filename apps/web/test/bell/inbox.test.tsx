@@ -1,43 +1,35 @@
-// Inbox and the bell. Unread in Inbox is not waiting: it shows on the Inbox row only. A card asked there is a line like
-// any other thread's. Inbox is a system thread, so a "waiting" status on it alone makes no line.
-import { cleanup, render } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { BellList } from '../../src/features/bell/BellList.tsx'
 import { useBellStore } from '../../src/features/bell/store.ts'
-import { inboxNotes, inboxUnknown } from '../../src/features/start/inboxNotes.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
-import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { at, card, NOW, world } from './world.tsx'
+import { renderWith } from '../cards/helpers.tsx'
+import { card, world } from './world.tsx'
 
 beforeEach(() => {
   localStorage.clear()
   useBellStore.setState({ open: 'side', ghosts: [], opened: new Set() })
 })
-afterEach(cleanup)
 
-function draw(client: FakeClient) {
-  render(
-    <ClientProvider client={client}>
-      <MemoryRouter>
-        <BellList />
-      </MemoryRouter>
-    </ClientProvider>,
-  )
-}
-const lines = () => [...document.querySelectorAll('[data-bell-line]')]
-
-it('a note there counts until it is read, also when the relay stopped counting it; a device with no rows asks for them', () => {
-  const inbox = [{ id: 'm1', thread_id: 'inbox', author: 'system', text: 'x', created_at: at(5), seq: 7 } as never]
-  const s = { config: null, unread: {}, messages: { inbox }, readUpto: { inbox: 6 } }
-  expect([inboxNotes(s), inboxNotes(s, NOW), inboxNotes({ ...s, readUpto: { inbox: 7 } })]).toEqual([1, 0, 0])
-  expect(inboxUnknown({ ...s, unread: { inbox: 2 }, messages: {} })).toBe(true)
-})
-
-it('a card asked in Inbox is a line', () => {
+it('the bell shows an Inbox card and keeps Mark all read when the card leaves', () => {
   const client = world([card({ thread_id: 'inbox' })])
-  client.store.setState({ statuses: {}, unread: {} })
-  draw(client)
-  expect(lines()).toHaveLength(1)
-  expect(lines()[0]?.textContent).toContain('Inbox')
+  const trip = { thread_id: 'trip', state: 'needs_you' as const, since: new Date().toISOString() }
+  client.store.setState({ statuses: { trip }, unread: { bills: 2 } })
+  renderWith(<BellList />, client)
+  const lines = document.querySelectorAll('[data-bell-line]')
+  expect(document.querySelector('[aria-label="New"]')).toBeNull()
+  expect(lines).toHaveLength(1)
+  expect(lines[0]?.textContent).toContain('Inbox')
+  expect(screen.getByText('Mark all read')).toBeTruthy()
+
+  act(() => client.store.setState({ cards: [] }))
+  expect(screen.getByText('Nothing needs your attention.')).toBeTruthy()
+  const action = screen.getByText('Mark all read')
+  vi.spyOn(client, 'markThreadRead').mockReturnValueOnce(false)
+  fireEvent.click(action)
+  expect(screen.getByText('Not connected, so nothing was marked read.')).toBeTruthy()
+  expect(client.store.getState().unread.bills).toBe(2)
+  fireEvent.click(action)
+  expect(client.store.getState().unread.bills).toBe(0)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByText('Mark all read')).toBeNull()
 })

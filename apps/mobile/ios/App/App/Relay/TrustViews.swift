@@ -87,13 +87,6 @@ private func makeButton(_ title: String, id: String, primary: Bool, _ action: @e
     return b
 }
 
-/// "Switch Mac" on the banner and the full screen, which are dark in light mode too: light words, or they can't be read.
-private func makeSwitchMac(_ action: @escaping () -> Void) -> UIButton {
-    let b = makeButton("Switch Mac", id: "trust.switch", primary: false, action)
-    b.overrideUserInterfaceStyle = .dark
-    return b
-}
-
 /// Over the top of the read-only page: what is off, with Retry and Details. Details shows the reason, the server address, when the Mac
 /// was last confirmed, "Switch Mac" and "Remove this Talos server", so Remove cannot be hit by accident. Native, so the page cannot touch it.
 final class TrustBannerView: UIView {
@@ -111,6 +104,7 @@ final class TrustBannerView: UIView {
     init(onRetry: @escaping () -> Void, onSwitch: @escaping () -> Void, onRemove: @escaping () -> Void, severalMacs: Bool = true) {
         self.severalMacs = severalMacs
         super.init(frame: .zero)
+        overrideUserInterfaceStyle = .dark // dark in light mode too: light words on every button, or they can't be read
         backgroundColor = UIColor(red: 0x4A / 255, green: 0x2A / 255, blue: 0x12 / 255, alpha: 1)
         accessibilityIdentifier = "trust.banner"
         message.numberOfLines = 0
@@ -132,7 +126,7 @@ final class TrustBannerView: UIView {
         details.accessibilityLabel = "Details"
         details.accessibilityHint = "Shows why and when your Mac last answered."
         details.accessibilityValue = "Hidden"
-        switchMac = makeSwitchMac(onSwitch)
+        switchMac = makeButton("Switch Mac", id: "trust.switch", primary: false, onSwitch)
         switchMac.isHidden = true
         remove = makeButton("Remove this Talos server", id: "trust.remove", primary: false, onRemove)
         remove.role = .destructive
@@ -242,6 +236,7 @@ final class TrustBlockView: UIView {
 
     init(title: String, text: String, onRetry: (() -> Void)?, onSwitch: @escaping () -> Void, onRemove: @escaping () -> Void, severalMacs: Bool = true) {
         super.init(frame: .zero)
+        overrideUserInterfaceStyle = .dark // as the banner
         backgroundColor = brand
         accessibilityIdentifier = onRetry == nil ? "trust.fail" : "trust.block"
         titleLabel.text = title
@@ -258,7 +253,7 @@ final class TrustBlockView: UIView {
         body.textAlignment = .center
         var views: [UIView] = [titleLabel, body]
         if let onRetry { views.append(makeButton("Retry", id: "trust.retry", primary: true, onRetry)) }
-        if severalMacs { views.append(makeSwitchMac(onSwitch)) }
+        if severalMacs { views.append(makeButton("Switch Mac", id: "trust.switch", primary: false, onSwitch)) }
         views.append(makeButton("Remove this Talos server and pair again", id: "trust.remove", primary: onRetry == nil, onRemove))
         let stack = UIStackView(arrangedSubviews: views)
         stack.axis = .vertical

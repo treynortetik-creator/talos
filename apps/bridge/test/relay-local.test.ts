@@ -1,32 +1,17 @@
 // `talos-app relay-local` and the tailscale serve helpers, with a FAKE tailscale and a FAKE launchctl (never the real ones).
 // The plist and the launchd install/status/off cases are in relay-local-launchd.test.ts.
 import { afterEach, describe, expect, it } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeEnv } from '../src/config.ts'
 import * as TS from '../src/peer/tailscale-serve.ts'
-import {
-  checkServeReady,
-  diagnose,
-  runServe,
-  type TailscaleRunner,
-  type TsResult,
-} from '../src/peer/tailscale-serve.ts'
 import { cmdRelayLocal, ensureEnvFile, newVapidKeys, type RelayLocalDeps } from '../src/relay-local.ts'
 import { LABEL } from '../src/relay-local-launchd.ts'
 
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync } = fs
+const { symlinkSync, writeFileSync } = fs
+type TsResult = TS.TsResult
 const NAME = 'machine.example-tailnet.ts.net'
 const status = (o: { state?: string; https?: boolean; dns?: string } = {}) =>
   JSON.stringify({
@@ -43,7 +28,7 @@ type Call = { cmd: string; args: readonly string[] }
 type TsOpts = { status?: TsResult; serve?: TsResult; served?: string; serveNoop?: boolean; serveStatusFails?: boolean }
 const webConfig = (proxy: string, host = NAME) =>
   JSON.stringify({ TCP: { '443': { HTTPS: true } }, Web: { [`${host}:443`]: { Handlers: { '/': { Proxy: proxy } } } } })
-function fakeTailscale(calls: Call[], o: TsOpts = {}): TailscaleRunner {
+function fakeTailscale(calls: Call[], o: TsOpts = {}): TS.TailscaleRunner {
   let served = o.served ?? '{}'
   return async (args) => {
     calls.push({ cmd: 'tailscale', args })
@@ -140,7 +125,7 @@ describe('refusals, in one sentence each', () => {
   for (const [label, res, re] of cases) {
     it(`refuses when ${label}, and never calls serve`, async () => {
       const calls: Call[] = []
-      const r = await checkServeReady(fakeTailscale(calls, { status: res }))
+      const r = await TS.checkServeReady(fakeTailscale(calls, { status: res }))
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.why).toMatch(re)
       expect(calls.some((c) => c.args[0] === 'serve')).toBe(false)
@@ -148,8 +133,8 @@ describe('refusals, in one sentence each', () => {
   }
   it('never echoes stderr that holds a key', async () => {
     const stderr = 'error with tskey-auth-kAbC123-secretsecret and node name'
-    expect(diagnose(stderr)).toBe('unknown')
-    const r = await runServe(fakeTailscale([], { serve: { code: 1, stdout: '', stderr } }), 8787)
+    expect(TS.diagnose(stderr)).toBe('unknown')
+    const r = await TS.runServe(fakeTailscale([], { serve: { code: 1, stdout: '', stderr } }), 8787)
     expect(JSON.stringify(r)).not.toContain('tskey')
     expect(JSON.stringify(r)).not.toContain('secretsecret')
     const s = setup({ ts: { serve: { code: 1, stdout: '', stderr } } })
@@ -159,10 +144,13 @@ describe('refusals, in one sentence each', () => {
 })
 
 describe('the env file', () => {
+  function envFile() {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-env-'))
+    dirs.push(dir)
+    return join(dir, 'relay.env')
+  }
   it('preserves an env file that cannot be read', () => {
-    const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(d)
-    const p = join(d, 'relay.env')
+    const p = envFile()
     symlinkSync('relay.env', p)
     expect(() => ensureEnvFile(p)).toThrow(/ELOOP/)
     expect(readlinkSync(p)).toBe('relay.env')
@@ -202,9 +190,7 @@ describe('the env file', () => {
     expect(() => ensureEnvFile(p, { dataDir: join(d, 'data') })).not.toThrow()
   })
   it('R1-5: a stale tmp file is replaced, and the new file is mode 600 from its first byte', () => {
-    const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(d)
-    const p = join(d, 'relay.env')
+    const p = envFile()
     writeFileSync(`${p}.tmp`, 'STALE=1\n', { mode: 0o644 })
     ensureEnvFile(p)
     expect(readFileSync(p, 'utf8')).not.toContain('STALE')
@@ -212,18 +198,9 @@ describe('the env file', () => {
     expect(existsSync(`${p}.tmp`)).toBe(false)
   })
   it('R1-8: refuses a relay.env that sets what the unit must decide', () => {
-    for (const k of [
-      'RELAY_BIND_HOST',
-      'PORT',
-      'PUBLIC_ORIGIN',
-      'RP_ID',
-      'VAPID_SUBJECT',
-      'IGNORE_X_REAL_IP',
-      'DATA_DIR',
-    ]) {
-      const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-      dirs.push(d)
-      const p = join(d, 'relay.env')
+    const fixed = ['RELAY_BIND_HOST', 'PORT', 'PUBLIC_ORIGIN', 'RP_ID', 'VAPID_SUBJECT', 'IGNORE_X_REAL_IP', 'DATA_DIR']
+    for (const k of fixed) {
+      const p = envFile()
       writeFileSync(p, `DATA_KEY=mine\n${k}=0.0.0.0\n`, { mode: 0o600 })
       expect(() => ensureEnvFile(p), k).toThrow(new RegExp(k))
     }
@@ -249,7 +226,7 @@ describe('install', () => {
   it('removes only its own handler when Funnel turns on during publish', async () => {
     for (const target of [8787, 3000]) {
       const calls: string[][] = []
-      const run: TailscaleRunner = async (args) => {
+      const run: TS.TailscaleRunner = async (args) => {
         calls.push([...args])
         if (calls.length === 3)
           return ok(

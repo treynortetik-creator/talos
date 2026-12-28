@@ -417,12 +417,11 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// A web-content crash while the window is hidden can go unannounced (OBSERVED: no delegate call reaches us, and a
   /// pending script never answers). So every 1.5 s, when nothing is loading and no check is running, the app starts a hang
   /// check (`PageHangJudge`: two probes 8 s apart, so a busy page that answers late is left alone). A healthy page answers
-  /// in milliseconds and frees the next tick; only a page silent for 18 s is replaced, so a dead one goes in about 19.5 s.
+  /// in milliseconds and frees the next tick; only a page silent for 18 s is replaced, so a dead one goes in about 19.5 s
+  /// (28 s while nobody is at Talos: it is asked every 10 s then).
   private func startWatchdog() {
     watchdog?.invalidate()
-    watchdog = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-      Task { @MainActor in self?.heartbeat() }
-    }
+    watchdog = Timer.paced(every: 1.5, idle: 10, mode: .default) { [weak self] in self?.heartbeat() }
   }
 
   private var beatInFlight = false

@@ -1,7 +1,7 @@
 // Media: upload, sniffing, sandbox headers, ranges, sha256 checks, encryption at rest, eviction and rehydrate (spec 5.4).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FRAME_LINK_TAG, newId, sha256Hex } from '@talos-app/protocol'
+import { type AttachmentRefT, FRAME_LINK_TAG, newId, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sniffMime } from '../../src/core/sniff.ts'
@@ -38,14 +38,7 @@ describe('media', () => {
       'x-talos-sha256': sha256Hex(PNG),
     })
     expect(res.status).toBe(200)
-    const ref = (await res.json()) as {
-      media_id: string
-      kind: string
-      mime: string
-      size: number
-      sha256: string
-      name: string
-    }
+    const ref = (await res.json()) as AttachmentRefT
     expect(ref).toMatchObject({
       kind: 'image',
       mime: 'image/png',
@@ -124,12 +117,8 @@ describe('media', () => {
   it('serves an SVG with a script as a sandboxed attachment', async () => {
     relay = await startTestRelay()
     const svg = text('<svg xmlns="http://www.w3.org/2000/svg"><script>document.title=document.cookie</script></svg>')
-    const ref = (await (
-      await upload(relay, svg, { 'content-type': 'image/svg+xml', 'x-talos-name': 'x.svg' })
-    ).json()) as {
-      media_id: string
-      mime: string
-    }
+    const res = await upload(relay, svg, { 'content-type': 'image/svg+xml', 'x-talos-name': 'x.svg' })
+    const ref = (await res.json()) as AttachmentRefT
     expect(ref.mime).toBe('image/svg+xml')
     const got = await get(relay, `/media/${ref.media_id}`)
     expect(got.headers.get('content-disposition')).toMatch(/^attachment;/)

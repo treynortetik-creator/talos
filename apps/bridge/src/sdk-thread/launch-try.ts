@@ -1,6 +1,6 @@
 // One try at a session's child, taken out of runner.ts (which stays within its size): the plan, the last check, the query, the pump and the
-// wait for the child's init. The runner's start calls it up to twice for one start (mcp-stall.ts: the plan, then talos-app
-// alone); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
+// wait for the child's init. The runner's start calls it up to twice for one start (mcp-stall.ts: the plan, then a reduced list
+// of servers); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
 import type { WorkerThread } from '@talos-app/protocol'
 import { companyRule } from '../company-rules.ts'
 import { launchOffOf } from '../mcp-off-list.ts'
@@ -12,9 +12,10 @@ import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
 import { withHelperRules } from './helper-rules.ts'
 import { sdkInput } from './input.ts'
-import { mcpKey, mcpMissingNote, type StallMode, skipStands, stallStep, userMcpServers } from './mcp-stall.ts'
+import { mcpMissingNote, mcpPlan, type StallMode, skipStands, waitForServers } from './mcp-stall.ts'
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
+import { blocksOnMcpConnect } from './query-environment.ts'
 import { forgetChild, type Rec } from './rec.ts'
 import { withReplyHold } from './reply-hold.ts'
 import { applySavedResumeBoundary } from './resume-at.ts'
@@ -45,7 +46,7 @@ export type TryHost = {
 }
 
 /**
- * The try, and when a resume's init waited on an MCP server that never connected, one more with talos-app alone (mcp-stall.ts).
+ * The try, and when a resume's init waited on an MCP server that never connected, one more without those servers (mcp-stall.ts).
  * `dropped`: the servers this start found hanging.
  */
 export async function launchPastStall(
@@ -93,7 +94,7 @@ async function endTry(h: TryHost, rec: Rec): Promise<NotifyResult | null> {
   return 'failed'
 }
 
-/** `mode` `c` plans with talos-app alone. `stalled` names the user servers of the file, for the first try only. */
+/** `mode` `c` omits the stalled servers. `stalled` names them, for the first try only. */
 export async function launchTry(
   h: TryHost,
   rec: Rec,
@@ -102,7 +103,7 @@ export async function launchTry(
   mode: StallMode,
 ): Promise<Launch> {
   const p = h.p
-  const planFor = (onlyTalos: boolean) =>
+  const planFor = (omit?: string[]) =>
     p.plan({
       thread,
       sessionId: s.sessionId,
@@ -110,17 +111,17 @@ export async function launchTry(
       nonce: p.nonce(rec.id),
       baseEnv: s.env,
       sdk: true,
-      ...(onlyTalos ? { mcpOnlyTalos: true as const } : {}),
+      ...(omit ? { mcpOmit: omit } : {}),
     })
-  let plan = planFor(mode === 'c')
   // servers that hung a start of this thread less than an hour ago are left out at once, while their settings are the same
   let without = mode === 'c' ? rec.mcpSkip : null
+  let plan = planFor(without?.names)
   if (mode === 'a' && s.resume && rec.mcpSkip && !('refused' in plan)) {
     const file = plan.launch.argv.find((a) => a.startsWith('--mcp-config='))?.slice('--mcp-config='.length)
-    if (skipStands(rec.mcpSkip, mcpKey(file, p.options?.readFile), p.clock.now())) {
+    if (skipStands(rec.mcpSkip, mcpPlan(file, p.options?.readFile).key, p.clock.now())) {
       without = rec.mcpSkip
       const lock = plan.lockNote // given once per run
-      plan = planFor(true)
+      plan = planFor(without.names)
       if (lock && !('refused' in plan)) plan = { ...plan, lockNote: plan.lockNote ?? lock }
       p.audit('sdk_mcp_skipped', { thread: rec.id })
       tellSkipped(rec, p)
@@ -189,6 +190,13 @@ export async function launchTry(
   rec.input = input
   rec.steer = noSteer()
   rec.exitedTold = false
+  const { names, key: planKey } =
+    mode === 'a' && options.resume !== undefined && blocksOnMcpConnect(options.env)
+      ? mcpPlan(options.extraArgs?.['mcp-config'], p.options?.readFile)
+      : { names: [], key: '' }
+  const key = without?.key ?? planKey
+  const observe = names.length > 1
+  if (observe) options = { ...options, env: { ...options.env, MCP_CONNECTION_NONBLOCKING: '1' } }
   // the CLI plan's last check (the OS sandbox and MCP file once more), as the last step before the session starts: on every try, for its own bytes
   const refusal = plan.launch.beforeStart?.() ?? null
   if (refusal !== null) {
@@ -208,6 +216,7 @@ export async function launchTry(
   tellLaunch(rec, p, told) // what this session started without: every plan carries these, so only a session that runs says them
   // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
   try {
+    const deadline = p.clock.now() + h.bounds.initMs
     const init = (await bounded(p.clock, q.initializationResult(), h.bounds.initMs)) as
       | { claude_code_version?: string; account?: unknown }
       | undefined
@@ -225,18 +234,16 @@ export async function launchTry(
       }
       return { result: 'failed' }
     }
+    if (observe) {
+      const current = () => h.mine(rec) && rec.gen === gen && rec.state === 'starting'
+      const stalled = await waitForServers(q, p.clock, deadline, names, current)
+      if (!current()) return { result: 'unavailable' }
+      if (stalled.length) return { stalled: [...(without?.names ?? []), ...stalled], key }
+    }
   } catch (e) {
     const timedOut = e instanceof TimedOut
-    // an init that did not answer on a resume that waits for its MCP servers: the next try, while this start is still ours (mcp-stall.ts)
-    const names = timedOut && mode === 'a' ? userMcpServers(options, p.options?.readFile) : []
-    if (
-      timedOut &&
-      stallStep(mode, options, names) !== 'none' &&
-      h.mine(rec) &&
-      rec.gen === gen &&
-      rec.state === 'starting'
-    )
-      return { stalled: names, key: mcpKey(options.extraArgs?.['mcp-config'], p.options?.readFile) }
+    if (timedOut && (mode === 'c' || names.length === 1) && h.mine(rec) && rec.gen === gen && rec.state === 'starting')
+      return { stalled: [...(without?.names ?? []), ...names], key }
     if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running'))
       await h.failStart(
         rec,

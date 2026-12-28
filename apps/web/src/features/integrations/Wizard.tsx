@@ -1,7 +1,7 @@
 // The "Connect an app" wizard (spec 7.7): five screens, driven entirely by the catalog's SetupSpec.
 //   1 Pick   2 What should reach you?   3 Connect (spec steps)   4 Test   5 Connected
 import { setupScriptProblems } from '@talos-app/integrations/catalog'
-import type { RouteRes } from '@talos-app/protocol'
+import { CLAUDE_ACCOUNT_CONNECTORS_URL, type RouteRes } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -53,10 +53,11 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
         </Button>
       </div>
     )
-  if (step >= 2 && spec?.retired)
+  // Older catalogs can still offer the work mail script.
+  if (step >= 2 && (picked === 'gmail_work' || spec?.retired))
     return (
       <div className="space-y-3 p-4">
-        <p className="text-text">{spec.retired}</p>
+        {picked === 'gmail_work' ? <WorkMailLink /> : <p className="text-text">{spec?.retired}</p>}
         <Button
           variant="outline"
           onClick={() => {
@@ -115,13 +116,17 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
 // Apps people know by name come first, then the tools that link apps, then the one for people who build their own.
 const LAST_TILES = ['zapier', 'make', 'n8n', 'generic']
 
+function WorkMailLink() {
+  return <LinkStep label="Connect your work mail in Claude’s connectors." href={CLAUDE_ACCOUNT_CONNECTORS_URL} />
+}
+
 export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: string) => void }) {
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
   const gate = useWorkGate()
   const readOnly = useWriteBlock() !== null // not connected, or the Mac offline (settings/offline.ts)
   const [unlocking, setUnlocking] = useState<Spec | null>(null)
   const [turningOff, setTurningOff] = useState<Spec | null>(null)
-  const offered = specs.filter((s) => !s.retired) // a retired one is in the catalog only for the connections that exist
+  const offered = specs.filter((s) => !s.retired && s.id !== 'gmail_work') // a retired one is in the catalog only for the connections that exist
   const personal = offered
     .filter((s) => s.category === 'personal')
     .sort((a, b) => LAST_TILES.indexOf(a.id) - LAST_TILES.indexOf(b.id)) // -1, so first, for every other app
@@ -140,6 +145,7 @@ export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: stri
           onTurnOff={setTurningOff}
         />
       ) : null}
+      {specs.some((s) => s.id === 'gmail_work') && <WorkMailLink />}
       <p className="text-sm text-text-2">
         Anything else that can send a webhook works too: pick <strong>Any app</strong>.
       </p>

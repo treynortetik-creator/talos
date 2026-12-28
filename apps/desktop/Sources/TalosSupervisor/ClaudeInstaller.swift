@@ -80,14 +80,33 @@ public struct ClaudeInstaller: Sendable {
     case .stillAtIt: return ClaudeCodeUpgrade.busy
     }
     let tools = zstdStandIn(in: dir)
-    let r = MacProxy.eitherWay(env) {
-      var e = Self.minimalEnv($0)
-      if let tools { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
-      watch.startsOver()
-      return children.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout) {
-        watch.look()
-        return Date().timeIntervalSince(watch.grewAt) < stall
+    var smallAgain = true
+    var curl = curlStandIn(in: dir)
+    func install() -> RunResult {
+      MacProxy.eitherWay(env) {
+        var e = Self.minimalEnv($0)
+        if let tools { e["PATH"] = BundledTools.appending(toPath: e["PATH"], dir: tools) }
+        if let curl, let path = e["PATH"] { e["PATH"] = curl + ":" + path }
+        func once() -> RunResult {
+          watch.startsOver()
+          return children.run([bash, scriptPath, version], env: e, cwd: dir, timeout: timeout) {
+            watch.look()
+            return Date().timeIntervalSince(watch.grewAt) < stall && !(smallAgain && watch.fellBack)
+          }
+        }
+        let first = once()
+        guard smallAgain, watch.fellBack else { return first }
+        // the script itself goes straight to the big file: a second small one is a third of it. Once; then the big one may come
+        log("claude installer: the small download was spoiled, trying it once more before the big one")
+        smallAgain = false
+        return once()
       }
+    }
+    var r = install()
+    if curl != nil, !r.ok, !r.timedOut {
+      log("claude installer: exit \(r.status) with \(version) alone, now the script's own way: \(CloneProvisioner.said(r))")
+      curl = nil
+      r = install()
     }
     if r.timedOut {
       log("claude installer: stopped: nothing came for \(Int(stall)) s, or \(Int(timeout)) s were over")
@@ -145,6 +164,24 @@ public struct ClaudeInstaller: Sendable {
       """
     do { try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch { return nil }
     return FileManager.default.createFile(atPath: tools + "/zstd", contents: Data(text.utf8), attributes: [.posixPermissions: 0o700]) ? tools : nil
+  }
+
+  /// The script asks the server for the newest version, loads that one (120 MB), and has it load the version it was asked for (120 MB more).
+  /// A folder for the front of the PATH with a `curl` that answers this one question with the wanted version, and hands every other call to
+  /// the real curl as it came. So the script loads only that one, from the same place, and checks it against Anthropic's checksums as ever;
+  /// its `install` then finds that it is the wanted version itself. nil when the folder can't stand in a PATH.
+  func curlStandIn(in dir: String) -> String? {
+    let first = dir + "/first"
+    guard !first.contains(":") else { return nil }
+    let text = """
+      #!/bin/sh
+      for url; do :; done
+      if [ "$url" = \(LaunchSpec.shellQuote(downloads + "/latest")) ]; then echo \(LaunchSpec.shellQuote(version)); exit 0; fi
+      PATH="${PATH#*:}"
+      exec curl "$@"
+      """
+    do { try FileManager.default.createDirectory(atPath: first, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch { return nil }
+    return FileManager.default.createFile(atPath: first + "/curl", contents: Data(text.utf8), attributes: [.posixPermissions: 0o700]) ? first : nil
   }
 
   /// HOME, PATH and the proxy settings; nothing else of the owner's environment reaches the installer.

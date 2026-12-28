@@ -104,6 +104,11 @@ export class MainSteerMove {
     if (calls) this.plan()
   }
 
+  /** The running turn took in a message beside the one it began with. */
+  get tookOne(): boolean {
+    return this.took
+  }
+
   /** The tool_use ids of the commands this child moved to the background. */
   movedIds(): ReadonlySet<string> {
     return this.movedTools

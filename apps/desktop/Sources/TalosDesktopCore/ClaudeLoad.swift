@@ -29,6 +29,27 @@ public struct ClaudeLoad: Equatable, Sendable {
     return minutes <= 1 ? "About 1 minute left." : "About \(minutes) minutes left."
   }
 
+  /// Claude's turn on the line, before Talos's own code. It ends with the installer, and early when nothing arrives any more: the code's
+  /// download then finds out, and says, that the line is gone.
+  public struct Turn: Sendable {
+    /// Seconds without a new byte, and the most the setting up may take: it loads too, but has no number.
+    static let quiet = 10.0
+    static let settingUp = 180.0
+    private var on = false
+    private var grewAt = 0.0
+    private var last: DownloadProgress?
+    private var loaded = false
+    public init() {}
+
+    public mutating func began(now: Double) { (on, grewAt, last, loaded) = (true, now, nil, false) }
+    public mutating func over() { on = false }
+    public mutating func heard(_ l: ClaudeLoad?, now: Double) {
+      guard let l, l.bytes != last else { return }
+      (last, loaded, grewAt) = (l.bytes, l.loaded, now)
+    }
+    public func goesOn(now: Double) -> Bool { on && now - grewAt < (loaded ? Self.settingUp : Self.quiet) }
+  }
+
   /// The speed of the last half minute.
   public struct Meter: Sendable {
     private var seen: [(at: Double, bytes: Int)] = []

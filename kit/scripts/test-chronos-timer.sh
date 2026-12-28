@@ -73,6 +73,13 @@ printf '%s\n' "$HOME/my-chronos" > "$REC"
 check "a Chronos of the owner's own is never taken over" 0 "left it alone"
 rm -f "$REC"
 check "no record in the copy: left alone, and the missing timer is said" 0 "timer is not on this Mac"
+# nobody's: no record, no job, nothing that starts it. A new one is made, also after an uninstall. A job, a prompt or a timer makes it somebody's.
+echo '[]' > "$HOME/.config/chronos/jobs.json"; : > "$HOME/.chronos/timer-removed"
+check "an empty scheduler nobody runs: a new one is made" 1
+: > "$TICK"; check "an empty one with a timer: left alone" 0 "left it alone"; rm -f "$TICK" "$HOME/.chronos/timer-removed"
+CRON='*/5 * * * * /bin/bash /x/bin/chronos-tick.sh'; check "an empty one the crontab starts: left alone" 0 "left it alone"; CRON=""
+mkdir -p "$HOME/.config/chronos/jobs/mine"; check "a prompt of the owner's: left alone" 0 "left it alone"; rm -rf "$HOME/.config/chronos/jobs"
+echo '[{"id": "mine"}]' > "$HOME/.config/chronos/jobs.json"; check "a job of the owner's: left alone" 0 "left it alone"
 
 # What a run that puts the timer back says about the jobs is read from the jobs list, before and after: never "as they were" when it is not so.
 printf '%s\n' "$REPO/apps/chronos" > "$REC"

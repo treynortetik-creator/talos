@@ -1,6 +1,6 @@
 // Ends a turn of Main on the SDK right after the reply the agent marked as its last (`reply` with `last`), so the request that would only
 // write a closing text nobody reads is not made (TALOS_APP_MAIN_FEWER_REQUESTS=both or last; off by default,
-// because Claude Code runs no Stop hook after such an end). Claude Code's PostToolBatch hook is asked
+// because Claude Code runs no Stop hook after such an end: main-stop-hooks.ts sees to what they do). Claude Code's PostToolBatch hook is asked
 // once after all calls of a step and may stop the turn before the next request. Any doubt means the turn goes on, as it does today.
 import type { Options, PostToolBatchHookInput } from '@anthropic-ai/claude-agent-sdk'
 import { CONFIRMED_NOTE } from '../main-wake.ts'

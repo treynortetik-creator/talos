@@ -60,7 +60,7 @@ struct HomeAgentWidget: Widget {
 
 struct HomeTodayWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "TalosHomeToday", provider: HomeDayProvider()) { HomeTodayView(entry: $0) }
+        StaticConfiguration(kind: HomeListKeys.todayKind, provider: HomeDayProvider()) { HomeTodayView(entry: $0) }
             .configurationDisplayName("Today")
             .description("What your agent does next, and one thing to tick.")
             .supportedFamilies([.systemMedium])

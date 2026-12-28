@@ -5,6 +5,7 @@
 #   - the clone an older kit made (~/.local/share/talos/chronos): Talos's own, moved to apps/chronos (config and jobs kept) when nobody
 #     changed it. A changed one is never moved: it is left as it is and the owner is told once (apps/chronos/old-clone.sh decides, for
 #     this file, kit/install.sh and apps/chronos/refresh-live.sh alike);
+#   - no record, no job and nothing that starts it (what an uninstall leaves): nobody's, a new one is made (chronos_leftover);
 #   - no record but a config (made by hand), or a record naming any other folder (--chronos-path, a Chronos of your own):
 #     the owner's, never taken over (CHRONOS_FOREIGN=1). Not by a plain run, not by a feature flag on an existing agent
 #     (--with-vault, --with-memory-search), and not by --with-chronos either (the Mac app passes it on every Create). Only
@@ -61,6 +62,29 @@ chronos_record_is_ours() {
   return 1
 }
 
+# chronos_leftover CONFIG: 0 on a Mac when this scheduler belongs to nobody, so a new one can be made in its place: Talos has no record of
+# it, no job is in it, and nothing starts it. What an uninstall leaves is one: its note "taken out" says nothing about a new setup.
+# Any doubt (a list that can't be read, a prompt without its job, a timer of any kind, one turned off in launchd) says no.
+chronos_leftover() {
+  local talos="${XDG_CONFIG_HOME:-$HOME/.config}/talos" ag="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}" g
+  { [ "$(uname -s)" = Darwin ] && [ -f "$1" ] && [ ! -L "$1" ]; } || return 1
+  if chronos_marker_present || [ -e "$talos/chronos-dir" ] || [ -L "$talos/chronos-dir" ]; then return 1; fi
+  if ! chronos_timer_missing || [ -e "$ag/io.github.chronos.ui.plist" ] || chronos_timer_own >/dev/null || chronos_timer_off; then return 1; fi
+  g="$(dirname "${BASH_SOURCE[0]}")/../../apps/chronos/launchd-guard.sh"
+  if ! { [ -f "$g" ] && . "$g" && chronos_launchd_refused; } && launchctl print "gui/$(id -u)/io.github.chronos.tick" >/dev/null 2>&1; then return 1; fi
+  python3 - "$1" 2>/dev/null <<'PYEOF'
+import json, os, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    cfg = json.load(fh)
+jobs, prompts = (os.path.expanduser(cfg.get(k) or "~/.config/chronos/" + d) for k, d in (("jobs_file", "jobs.json"), ("jobs_dir", "jobs")))
+if os.path.lexists(jobs):
+    with open(jobs, encoding="utf-8") as fh:
+        if json.load(fh) != []:
+            sys.exit(1)
+sys.exit(1 if os.path.lexists(prompts) and [n for n in os.listdir(prompts) if n != ".DS_Store"] else 0)
+PYEOF
+}
+
 # chronos_timer_needs_enable: 0 on Linux when Chronos's installer left its "deferred" marker (~/.chronos/timer-deferred: it could not
 # turn the timer on for want of a user session, and was not told --no-load), the timer files are written, the timer is not enabled,
 # and systemd's user session answers now. Chronos's installer then turns it on: a plain rerun of ./install.sh. Without the marker
@@ -86,8 +110,14 @@ chronos_timer_missing() {
 #   - something else of the owner's starts the tick: another file in LaunchAgents, or a line in the crontab.
 # launchctl and crontab answer for the real login, so with a pretend HOME (apps/chronos/launchd-guard.sh) they are not asked.
 chronos_timer_kept_out() {
-  local ag="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}" f g
   if [ -e "$HOME/.chronos/timer-removed" ]; then echo "it was taken out with Chronos's uninstaller"; return 0; fi
+  if chronos_timer_own; then return 0; fi
+  if chronos_timer_off; then echo "it is turned off in launchd"; return 0; fi
+  return 1
+}
+# chronos_timer_own: prints what else of the owner's starts the tick, or returns 1
+chronos_timer_own() {
+  local ag="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}" f g
   for f in "$ag"/*.plist; do
     case "${f##*/}" in io.github.chronos.*) continue ;; esac
     if [ -f "$f" ] && grep -q 'chronos-tick\.sh' "$f" 2>/dev/null; then echo "your own $f runs the scheduler"; return 0; fi
@@ -96,10 +126,13 @@ chronos_timer_kept_out() {
   if [ -f "$g" ] && . "$g" && chronos_launchd_refused; then return 1; fi
   # (read whole, never `grep -q` at the end of a pipe: under pipefail an early exit there would read as "no")
   if [ -n "$(crontab -l 2>/dev/null | grep -v '^[[:space:]]*#' | grep 'chronos-tick\.sh')" ]; then echo "your crontab runs the scheduler"; return 0; fi
-  if [ -n "$(launchctl print-disabled "gui/$(id -u)" 2>/dev/null | grep -E '"io\.github\.chronos\.tick" => (disabled|true)')" ]; then
-    echo "it is turned off in launchd"; return 0
-  fi
   return 1
+}
+# chronos_timer_off: 0 when the tick is turned off in launchd
+chronos_timer_off() {
+  local g; g="$(dirname "${BASH_SOURCE[0]}")/../../apps/chronos/launchd-guard.sh"
+  if [ -f "$g" ] && . "$g" && chronos_launchd_refused; then return 1; fi
+  [ -n "$(launchctl print-disabled "gui/$(id -u)" 2>/dev/null | grep -E '"io\.github\.chronos\.tick" => (disabled|true)')" ]
 }
 # A run that puts back only the timer leaves the empty file ~/.chronos/timer-restoring until launchd has the tick. Chronos's installer writes the
 # timer's file before it loads it, so after a kill or a power cut in between the file alone would look like a finished install. (The marker of
@@ -235,7 +268,9 @@ chronos_scope() {
   CHRONOS_ADD="$CHRONOS"; CHRONOS_FOREIGN=0; CHRONOS_KEPT=0; CHRONOS_UNKNOWN=0; CHRONOS_TIMER_BACK=0; CHRONOS_JOBS_BEFORE=""; CHRONOS_TIMER_OUT=""
   _rec="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
   for _a in ${KIT_ARGS[@]+"${KIT_ARGS[@]}"}; do case "$_a" in --reinstall-chronos|--chronos-path) _explicit=1 ;; esac; [ "$_a" != --chronos-path ] || _path=1; done
-  if [ "$CHRONOS" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ]; then
+  # (one that belongs to nobody counts as none: the kit puts its settings aside and makes a new one)
+  if [ "$CHRONOS" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ] \
+    && { [ "$_explicit" = 1 ] || ! chronos_leftover "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"; }; then
     if [ "$_rec" = "$REPO/apps/chronos" ]; then
       if chronos_marker_present; then :   # Talos's own, not finished: its installer runs again
       elif chronos_timer_needs_enable && ! chronos_no_load_asked; then :   # Linux: the timer's files are written and systemd answers now: it runs again, and turns it on

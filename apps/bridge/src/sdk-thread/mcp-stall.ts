@@ -1,16 +1,13 @@
 // Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts (runner.open: reopen once with the same input, then keep only its own server), commit dd711edf (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md).
-// A resumed session starts on the blocking MCP connect (MCP_CONNECTION_NONBLOCKING=0, query-environment.ts), so the CLI answers nothing
-// until every MCP server has connected, and one dead server leaves the start waiting for ever. After one minute the runner starts with
-// only the talos-app server, and for an hour the thread's starts go straight to that. Which server hung cannot be known, so every user
-// server of the file is reported as left out. This file holds the decisions and the words; runner.ts does the starting.
-//
+// With several servers, let the CLI report progress while the runner holds the first message.
 // A definition's value (a command line, an env value, a web address) never goes into a post, an audit line, an error or a file: it is
 // read only to make a fingerprint that changes when the settings do.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { NYX_SERVER } from '../nyx-agents/entry.ts'
 import { lastSignInAt } from './mcp-signin.ts'
-import { blocksOnMcpConnect } from './query-environment.ts'
+import type { Clock, SdkQuery } from './port.ts'
+import { bounded, TimedOut } from './runner-util.ts'
 
 /** The server a thread session always keeps: its own inbox and reply tools. */
 export const TALOS_SERVER = 'talos-app'
@@ -18,14 +15,11 @@ export const TALOS_SERVER = 'talos-app'
 /** The servers Talos writes into the file itself: they are never the owner's, so the owner is never told to fix them. */
 export const TALOS_OWNED: ReadonlySet<string> = new Set([TALOS_SERVER, NYX_SERVER])
 
-/** The detail of a start that did not come up even with talos-app alone (a cause that can still be retried: `init_timeout`). */
-export const STALL_FAILED_DETAIL = 'the session did not finish starting in time, even with only the talos-app server'
+/** The reduced plan also timed out. */
+export const STALL_FAILED_DETAIL = 'The thread still didn’t start after a second try.'
 
-/** Which try this is: the plan as it is (`a`), or the plan with talos-app alone (`c`). */
+/** Which try this is: the plan as it is (`a`), or the plan without stalled servers (`c`). */
 export type StallMode = 'a' | 'c'
-
-/** What to do when this try's init did not answer in time: go on with the next try, or (`none`) fail as a start always did. */
-export type StallStep = 'only_talos' | 'give_up' | 'none'
 
 /** How long a thread's starts leave out the servers that hung one. */
 export const MCP_SKIP_MS = 60 * 60_000
@@ -58,9 +52,11 @@ function userTable(path: unknown, readFile: (p: string) => string | null): Array
 }
 
 /** The fingerprint of the servers' settings. Talos's own entries count by name: what it writes in them may differ at every start. */
-export function mcpKey(path: unknown, readFile: (p: string) => string | null = readText): string {
-  const table = userTable(path, readFile).map(([n, def]) => [n, TALOS_OWNED.has(n) ? null : def])
-  return createHash('sha256').update(JSON.stringify(table)).digest('hex')
+export function mcpPlan(path: unknown, readFile: (p: string) => string | null = readText) {
+  const table = userTable(path, readFile).map(([n, def]) => [n, TALOS_OWNED.has(n) ? null : def] as const)
+  // A skip saved before individual status checks covered the whole list. Check it again once.
+  const key = createHash('sha256').update('per-server:').update(JSON.stringify(table)).digest('hex')
+  return { key, names: table.map(([name]) => name) }
 }
 
 /** Is what this thread remembers still true: within the hour, the same settings, and no sign-in since? */
@@ -73,28 +69,41 @@ export function mcpMissingNote(names: readonly string[]): string {
   return `These MCP servers did not connect when this session started, so none of their tools are available in it: ${list}. Do not say that you can use them or that you did; when a request needs one, say that it is missing.`
 }
 
-/**
- * The server names in the plan's `--mcp-config` file, talos-app left out: the table's keys only, never a definition. Empty when the
- * start has no file, the file cannot be read or is not JSON, or it has no table.
- */
-export function userMcpServers(
-  options: { extraArgs?: Record<string, string | null | undefined> },
-  readFile: (p: string) => string | null = readText,
-): string[] {
-  return userTable(options.extraArgs?.['mcp-config'], readFile).map(([n]) => n)
-}
-
-/**
- * The next step after a try whose init did not answer in time. Only a resumed start on the blocking connect that has a server besides
- * talos-app is chained; anything else fails as it always did.
- */
-export function stallStep(
-  mode: StallMode,
-  options: { resume?: string; env?: Record<string, string | undefined> },
-  names: readonly string[],
-): StallStep {
-  if (mode === 'c') return 'give_up'
-  return options.resume !== undefined && blocksOnMcpConnect(options.env) && names.length > 0 ? 'only_talos' : 'none'
+/** One status call covers all connections. Only names in this plan can be left out. */
+export async function waitForServers(
+  q: SdkQuery,
+  clock: Clock,
+  deadline: number,
+  names: string[],
+  current: () => boolean,
+): Promise<string[]> {
+  if (!q.mcpServerStatus) return []
+  const registering = clock.now() + 1000
+  let delay = 50
+  while (current()) {
+    const left = deadline - clock.now()
+    if (left <= 0) throw new TimedOut()
+    const rows = await bounded(
+      clock,
+      q.mcpServerStatus().catch(() => null),
+      left,
+    )
+    if (!rows) return []
+    const states = new Map(rows.map((row) => [row.name, row.status]))
+    const pending = names.filter((n) => states.get(n) === 'pending')
+    const waiting = states.get(TALOS_SERVER) === 'pending'
+    // The first reply may arrive before the list is populated. An absent name alone never earns a skip.
+    const early = clock.now() < registering && (!states.has(TALOS_SERVER) || names.some((n) => !states.has(n)))
+    if (!early && !waiting && !pending.length) return []
+    const remaining = deadline - clock.now()
+    await new Promise<void>((resolve) => clock.setTimeout(resolve, Math.max(0, Math.min(delay, remaining))))
+    if (clock.now() >= deadline) {
+      if (waiting) throw new TimedOut()
+      return pending
+    }
+    delay = Math.min(delay * 2, 1000)
+  }
+  return []
 }
 
 /** Control characters, line and paragraph separators, zero-width marks and the characters that reorder text. */
@@ -116,29 +125,26 @@ export function safeMcpName(name: string): string {
 }
 
 const AGAIN =
-  'To get them back now, restart this thread. Talos also tries them again by itself after an hour, or when their settings change or you sign in to a server.'
-
-const WHERE = `where it is defined (the agent folder's or thread folder's .mcp.json, your Claude user settings, or its plugin), or take it off this thread's tool list. ${AGAIN}`
+  'Talos tries again after an hour or when you change the settings or sign in. Restart this thread to try now.'
 
 const OWN_TOOLS = "Talos's own notes tools"
 
 /**
  * What the owner is told once a session has started without these servers (at most five names, then a count). Only the owner's servers
- * are named and blamed; Talos's own are said apart, with no advice to fix anything.
+ * are listed together. The notes tools are mentioned separately.
  */
 export function mcpDroppedLine(agent: string, names: readonly string[]): string {
   const theirs = names.filter((n) => !TALOS_OWNED.has(n))
   const own = names.filter((n) => TALOS_OWNED.has(n))
-  if (theirs.length === 0)
-    return `${agent} started without ${OWN_TOOLS} (${own.map((n) => `"${safeMcpName(n)}"`).join(', ')}): they did not finish connecting within a minute. ${AGAIN}`
+  if (theirs.length === 0) return `${agent} started without ${OWN_TOOLS}. They didn’t connect within a minute. ${AGAIN}`
   const shown = theirs.slice(0, NAMES_SHOWN).map((n) => `"${safeMcpName(n)}"`)
   const rest = theirs.length - shown.length
   const tail = own.length > 0 ? ` ${OWN_TOOLS} were left out too.` : ''
   if (theirs.length === 1)
-    return `${agent} started without the MCP server ${shown[0]}: it did not finish connecting within a minute. Fix or remove it ${WHERE}${tail}`
+    return `${agent} started without the tool server ${shown[0]}. It didn’t connect within a minute. ${AGAIN}${tail}`
   const list =
     rest > 0
       ? `${shown.join(', ')} and ${rest} more`
       : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1] ?? ''}`
-  return `${agent} started without its MCP servers ${list}: the session did not finish connecting them within a minute, and Talos cannot tell which one hung, so all were left out. Fix or remove the broken one ${WHERE}${tail}`
+  return `${agent} started without the tool servers ${list}. They didn’t connect within a minute. ${AGAIN}${tail}`
 }

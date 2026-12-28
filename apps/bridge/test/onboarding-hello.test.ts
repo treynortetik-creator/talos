@@ -8,6 +8,7 @@ import { START_CHOICES, START_QUESTION } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { desktopJsonPath } from '../src/app-managed.ts'
 import { claimAwakeQuestion } from '../src/awake-question.ts'
+import { HistoryStore } from '../src/history-store.ts'
 import { HELLO_FILE, HELLO_KV, onboardingText, pollOnboardingHello, readRequest } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -23,11 +24,8 @@ const dirOf = (x: Harness) => join(x.home, 'onboarding')
 const ask = (x: Harness, body: Record<string, unknown> = {}, mode = 0o600) => {
   mkdirSync(dirOf(x), { recursive: true })
   const f = join(dirOf(x), HELLO_FILE)
-  writeFileSync(
-    f,
-    JSON.stringify({ v: 1, action: 'hello', phone: 'connected', ts: new Date().toISOString(), ...body }),
-    { mode },
-  )
+  const data = { v: 1, action: 'hello', phone: 'connected', ts: new Date().toISOString(), ...body }
+  writeFileSync(f, JSON.stringify(data), { mode })
   chmodSync(f, mode)
   return f
 }
@@ -137,19 +135,29 @@ describe('the setup hello', () => {
     expect(n?.content).toContain('not from the owner')
   })
 
-  test('staying awake is asked once with the first job, unless the hello did or the Mac stays awake', () => {
+  test('only the first schedule asks about sleep, with or without a greeting', () => {
     const home = mkdtempSync(join(tmpdir(), 'talos-awake-'))
     const file = desktopJsonPath(home)
     mkdirSync(dirname(file), { recursive: true })
-    const asks = (awake: boolean, hello: string) => {
+    const asks = (hello: string, awake = false, prior = '', power = '') => {
       writeFileSync(file, JSON.stringify({ keep_awake_on_ac: awake }))
-      const kv = new Map([[HELLO_KV, JSON.stringify({ state: hello })]])
-      const store = { kvGet: (k: string) => kv.get(k), kvSet: (k: string, v: string) => kv.set(k, v) }
-      const ctx = { store, env: { userHome: home }, clock: { now: () => 0 } } as never
-      return [claimAwakeQuestion(ctx), claimAwakeQuestion(ctx)]
+      const store = new HistoryStore(':memory:')
+      store.kvSet(HELLO_KV, JSON.stringify({ state: hello }))
+      const author = prior.endsWith('?') ? 'agent' : 'owner'
+      if (prior) store.addMessage({ id: 'q', author, thread_id: 't', created_at: '0', text: prior } as never)
+      const ask = () =>
+        claimAwakeQuestion({ store, env: { userHome: home }, clock: { now: () => 0 } } as never, () => power)
+      const results = [ask(), ask()]
+      store.close()
+      return results
     }
-    expect(asks(false, 'not_new')).toEqual([true, false])
-    expect([...asks(false, 'sent'), ...asks(true, 'not_new')]).not.toContain(true)
+    expect(onboardingText('connected')).not.toContain('stay awake')
+    for (const state of ['sent', 'not_new']) expect(asks(state)).toEqual([true, false])
+    expect(asks('sent', false, '', 'AC Power:\n sleep 0')).toEqual([false, false])
+    const q = 'Shall this Mac stay awake so that I can remind you?'
+    for (const text of [q, 'No, let it sleep', 'Yes, keep it awake'])
+      expect(asks('sent', false, text)).not.toContain(true)
+    expect(asks('not_new', true)).not.toContain(true)
   })
 
   test('the since-owner-spoke records do not move', async () => {

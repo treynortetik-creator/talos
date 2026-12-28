@@ -17,6 +17,7 @@ import { noteLaunched } from '../sdk-thread/session-launch.ts'
 import type { StartFailCause } from '../sdk-thread/start-retry.ts'
 import { noSteer } from '../sdk-thread/steer.ts'
 import { tellLaunch } from '../sdk-thread/warm.ts'
+import { writeOwnPlan } from '../step-jobs/own-plan.ts'
 import { NONCE_IN_FILE } from '../worker/files.ts'
 import {
   type AgentDriver,
@@ -169,6 +170,14 @@ export async function launchAgent(
       },
       tell: (line) => {
         if (rec.gen === gen) h.say(rec.id, line)
+      },
+      plan: (steps) => {
+        if (rec.gen !== gen) return
+        try {
+          writeOwnPlan(p.homePaths.home, rec.id, { at: p.clock.now(), steps })
+        } catch {
+          // the plan is not shown this time: never a fault of the turn
+        }
       },
       asks: askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id) as AgentAsks,
     })

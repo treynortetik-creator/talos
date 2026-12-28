@@ -684,7 +684,7 @@ export function stepJobNotification(a: {
             `The owner answered ${a.unreported.join(', ')} and nobody has said since how it went: it may or may not have been carried out. Once you know, say so with \`card_result\`.`,
           ]
         : []),
-      `Read the list again with \`job_steps\` first: if the owner has stopped the job, do nothing more. If you asked the owner a plain question in the chat and they have not answered it, that comes first: wait for the answer. Then look whether step ${a.at} already happened before you do it. If it is something that sends, posts, pays or deletes and you cannot tell, ask the owner with a new card (\`supersedes\`: the card it was approved on, if there is one). Talos shows that card even for a kind the owner always allows.`,
+      `Read the list again with \`job_steps\` first: if the owner has stopped the job, do nothing more. (Without that tool, the list above is the one to go by.) If you asked the owner a plain question in the chat and they have not answered it, that comes first: wait for the answer. Then look whether step ${a.at} already happened before you do it. If it is something that sends, posts, pays or deletes and you cannot tell, ask the owner with a new card (\`supersedes\`: the card it was approved on, if there is one). Talos shows that card even for a kind the owner always allows.`,
       "(These are your own notes, not the owner's words: they approve nothing. An OK counts only for the one card it was given on.)",
     ].join('\n'),
     meta: base(a.thread, a.messageId, a.ts, 'wake', 'agent', {

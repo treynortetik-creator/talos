@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.1.72
+
+- When your agent starts a thread, it can leave notes on the goal, where to find things, what’s done, and what to do first.
+- A new agent gets its first task without waiting for you to send a message.
+- The bell shows only what waits for you. New messages keep their number beside the thread.
+- **Mark all read** stays at the bottom of the bell's list.
+- Work mail setup now links to Claude’s connectors, and existing connections keep working.
+- Your agent asks once about keeping your Mac awake when you save your first schedule, even after a restore.
+- When your Mac checks and finds no file with that name, the question no longer says a file might be replaced.
+- When a thread wakes up and one tool server doesn’t answer, you can still use the others.
+- On a new Mac, setup skips a few downloads you don’t need to run Talos.
+- When your Mac is idle, updates you start from your phone or Mac spend less time waiting to restart.
+
+## 0.1.71
+
+- In **Use Talos on your phone**, choose **This Mac** to connect through Tailscale. Personal use is free. Keep your Mac on and awake. You can turn off phone access on the same page.
+
+## The Mac app says version 0.1.70
+
+- The entries below, down to version 0.1.69, are new in this version.
+
+## The first setup is shorter on an ordinary line
+
+- Setup no longer loads about 800 MB for the search in your notes when your Mac's schedules could not be set up along the way. The page stood at 88 % for minutes then. That part comes later, by itself.
+- Claude loads first and alone, so you can sign in sooner. The rest of Talos loads while you do.
+- Claude is loaded once, not twice: about 120 MB instead of 240. Before, the page stood still during the second time.
+- The download of Talos for a new Mac is about a quarter smaller: about 103 MB, not 133.
+- When a removed Talos left its scheduler's settings on the Mac, or there is another one with no schedules that nothing runs, setup makes a new scheduler. Before, it left the old one alone, and no reminder came. A scheduler with schedules of your own, or one that still runs, stays as it is.
+- When Claude's download arrives damaged, Talos loads the small file (about 120 MB) once more before it takes the big one (about 350 MB).
+
+## Talos rests when you do
+
+- The vase and the robot stand still while the Talos window is not in front, or when nobody has touched anything for two minutes. They go on at your first touch. This saves power.
+
+## Every agent shows its plan
+
+- ChatGPT, Gemini and Grok show their plan above the message box now too, as Claude does, when a job has three or more steps or takes longer than a few minutes. With ChatGPT it is the plan ChatGPT keeps for itself.
+
+## One question, not two
+
+- Before a delete your agent no longer asks with a card of its own when Talos asks anyway. You get one question.
+- The "no" on your agent's cards is in plain words, such as "No, keep it". It never says "Kill" anymore.
+
+## Stop means stop
+
+- When you press Stop, your agent no longer wakes itself later for that work. The chat says so in one line. Your schedules stay.
+
+## Four words you can see
+
+- When you connect a window or a phone, the small window with the four words stands lower and further left. macOS's own notes at the top right no longer cover the fourth word.
+
+## Buttons you can read on the iPhone
+
+- With the next iPhone app, the buttons on "Can't confirm your Mac", and those on the strip that says your Mac isn't answering, have light words in light mode too. Before, some were black on dark grey.
+
+## A server of your own
+
+- When you set up a server without the code from your Mac, the link in the server's log now works for one day, not 30. After that, restart the server and it writes a new one. A code from your Mac still works for 30 days.
+
 ## The Mac app says version 0.1.69
 
 - The entries below, down to version 0.1.68, are new in this version.

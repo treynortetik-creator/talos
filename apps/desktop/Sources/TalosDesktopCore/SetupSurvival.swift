@@ -61,20 +61,21 @@ extension OnboardingLaunch {
   public static func isDeliberateClose(finished: Bool, needed: Bool, appQuitting: Bool) -> Bool { needed && !finished && !appQuitting }
 }
 
-/// Where the setup window opens: centred, but low and far enough left that macOS's three notes ("Background Items Added"), which stack up
+/// Where the setup window opens, and the small one with the four words: centred, but low and far enough left that macOS's three notes ("Background Items Added"), which stack up
 /// at the top right of the screen until somebody closes them, lie beside or above its headings and buttons.
 public enum SetupPlace {
   /// The three notes, from the top and the right edge of the screen's usable part, as measured on macOS 15.
   static let notes = CGSize(width: 362, height: 296)
   /// The window's own title strips and the step bar, which a note may cover.
-  static let aboveHeading: CGFloat = 116
+  public static let aboveHeading: CGFloat = 116
 
   /// The window's origin in `visible` (the screen without the menu bar and the Dock, y upward). A screen too small for all of it gets the
   /// window as low and as far left as it goes.
-  public static func origin(window: CGSize, visible: CGRect) -> CGPoint {
+  /// `covered`: how much of its top a note may cover.
+  public static func origin(window: CGSize, visible: CGRect, covered: CGFloat = aboveHeading) -> CGPoint {
     let centred = CGPoint(x: visible.midX - window.width / 2, y: visible.midY - window.height / 2)
     let x = min(centred.x, visible.maxX - notes.width - window.width)
-    let y = min(centred.y, visible.maxY - notes.height + aboveHeading - window.height)
+    let y = min(centred.y, visible.maxY - notes.height + covered - window.height)
     return CGPoint(x: max(visible.minX, x).rounded(), y: max(visible.minY, y).rounded())
   }
 }

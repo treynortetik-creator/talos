@@ -90,6 +90,9 @@ public struct CloneProvisioner: Sendable {
     /// Whether Claude Code is on this Mac; false runs `claudeInstaller`. nil: not checked (a test).
     public var claudeFound: (@Sendable () -> Bool)?
     public var claudeInstaller: ClaudeInstaller?
+    /// Blocks while Claude loads beside this (first setup): on an ordinary line it comes in sooner alone, and the person signs in while the
+    /// code and the packages load.
+    public var claudeFirst: @Sendable () -> Void = {}
     /// Present: Claude Code is checked against the clone's minimum version and updated or installed when missing or too old
     /// (`ClaudeUpgrader`). Takes the place of `claudeFound`/`claudeInstaller`, which only install a missing one (and tests).
     public var claudeUpgrader: ClaudeUpgrader?
@@ -285,6 +288,7 @@ public struct CloneProvisioner: Sendable {
 
     // 2. the code: reuse a whole one at that commit, else fetch into staging and rename
     progress(.clone, .running)
+    config.claudeFirst()
     let wanted = (dest as NSString).deletingLastPathComponent
     do { try fm.createDirectory(atPath: wanted, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
       return fail(.clone, "Talos couldn't make the folder \(wanted): \(error.localizedDescription). Nothing was changed.")
@@ -381,7 +385,7 @@ public struct CloneProvisioner: Sendable {
     if let pnpm = config.pnpm {
       installer = [pnpm, "install", "--frozen-lockfile", "--config.confirm-modules-purge=false"]
     } else if let bun = config.bun {
-      installer = [bun, "install", "--frozen-lockfile", "--ignore-scripts", "--filter=@talos-app/bridge"]  // same as scripts/install-js.sh
+      installer = [bun, "install", "--frozen-lockfile", "--ignore-scripts", "--filter=@talos-app/bridge", "--omit=dev"]  // same as scripts/install-js.sh
     } else {
       return fail(.dependencies, "Neither pnpm nor bun was found, and Talos's packages need one. Press Retry; if it keeps failing, reinstall Talos.")
     }

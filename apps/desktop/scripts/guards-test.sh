@@ -166,7 +166,7 @@ if grep -rIn --exclude-dir=.build --exclude-dir=.git --exclude=guards-test.sh -E
 # the licence texts shipped with the python are other people's words, copied as they are: their addresses are not ones Talos uses
 HOSTS="$(grep -rIhoE --exclude-dir=.build --exclude-dir=.git --exclude=guards-test.sh --exclude=python-libraries.txt 'https?://[A-Za-z0-9._-]+' . | sed -E 's#https?://##' | sort -u \
   | grep -E '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\.?[A-Za-z]{2,}$|^[A-Za-z0-9-]+\.[A-Za-z]{2,}$' \
-  | grep -Ev '^(localhost|127\.0\.0\.1|github\.com|www\.apple\.com|swift\.org|www\.w3\.org|code\.claude\.com|claude\.ai|claude\.com|console\.anthropic\.com|downloads\.claude\.ai|render\.com|bun\.sh|brew\.sh)$' \
+  | grep -Ev '^(localhost|127\.0\.0\.1|github\.com|www\.apple\.com|swift\.org|www\.w3\.org|code\.claude\.com|claude\.ai|claude\.com|console\.anthropic\.com|downloads\.claude\.ai|apps\.apple\.com|tailscale\.com|login\.tailscale\.com|render\.com|bun\.sh|brew\.sh)$' \
   | grep -Eiv '(^|\.)example\.(com|net|org)$|\.(example|invalid|test|localhost)$' || true)"
 if [ -n "$HOSTS" ]; then echo "$HOSTS"; bad "unexpected host in apps/desktop"; else ok "no real hosts"; fi
 

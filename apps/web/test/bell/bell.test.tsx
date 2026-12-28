@@ -1,9 +1,8 @@
 // The bell: its number is the number of lines it draws, in every mix.
 import type { WorkersStatusT } from '@talos-app/protocol'
 import { WorkersStatus } from '@talos-app/protocol'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BellButton } from '../../src/features/bell/BellButton.tsx'
 import { type BellOptions, buildBell } from '../../src/features/bell/lines.ts'
@@ -12,9 +11,9 @@ import { useAnnounceBell, useBell } from '../../src/features/bell/useBell.ts'
 import { loadSnoozed, saveSnoozed } from '../../src/features/home/snooze.ts'
 import { mainWaitOf } from '../../src/features/thread-sessions/mainWait.ts'
 import type { ClientState } from '../../src/lib/client.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { LocationProbe, makeCard, setup } from '../cards/helpers.tsx'
+import { makeCard, renderWith } from '../cards/helpers.tsx'
+import { world as bellWorld } from './world.tsx'
 
 afterEach(() => {
   cleanup()
@@ -31,26 +30,13 @@ const at = (min: number) => new Date(NOW - min * 60_000).toISOString()
 
 /** General, plus `trip` and an archived `old`; one thread waiting with no card. */
 function world(cards = [] as ReturnType<typeof makeCard>[]): FakeClient {
-  const client = setup({ cards })
-  client.store.setState((s) => {
-    const general = s.threads.find((t) => t.id === 'general')
-    if (!general) throw new Error('the fake has no general thread')
-    const extra = (id: string, name: string, archived = false) => ({ ...general, id, name, archived, order: 90 })
-    return {
-      ...s,
-      threads: [
-        ...s.threads.filter((t) => !['trip', 'bills', 'old'].includes(t.id)),
-        extra('trip', 'Trip'),
-        extra('bills', 'Bills'),
-        extra('old', 'Old', true),
-      ],
-      statuses: { bills: { thread_id: 'bills', state: 'needs_you', label: 'Which month?', since: at(60) } },
-      unread: {},
-      workers: undefined,
-      connection: 'online',
-      readySeq: 1,
-      presence: { ...s.presence, bridge_online: true },
-    }
+  const client = bellWorld(cards)
+  const { threads } = client.store.getState()
+  const old = { ...threads.find((t) => t.id === 'trip')!, id: 'old', name: 'Old', archived: true }
+  client.store.setState({
+    threads: [...threads.filter((t) => t.id !== 'old'), old],
+    statuses: { bills: { thread_id: 'bills', state: 'needs_you', label: 'Which month?', since: at(60) } },
+    readySeq: 1,
   })
   return client
 }
@@ -119,15 +105,7 @@ function Host() {
   useAnnounceBell(lines.length)
   return <BellButton count={lines.length} fresh={false} />
 }
-const show = (client: FakeClient, ui = <Host />) =>
-  render(
-    <ClientProvider client={client}>
-      <MemoryRouter>
-        {ui}
-        <LocationProbe />
-      </MemoryRouter>
-    </ClientProvider>,
-  )
+const show = (client: FakeClient) => renderWith(<Host />, client)
 const drawn = () => document.querySelectorAll('[data-bell-line]').length
 const button = (n: number) =>
   screen.getByRole('button', { name: n > 0 ? `Notifications, ${n} need${n === 1 ? 's' : ''} you` : /^Notifications/ })

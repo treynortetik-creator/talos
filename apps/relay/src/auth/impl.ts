@@ -10,7 +10,8 @@ import {
   verifyChallenge,
 } from '@talos-app/protocol'
 import type { Context, MiddlewareHandler } from 'hono'
-import { hasBodyBytes } from '../core/body-guard.ts'
+import { hasBodyBytes, originalRequest } from '../core/body-guard.ts'
+import { phoneName, requestOrigin } from '../own-phone.ts'
 import type { AppEnv } from '../services.ts'
 import type { AuthContract, BridgeAuthResult, Session } from './contract.ts'
 import { movedKey, movedReason } from './new-mac-store.ts'
@@ -24,10 +25,11 @@ const FORM_TYPES = FORM_SENDABLE_TYPES
 
 /** Looks up the cookie session for this request (and caches it on the request). */
 export function sessionFor(state: AuthState, c: Context<AppEnv>, opts: { stamp?: boolean } = {}): Session | null {
-  const cached = sessions.get(c.req.raw)
+  const request = originalRequest(c)
+  const cached = sessions.get(request)
   if (cached) return cached
   const token = readCookie(c.req.header('cookie'), COOKIE_NAME)
-  const row = state.core.lookupSession(token)
+  const row = state.core.lookupSession(token, phoneName(c))
   if (!row) return null
   // Slide the browser's copy too, or it drops the cookie 30 days after sign-in however active the owner is.
   if (row.slid && token) c.header('Set-Cookie', sessionCookie(token, sessionTtlMs(state.services.env) / 1000))
@@ -35,7 +37,7 @@ export function sessionFor(state: AuthState, c: Context<AppEnv>, opts: { stamp?:
   // An authenticated request from a device's session counts as that device being in use (throttled in the core). A socket
   // upgrade does not (`stamp: false`): a tab left open reconnects by itself, and that is not a person.
   if (row.deviceId && opts.stamp !== false) state.core.noteDeviceUse(row.deviceId)
-  sessions.set(c.req.raw, s)
+  sessions.set(request, s)
   return s
 }
 
@@ -65,7 +67,7 @@ export function createAuthImplementation(
 
   /** 401 for a missing or ended session. When the relay knows why it ended, the body says so (`reason`); old apps ignore it. */
   const unauthorized = (c: Context<AppEnv>) => {
-    const reason = core.endedReasonForToken(readCookie(c.req.header('cookie'), COOKIE_NAME))
+    const reason = core.endedReasonForToken(readCookie(c.req.header('cookie'), COOKIE_NAME), phoneName(c))
     return c.json({ error: 'unauthorized', ...(reason ? { reason } : {}) }, 401)
   }
 
@@ -86,7 +88,7 @@ export function createAuthImplementation(
   const requireCsrf: MiddlewareHandler<AppEnv> = async (c, next) => {
     const method = c.req.method
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next()
-    if (c.req.header('origin') !== origin) return c.json({ error: 'csrf_origin' }, 403)
+    if (c.req.header('origin') !== requestOrigin(c)) return c.json({ error: 'csrf_origin' }, 403)
     if (c.req.header('x-talos-csrf') !== '1') return c.json({ error: 'csrf_header' }, 403)
     const type = c.req.header('content-type')
     const path = new URL(c.req.url).pathname
@@ -212,7 +214,7 @@ export function createAuthImplementation(
     bridgeAuthRefusedAt: () => helloRefusedAt,
     bridgeKeyActive: (keyId) => core.isActiveKeyId(keyId),
     guardWsUpgrade: async (c) => {
-      if (c.req.header('origin') !== origin) return c.json({ error: 'bad_origin' }, 403)
+      if (c.req.header('origin') !== requestOrigin(c)) return c.json({ error: 'bad_origin' }, 403)
       const session = sessionFor(state, c, { stamp: false })
       if (!session) return unauthorized(c)
       return session
@@ -231,9 +233,9 @@ export function createAuthImplementation(
     takeRate: (c, name, key) => state.limiter.take(name, key ?? clientIp(c)),
     giveRate: (c, name, key) => state.limiter.give(name, key ?? clientIp(c)),
     peekPairedSession: (c) => {
-      const row = core.peekSession(readCookie(c.req.header('cookie'), COOKIE_NAME))
+      const row = core.peekSession(readCookie(c.req.header('cookie'), COOKIE_NAME), phoneName(c))
       return Boolean(row?.deviceId && sessionPinned({ sessionId: row.id, deviceId: row.deviceId }))
     },
-    getSession: (c) => sessions.get(c.req.raw) ?? null,
+    getSession: (c) => sessions.get(originalRequest(c)) ?? null,
   }
 }

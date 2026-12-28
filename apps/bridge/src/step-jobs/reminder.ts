@@ -4,6 +4,11 @@ import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 import { threadSessionMode } from '@talos-app/protocol'
 import { readJsonFile } from '../fsutil.ts'
+import { OWN_PLAN_NAME } from './own-plan.ts'
+
+const REMINDER = 'Talos: your turn ended with a plan still open'
+/** The line below: what an agent says to it is not for the owner. */
+export const isPlanReminder = (text: string): boolean => text.startsWith(REMINDER)
 
 type Open = { id: string; thread_id: string; name: string; steps: string; changed_at: number }
 type Config = Parameters<typeof threadSessionMode>[0]
@@ -67,7 +72,10 @@ export class PlanReminder {
         return this.told.get(j.id) !== j.steps && !look.runs(j.changed_at)
       })
       if (due.length === 0) return false
-      const line = `Talos: your turn ended with a plan still open: ${due.map(stands).join('; ')}. The owner sees it above the message box, so it must be true. With \`job_steps\`: \`done\` for each step that is finished, \`steps\` if the plan changed, \`end\` if the rest will not be done. If you wait for the owner, a time or a helper, leave it as it is. Send the owner no message about this, and start nothing new because of it.`
+      const own = due.some((j) => j.name === OWN_PLAN_NAME)
+        ? ' Without that tool, with `update_plan`: mark each finished step, and take out what will not be done.'
+        : ''
+      const line = `${REMINDER}: ${due.map(stands).join('; ')}. The owner sees it above the message box, so it must be true. With \`job_steps\`: \`done\` for each step that is finished, \`steps\` if the plan changed, \`end\` if the rest will not be done.${own} If you wait for the owner, a time or a helper, leave it as it is. Send the owner no message about this, and start nothing new because of it.`
       for (const j of due) this.told.set(j.id, j.steps)
       this.own = true
       if (look.type(line)) return true

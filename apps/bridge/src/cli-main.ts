@@ -38,7 +38,7 @@ import { hasTalosKit, isOwnFourNames, isPlainFolder, noKitMessage, recordPlainFo
 import { formatLogLine, tailLines } from './log-tail.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots, readMcpEntry } from './mcp-config.ts'
 import { hookDigestNotification } from './notify.ts'
-import { onOwnServer } from './own-server-files.ts'
+import { onOwnServer, ownPhoneReady } from './own-server-files.ts'
 import { say } from './owner-words.ts'
 import { readHidden } from './peer/read-hidden.ts'
 import {
@@ -1599,8 +1599,12 @@ export async function runCli(
       case 'join':
         return await cmdJoinFrom(env, rest, io, deps, raw)
       case 'enroll':
-        // the Mac's own window may connect with a code; a phone can't reach this server
-        if (onOwnServer(env) && !rest.includes('Mac app')) throw new CliError(PHONE_NEEDS_SERVER)
+        if (
+          onOwnServer(env) &&
+          !rest.includes('Mac app') &&
+          !(rest.join(' ') === '--label Phone --no-qr' && ownPhoneReady(env.home))
+        )
+          throw new CliError(PHONE_NEEDS_SERVER)
         return await cmdEnroll(env, rest, io, enrollCli(env, io, deps))
       case 'enroll-own-window':
         return await (await import('./own-window.ts')).cmdOwnWindow(env, rest, io, enrollCli(env, io, deps), raw)

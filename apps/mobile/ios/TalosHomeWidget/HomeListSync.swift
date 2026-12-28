@@ -51,12 +51,29 @@ actor HomeListSync {
         file(mac).flatMap { try? Data(contentsOf: $0) }.flatMap(mac.key.open) ?? HomeList.Kept()
     }
 
+    /// The `keyId` of each Mac this phone holds no word of: its server refuses the key, or was never reached.
+    func silent() -> [String] { Self.macs().filter { kept($0).heardAt == nil }.map(\.keyId) }
+
     private func update(_ mac: Mac, _ change: (inout HomeList.Kept) -> Void) {
         var kept = kept(mac)
         change(&kept)
         guard let folder = Self.folder, let file = file(mac), let sealed = mac.key.seal(kept) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? sealed.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// The list the widgets of this size without a choice of their own keep, as `HomeListEntity.id`.
+    func first(size: String) -> String? {
+        for mac in Self.macs() { if let list = kept(mac).first?[size] { return HomeListEntity.id(mac, list) } }
+        return nil
+    }
+
+    /// `id`: the list to keep for this size; nil forgets it.
+    func keep(first id: String?, size: String) {
+        for mac in Self.macs() {
+            let list = id.flatMap { id in kept(mac).lists.first { HomeListEntity.id(mac, $0.id) == id }?.id }
+            if kept(mac).first?[size] != list { update(mac) { $0.keep(first: list, size: size) } }
+        }
     }
 
     /// Files of a Mac that was removed or signed out. Only when the list of Macs could be read (not before the first unlock).
@@ -123,7 +140,8 @@ actor HomeListSync {
         sweep(macs)
         for mac in macs {
             await send(mac)
-            if let at = askedAt[mac.keyId], Date().timeIntervalSince(at) < Self.freshFor { continue }
+            // no copy to draw from (signed out and in again: another key): asked at once
+            if let at = askedAt[mac.keyId], Date().timeIntervalSince(at) < Self.freshFor, kept(mac).heardAt != nil { continue }
             let before = taps
             guard let answer = await ask(mac, "/api/widgets") else { continue }
             if answer.status == 401 { close(mac); continue }

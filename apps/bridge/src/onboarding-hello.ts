@@ -33,7 +33,6 @@ import {
   START_QUESTION,
 } from '@talos-app/protocol'
 import { agentNeverSetUp } from './agent-setup-state.ts'
-import { ASK_AWAKE, HELLO_KV } from './awake-question.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
 import { onOwnServer } from './own-server-files.ts'
@@ -42,7 +41,7 @@ import { ownerHost } from './platform.ts'
 import { kitSkillFile } from './supervisor/main-kit.ts'
 import { deliverAgentMessage } from './tools/send.ts'
 
-export { HELLO_KV }
+export const HELLO_KV = 'onboarding_hello'
 export const HELLO_FILE = 'hello.json'
 const MAX_BYTES = 512
 const MAX_AGE_MS = 10 * 60_000
@@ -62,7 +61,7 @@ export function onboardingText(
   hasServer = true,
   name = 'Talos',
   skillFile: string | null = kitSkillFile('talos-interview'),
-  /** The server is the one inside the Mac app, which no phone reaches. */
+  /** The server is the one inside the Mac app, with optional phone access. */
   thisMacOnly = false,
 ): string {
   const later = hasServer
@@ -85,7 +84,6 @@ export function onboardingText(
   if (ownerHost() === 'mac')
     lines.push(
       'The first time something waits for their yes, a card or a permission, and no setup interview is open, add one line, once: "I ask before anything risky. You can change how much I ask in Settings, This Mac, Permissions."',
-      `After their first reminder or schedule is saved, ${ASK_AWAKE}`,
     )
   if (!hasServer)
     lines.push(
@@ -105,7 +103,7 @@ export function onboardingText(
   if (phone === 'not_connected')
     lines.push(
       thisMacOnly
-        ? `A phone can't reach this Talos yet. Don't bring the phone up. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are at [${PHONE_SERVER_BUTTON}](${PHONE_SERVER_PAGE})." ${PHONE_SERVER_OFFER}`
+        ? `They manage phone access on this Mac. Don't bring the phone up. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are at [${PHONE_SERVER_BUTTON}](${PHONE_SERVER_PAGE})." ${PHONE_SERVER_OFFER}`
         : hasServer
           ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Settings, This Mac, Accounts, Connect a phone."
           : `This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say: "${PHONE_NEEDS_SERVER} The steps are in Settings, This Mac, Accounts: ${PHONE_SERVER_BUTTON}." ${PHONE_SERVER_OFFER} Never promise to connect the phone without a server.`,

@@ -14,7 +14,8 @@
 # once the agent has RERANK_MIN_NOTES notes, not on battery; a download that fails or runs out of time goes on another day.
 # A model that was never checked against its checksum is checked once, and fetched again when it is damaged.
 # A new install also leaves .index/.search-later instead of making the owner wait for the search itself (about 230 MB): --fetch then
-# sets it up, not on battery, at most one try an hour. Talos starts it after the agent's first answer, and the job is the second chance.
+# sets it up, not on battery, at most one try an hour. Talos starts it ten minutes after the agent's first answer, and the job is the second
+# chance (never in the first hour: a setup at 06:41 has the line to itself).
 # Until it is there, exit 0 with one line: nothing is wrong, search goes by words. Exit 0 = index fresh. Exit 1 = memory search is not installed, or the indexer failed
 # (the message says which); Chronos then marks the day failed and notifies you per the job's notify setting.
 set -u
@@ -29,6 +30,7 @@ if [ -f "$MARK" ]; then
   [ "$FETCH" = 1 ] || later "not from here"
   ! /usr/bin/pmset -g batt 2>/dev/null | grep -q "'Battery Power'" || later "on battery"
   [ -z "$(find "$TRIED" -mmin -60 2>/dev/null)" ] || later "tried less than an hour ago"
+  [ "${CHRONOS_JOB:-}" != talos-memory-index ] || [ -z "$(find "$MARK" -mmin -60 2>/dev/null)" ] || later "this agent is new"
   : > "$TRIED"; _src=0
   case "$(head -n 1 "$MARK")" in base) _model=base ;; small) _model=small ;; *) _model=auto ;; esac
   nice -n 10 bash "$HERE/setup.sh" --agent-dir "$AGENT_DIR" --embed-model "$_model" --no-job --no-wait > "$AGENT_DIR/.index/setup.log" 2>&1 || _src=$?

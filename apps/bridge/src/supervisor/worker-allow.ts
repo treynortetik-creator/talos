@@ -49,8 +49,15 @@ export const CHANNEL_TOOLS: readonly string[] = [
   'mcp__talos-app__set_status',
   'mcp__talos-app__wake_me',
 ]
-/** What an agent that is not Claude has of them (ChatGPT, Gemini, Grok): the messages and Help, not the plan and not the cards. */
-export const OTHER_AGENT_TOOLS: readonly string[] = CHANNEL_TOOLS.slice(0, 4)
+/** What ChatGPT may call: the messages and Help. Not the plan, because its program reports one of its own (step-jobs/own-plan.ts). */
+export const CHATGPT_TOOLS: readonly string[] = [
+  'mcp__talos-app__read_inbound',
+  'mcp__talos-app__reply',
+  'mcp__talos-app__no_answer',
+  'mcp__talos-app__talos_help',
+]
+/** What Gemini and Grok may call: the same and the plan. A list of its own: what Claude gets in CHANNEL_TOOLS is not theirs by itself. */
+export const OTHER_AGENT_TOOLS: readonly string[] = [...CHATGPT_TOOLS, 'mcp__talos-app__job_steps']
 
 /** `fleet_send`, pre-allowed for the fleet lead thread only: a non-bypass lead with no phone in reach would otherwise wait on a card nobody sees. */
 export const FLEET_SEND_TOOL = 'mcp__talos-app__fleet_send'
