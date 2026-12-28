@@ -242,9 +242,10 @@ describe('stale resolve reopens', () => {
         await w.bridge.expectFrame('card.resolve', (f) => f.id === first.id, { direction: 'in' })
         w.bridge.send(mkFrame('error', { ref: first.id, code, message: 'closed on the Mac' }))
         await w.tapper.expectFrame('error', (f) => f.ref === first.id)
-        await sleep(t(150))
-        expect(cardState(w.relay, w.card.id)).toBe('resolved')
-        expect(w.other.rec.of('card.update', 'in').filter((f) => f.card_id === w.card.id)).toEqual([])
+        await w.other.expectFrame('card.update', (f) => f.card_id === w.card.id && f.state === 'expired')
+        expect(cardState(w.relay, w.card.id)).toBe('expired')
+        for (const app of [w.tapper, w.other])
+          expect(app.rec.of('card.update', 'in').map((f) => f.state)).toEqual(['resolved', 'expired'])
       })
     }
 
@@ -259,7 +260,7 @@ describe('stale resolve reopens', () => {
           resolution: { action: 'primary', at: new Date().toISOString(), edited: false, payload_hash: w.hash },
         }),
       )
-      await w.other.expectFrame('card.update', (f) => f.card_id === w.card.id && f.state === 'resolved')
+      await w.other.expectFrame('card.update', (f) => f.card_id === w.card.id && f.resolution?.action === 'primary')
       w.bridge.send(mkFrame('error', { ref: first.id, code: 'stale', message: 'late' }))
       await w.tapper.expectFrame('error', (f) => f.ref === first.id)
       await sleep(t(150))

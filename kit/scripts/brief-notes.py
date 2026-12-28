@@ -25,6 +25,8 @@ exits 3 (a quiet "0 listed" would pass for an empty wiki). A personal/ folder, `
 listed. It changes no note: that one list file is all it writes. Python 3.9, standard library only.
 """
 import argparse
+import datetime
+import json
 import os
 import re
 import sys
@@ -214,6 +216,39 @@ def show(root, shown):
         print(line)
 
 
+def changed_notes(root, day, visible):
+    path = os.path.join(root, "memory", "dream", day, "applied.json")
+    try:
+        if os.path.realpath(path) != path or not os.path.isfile(path):
+            return set()
+        with open(path, encoding="utf-8") as fh:
+            ledger = json.loads(fh.read(1_000_000))
+        return {e["file"] for e in ledger.get("applied", []) + ledger.get("corrections", [])
+                if not e.get("reverted") and not e.get("left_as_is") and e["file"] in visible}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
+def overnight(root, rows):
+    """Count only notes still on the brief's list. No text from the ledger reaches the brief."""
+    today = datetime.date.today()
+    visible = {key[2] for key, _, _ in rows}
+    changed, undo = set(), []
+    root = os.path.realpath(root)
+    for offset in range(7):
+        day = (today - datetime.timedelta(days=offset)).isoformat()
+        brief = os.path.join(root, "memory", "briefs", day + ".md")
+        if offset and os.path.realpath(brief) == brief and os.path.isfile(brief):
+            break
+        notes = changed_notes(root, day, visible)
+        if notes:
+            changed.update(notes)
+            undo.append("“Undo note changes for %s.”" % day)
+    if changed:
+        print("I updated %d %s overnight. Say %s" %
+              (len(changed), "note" if len(changed) == 1 else "notes", " or ".join(undo)))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="List the wiki notes the morning brief may read (private ones left out).")
     ap.add_argument("--wiki", default=None)
@@ -247,6 +282,7 @@ def main(argv=None):
         return 0
     shown = rows if a.max is None else rows[:max(a.max, 0)]
     show(root, shown)
+    overnight(root, shown)
     if len(rows) > len(shown):
         print("(%d more readable notes are not listed here; look one up by name with --name)" % (len(rows) - len(shown)))
     return 0

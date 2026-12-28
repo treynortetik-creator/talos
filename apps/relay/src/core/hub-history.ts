@@ -213,20 +213,24 @@ export const historyFrames = {
       this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: min }))
       since = min - 1
     }
-    if (a.catchupSnapshot && decideCatchup(replaySize(store, since)) === 'snapshot') {
+    const size = store.steps.time('sizing missed messages', () => replaySize(store, since))
+    const summary = () =>
+      store.steps.time('summarizing chats', () => historyFrames.sendCatchupSummary.call(this, a, since))
+    if (a.catchupSnapshot && decideCatchup(size) === 'snapshot') {
       const now = buildCatchupSnapshot(store, since, (f) => this.eventMessage(f))
       if (now) {
-        historyFrames.sendCatchupSummary.call(this, a, since)
+        summary()
         this.sendApp(a, mkFrame(this.d.clock, 'catchup.snapshot', now))
         return
       }
     }
-    if (store.countAppEventsAfter(since) > CATCHUP_PAGE) historyFrames.sendCatchupSummary.call(this, a, since)
+    if (size.replayEvents > CATCHUP_PAGE) summary()
     // Cut by bytes as well as rows, so one batch never passes the frame cap (200 large messages could make ~50 MB; bug hunt
     // R18). The first frame always goes: it fitted a frame when it was stored.
     const frames: StoredFrame[] = []
     let room = MAX_FRAME_BYTES - CATCHUP_BATCH_OVERHEAD
-    for (const f of store.appEventsAfter(since, CATCHUP_PAGE)) {
+    const page = store.steps.time('reading a page of messages', () => store.appEventsAfter(since, CATCHUP_PAGE))
+    for (const f of page) {
       const size = Buffer.byteLength(JSON.stringify(f)) + 1
       if (frames.length > 0 && size > room) break
       frames.push(f)
@@ -240,7 +244,7 @@ export const historyFrames = {
         from_seq: since + 1,
         to_seq: last,
         frames,
-        more: store.countAppEventsAfter(last) > 0,
+        more: size.replayEvents > frames.length,
       }),
     )
   },

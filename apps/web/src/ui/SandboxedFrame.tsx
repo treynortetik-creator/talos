@@ -282,6 +282,7 @@ export function FrameOverlay({
         )}
         <button
           ref={closeBtn}
+          data-document-close=""
           type="button"
           aria-label="Close"
           title="Close"

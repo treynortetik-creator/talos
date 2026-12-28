@@ -3,6 +3,7 @@
 import type { AgentConfigT } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { Logger } from '../services.ts'
+import { prunePageCopies } from './pages-store.ts'
 
 /** The deleted ids of a config. An id that is listed as a thread is not deleted, whatever the record says: it can be seen. */
 function deletedIds(config: AgentConfigT | null): ReadonlySet<string> {
@@ -41,6 +42,11 @@ export class DeletedThreads {
       for (const { t } of counted) if (ids.has(t)) uncount.run(t)
       const unflag = this.db.prepare('delete from core_state where key = ?')
       for (const id of ids) unflag.run(`manual_unread:${id}`)
+      this.db
+        .prepare(`delete from core_page_links where page_id in
+        (select page_id from core_pages where thread_id in (select value from json_each(?)))`)
+        .run(JSON.stringify([...ids]))
+      prunePageCopies(this.db)
     })()
   }
 

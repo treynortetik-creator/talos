@@ -323,6 +323,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             </ScrollRegion>
             <Timeline
               threadId={threadId}
+              highlightCard={highlightCard}
               bare={chatEmpty}
               onOpenItem={setItem}
               scrollRef={scrollRef}
@@ -363,6 +364,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <TimelineScrollProvider value={scrollRef}>
           <Composer
             threadId={threadId}
+            replyFocus={!highlightCard && location.search === '?reply=1' ? location.key : undefined}
             placeholder={
               isInbox
                 ? 'Ask about your inbox'

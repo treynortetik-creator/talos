@@ -8,14 +8,16 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   realpathSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { LEAD_MARKER } from '../lead/init.ts'
 import { realFileOrNull } from '../real-file.ts'
+import { openLooked, openResolvedNoFollow } from '../safe-open.ts'
 import { foldsCase } from './worker-policy.ts'
 
 /** The folder under the agent folder (or under a lead's shared folder, SHARED_STATE_DIR) a thread's state file is kept in. */
@@ -88,9 +90,12 @@ export function stateHome(
   threadId: string,
   sharedOk = true,
   fence?: string | null,
+  localOnly = false,
 ): StateHome {
   const plain: StateHome = { kind: 'agent', file: threadStatePath(agentDir, threadId) }
   if (folder === null) return plain
+  // An agent limited to this folder runs no state hook and cannot edit a file in a parent folder.
+  if (localOnly) return { kind: 'shared', root: folder, file: threadStatePath(folder, threadId, SHARED_STATE_DIR) }
   const marker = readMarker(folder)
   const here = realFileOrNull(folder)
   const agent = realFileOrNull(agentDir)
@@ -175,6 +180,21 @@ ${notes}## Owner asks open (newest first, dated)
 `
 }
 
+/** Carry the thread's earlier notes into its own folder only on the first start there. */
+function previousState(root: string, id: string): Buffer | null {
+  const agent = realFileOrNull(root)
+  if (!agent) return null
+  const path = threadStatePath(agent, id)
+  if (!lstatSync(join(agent, STATE_DIR), { throwIfNoEntry: false })?.isDirectory()) return null
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null
+  const { fd, oneName } = openLooked(path, () => openResolvedNoFollow(path, constants.O_NONBLOCK))
+  try {
+    return oneName ? readFileSync(fd) : null
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
  * Makes the file when it is missing: `threads/` (`sub`: `.talos-threads` in a lead's shared folder, where `agentDir` is that folder) 0700 if absent (refused when it is a link or not a folder), the file opened with
  * O_CREAT|O_EXCL|O_NOFOLLOW (never overwrites, never follows a link), 0600. `dry` checks the same and writes nothing.
@@ -187,6 +207,7 @@ export function seedThreadState(
   dry = false,
   sub = STATE_DIR,
   notes = '',
+  previousRoot?: string,
 ): { ok: 'created' | 'exists' } | { problem: string } {
   const dir = join(agentDir, sub)
   const file = threadStatePath(agentDir, id, sub)
@@ -211,6 +232,7 @@ export function seedThreadState(
       return { ok: 'exists' }
     }
     if (dry) return { ok: 'created' }
+    const previous = previousRoot && sub === SHARED_STATE_DIR ? previousState(previousRoot, id) : null
     if (!st) mkdirSync(dir, { mode: 0o700 })
     const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
     try {
@@ -228,7 +250,7 @@ export function seedThreadState(
         } catch {}
         return { problem: `${dir} is not the folder's own ${sub} folder` }
       }
-      writeSync(fd, threadStateTemplate(id, name, notes))
+      writeFileSync(fd, previous ?? threadStateTemplate(id, name, notes))
     } finally {
       closeSync(fd)
     }

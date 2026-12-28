@@ -1,7 +1,9 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.36-cli
+## 1.2.1-cli to 1.2.37-cli
 
+- 1.2.37-cli: `talos-dream-cycle` also looks at your corrections, dated lessons, flagged notes and searches that came up short, and can fix up to three outdated sentences a night. That is off until the owner turns on "Tidy up notes overnight"; the original sentence always stays in the note, and `scripts/dream/revert.py` takes a day back.
+- 1.2.37-cli: `talos-morning-brief` starts with one line on what the night changed and how to undo it, also after a weekend. `scripts/talos-jobs.py` and `talos-update.py` know the two jobs' new texts.
 - 1.2.36-cli: a new agent no longer waits for semantic search (about 230 MB) and the reranker model (571 MB) when the scheduler could not be added during setup, or is not Talos's own. `install.sh --memory-search-later` now leaves both for later there too; before, it downloaded both on the spot.
 - 1.2.36-cli: a scheduler that belongs to nobody (no record of Talos's, no job, nothing that starts it), as an uninstall leaves it, no longer counts as the owner's own: `install.sh` renames its `config.json` to `config.json.old-<time>` and makes a new one.
 - 1.2.36-cli: `scripts/memory/refresh-index.sh`, run as the daily job, leaves the search of an agent that is less than an hour old for later: the Talos app sets it up ten minutes after the first answer.

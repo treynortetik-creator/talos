@@ -37,6 +37,7 @@ describe('link grace', () => {
     setLinkGraceForTests(0)
   })
 
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
   const offlineLine = /You're offline|Can't reach your server/
 
   describe('a drop of the relay link', () => {
@@ -44,23 +45,15 @@ describe('link grace', () => {
       const client = setup({})
       renderWith(<Banners />, client, '/t/general', '/t/:thread')
       act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
-      act(() => {
-        vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 5_000)
-      })
+      wait(RELAY_DOWN_GRACE_MS - 5_000)
       expect(screen.queryByText(offlineLine)).toBeNull()
       // back, and stayed back: nothing was ever shown
       act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
-      act(() => {
-        vi.advanceTimersByTime(RELAY_UP_STABLE_MS + 100)
-      })
+      wait(RELAY_UP_STABLE_MS + 100)
       act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
-      act(() => {
-        vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 1_000)
-      })
+      wait(RELAY_DOWN_GRACE_MS - 1_000)
       expect(screen.queryByText(offlineLine)).toBeNull()
-      act(() => {
-        vi.advanceTimersByTime(2_000)
-      })
+      wait(2_000)
       expect(screen.getByText(offlineLine)).toBeTruthy()
     })
   })
@@ -74,21 +67,15 @@ describe('link grace', () => {
       link(client, 'online')
       renderWith(<Banners />, client, '/t/general', '/t/:thread')
       link(client, 'unreachable')
-      act(() => {
-        vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 1_000)
-      })
+      wait(RELAY_DOWN_GRACE_MS - 1_000)
       expect(screen.queryByText(offlineLine)).toBeNull()
-      act(() => {
-        vi.advanceTimersByTime(2_000)
-      })
+      wait(2_000)
       expect(screen.getByText(offlineLine)).toBeTruthy()
       // every retry flips the socket to 'connecting' for its dial and back to 'unreachable' when it fails: the line stays
       for (let i = 0; i < 4; i++) {
         link(client, 'connecting')
         expect(screen.getByText(offlineLine)).toBeTruthy()
-        act(() => {
-          vi.advanceTimersByTime(5_000)
-        })
+        wait(5_000)
         expect(screen.getByText(offlineLine)).toBeTruthy()
         link(client, 'unreachable')
         expect(screen.getByText(offlineLine)).toBeTruthy()
@@ -97,11 +84,6 @@ describe('link grace', () => {
   })
 
   describe('the first open on a network that leaves the socket hanging (#2319)', () => {
-    const wait = (ms: number) =>
-      act(() => {
-        vi.advanceTimersByTime(ms)
-      })
-
     it('says the server cannot be reached once the grace is over, and keeps saying it through the next dials', () => {
       const client = setup({})
       link(client, 'connecting') // the page's own first dial: it has never been online
@@ -162,9 +144,6 @@ describe('live connection blocked', () => {
 
   let https: (path: string) => Promise<Response>
   let onDial: (s: FakeWs) => void
-  let calls: string[]
-  /** The questions of the watch alone: a failed dial asks /api/me too, to learn whether the session ended. */
-  let checks: number
   let visible: boolean
   let client: SocketClient
   let sockets: FakeWs[]
@@ -175,6 +154,7 @@ describe('live connection blocked', () => {
   const silent = (s: FakeWs) => void setTimeout(() => s.open(), 50)
   const good = (s: FakeWs) => void setTimeout(() => s.up(), 50)
 
+  const kinds = { 'refused or answered with a page': refuse, hanging: hang, 'open but silent': silent }
   class Ws extends FakeWs {
     constructor() {
       super()
@@ -188,8 +168,6 @@ describe('live connection blocked', () => {
     setLinkGraceForTests(null)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     vi.spyOn(console, 'info').mockImplementation(() => {})
-    calls = []
-    checks = 0
     visible = true
     https = async () => me()
     onDial = good
@@ -200,11 +178,7 @@ describe('live connection blocked', () => {
       backoff: { random: () => 0.5 },
       isOnline: () => true,
       isVisible: () => visible,
-      fetchImpl: (async (path: string, init?: RequestInit) => {
-        calls.push(path)
-        if (path === '/api/me' && init?.cache === 'no-store') checks++
-        return https(path)
-      }) as unknown as typeof fetch,
+      fetchImpl: (async (path: string) => https(path)) as typeof fetch,
     })
     await client.ensureDevice()
   })
@@ -237,7 +211,6 @@ describe('live connection blocked', () => {
   }
 
   describe('HTTPS works and the live connection keeps failing', () => {
-    const kinds = { 'refused or answered with a page': refuse, hanging: hang, 'open but silent': silent }
     for (const [name, kind] of Object.entries(kinds)) {
       it(`${name}: said within 15 s of losing the link, and it stays`, async () => {
         await thenNetwork(kind)
@@ -281,7 +254,6 @@ describe('live connection blocked', () => {
     const MAC_AWAY = /is offline|asleep|agent is disconnected|[Ww]ake/
     const said = () => document.body.textContent ?? ''
     const screens = { Home: <HealthBanner />, 'a thread': <Banners /> }
-    const kinds = { 'refused or answered with a page': refuse, hanging: hang, 'open but silent': silent }
     /** What `/api/status` says about the Mac. */
     let macAway: boolean
 
@@ -429,13 +401,7 @@ describe('main top', () => {
   it('a trouble notice is at the top of the main thread', async () => {
     const client = setup({ cards: [] })
     client.store.setState((s) => ({ ...s, connection: 'offline' }))
-    renderWith(
-      <Routes>
-        <Route path="t/:thread" element={<ThreadScreen />} />
-      </Routes>,
-      client,
-      '/t/general',
-    )
+    open('general', client)
     expect(await screen.findByText(/You're offline/)).toBeTruthy()
   })
 })

@@ -68,13 +68,15 @@ export function workerPreamble(
   project?: ProjectSettings,
   /** Its commands run in the lock (project-lock.ts). */
   locked = false,
+  localOnly = false,
 ): string {
   const own = threadRules(agentDir, id)
   if (project) {
-    const state = stateHome(folder, agentDir, id, sharedOk, fence).file
+    const state = stateHome(folder, agentDir, id, sharedOk, fence, localOnly).file
     return [projectOpening(id, state, agentDir, project, locked), own].filter((x) => x !== null).join('\n\n')
   }
-  if (own !== null) return own
+  if (own !== null && (!localOnly || !memory)) return own
   if (!memory) return `You are the session for the Talos thread "${id}".\nNo git commands in the agent folder.`
-  return defaultPreamble(id, folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence).file)
+  const state = folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence, localOnly).file
+  return [defaultPreamble(id, state), own].filter(Boolean).join('\n\n')
 }

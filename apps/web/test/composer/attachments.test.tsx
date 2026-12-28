@@ -14,6 +14,37 @@ import { setup } from '../cards/helpers.tsx'
 // what one test leaves in the composer never reaches the next
 beforeEach(resetComposer)
 
+const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
+
+function mount(threadId: string, client = setup({}), drop = false) {
+  const composer = <Composer threadId={threadId} placeholder="Message" />
+  const view = render(
+    <StorageProvider storage={createMemoryStorage()}>
+      <ClientProvider client={client}>
+        {drop ? (
+          <DropZone threadId={threadId} data-testid="zone">
+            {composer}
+          </DropZone>
+        ) : (
+          composer
+        )}
+      </ClientProvider>
+    </StorageProvider>,
+  )
+  return { client, ...view }
+}
+
+const ref = (name: string, id = name): AttachmentRefT =>
+  ({
+    media_id: `md_${id}`,
+    kind: 'file',
+    role: 'attachment',
+    mime: 'text/plain',
+    name,
+    size: 1,
+    sha256: '0'.repeat(64),
+  }) as AttachmentRefT
+
 // The + menu closes the moment a choice is made, a file is picked or the picker is cancelled, and typing can continue.
 describe('attach menu', () => {
   // chips are kept per thread outside the component now, so one test's attachments must not leak into the next
@@ -22,29 +53,17 @@ describe('attach menu', () => {
     useComposerStore.setState({ chips: {} })
   })
 
-  function mount() {
-    const client = setup({})
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <Composer threadId="t1" placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    return client
-  }
   const openMenu = () => {
     const trigger = screen.getByRole('button', { name: 'Attach' })
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
     fireEvent.click(trigger)
   }
   const photoInput = () => screen.getByTestId('pick-photos') as HTMLInputElement
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
   const menuIsOpen = () => screen.queryByTestId('attach-photos') !== null
 
   describe('+ menu', () => {
     it('stays closed after a photo is picked, attaches it, and hands focus back to the box', async () => {
-      const client = mount()
+      const client = mount('t1').client
       const up = vi.spyOn(client, 'uploadMedia')
       openMenu()
       fireEvent.click(screen.getByTestId('attach-photos'))
@@ -76,7 +95,7 @@ describe('attach menu', () => {
         pickFiles: vi.fn(),
         takePhoto: () => Promise.reject({ message: 'This device has no camera.' }),
       })
-      const client = mount()
+      const client = mount('t1').client
       const up = vi.spyOn(client, 'uploadMedia')
       openMenu()
       fireEvent.click(screen.getByTestId('attach-camera'))
@@ -87,7 +106,7 @@ describe('attach menu', () => {
     it('in iPhone Safari, + opens the one plain input directly', () => {
       setUa('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1')
       ;(window as unknown as Record<string, unknown>).matchMedia = () => ({ matches: true })
-      mount()
+      mount('t1')
       const files = screen.getByTestId('pick-files') as HTMLInputElement
       expect(files.getAttribute('accept')).toBeNull()
       expect(files.multiple).toBe(true)
@@ -114,39 +133,18 @@ describe('attachment limit', () => {
     key: `k${i}`,
     name: `old${i}.txt`,
     state: 'ready',
-    ref: {
-      media_id: `md_old${i}`,
-      kind: 'file',
-      role: 'attachment',
-      mime: 'text/plain',
-      name: `old${i}.txt`,
-      size: 1,
-      sha256: '0'.repeat(64),
-    },
+    ref: ref(`old${i}.txt`, `old${i}`),
   })
   const preload = (n: number) =>
     act(() => useComposerStore.setState({ chips: { general: Array.from({ length: n }, (_, i) => readyChip(i)) } }))
 
-  function mount(client = setup({})) {
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <DropZone threadId="general" data-testid="zone">
-            <Composer threadId="general" placeholder="Message" />
-          </DropZone>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    return client
-  }
   const chipCount = () => screen.queryAllByTestId('chip').length
   /** Every alert line showing, trimmed (the too-long bar is one too). */
   const alerts = () => screen.queryAllByRole('alert').map((a) => (a.textContent ?? '').trim())
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
 
   describe('the file limit of one message', () => {
     it('picking one past it adds up to the limit, uploads only those, and says how many were left out', async () => {
-      const client = mount()
+      const { client } = mount('general', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
       fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(MAX + 1) } })
       await waitFor(() => expect(alerts()).toContain(`${fits} 1 was not added.`))
@@ -157,7 +155,7 @@ describe('attachment limit', () => {
     })
 
     it('"Send as a text file" counts too: with the limit reached nothing uploads and the words stay in the box', async () => {
-      const client = mount()
+      const { client } = mount('general', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
       preload(MAX)
       fireEvent.change(box(), { target: { value: 'x'.repeat(MAX_MESSAGE_CHARS + 1) } })
@@ -169,7 +167,7 @@ describe('attachment limit', () => {
     })
 
     it('Send never carries more than the limit, whatever put the files there', async () => {
-      const client = mount()
+      const { client } = mount('general', setup(), true)
       const send = vi.spyOn(client, 'sendMessage')
       preload(MAX + 1) // for instance the files of a failed message taken back with Edit, on top of those already added
       fireEvent.change(box(), { target: { value: 'hello' } })
@@ -182,33 +180,13 @@ describe('attachment limit', () => {
   })
 })
 
-// Package C (D5, D31): a paste over the message cap is stopped in the box and offered as a text file; attachment chips
+// Typed words over the message cap can be sent as a text file. Attachment chips
 // live per thread (a thread switch keeps them), show percent, cancel an upload in flight and retry a failed one.
 describe('big paste and chips', () => {
   beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
   afterEach(cleanup)
 
-  const mount = (threadId: string, client = setup({}), storage = createMemoryStorage()) =>
-    render(
-      <StorageProvider storage={storage}>
-        <ClientProvider client={client}>
-          <Composer threadId={threadId} placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
   const paste = (n: number) => fireEvent.change(box(), { target: { value: 'x'.repeat(n) } })
-  const ref = (name: string): AttachmentRefT =>
-    ({
-      media_id: `md_${name}`,
-      kind: 'file',
-      role: 'attachment',
-      mime: 'text/plain',
-      name,
-      size: 1,
-      sha256: '0'.repeat(64),
-    }) as AttachmentRefT
-
   describe('D5 big paste', () => {
     it('over the cap: says so, sends nothing, keeps the text', async () => {
       const client = setup({})
@@ -348,14 +326,6 @@ describe('capture chip', () => {
     vi.restoreAllMocks()
   })
 
-  const mount = (threadId: string, client = setup({})) =>
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <Composer threadId={threadId} placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
   const png = () =>
     new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'Screenshot 2026-11-13 at 09.30.00.png', { type: 'image/png' })
 
@@ -386,22 +356,9 @@ describe('drop upload', () => {
   const file = (name: string, type = 'text/plain', body = 'x') => new File([body], name, { type })
   const dt = (files: File[], types: string[] = ['Files']) => ({ types, files, items: [], dropEffect: 'none' })
 
-  function mount(client = setup({})) {
-    const view = render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <DropZone threadId="t1" data-testid="zone">
-            <Composer threadId="t1" placeholder="Message" />
-          </DropZone>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    return { client, ...view }
-  }
-
   describe('drop to attach', () => {
     it('shows an overlay while files hover and attaches every dropped file as a chip', async () => {
-      const { client } = mount()
+      const { client } = mount('t1', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
       const zone = screen.getByTestId('zone')
       fireEvent.dragEnter(zone, { dataTransfer: dt([]) })
@@ -420,7 +377,7 @@ describe('drop upload', () => {
         (q: string) =>
           ({ matches: q === '(pointer: coarse)' || q === '(any-pointer: fine)', media: q }) as MediaQueryList,
       )
-      const { client } = mount()
+      const { client } = mount('t1', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
       const zone = screen.getByTestId('zone')
       const ev = createEvent.drop(zone, { dataTransfer: dt([file('a.txt')]) })
@@ -434,13 +391,13 @@ describe('drop upload', () => {
       client.uploadMedia = async () => {
         throw new HttpError(507, undefined, { error: 'disk full' })
       }
-      mount(client)
+      mount('t1', client, true)
       fireEvent.drop(screen.getByTestId('zone'), { dataTransfer: dt([file('a.txt')]) })
       expect(await screen.findByText("Couldn't upload: the server is out of storage space")).toBeTruthy()
     })
 
     it('attaches a pasted image with its caption, and files copied in Finder without their names', async () => {
-      const { client } = mount()
+      const { client } = mount('t1', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
       const message = screen.getByLabelText('Message') as HTMLTextAreaElement
       const caption = 'Meeting caption 🌙 שלום'
@@ -526,7 +483,6 @@ describe('native pick waits', () => {
     fireEvent.click(screen.getByTestId(`attach-${which}`))
     await act(async () => {})
   }
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
   const type = (value: string) => fireEvent.change(box(), { target: { value } })
   const tapSend = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))

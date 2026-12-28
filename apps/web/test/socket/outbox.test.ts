@@ -23,7 +23,6 @@ describe('outbox failed', () => {
     await relay?.stop()
     relay = null
   })
-
   async function setup(pinned: boolean) {
     relay = await new FakeRelay().start()
     const storage = createMemoryStorage()
@@ -38,7 +37,6 @@ describe('outbox failed', () => {
     await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
     return { client, storage, relay }
   }
-
   describe('outbox failed state', () => {
     it('a terminal error marks the message failed, keeps the bytes, and retry resends them unchanged', async () => {
       const { client, storage, relay } = await setup(false)
@@ -55,31 +53,23 @@ describe('outbox failed', () => {
         // retry once the device is pinned: the exact signed bytes go out again
         client.setPinned(true)
         client.retryMessage(res.clientMsgId)
-        await waitFor(
-          () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.id === entry.id).length >= 1,
-          2000,
-          'resent',
-        )
-        const sent = relay.frames.filter((f) => f.direction === 'from_app' && f.raw.id === entry.id)
+        const resent = () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.id === entry.id)
+        await waitFor(() => resent().length >= 1, 2000, 'resent')
+        const sent = resent()
         expect(sent.every((f) => JSON.stringify(f.raw) === entry.bytes)).toBe(true)
         expect(client.meta.getState().failed[res.clientMsgId]).toBeUndefined()
       } finally {
         client.close()
       }
     })
-
     it('a Run that failed keeps its intent and the block it is for through a retry: the same signed bytes go out again', async () => {
       // (A Run is never signed again by the age rule: one older than a day is refused first, long before the 6 days at which
       // other frames are signed again. What a retry sends is the saved signed frame, so the block it names cannot change.)
       const { client, storage, relay } = await setup(false)
       try {
         const block = { message_id: newId('m'), index: 2 }
-        const res = await client.sendMessage({
-          threadId: 'general',
-          text: 'Run exactly this:\n\n```sh\necho hi\n```',
-          intent: 'run',
-          runBlock: block,
-        })
+        const text = 'Run exactly this:\n\n```sh\necho hi\n```'
+        const res = await client.sendMessage({ threadId: 'general', text, intent: 'run', runBlock: block })
         const [entry] = await storage.all<OutboxEntry>('outbox')
         if (!entry) throw new Error('no entry')
         expect(JSON.parse(entry.bytes)).toMatchObject({ intent: 'run', run_block: block })
@@ -87,19 +77,15 @@ describe('outbox failed', () => {
         await waitFor(() => client.meta.getState().failed[res.clientMsgId] === 'retry', 2000, 'failed')
         client.setPinned(true)
         client.retryMessage(res.clientMsgId)
-        await waitFor(
-          () => relay.frames.some((f) => f.direction === 'from_app' && f.raw.id === entry.id),
-          2000,
-          'resent',
-        )
-        const sent = relay.frames.find((f) => f.direction === 'from_app' && f.raw.id === entry.id)
+        const resent = () => relay.frames.find((f) => f.direction === 'from_app' && f.raw.id === entry.id)
+        await waitFor(() => Boolean(resent()), 2000, 'resent')
+        const sent = resent()
         expect(sent?.raw).toMatchObject({ intent: 'run', run_block: block })
         expect(JSON.stringify(sent?.raw)).toBe(entry.bytes)
       } finally {
         client.close()
       }
     })
-
     it('run_where is set only with runWhere pane, and it is inside the signed bytes', async () => {
       const { client, storage } = await setup(false)
       try {
@@ -123,7 +109,6 @@ describe('outbox failed', () => {
         client.close()
       }
     })
-
     it('requireLive refuses before anything is stored when the device is not pinned, and sends when it is live', async () => {
       const { client, storage } = await setup(false)
       try {
@@ -148,7 +133,6 @@ describe('outbox failed', () => {
         client.close()
       }
     })
-
     it('device_not_pinned keeps the frame queued (not failed) and flips devicePinned off', async () => {
       const { client, storage, relay } = await setup(false)
       try {
@@ -164,7 +148,6 @@ describe('outbox failed', () => {
         client.close()
       }
     })
-
     it('a message.stored seq advances lastSeq, a bare ack does not', async () => {
       const { client, relay } = await setup(true)
       try {
@@ -193,7 +176,6 @@ describe('outbox failed', () => {
         client.close()
       }
     })
-
     // Transient and pin errors never throw the signed frame away: it stays queued in memory and in storage.
     it.each(['rate_limited', 'mac_offline'])(
       'error{ref, code:%s} does not discard a held signed frame',
@@ -207,11 +189,8 @@ describe('outbox failed', () => {
           relay.sendToApps(mkFrame('error', { ref: entry.id, code, message: 'x' }))
           // A receipt sent after the error is handled after it, so waiting for it settles the error.
           relay.sendToApps(mkFrame('receipt', { message_id: res.clientMsgId, state: 'seen' }))
-          await waitFor(
-            () => client.store.getState().messages.general?.find((m) => m.id === res.clientMsgId)?.receipt === 'seen',
-            2000,
-            'the receipt marker',
-          )
+          const message = () => client.store.getState().messages.general?.find((m) => m.id === res.clientMsgId)
+          await waitFor(() => message()?.receipt === 'seen', 2000, 'the receipt marker')
           expect(client.outboxSize()).toBe(1)
           expect((await storage.all('outbox')).length).toBe(1)
         } finally {
@@ -219,15 +198,11 @@ describe('outbox failed', () => {
         }
       },
     )
-
     it('refuses a file over the cap before reading it', async () => {
       const { client } = await setup(true)
       try {
-        const big = {
-          size: MAX_UPLOAD_BYTES + 1,
-          type: 'video/mp4',
-          arrayBuffer: () => Promise.reject(new Error('read')),
-        }
+        const arrayBuffer = () => Promise.reject(new Error('read'))
+        const big = { size: MAX_UPLOAD_BYTES + 1, type: 'video/mp4', arrayBuffer }
         await expect(client.uploadMedia(big as unknown as Blob, { name: 'big.mp4' })).rejects.toMatchObject({
           code: 'too_large',
         })
@@ -243,17 +218,11 @@ describe('outbox failed', () => {
 describe('outbox replaced key', () => {
   let storage: Storage
   let client: SocketClient
-  const make = () =>
-    createSocketClient({
-      storage,
-      wsUrl: 'ws://nowhere.invalid/ws',
-      backoff: { baseMs: 20, maxMs: 40 },
-      isOnline: () => false,
-    })
+  const backoff = { baseMs: 20, maxMs: 40 }
+  const make = () => createSocketClient({ storage, wsUrl: 'ws://nowhere.invalid/ws', backoff, isOnline: () => false })
   const rows = () => client.store.getState().messages.general ?? []
   const ids = () => rows().map((m) => m.id)
   const notice = () => rows().find((m) => m.author === 'system' && /removed and not sent/.test(m.text ?? ''))
-
   beforeEach(async () => {
     storage = createMemoryStorage()
     client = make()
@@ -261,7 +230,6 @@ describe('outbox replaced key', () => {
     await client.start({ pinned: true })
   })
   afterEach(() => client.close())
-
   async function queueOne() {
     const res = await client.sendMessage({ threadId: 'general', text: 'never sent' })
     expect(res.state).toBe('queued')
@@ -274,7 +242,6 @@ describe('outbox replaced key', () => {
       .toContain(id)
     client.close({ keepQueue: true })
   }
-
   describe('a queued message removed because the device key was replaced', () => {
     it('does not stay on screen looking sent', async () => {
       const id = await queueOne()
@@ -283,23 +250,19 @@ describe('outbox replaced key', () => {
       expect(notice()).toBeDefined()
       expect(ids()).not.toContain(id)
     })
-
     it('does not come back from the render cache when the key was replaced before this client started', async () => {
       const id = await queueOne()
       await closeWithSavedRow(id)
-
       client = make()
       await client.ensureDevice({ replace: true })
       await client.start({ pinned: true })
       expect(notice()).toBeDefined()
       expect(ids()).not.toContain(id)
     })
-
     it('is taken out on load when its entry was signed by another key', async () => {
       const id = await queueOne()
       await closeWithSavedRow(id)
       await deleteDeviceKey(storage)
-
       client = make()
       await client.ensureDevice()
       await client.start({ pinned: true })
@@ -316,7 +279,6 @@ describe('outbox send order', () => {
   let relay: FakeRelay
   let client: SocketClient
   let beforePut: ((text: string) => Promise<void> | void) | undefined
-
   /** Calls `beforePut` for the first save of each message (the one before it can be sent). */
   function hookedStorage(): Storage {
     const inner = createMemoryStorage()
@@ -330,7 +292,6 @@ describe('outbox send order', () => {
       },
     }
   }
-
   async function start(saveOrderCapMs?: number) {
     client = createSocketClient({
       storage: hookedStorage(),
@@ -343,7 +304,6 @@ describe('outbox send order', () => {
     await client.start({ pinned: true })
     await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
   }
-
   beforeEach(async () => {
     beforePut = undefined
     relay = await new FakeRelay().start()
@@ -352,7 +312,6 @@ describe('outbox send order', () => {
     client.close()
     await relay.stop()
   })
-
   const sent = () =>
     relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'message').map((f) => f.raw.text)
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -364,7 +323,6 @@ describe('outbox send order', () => {
     })
     return { wait, open }
   }
-
   it('sends in the order Send was pressed when an earlier save is slower', async () => {
     await start()
     beforePut = async (text) => {
@@ -376,7 +334,6 @@ describe('outbox send order', () => {
     expect(sent()).toEqual(['first', 'second', 'third'])
     expect(all.map((r) => r.state)).toEqual(['sent', 'sent', 'sent'])
   })
-
   it('keeps a later message back from a flush that runs while the earlier one is still being saved', async () => {
     await start()
     const slow = gate()
@@ -394,7 +351,6 @@ describe('outbox send order', () => {
     await waitFor(() => sent().length === 2, 4000, 'both sent')
     expect(sent()).toEqual(['first', 'second'])
   })
-
   it('sends the later message when the earlier save fails', async () => {
     await start()
     beforePut = async (text) => {
@@ -409,7 +365,6 @@ describe('outbox send order', () => {
     await waitFor(() => sent().length === 1, 4000, 'sent')
     expect(sent()).toEqual(['second'])
   })
-
   it('stops waiting for a save that never ends, and sends that one when it does', async () => {
     await start(100)
     const stuck = gate()
@@ -439,7 +394,6 @@ describe('run stale queue', () => {
   let skew = 0
   let online = false
   let client: SocketClient
-
   const make = () =>
     createSocketClient({
       storage,
@@ -448,7 +402,6 @@ describe('run stale queue', () => {
       isOnline: () => online,
       now: () => Date.now() + skew,
     })
-
   beforeEach(async () => {
     relay = await new FakeRelay().start()
     storage = createMemoryStorage()
@@ -469,19 +422,16 @@ describe('run stale queue', () => {
     await bridge.close()
     await relay.stop()
   })
-
   const fromApp = (type: string) => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === type)
   const RUN = runText('echo hi\n', 'sh') as string
   const tap = (text = RUN) =>
     client.sendMessage({ threadId: 'general', text, intent: 'run', runBlock: { message_id: newId('m'), index: 0 } })
-
   async function reopen() {
     client.close()
     online = true
     client = make()
     await client.start({ pinned: true })
   }
-
   describe('a Run that waited in the offline queue', () => {
     it('is not sent after a day: it becomes a failed message that says why, and the Mac never gets it', async () => {
       skew = -(DAY + HOUR)
@@ -497,7 +447,6 @@ describe('run stale queue', () => {
       expect(said?.text).toMatch(/tap Run again/)
       expect(said?.text).not.toMatch(/Tap Run/)
     })
-
     it('is sent, with the bytes it was signed with, when it waited less than a day', async () => {
       skew = -(DAY - 2 * HOUR)
       await tap()
@@ -512,7 +461,6 @@ describe('run stale queue', () => {
       expect((frame.run_block as { index: number }).index).toBe(0) // the block it is for went out, inside the signature
       expect(await verifyOwnerFrame(frame, key.publicJwk)).toBe(true)
     })
-
     it('an ordinary message that waited the same time is still sent', async () => {
       skew = -(DAY + HOUR)
       await client.sendMessage({ threadId: 'general', text: 'still wanted' })
@@ -520,7 +468,6 @@ describe('run stale queue', () => {
       await reopen()
       await waitFor(() => bridge.notified.length === 1, 8000, 'the Mac took it')
     })
-
     it('the same words with no Run intent are only text: a day old, they are still sent', async () => {
       skew = -(DAY + HOUR)
       await client.sendMessage({ threadId: 'general', text: RUN })
@@ -529,7 +476,6 @@ describe('run stale queue', () => {
       await waitFor(() => bridge.notified.length === 1, 8000, 'the Mac took it')
       expect(Object.values(client.meta.getState().failed)).toEqual([])
     })
-
     it('a Run that was written to a socket and never acked, then waited a day, says it may already have run', async () => {
       relay.swallowAcks = true // the Mac got it; the ack never came back
       online = true
@@ -549,7 +495,6 @@ describe('run stale queue', () => {
       expect(said?.text).not.toMatch(/Tap Run/)
       expect(fromApp('message')).toHaveLength(1) // not written a second time
     })
-
     it('stays refused after a reload: the age comes from the saved signed frame', async () => {
       skew = -(DAY + HOUR)
       const sent = await tap()
@@ -562,7 +507,6 @@ describe('run stale queue', () => {
       expect(fromApp('message')).toHaveLength(0)
     })
   })
-
   describe('a Run refused for waiting over a day (#1600)', () => {
     it('is told once, keeps the notice time on a later open, and leaves the queue', async () => {
       skew = -2 * DAY
@@ -591,7 +535,6 @@ describe('run stale queue', () => {
 // are removed, with one line saying so, and an ordinary queued message is left alone.
 describe('voice archive outbox', () => {
   const NOTE = 'An unsent voice note was removed (voice notes are off)'
-
   let relay: FakeRelay
   let storage: Storage
   let online = false
@@ -608,7 +551,6 @@ describe('voice archive outbox', () => {
     Object.values(c.store.getState().messages)
       .flat()
       .filter((m) => m.author === 'system' && m.text === NOTE)
-
   beforeEach(async () => {
     relay = await new FakeRelay().start()
     storage = createMemoryStorage()
@@ -621,7 +563,6 @@ describe('voice archive outbox', () => {
     client.close()
     await relay.stop()
   })
-
   /** What an older build left on the device: a voice note and a live-call question in the outbox, and a recording to upload. */
   async function leaveVoiceBehind() {
     const frame = (kind: string, id: string) => ({
@@ -644,20 +585,17 @@ describe('voice archive outbox', () => {
       order: 51,
     })
   }
-
   describe('voice entries left in the queue by an older build', () => {
     it('are dropped on load, never sent, and one line says so; a queued message stays and is sent', async () => {
       await client.sendMessage({ threadId: 'general', text: 'still here' })
       client.close()
       await leaveVoiceBehind()
-
       client = make()
       await client.start({ pinned: true })
       expect((await storage.all('outbox')).map((e) => (e as { kind: string }).kind)).toEqual(['message'])
       expect((await storage.all('blobs')).length).toBe(0)
       expect(client.outboxSize()).toBe(1)
       expect(notes(client)).toHaveLength(1)
-
       online = true
       client.close()
       client = make()
@@ -666,7 +604,6 @@ describe('voice archive outbox', () => {
       expect(owned().map((f) => f.raw.type)).toEqual(['message'])
       expect(notes(client)).toHaveLength(0) // said once: nothing left to remove the next time
     })
-
     it('a queued live-call question alone is dropped without a note (it never was an unsent note)', async () => {
       client.close()
       await storage.put('outbox', 'fr_ask', {
@@ -683,7 +620,6 @@ describe('voice archive outbox', () => {
       expect((await storage.all('outbox')).length).toBe(0)
       expect(notes(client)).toHaveLength(0)
     })
-
     it('a leftover voice note or voice.ask is not counted as unsent (it will be removed, not sent)', async () => {
       const fresh = createMemoryStorage()
       await fresh.put('outbox', 'fr_note', { kind: 'voice_note', clientMsgId: 'm_note' })
@@ -701,7 +637,6 @@ describe('upload hash check', () => {
   const BODY = 'hello world'
   const REAL_SHA = 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9' // sha256 of "hello world"
   const OTHER_SHA = 'a'.repeat(64)
-
   function ref(over: Record<string, unknown>) {
     return {
       media_id: 'md_01JBF3V7Q8K2M4N6P8R0S2T426',
@@ -724,20 +659,14 @@ describe('upload hash check', () => {
     const p = client.uploadMedia(new Blob([BODY], { type: 'text/plain' }), { name: 'a.txt' })
     return { p, close: () => client.close() }
   }
-
   describe('the relay answer to an upload', () => {
     it('passes when hash and size match what was sent', async () => {
       const u = upload({})
       await expect(u.p).resolves.toMatchObject({ sha256: REAL_SHA, size: BODY.length })
       u.close()
     })
-    it('is refused when the hash differs', async () => {
-      const u = upload({ sha256: OTHER_SHA })
-      await expect(u.p).rejects.toThrow(/different file/)
-      u.close()
-    })
-    it('is refused when the size differs', async () => {
-      const u = upload({ size: BODY.length + 1 })
+    it.each([{ sha256: OTHER_SHA }, { size: BODY.length + 1 }])('refuses mismatched %o', async (change) => {
+      const u = upload(change)
       await expect(u.p).rejects.toThrow(/different file/)
       u.close()
     })

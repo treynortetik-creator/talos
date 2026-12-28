@@ -82,6 +82,26 @@
       "removeBy": null
     },
     {
+      "name": "TALOS_GAP_LOG_OFF",
+      "surface": "bridge",
+      "default": "on",
+      "readers": ["apps/bridge/src/memory/reflex.ts"],
+      "legacy": "the kit gap log's own switch (kit/scripts/gap_log.py): 1 also stops the bridge from keeping a corrected note's path for the night run, so one switch stops both",
+      "owner": "bridge",
+      "added": "2026-12-14",
+      "removeBy": null
+    },
+    {
+      "name": "TALOS_NO_GAPLOG",
+      "surface": "bridge",
+      "default": "on",
+      "readers": ["apps/bridge/src/memory/reflex.ts"],
+      "legacy": "the kit gap log's own switch for one run (kit/scripts/gap_log.py; benchmarks and the dream job's searches): 1 also stops the bridge from keeping a corrected note's path",
+      "owner": "bridge",
+      "added": "2026-12-14",
+      "removeBy": null
+    },
+    {
       "name": "TALOS_APP_MEMORY_WATCH",
       "surface": "bridge",
       "default": "on",
@@ -140,6 +160,17 @@
       "legacy": "older than flags.json; allow|off, where off is the hard kill for every work integration",
       "owner": "relay",
       "added": "2026-11-12",
+      "removeBy": null
+    },
+    {
+      "name": "PUBLIC_PAGE_LINKS",
+      "surface": "relay",
+      "default": "on",
+      "readers": ["apps/relay/src/env.ts", "apps/relay/src/core/hub-ready.ts", "apps/relay/src/core/page-links.ts"],
+      "legacy": "Default-on exception by owner decision (2026-12-28). Every page stays private until shared.",
+      "test": "flag:PUBLIC_PAGE_LINKS",
+      "owner": "relay",
+      "added": "2026-12-28",
       "removeBy": null
     },
     {

@@ -162,7 +162,9 @@ final class DropCounter: NSObject, WKScriptMessageHandler {
     guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
     if let key = body["setting"] as? String {
-      if let k = MacSettingKey(rawValue: key), k.needsPress { (message.webView?.window as? WebNSWindow)?.settingPressed(k) }
+      let window = message.webView?.window as? WebNSWindow
+      if let k = MacSettingKey(rawValue: key), k.needsPress { window?.settingPressed(k) }
+      if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
     } else if body["aimed"] != nil {
       (message.webView?.window as? WebNSWindow)?.settingAimedAt()
     } else if body["ack"] != nil { flight.handled(int("ack")) } else if body["dropped"] != nil { flight.drop(int("token")) }
@@ -242,6 +244,16 @@ final class WebNSWindow: NSWindow {
   /// key (and it still is), and nothing has used that press yet.
   func takeSettingPress(_ key: MacSettingKey) -> Bool {
     let pressed = settingsPress.take(key, now: activationClock())
+    return pressed && isKeyForActivation()
+  }
+
+  /// The page's "Use another server…" (Banners.tsx): a press of its own too.
+  func joinPressed() {
+    settingAimedAt()
+    settingsPress.pressed(.joinServer as MacSettingsNativeRow)
+  }
+  func takeJoinPress() -> Bool {
+    let pressed = settingsPress.take(.joinServer as MacSettingsNativeRow, now: activationClock())
     return pressed && isKeyForActivation()
   }
 

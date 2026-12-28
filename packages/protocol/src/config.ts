@@ -166,6 +166,7 @@ export const AgentConfig = z.object({
    * key out. On the SDK, where Claude Code does not wait, Talos sets a wake for after the reset instead (wake-me/limit-reset.ts). Absent or anything but a boolean reads as AUTO_CONTINUE_AT_LIMIT_DEFAULT. Changed from the app or by the agent, no card.
    */
   auto_continue_at_limit: z.boolean().default(AUTO_CONTINUE_AT_LIMIT_DEFAULT).catch(AUTO_CONTINUE_AT_LIMIT_DEFAULT),
+  prompt_suggestions: z.boolean().optional(),
   /**
    * The theme the owner applied, the same on every device: a stock id (`STOCK_THEME_IDS`) or a whole custom theme
    * the agent drafted and the owner tapped Apply on. Absent, or any other value (a custom theme that fails validation), means

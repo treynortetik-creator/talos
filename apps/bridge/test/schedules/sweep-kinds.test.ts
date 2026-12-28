@@ -4,7 +4,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { bindingFrom, CARD_KINDS, type CardT, newId, payloadHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { isRuleAskCard } from '../../src/action-rule-asks.ts'
-import { type Harness, startHarness } from '../helpers.ts'
+import { eventually, type Harness, startHarness } from '../helpers.ts'
 
 setDefaultTimeout(t(60_000))
 let h: Harness | undefined
@@ -59,6 +59,7 @@ test('of every card kind, only schedule, app_action and an old undo card are end
   await x.bridge.ctx.schedules?.failStuckCards()
   const failed = [...ids].filter(([, id]) => x.bridge.ctx.ledger.get(id)?.state === 'failed').map(([k]) => k)
   expect(failed.sort()).toEqual(['app_action', 'schedule', 'undo'])
+  await eventually(() => expect(failed.filter((k) => !updatesOf(x, ids.get(k) as string).length)).toEqual([])) // the bridge's own sweep at start may still be sending one
   for (const [kind, id] of ids) if (!failed.includes(kind)) expect(updatesOf(x, id), kind).toEqual([])
   expect(updatesOf(x, ids.get('schedule') as string)).toEqual([
     ['failed', 'The bridge restarted while saving this. Check it in Schedules, then ask again.'],

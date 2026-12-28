@@ -44,6 +44,17 @@ export function PickingBar({ what, onStop }: { what: PhonePick['what']; onStop: 
   )
 }
 
+export function PastedFileBar({ failed, onUndo }: { failed: boolean; onUndo: () => void }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 text-sm text-text-2">
+      {!failed && <span role="status">Added as a text file</span>}
+      <button type="button" onClick={onUndo} className="min-h-9 text-accent-text underline pointer-coarse:min-h-11">
+        Put back as text
+      </button>
+    </div>
+  )
+}
+
 export function TooLongBar({
   length,
   uploading,

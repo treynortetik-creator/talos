@@ -89,8 +89,12 @@ Replace `<you>` with your GitHub user name. Every later command runs from this f
 
 ## 3. Install the agent and the Mac app
 
-Only want the Mac app, with no terminal? You need a paid Claude plan. [Download Talos for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg),
-open the file, and double-click Talos; the app then sets up the agent itself, on this Mac only until you add a server. This guide goes on with the installer.
+Only want the Mac app? You need a paid Claude plan.
+
+[Download for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg)<br>
+<sub>Mac from 2020 or older with Intel? <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos-Intel.dmg">Download this one.</a></sub>
+
+Open the file and double-click Talos. The app then sets up the agent itself, on this Mac only until you add a server. This guide goes on with the installer.
 
 This is the root `./install.sh`. It checks prerequisites, installs this clone's dependencies, builds the agent folder
 `~/talos-agent` from the kit, makes the first git commit there, registers the `talos-app` server for it, writes

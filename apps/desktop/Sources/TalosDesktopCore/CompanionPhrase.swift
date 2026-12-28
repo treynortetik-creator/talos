@@ -87,7 +87,7 @@ public enum CompanionPhrase {
     switch s {
     case .down:
       if case .stopped(let byOwner) = session, !byOwner { return "Session stopped" }
-      return relayDown ? "Can't reach the relay" : "Session stopped"
+      return relayDown ? "Can't reach your Talos server" : "Session stopped"
     case .needsYou: return needs > 0 ? "Needs you · \(min(needs, 99))" : "Needs you"
     case .working: return count > 0 ? "Working · \(min(count, 99))" : "Working"
     case .trouble: return "A message didn't send"

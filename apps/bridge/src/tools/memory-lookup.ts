@@ -1,6 +1,6 @@
 // `memory_lookup`: how a project thread (packages/protocol/src/projects.ts) looks something up in the agent's memory: it searches the notes,
 // and opens one, also one the owner attached to a message. With the owner's switch off it opens those it was handed and nothing else. A
-// project has no pointers, no memory_note_read and, by default, no way into the agent's folder. Every note, found or asked for, goes through project-note.ts as it is now; there is no index to be behind. Only a note the
+// project has no memory_note_read and, by default, no way into the agent's folder. Every note, found or asked for, goes through project-note.ts as it is now; there is no index to be behind. Only a note the
 // owner attached in this thread opens whatever it is: they gave it. What may not be seen and what is not there get the same words.
 import { projectOf } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'

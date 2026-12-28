@@ -355,6 +355,8 @@ export function MarkdownDoc({
         tabIndex={0}
         aria-label={mode === 'source' ? MD_TEXT.sourceRegion(att.name) : MD_TEXT.region(att.name)}
         data-testid="md-region"
+        data-ask-document={att.name}
+        data-ask-format={mode}
         className={cn('min-h-0 overflow-auto bg-surface p-3 text-text', tall ? 'flex-1' : 'max-h-80')}
       >
         {chunks.slice(0, shown).map((c, i) => (
@@ -424,6 +426,7 @@ function MarkdownFullscreen({
         <span className="min-w-0 flex-1 truncate">{att.name}</span>
         <button
           ref={closeBtn}
+          data-document-close=""
           type="button"
           aria-label={MD_TEXT.closeLabel}
           title={MD_TEXT.close}

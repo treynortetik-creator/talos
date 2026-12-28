@@ -1,7 +1,12 @@
 // Connects a detected shell to the running app: tells it the page is ready, mirrors the Needs-you count and the thread
 // list, and handles what the shell sends (compose, navigate, enroll_code). Every handler validates again where it matters.
 
-import { WEB_FEATURE_CAPTURE_DROP, WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK } from '@talos-app/protocol'
+import {
+  WEB_FEATURE_ANOTHER_SERVER,
+  WEB_FEATURE_CAPTURE_DROP,
+  WEB_FEATURE_MAC_SETTINGS,
+  WEB_FEATURE_NETWORK_ASK,
+} from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
 import { folderDropped } from '../../lib/native/folderDrop.ts'
@@ -21,6 +26,7 @@ import { setRunResult, useRunResults } from '../threads/runResults.ts'
 import { handleCaptureDrop } from './capture.ts'
 import { lastReplyText, startCompanionFeed } from './companion.ts'
 import { startNativeNotify } from './notify.ts'
+import { serverDrafts } from './serverDrafts.ts'
 import { shellReadySent } from './shellReady.ts'
 
 export const NATIVE_FEATURES = [
@@ -68,7 +74,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
       takeMacResult(m.req, m.reason)
     },
     mac_agent_now(m) {
-      takeMacAgentNow(m.stopped, m.height, m.network)
+      takeMacAgentNow(m.stopped, m.height, m.network, m.offers_another_server)
     },
     compose(m) {
       // Only a signed-in, pinned page sends; a shell cannot make a message appear before the Mac trusts this device.
@@ -148,14 +154,24 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
   // listed only where Settings draws the This Mac group: an app that hears nothing shows its own page for those rows
   const features = [
     ...NATIVE_FEATURES,
-    ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK] : []),
+    ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK, WEB_FEATURE_ANOTHER_SERVER] : []),
   ]
+  if (opts.storage) shell.drafts = serverDrafts(client, opts.storage, signedIn)
   let lastSigned: boolean | null = null
+  let lastConnected = false
   const ready = () => {
     const now = signedIn()
-    if (now === lastSigned) return
+    const s = client.store.getState()
+    const connected = !!(now && shell.drafts && s.connection === 'online' && s.readySeq && s.config && !s.catchingUp)
+    if (now === lastSigned && connected === lastConnected) return
+    lastConnected = connected
     lastSigned = now
-    bridge.send({ type: 'ready', shell_api: 1, features, signed_in: now })
+    bridge.send({
+      type: 'ready',
+      shell_api: 1,
+      features: connected ? [...features, 'server-drafts/1'] : features,
+      signed_in: now,
+    })
     shellReadySent()
   }
 
@@ -201,6 +217,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
   const feed = startCompanionFeed(client, bridge, { onNeedsYou: badge })
   return () => {
     setCompanionReplies(false) // a detached shell is a lost shell
+    delete shell.drafts
     feed.stop()
     offSession()
     offStore()

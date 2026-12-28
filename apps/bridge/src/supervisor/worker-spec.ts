@@ -535,6 +535,8 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.TALOS_SESSION_ROLE = 'worker'
   // Keep Main's state out of a worker with its own hook, even when that hook's memory switch is off.
   if (i.permissionHook.state) env[THREAD_STATE_ENV] = '1'
+  delete env.TALOS_PROJECT_POINTERS
+  if (i.project && i.memory !== false && env.TALOS_MEMORY_REFLEX_OFF !== '1') env.TALOS_PROJECT_POINTERS = i.threadId
   if (i.memory === false || i.project) env.TALOS_MEMORY_REFLEX_OFF = '1'
   env.TALOS_APP_HOME = i.talosHome
   env.TALOS_APP_WORKER_NONCE = i.nonce

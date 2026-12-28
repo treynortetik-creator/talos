@@ -39,6 +39,7 @@ import re
 import shlex
 import shutil
 import sys
+import tempfile
 import time
 
 ID_RE = re.compile(r"^[a-z0-9-]{2,40}$")          # Chronos's rule for a job id
@@ -70,6 +71,8 @@ LEGACY_PROMPT_HASHES = {
 
 # job_print() of every shipped job as earlier kits wrote it (from 2026-12-02 on; today's are worked out from jobs/).
 SHIPPED_BEFORE = frozenset((
+    "4f76c95ac944258481c22c1661171c68736eac9bbc928feb6b7499ed3df96afe",  # talos-morning-brief
+    "dac9e8d0af86e625ef02cd9cf55b0e4a8f26f12372d6ba082cf7bbf1e5753ba1",  # talos-dream-cycle
     "7752c13f1c327a16f94d0866284330af99e6c7b04bf0c0c8d7b893979d4f9328",  # talos-morning-brief
     "f3309e701fbcb203a37c855bb4cd18d26811fc8209a9d150652d940424dbb3d8",  # talos-state-sweep
     "c5dc3d5dfbcabf69b91376fda0f0e923220c2c51a96ddbed4f43e334f1519537",  # talos-dream-cycle
@@ -290,6 +293,20 @@ def read_text(*parts):
         return ""
 
 
+def registered_print(j, agent, texts):
+    def plain(text):
+        for path in (shlex.quote(agent), agent, os.path.realpath(agent)):
+            text = text.replace(path, PLACEHOLDER)
+        return text
+
+    rec = dict(j)
+    if isinstance(rec.get("command"), str):
+        rec["command"] = plain(rec["command"])
+    if isinstance(rec.get("allowed_tools"), list):     # render_job names a linked agent folder twice
+        rec["allowed_tools"] = list(dict.fromkeys(plain(str(t)) for t in rec["allowed_tools"]))
+    return job_print(rec, *(plain(t) for t in texts))
+
+
 def cmd_as_shipped(a):
     kit = os.path.abspath(a.kit_dir or kit_dir_default())
     agent = os.path.abspath(os.path.expanduser(a.agent_dir))
@@ -298,22 +315,12 @@ def cmd_as_shipped(a):
     for j in template_jobs(kit):
         known.add(job_print(j, *(read_text(kit, "jobs", j["id"], f) for f in ("prompt.md", "guard.md"))))
 
-    def plain(text):
-        for path in (shlex.quote(agent), agent, os.path.realpath(agent)):
-            text = text.replace(path, PLACEHOLDER)
-        return text
-
     jobs = read_jobs(jf)
     for j in jobs:
         jid = j.get("id") if isinstance(j, dict) else None
         if not isinstance(jid, str) or not ID_RE.match(jid):
             return 1
-        rec = dict(j)
-        if isinstance(rec.get("command"), str):
-            rec["command"] = plain(rec["command"])
-        if isinstance(rec.get("allowed_tools"), list):     # (render_job names a linked agent folder twice)
-            rec["allowed_tools"] = list(dict.fromkeys(plain(str(t)) for t in rec["allowed_tools"]))
-        if job_print(rec, *(plain(read_text(jd, jid, f)) for f in ("prompt.md", "guard.md"))) not in known:
+        if registered_print(j, agent, (read_text(jd, jid, f) for f in ("prompt.md", "guard.md"))) not in known:
             return 1
     return 0 if jobs else 1
 
@@ -520,7 +527,83 @@ def cmd_validate(a):
     return 0
 
 
+def refresh_instructions(j, agent, kit, jd, config):
+    """Under JobsLock, refresh only a matching pair. Keep a held job held."""
+    jid = j["id"]
+    if jid not in ("talos-dream-cycle", "talos-morning-brief"):
+        return False
+    folder = os.path.join(jd, jid)
+    names = ("prompt.md", "guard.md")
+    paths = [os.path.join(folder, n) for n in names]
+    if os.path.islink(folder) or any(os.path.islink(p) or not os.path.isfile(p) for p in paths):
+        return False
+    try:
+        old = []
+        for path in paths:
+            with open(path, encoding="utf-8", newline="") as f:
+                old.append(f.read())
+    except (OSError, UnicodeError):
+        return False
+    # Ignore rules added by allow only for this comparison. Approval still covers the full job.
+    base = dict(j)
+    if isinstance(j.get("allowed_tools"), list):
+        base["allowed_tools"] = [t for t in j["allowed_tools"]
+                                 if t != "ToolSearch" and not MCP_TOOL_RE.fullmatch(str(t))]
+    if any(PLACEHOLDER in t for t in old) or registered_print(base, agent, old) not in SHIPPED_BEFORE:
+        return False
+    new = [read_text(kit, "jobs", jid, n).replace(PLACEHOLDER, agent) for n in names]
+    if not all(new) or old == new:
+        return False
+
+    # Only the installed scheduler can carry forward an existing approval. Never import code from a job folder.
+    with open(chronos_config_path(config), encoding="utf-8") as f:
+        state = json.load(f).get("state_dir") or "~/.chronos/state"
+    cfg = {"jobs_dir": jd, "approved_dir": os.path.join(os.path.expanduser(state), "approved")}
+    approved = os.path.join(cfg["approved_dir"], jid + ".json")
+    writer = None
+    if os.path.lexists(approved):
+        lib = os.path.expanduser("~/.local/share/chronos/lib")
+        if not os.path.isfile(os.path.join(lib, "chronos_write.py")) or os.path.realpath(kit) != kit_dir_default():
+            return False
+        sys.path.insert(0, lib)
+        try:
+            import chronos_write as writer
+        finally:
+            sys.path.pop(0)
+        prior = writer.C.read_approved(cfg, jid)
+        if not prior or prior["content_hash"] != writer.C.record_content_hash(j, *(t.encode() for t in old)):
+            writer = None
+
+    # Approve only the staged kit bytes. A concurrent edit of the live files must still put the job on hold.
+    with tempfile.TemporaryDirectory(dir=folder) as stage:
+        src = os.path.join(stage, jid)
+        os.mkdir(src)
+        for name, text in zip(names, new):
+            with open(os.path.join(src, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        replaced = []
+        try:
+            for name, path in zip(names, paths):
+                before = os.path.join(stage, name)
+                shutil.copy2(path, before)
+                tmp = before + ".new"
+                shutil.copyfile(os.path.join(src, name), tmp)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, path)
+                replaced.append((before, path))
+            if writer:
+                writer.approve(dict(cfg, jobs_dir=stage), j, "migrate")
+        except BaseException:
+            for before, path in replaced:
+                os.replace(before, path)
+            raise
+    print("  updated instructions for %s" % jid)
+    return True
+
+
 def cmd_register(a):
+    if a.refresh_only and not os.path.isfile(chronos_config_path(a.chronos_config)):
+        return 0
     kit = os.path.abspath(a.kit_dir or kit_dir_default())
     agent = os.path.abspath(os.path.expanduser(a.agent_dir))
     if not os.path.isdir(agent):
@@ -531,22 +614,29 @@ def cmd_register(a):
         errs = check_job(j)
         if errs:
             die("the shipped template is invalid: %s" % "; ".join(errs))
-    os.makedirs(jd, exist_ok=True)
+    if a.refresh_only and not os.path.isfile(jf):
+        return 0
+    if not a.refresh_only:
+        os.makedirs(jd, exist_ok=True)
     added, kept, skipped, restricted_skipped = [], [], [], []
     writing = False
     made = []        # job folders this run created: removed again if the run fails before jobs.json is written
-    cv = chronos_version()
-    old_chronos = None if a.full_access else restricted_blocker()
-    if re.search(r"\s", agent) and not a.full_access:
+    cv = None if a.refresh_only else chronos_version()
+    old_chronos = None if a.full_access or a.refresh_only else restricted_blocker()
+    if re.search(r"\s", agent) and not a.full_access and not a.refresh_only:
         print("  WARNING: %r contains a space. A restricted job's command rules name the agent folder, and a path with a space "
               "cannot be matched reliably, so those jobs would be refused their own scripts (they fail closed, loudly). "
               "Use a folder name without spaces, or --full-access if you accept unrestricted scheduled runs." % agent)
     with JobsLock(jf):
         try:
             jobs = read_jobs(jf)
-            have = set(str(j.get("id")) for j in jobs if isinstance(j, dict))
+            have = {str(j.get("id")): j for j in jobs if isinstance(j, dict)}
             for j in tmpl:
                 jid = j["id"]
+                if jid in have and refresh_instructions(have[jid], agent, kit, jd, a.chronos_config):
+                    continue
+                if a.refresh_only:
+                    continue
                 if jid in have or (not is_command(j) and os.path.exists(os.path.join(jd, jid))):
                     kept.append(jid)
                     continue
@@ -597,7 +687,8 @@ def cmd_register(a):
     for jid, ver in skipped:
         print("  SKIPPED %s: it is a plain command job and your Chronos is %s (command jobs need 0.2.1). "
               "%s Then run this again." % (jid, ver, UPDATE_CHRONOS_HELP))
-    print("jobs file: %s" % jf)
+    if not a.refresh_only:
+        print("jobs file: %s" % jf)
     return 0
 
 
@@ -976,6 +1067,7 @@ def main(argv):
         return p
 
     p = common(sub.add_parser("register"))
+    p.add_argument("--refresh-only", action="store_true", help="update existing instructions without adding jobs")
     p.add_argument("--agent-dir", required=True)
     p.add_argument("--kit-dir", default=None)
     p.add_argument("--full-access", action="store_true",

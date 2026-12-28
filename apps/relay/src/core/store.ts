@@ -11,6 +11,7 @@ import {
   type ThreadStatusT,
   type ThreadT,
 } from '@talos-app/protocol'
+import { LoopSteps } from '@talos-app/protocol/event-loop-stall'
 import type Database from 'better-sqlite3'
 import type { Clock, CryptoService, Logger } from '../services.ts'
 import { readConfig, readSentConfig, writeConfig } from './config-rows.ts'
@@ -60,7 +61,24 @@ export type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }
 /** How long a media row flagged evicted stays (so the app can still rehydrate it from the Mac). */
 const EVICTED_MEDIA_ROW_MS = 90 * 86_400_000
 
+export type RelayStep =
+  | 'sizing missed messages'
+  | 'reading recent messages'
+  | 'checking delivery marks'
+  | 'summarizing chats'
+  | 'reading a page of messages'
+  | 'reading waiting messages'
+  | 'resending waiting messages'
+  | 'retrying delivery'
+  | 'clearing old messages'
+  | 'clearing old reports'
+  | 'clearing old pages'
+  | 'clearing old files'
+  | 'checking free space'
+  | 'clearing old backups'
+
 export class Store {
+  readonly steps = new LoopSteps<RelayStep>()
   readonly wentBack = new WentBack(this)
   constructor(
     readonly db: Database.Database,
@@ -289,11 +307,15 @@ export class Store {
 
   /** Frames to (re)send on a bridge hello (outbox-rows.ts: an unreadable row is quarantined, not thrown). */
   outboxAll(): OpenedOutboxRow[] {
-    return outboxAllRows(this.db, this.clock.now(), (r) => this.openEvent(r), this.log)
+    return this.steps.time('reading waiting messages', () =>
+      outboxAllRows(this.db, this.clock.now(), (r) => this.openEvent(r), this.log),
+    )
   }
   /** Frames whose retry time has come (outbox-rows.ts). */
   outboxDue(now: number): OpenedOutboxRow[] {
-    return outboxDueRows(this.db, now, (r) => this.openEvent(r), this.log)
+    return this.steps.time('reading waiting messages', () =>
+      outboxDueRows(this.db, now, (r) => this.openEvent(r), this.log),
+    )
   }
 
   /**
@@ -912,10 +934,11 @@ export class Store {
       keepSeqs.push(...seqsOfFrames(this.db, args.keepFrames ?? []))
       // A relay that swept before the app floor existed: today's floor is the mark to start from ('0': none pruned).
       if (this.getState('app_floor') === null) this.setState('app_floor', String(this.floor() ?? 0))
+      // Look through expired rows only. Otherwise max(seq) can walk back through the whole live buffer.
       const prunedApp = (
         this.db
           .prepare(
-            "select max(seq) m from core_events where created_at < ? and audience in ('app', 'both') and seq not in (select value from json_each(?))",
+            "select max(seq) m from core_events indexed by core_events_created where created_at < ? and audience in ('app', 'both') and seq not in (select value from json_each(?))",
           )
           .get(cutoff, JSON.stringify(keepSeqs)) as { m: number | null }
       ).m

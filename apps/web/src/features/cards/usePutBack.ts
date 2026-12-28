@@ -3,8 +3,8 @@ import { useTalosClient } from '../../lib/client.ts'
 
 /**
  * Runs `onPutBack` when the relay puts this card back to pending: the Mac refused the decision, or never took it before the
- * relay dropped it. The page that sent the decision needs the frame itself: its own copy never left `pending` (the relay sends
- * no update when it takes a tap), so nothing in the store changes.
+ * relay dropped it. The frame itself distinguishes a rejection from a card still awaiting a decision, including on an older
+ * relay that never announced the queued tap.
  *
  * A page that was offline for longer than the relay keeps frames never gets that update, only a `ready`. The relay marks a card
  * resolved before it acks a tap, so a `ready` that still lists this card as open says the same thing.

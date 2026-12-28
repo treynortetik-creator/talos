@@ -1,6 +1,6 @@
 // The public types of the socket client: its options, the client itself, and what the queue keeps.
 import type { DeviceKey } from '@talos-app/protocol'
-import type { TalosClient } from './client.ts'
+import type { TalosClient, WaitingFiles } from './client.ts'
 import type { createMetaStore } from './connectionMeta.ts'
 import type { FetchLike } from './http.ts'
 import type { Storage } from './storage.ts'
@@ -23,6 +23,7 @@ export type OutboxEntry = {
   id: string
   order: number
   kind: OutboxKind
+  files?: WaitingFiles
   clientMsgId: string
   threadId: string
   /** The signed frame exactly as serialized. Resent unchanged. */
@@ -32,8 +33,8 @@ export type OutboxEntry = {
    * written, because that build did not say. Saved before the write, so a crash in between counts as written too.
    */
   writtenAt?: number | null
-  /** Offered to the owner as "Failed, tap to retry": a reload keeps it waiting for the tap instead of sending it. */
-  held?: true
+  /** On reload, wait for a retry (true) or keep a refused file without sending it again. */
+  held?: true | 'final'
   /**
    * The owner tapped retry on a message that may already be delivered: the next send signs it again, which
    * clears this. One tap, one send.
@@ -42,6 +43,7 @@ export type OutboxEntry = {
 }
 /** A message from the press of Send until the caller has its answer. Kept from before its row can be seen by a flush. */
 export type NewSend = {
+  files?: WaitingFiles
   /** It is in the queue, or has been: put there once, by its own save or by a reconnect that read the saved row first. */
   queued: boolean
   written: boolean
@@ -99,6 +101,8 @@ export interface SocketClient extends TalosClient {
   outboxSize(): number
   /** Resends a failed owner message with the identical signed bytes. */
   retryMessage(clientMsgId: string): void
+  /** Keep a copied message in the queue until a tap, including after a reload. */
+  holdMessage(clientMsgId: string): Promise<void>
   /** Removes a message that never reached the Mac (queued or failed): from the outbox, the timeline and the failed list. */
   discardMessage(clientMsgId: string): Promise<void>
   /** Asks the Mac to re-upload media older than the relay buffer (`media.fetch`); `media.ready` follows. */

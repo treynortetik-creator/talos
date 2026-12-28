@@ -1,6 +1,6 @@
 # install-js.sh: sourced by the root ./install.sh (never run on its own). How this clone's JS packages are installed and which of
 # node and pnpm the prerequisites ask for. TALOS_JS_RUNTIME=bun (the Mac app sets it when the Mac has no pnpm, with its own bundled
-# bun on the PATH): the packages come from `bun install --frozen-lockfile` (bun reads pnpm-lock.yaml and installs what it pins) and
+# bun on the PATH): the packages come from `bun install --frozen-lockfile` (the bridge lock on a new Mac, otherwise pnpm-lock.yaml) and
 # the bridge runs on bun, so neither node nor pnpm is needed. Lifecycle scripts are skipped (bun runs none of its dependencies' by
 # default anyway): what pnpm builds is better-sqlite3 (the relay's, not run on a Mac) and esbuild's postinstall (dev builds); the root
 # `prepare` only installs git hooks, which would run git. The app's updater (auto-update-apply.sh) makes the same choice.
@@ -18,7 +18,16 @@ JS_BUN_ONLY=""; [ -n "$JS_BUN_COPY" ] || JS_BUN_ONLY="--filter=@talos-app/bridge
 js_linked() { [ -d "$REPO/node_modules" ] && [ -n "$(find "$REPO/node_modules" "$REPO/apps/bridge/node_modules" -type f -links +1 2>/dev/null | head -n 1)" ]; }
 js_force() { if js_linked; then printf '%s' --force; fi; }
 JS_FORCE_WORD=""; js_linked && JS_FORCE_WORD=" --force"   # the words name --force when the install will force (the plan, the failure line)
-if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}${JS_BUN_ONLY:+ $JS_BUN_ONLY --omit=dev}"; js_install_once() { local f; f="$(js_force)"; (cd "$REPO" && NODE_USE_SYSTEM_CA=1 TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"} ${JS_BUN_ONLY:+"$JS_BUN_ONLY" --omit=dev}); }
+if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}${JS_BUN_ONLY:+ $JS_BUN_ONLY --omit=dev}"
+  js_install_once() (
+    local f; f="$(js_force)"
+    cd "$REPO" || exit 1
+    export NODE_USE_SYSTEM_CA=1 TALOS_NO_HOOKS=1
+    if [ -n "$JS_BUN_ONLY" ] && [ -z "$f" ] && [ -f scripts/install-bridge.mjs ] && [ ! -d apps/bridge/node_modules ]; then
+      bun --no-env-file scripts/install-bridge.mjs && exit 0
+    fi
+    bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"} ${JS_BUN_ONLY:+"$JS_BUN_ONLY" --omit=dev}
+  )
 else JS_INSTALL_WORDS="pnpm install --frozen-lockfile${JS_FORCE_WORD} --config.package-import-method=copy"; js_install_once() { local f; f="$(js_force)"; (cd "$REPO" && NODE_USE_SYSTEM_CA=1 pnpm install --frozen-lockfile ${f:+"$f"} --config.package-import-method=copy --config.confirm-modules-purge=false); }; fi
 # talos_net (kit/scripts/_talos_py.sh): once more without the proxy the Mac app took from the Mac's settings, when it failed with it
 command -v talos_net >/dev/null || talos_net() { "$@"; }   # sourced without _talos_py.sh

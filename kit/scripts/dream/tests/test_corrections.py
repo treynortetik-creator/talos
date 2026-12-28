@@ -141,6 +141,11 @@ class TestChecker(Base):
         res, why = self.m["verify_corrections"].verify_one(corr(), self.nf)
         self.assertEqual(why, "")
         self.assertEqual(res["line"], 7)
+        c, matches = corr(), self.m["apply"].matches_finding
+        accepted = {c["id"]: dict(type="stale-fact", file_from=c["target_path"], quote_from=OLD, file_to=c["evidence_path"], quote_to=QUOTE)}
+        self.assertTrue(matches(c, accepted))
+        self.assertFalse(matches(c, {}))
+        self.assertFalse(matches(corr(evidence_quote=EVIDENCE), accepted))
 
     def test_required_fields(self):
         for k in ("id", "target_path", "old", "new", "evidence_quote", "evidence_path", "evidence_date", "confidence", "reason"):

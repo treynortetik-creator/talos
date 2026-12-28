@@ -77,6 +77,7 @@ const client =
 
 // Test hook for the fake client (Playwright reads `sent` and flips the fake session).
 if (import.meta.env.VITE_FAKE === '1') {
+  client.attachmentStorage = storage
   ;(window as unknown as { __talos: unknown }).__talos = client
   ;(window as unknown as { __talosSession: unknown }).__talosSession = useSession // so a spec can say what /api/me said
   ;(window as unknown as { __talosAudio: unknown }).__talosAudio = audioPlayer // so a spec can load a clip

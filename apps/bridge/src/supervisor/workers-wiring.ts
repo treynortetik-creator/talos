@@ -705,6 +705,7 @@ export function workerPlanner(given: PlannerInputs) {
         preamble: workerPreamble(
           ...([i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence, p.thread.memory, project] as const),
           lock !== null,
+          p.thread.agent !== undefined,
         ),
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file

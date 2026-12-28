@@ -1,8 +1,25 @@
 // The org-pages app routes of the route table (http.ts spreads them into `routes`; kept here so http.ts stays under its size limit).
 import type { RouteDef } from './http.ts'
-import { PageInfo, PageList, PageOwnerAction } from './org-pages.ts'
+import { PageInfo, PageLink, PageList, PageOwnerAction } from './org-pages.ts'
 
 export const orgPageRouteDefs = {
+  pageLinks: {
+    id: 'pageLinks',
+    method: 'GET',
+    path: '/api/page-links',
+    auth: 'session',
+    owner: 'ORG-PAGES',
+    res: PageLink.array(),
+    note: 'Active links, for the owner only.',
+  },
+  sharedPage: {
+    id: 'sharedPage',
+    method: 'GET',
+    path: '/s/:token',
+    auth: 'none',
+    owner: 'ORG-PAGES',
+    note: 'A frozen page under PAGE_CSP. Missing, ended and disabled links all answer 404.',
+  },
   pagesList: {
     id: 'pagesList',
     method: 'GET',
@@ -28,8 +45,8 @@ export const orgPageRouteDefs = {
     auth: 'session',
     owner: 'ORG-PAGES',
     req: PageOwnerAction,
-    res: PageInfo,
-    note: "page.share, signed by the session's pinned device (osig, fresh ts, single-use nonce); session + CSRF. Makes or replaces the share (extend = share again); expires_at left out = 30 days, null = until unshared. Stored only: nobody else can open a page before phase 3. 400 bad_request | stale, 401 bad_signature, 403 wrong_device, 404 not_found, 409 replay",
+    res: PageInfo.or(PageLink),
+    note: "page.share, signed by the session's pinned device (osig, fresh ts, single-use nonce); session + CSRF. Makes or replaces the share (extend = share again); expires_at left out = 30 days, null = until unshared. For link scope the signed version and thread are required, id may name HTML media. 400 bad_request | stale, 401 bad_signature, 403 wrong_device, 404 not_found, 409 replay",
   },
   pageUnshare: {
     id: 'pageUnshare',

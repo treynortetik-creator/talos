@@ -101,10 +101,11 @@ public enum WebPolicy {
     url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}\/frame/#) != nil
   }
 
-  /// A published page's wrapper (`/p/<page id>`) or its download (`/p/<page id>/download`): both leave the window like /media.
+  /// A shared link, a published page's wrapper or its download leaves the window like /media.
   /// Read as written, with no decoding, like `isPageFrame`.
   static func isPageOut(_ url: URL) -> Bool {
-    url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}(\/download)?/#) != nil
+    let path = url.path(percentEncoded: true)
+    return path.hasPrefix("/s/") || path.wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}(\/download)?/#) != nil
   }
 
   /// A published page's download, `/p/<page id>/download` on the relay. Like `isMediaFile`, the app fetches it itself with

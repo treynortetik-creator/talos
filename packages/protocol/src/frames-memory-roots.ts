@@ -5,7 +5,7 @@
 // path before that check. The agent folder's own path never leaves the Mac.
 import { z } from 'zod'
 import { frame, ownerFrame } from './frame-base.ts'
-import { Ulid } from './ids.ts'
+import { Sha256Ref, Ulid } from './ids.ts'
 
 /** The Mac answers `memory.folders` / `memory.roots_set`: Settings shows the folder picker only then. */
 export const MEMORY_ROOTS_FEATURE = 'memory-roots/1'
@@ -45,8 +45,19 @@ export const MemoryFoldersFrame = ownerFrame('memory.folders', {
  */
 export const MemoryRootsSetFrame = ownerFrame('memory.roots_set', {
   request_id: Ulid,
-  names: z.array(MemoryFolderName).max(MEMORY_ROOTS_MAX),
+  names: z.array(MemoryFolderName).max(MEMORY_ROOTS_MAX).optional(),
+  // A separate signed choice. Saving it never changes the picked folders.
+  overnight: z.strictObject({ enabled: z.boolean(), base_etag: Sha256Ref }).optional(),
+}).refine((f) => (f.names === undefined) !== (f.overnight === undefined))
+
+export const OvernightNotes = z.strictObject({
+  enabled: z.boolean(),
+  job_enabled: z.boolean(),
+  brief_enabled: z.boolean(),
+  awake: z.boolean(),
+  etag: Sha256Ref,
 })
+export type OvernightNotesT = z.infer<typeof OvernightNotes>
 
 export const MemoryFolderInfo = z
   .object({
@@ -79,6 +90,7 @@ export const MemoryFoldersResultFrame = frame('memory.folders_result', {
   enabled: z.boolean(),
   /** Absent when Memory or the note lookup is off, and from an older Mac. */
   index: MemoryIndexInfo.optional(),
+  overnight: OvernightNotes.optional(),
   saved: z.boolean().optional(),
   error: z.string().max(300).optional(),
 })

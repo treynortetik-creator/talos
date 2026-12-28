@@ -136,6 +136,7 @@ export function watchRelayLoop(services: RelayServices, seams?: LoopWatchSeams):
         },
       }),
     seams,
+    findRuntime(services)?.store.steps,
   )
 }
 

@@ -1,6 +1,6 @@
-// The Talos server as the Mac app carries it (Contents/Resources/server): node apps/relay/scripts/build-for-mac.mjs <empty folder>
+// The Talos server in Contents/Resources/server: node apps/relay/scripts/build-for-mac.mjs <empty folder> [universal|arm64]
 //   dist/index.js   the relay and every package it needs, in one file
-//   node_modules/   only the database module, for both chips (a native module can't go into the file)
+//   node_modules/   only the database module, for each chip the bundled bun runs on
 //   migrations/ web/   beside it, where the relay looks for them
 //   build           the version, one line: `talos-app own-server` starts the server again when it changes
 import { execFileSync } from 'node:child_process'
@@ -38,7 +38,9 @@ await build({
 })
 cpSync(join(relay, 'migrations'), join(out, 'migrations'), { recursive: true })
 const db = join(out, 'node_modules/better-sqlite3')
-for (const f of ['package.json', 'LICENSE', 'lib', 'prebuilds/darwin-arm64.node', 'prebuilds/darwin-x64.node'])
+const files = ['package.json', 'LICENSE', 'lib', 'prebuilds/darwin-arm64.node']
+if (process.argv[3] !== 'arm64') files.push('prebuilds/darwin-x64.node')
+for (const f of files)
   cpSync(join(relay, 'node_modules/better-sqlite3', f), join(db, f), { recursive: true, dereference: true })
 
 execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', join(out, 'web')], {
@@ -46,6 +48,14 @@ execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'bui
   env: { ...process.env, NODE_ENV: 'production', APP_VERSION: version, VITE_APP_VERSION: version },
   stdio: ['ignore', 'ignore', 'inherit'],
 })
-for (const f of readdirSync(join(out, 'web'), { recursive: true }))
-  if (String(f).endsWith('.map')) rmSync(join(out, 'web', String(f)))
+// Only the Mac window plays the mascot clips. Keep its movies and stills. The two large originals are for drawing icons.
+for (const f of readdirSync(join(out, 'web'), { recursive: true })) {
+  if (
+    f.endsWith('.map') ||
+    /^brand\/mascot\/talos-[^/]+\.webm$/.test(f) ||
+    f === 'brand/mascot-pleased-512.png' ||
+    f === 'brand/talos/talos-icon-1024.png'
+  )
+    rmSync(join(out, 'web', f))
+}
 writeFileSync(join(out, 'build'), `${version}\n`)

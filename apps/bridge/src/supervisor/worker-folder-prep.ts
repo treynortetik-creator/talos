@@ -16,7 +16,14 @@ import type { PlannerInputs } from './workers-wiring.ts'
  */
 export function prepareWorkerFolder(
   i: PlannerInputs,
-  thread: { id: string; memory?: boolean; name?: string | null; cwd: string; sub?: { parentId?: string } },
+  thread: {
+    id: string
+    agent?: string | undefined
+    memory?: boolean
+    name?: string | null
+    cwd: string
+    sub?: { parentId?: string }
+  },
   audit: PlannerInputs['audit'],
   trustFolder: string | null,
   sharedOk = true,
@@ -27,12 +34,20 @@ export function prepareWorkerFolder(
   if (thread.memory === false) return
   // a lead's state is its own BOARD.md: no file is seeded in the agent folder, where its fence denies the edit; another thread in
   // a lead's folder keeps its file in that folder (.talos-threads), outside the fence
-  const home = stateHome(trustFolder, i.agentDir, thread.id, sharedOk, fence)
+  const home = stateHome(trustFolder, i.agentDir, thread.id, sharedOk, fence, thread.agent !== undefined)
   const seeded =
     home.kind === 'lead' || home.kind === 'board'
       ? { ok: 'created' as const }
       : home.kind === 'shared'
-        ? seedThreadState(home.root, thread.id, thread.name, false, SHARED_STATE_DIR)
+        ? seedThreadState(
+            home.root,
+            thread.id,
+            thread.name,
+            false,
+            SHARED_STATE_DIR,
+            '',
+            thread.agent === undefined ? undefined : i.agentDir,
+          )
         : seedThreadState(i.agentDir, thread.id, thread.name)
   if ('problem' in seeded) audit?.('worker_state_seed_failed', { thread: thread.id, why: seeded.problem })
 }

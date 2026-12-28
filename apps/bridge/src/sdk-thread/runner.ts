@@ -796,7 +796,7 @@ export class SdkThreadRunner {
     if (echo.started) openTurn(rec, turnStamp(rec, this.p.clock.now()))
     if (echo.changed) this.save(rec)
     if (echo.dropped) this.steerLate(rec, false)
-    this.p.usage?.(rec.id, rec.entry.session_id ?? '', m, rec.q) // never throws (usage/sdk-usage-recorder.ts)
+    this.p.usage?.(rec.id, rec.entry.session_id ?? '', m, rec.q, rec.input?.nextMessage) // never throws (usage/sdk-usage-recorder.ts)
     try {
       if (!this.nap.active(rec)) this.p.trace?.append(rec.id, m) // nobody asked for a compaction: not shown
     } catch {

@@ -13,7 +13,6 @@ import { useSession } from '../../src/features/auth/session.ts'
 import { buildHome } from '../../src/features/home/groups.ts'
 import { startNativeBadge } from '../../src/features/native/badge.ts'
 import {
-  notificationClickTarget,
   notificationForPush,
   notificationFromPayload,
   parsePush,
@@ -306,14 +305,8 @@ describe('read sync', () => {
   }
 
   function world(opts: { native?: boolean; sw?: boolean } = {}) {
-    const tray = [
-      shown('thread:general'),
-      shown('thread:inbox'),
-      shown('thread:severance'),
-      shown('card:c_1'),
-      shown('card:c_2'),
-      shown('talos-update'),
-    ]
+    const tags = ['thread:general', 'thread:inbox', 'thread:severance', 'card:c_1', 'card:c_2', 'talos-update']
+    const tray = tags.map(shown)
     const badge: Array<number | 'clear'> = []
     const cleared: unknown[] = []
     const scope = {
@@ -596,17 +589,8 @@ describe('pushLogic', () => {
       const o = 'https://app.example.com'
       expect(safeNavigateTarget('/card/c_1', o)).toBe('/card/c_1')
       expect(safeNavigateTarget('/t/general?x=1#y', o)).toBe('/t/general?x=1#y')
-      for (const bad of [
-        'https://evil.example',
-        '//evil.example',
-        '/\\evil.example',
-        'javascript:alert(1)',
-        '',
-        undefined,
-        5,
-        'card',
-      ])
-        expect(safeNavigateTarget(bad, o)).toBe('/')
+      const paths = ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)']
+      for (const bad of [...paths, '', undefined, 5, 'card']) expect(safeNavigateTarget(bad, o)).toBe('/')
     })
     it('a push is quiet only for a visible, focused window already on that thread', () => {
       const o = 'https://app.example.com'
@@ -635,21 +619,6 @@ describe('pushLogic', () => {
       threads: [{ id: 'general', name: 'General', kind: 'fixed' as const }],
     }
     const generic = buildPushPayload({ template: 'reply', thread_id: 'general' }, cfg)
-
-    it('a card offers approval on the card and a reply in its own thread', () => {
-      const card_id = newId('c')
-      const intent = { template: 'needs_you', card_id, thread_id: 'general' } as const
-      const { options } = notificationForPush(buildPushPayload(intent, cfg))
-      expect(options.actions).toEqual([
-        { action: 'TALOS_ACT_APPROVE', title: 'Approve' },
-        { action: 'TALOS_ACT_REPLY', title: 'Reply' },
-      ])
-      const origin = 'https://app.example.com'
-      expect(notificationClickTarget('TALOS_ACT_REPLY', options.data, origin)).toBe('/t/general')
-      expect(notificationClickTarget('TALOS_ACT_APPROVE', options.data, origin)).toBe(`/card/${card_id}`)
-      expect(notificationForPush(buildPushPayload(intent, cfg, true)).options.actions).toEqual([options.actions?.[1]])
-      expect(notificationForPush(generic).options.actions).toBeUndefined()
-    })
 
     it('shows the thread name and the preview, and asks to be heard again', () => {
       const n = notificationForPush(withPushWords(generic, { thread: 'General', text: 'Lunch is at noon.' }))

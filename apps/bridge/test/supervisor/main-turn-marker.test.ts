@@ -1,23 +1,16 @@
 // The cut-turn marker (run/main-sdk-turn) is written at the start of a turn and again each minute. A full disk fails that write: the turn,
 // the restart after a crash and the shutdown must all go on without it, and the marker comes back once there is room.
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeSdkQuery, sdkResult } from '@talos-app/testkit'
+import { sdkResult } from '@talos-app/testkit'
 import { diskSync } from '../../src/fsutil.ts'
-import { openHistory } from '../../src/history-store.ts'
 import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
-import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
-import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { helpersNotePath } from '../../src/supervisor/main-helpers-note.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
-import { systemIdentity } from '../../src/supervisor/proc.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
-import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
+import { ID, world as mainWorld } from './config-dir-world.ts'
 
 const realWrite = diskSync.write
-const roots: string[] = []
 const rejected: string[] = []
 const onRejection = (e: unknown) => void rejected.push(String(e))
 beforeEach(() => {
@@ -27,63 +20,26 @@ beforeEach(() => {
 afterEach(() => {
   process.off('unhandledRejection', onRejection)
   diskSync.write = realWrite
-  cleanFakeMainHosts()
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 const fillDisk = () => {
   diskSync.write = () => {
     throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
   }
 }
-const freeDisk = () => {
-  diskSync.write = realWrite
-}
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r))
 }
 
 function world() {
-  const home = mkdtempSync(join(tmpdir(), 'talos-marker-'))
-  roots.push(home)
-  const id = '11111111-2222-3333-4444-555555555555'
-  writeFileSync(
-    join(home, 'supervisor.json'),
-    JSON.stringify({
-      agent_dir: home,
-      claude_path: process.execPath,
-      main: { runtime: 'sdk' },
-      args: ['--model', 'sonnet'],
-      session: { id, conversation_seen: false },
-    }),
-  )
-  const history = openHistory(join(home, 'history.sqlite'))
-  new WorkerStore(history.db)
-  history.close()
-  const sdk = fakeSdkQuery({})
-  let now = 100
-  const audit: string[] = []
-  const deps: MainDeps = {
-    host: new FakeHost(),
-    identity: systemIdentity,
-    session: 'agent',
-    saveSessionId: () => {},
-    saveFlag: () => {},
-    newSessionId: () => id,
-    readBridgeStatus: () => undefined,
-    mcpLogReason: () => null,
-    conversationEmpty: () => false,
-    config: () => readSupervisorConfig(home, home),
-    loginEnv: () => ({ HOME: home, TALOS_APP_HOME: home }),
-    resolveClaude: () => process.execPath,
-    sessionSaved: () => true,
-    markConversationSeen: () => {},
-    random: () => 0,
-    now: () => now,
-    wallMs: () => now * 1000,
-    isDir: () => true,
-    audit: (e) => void audit.push(e),
-    publish: () => {},
-  }
+  const { home, cfg, deps, save, sdk, audit } = mainWorld()
+  cfg.session = { id: ID, conversation_seen: false }
+  save()
+  let now = deps.now()
+  deps.now = () => now
+  deps.wallMs = () => now * 1000
+  deps.saveFlag = () => {}
+  deps.markConversationSeen = () => {}
+  delete deps.tell
   const host = new MainSdkHost(deps, home, sdk.queryFn)
   const file = join(home, MAIN_TURN_FILE)
   return {
@@ -125,7 +81,7 @@ it('a long turn goes on when its marker cannot be refreshed, and the marker come
   expect(w.host.turnIdle()).toBe(false)
   expect(w.sdk.children).toHaveLength(1)
   expect(w.failures()).toBe(1) // said once, not each minute
-  freeDisk()
+  diskSync.write = realWrite
   w.pass(61)
   await w.host.tick()
   expect(w.markedAt()).toBe(w.wallMs())
@@ -155,7 +111,7 @@ it('Main restarts after a real crash while the disk is full', async () => {
   await flush()
   expect(rejected).toEqual([])
   expect(w.host.status().phase).toBe('waiting_to_restart')
-  freeDisk()
+  diskSync.write = realWrite
   w.pass(60)
   await w.host.tick()
   await flush()
@@ -167,7 +123,7 @@ it('Main restarts after a real crash while the disk is full', async () => {
 it('after a crash Main is told once which helpers it ended, and the note is gone', async () => {
   const w = await inTurn()
   const say = (m: object) => w.sdk.last().say({ type: 'system', ...m } as never)
-  say({ subtype: 'init', session_id: '11111111-2222-3333-4444-555555555555' })
+  say({ subtype: 'init', session_id: ID })
   say({ subtype: 'task_started', task_id: 'a1', task_type: 'local_agent', description: 'Sort the photos' })
   w.sdk.last().say(sdkResult())
   say({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'a2', description: 'Read the\npost "now"' }] })

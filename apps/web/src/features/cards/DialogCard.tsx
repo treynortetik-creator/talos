@@ -32,7 +32,13 @@ import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { useAnswerDraft } from './answerDrafts.ts'
 import { DialogQuestions } from './DialogQuestions.tsx'
-import { expiredDialogReasonLine, expiredReasonLine, isExpiredNow } from './logic.ts'
+import {
+  awaitingConfirmation,
+  expiredDialogReasonLine,
+  expiredReasonLine,
+  isExpiredNow,
+  WAITING_FOR_MAC,
+} from './logic.ts'
 import { OwnAnswer } from './QuestionFiles.tsx'
 import { SignInFields } from './SignInFields.tsx'
 import { formatClock, formatExpiry, revealHidden } from './util.ts'
@@ -245,11 +251,13 @@ export function DialogCard({
       ) : null}
       {phase === 'pressing' ? (
         <p role="status" aria-live="polite" className="mt-3 text-sm text-text-2">
-          {signInUrl !== undefined
-            ? SIGNIN_SENDING_TEXT
-            : d.dialog_kind === 'agent_question'
-              ? DIALOG_ANSWERING_TEXT
-              : DIALOG_PRESSING_TEXT}
+          {!decided && awaitingConfirmation(card)
+            ? WAITING_FOR_MAC
+            : signInUrl !== undefined
+              ? SIGNIN_SENDING_TEXT
+              : d.dialog_kind === 'agent_question'
+                ? DIALOG_ANSWERING_TEXT
+                : DIALOG_PRESSING_TEXT}
         </p>
       ) : null}
       {phase === 'waiting' ? (

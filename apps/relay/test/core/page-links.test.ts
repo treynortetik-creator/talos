@@ -1,0 +1,96 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fromSpecCsp, generateBridgeKey, PAGE_CSP, PageLink, signBridgeHttp } from '@talos-app/protocol'
+import { expect, it } from 'vitest'
+import { resetAuthImplementation } from '../../src/auth/contract.ts'
+import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
+import { pageRow, publishPage } from '../../src/core/pages-store.ts'
+import { createRelayServices, runtimeOf } from '../../src/core/runtime.ts'
+import { buildApp } from '../../src/routes.ts'
+import { createFakeServices, testEnv } from '../helpers/fake-services.ts'
+import { installTestAuth } from '../helpers/test-auth.ts'
+import { action, owner, ownerDevice } from './page-helpers.ts'
+
+it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', async ({ onTestFinished }) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'page-link-'))
+  const { db } = createFakeServices()
+  const env = testEnv({ DATA_DIR: dataDir })
+  const s = createRelayServices({ env, db, disk: () => null })
+  const rt = runtimeOf(s)
+  onTestFinished(() => {
+    resetAuthImplementation()
+    rt.stop()
+    db.close()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  const key = await generateBridgeKey()
+  installTestAuth({ bridgeKey: key })
+  const app = buildApp(s)
+  const dev = await ownerDevice(s)
+  const headers = owner(dev)
+  const bytes = Buffer.from('<!doctype html><title>First & <test></title><p>First</p>')
+  const thread_id = 'private_thread'
+  const deps = { ...s, dataDir }
+  const caps = { maxBytes: 10000, maxPages: 10 }
+  const p = publishPage(deps, { thread_id, title: 'Private title' }, bytes, caps)
+  if (p.kind !== 'ok') throw Error(p.kind)
+  const id = p.page_id
+  const path = `/api/pages/${id}/share`
+  const fields = { scope: 'link', thread_id, version: p.version }
+  const body = JSON.stringify(fields)
+  const method = 'POST'
+  const authorization = await signBridgeHttp({ ...key, method, pathWithQuery: path, body })
+  expect((await app.request(path, { method, headers, body })).status).toBe(400)
+  expect((await app.request(path, { method, headers: { authorization }, body })).status).toBe(401)
+  const post = async (page: string, verb = 'share') =>
+    app.request(`/api/pages/${page}/${verb}`, {
+      method,
+      headers,
+      body: JSON.stringify(await action(s, dev, page, `page.${verb}`, verb === 'share' ? fields : { scope: 'link' })),
+    })
+  const media = { bytes, claimedMime: 'text/html', name: 'test.html', origin: 'bridge' as const }
+  const pinned = rt.media.save({ ...media, appCsp: fromSpecCsp({}).csp })
+  expect((await post(pinned.ref.media_id)).status).toBe(404)
+  const link = PageLink.parse(await (await post(id)).json())
+  expect(Date.parse(link.expires_at ?? '') - Date.parse(link.shared_at)).toBe(30 * 86_400_000)
+  expect(await (await app.request('/api/page-links', { headers })).json()).toEqual([link])
+  for (let i = 0; i < 11; i++)
+    publishPage(deps, { page_id: id, thread_id, title: 'Later' }, Buffer.from(`Later${i}`), caps)
+  const res = await app.request(link.url)
+  expect(res.status).toBe(200)
+  expect(res.headers.has('set-cookie')).toBe(false)
+  expect(res.headers.get('content-security-policy')).toBe(PAGE_CSP)
+  expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+  expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+  expect(res.headers.get('cache-control')).toBe('no-store')
+  const html = await res.text()
+  expect(html).toContain('<title>First &amp; &lt;test&gt;</title><iframe')
+  expect(html).toContain('scrollIntoView()')
+  expect(html).not.toMatch(/Later|Private title|private_thread|pg_|dev_/)
+  const missing = async (url: string) => {
+    const r = await app.request(url)
+    return [r.status, await r.text()]
+  }
+  const unknown = await missing(`/s/${'a'.repeat(43)}`)
+  expect(unknown).toEqual([404, expect.stringMatching(/name="viewport".*<p>This page isn't shared anymore\.<\/p>$/)])
+  expect((await post(id, 'unshare')).status).toBe(200)
+  expect(await missing(link.url)).toEqual(unknown)
+  const file = rt.media.save(media).ref
+  const copy = PageLink.parse(await (await post(file.media_id)).json())
+  expect((await post(copy.page_id, 'unshare')).status).toBe(200)
+  expect(pageRow(db, copy.page_id)).toBeUndefined()
+  const next = PageLink.parse(await (await post(file.media_id)).json())
+  expect(next.url).not.toBe(copy.url)
+  expect(await missing(copy.url)).toEqual(unknown)
+  db.prepare('delete from core_media where media_id = ?').run(file.media_id)
+  expect((await app.request(next.url)).status).toBe(200)
+  env.PUBLIC_PAGE_LINKS = testEnv({ PUBLIC_PAGE_LINKS: '0' }).PUBLIC_PAGE_LINKS
+  expect(await missing(next.url)).toEqual(unknown)
+  expect((await post(next.page_id)).status).toBe(404)
+  env.PUBLIC_PAGE_LINKS = testEnv().PUBLIC_PAGE_LINKS
+  rt.store.setConfig({ ...DEFAULT_AGENT_CONFIG, deleted_threads: [thread_id] })
+  expect(await missing(next.url)).toEqual(unknown)
+  expect(pageRow(db, next.page_id)).toBeUndefined()
+  expect(pageRow(db, id)).toBeDefined()
+})

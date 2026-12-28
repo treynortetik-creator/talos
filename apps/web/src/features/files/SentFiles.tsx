@@ -9,6 +9,7 @@ import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
+import { usePageLinks } from '../pages/pageLinks.ts'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { Marked } from '../search/Marked.tsx'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'
@@ -486,6 +487,7 @@ const stateWords = (st: OpenState | undefined) =>
             : null
 
 function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps) {
+  const links = usePageLinks()
   const thread = (id: string) => (hideThread ? '' : ` · ${threadName(id)} thread`)
   const named = (name: string) => (mark === undefined ? name : <Marked text={name} word={mark} />)
   const now = Date.now()
@@ -510,7 +512,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate font-medium">{named(r.page.title)}</span>
                         <span className="truncate text-xs text-text-2">
-                          {`${SENT_TEXT.page}${thread(r.page.thread_id)} · ${pageShareLabel(r.page.share, now)}`}
+                          {`${SENT_TEXT.page}${thread(r.page.thread_id)} · ${links.find(r.page.id) ? 'Shared by link' : pageShareLabel(r.page.share, now)}`}
                         </span>
                       </span>
                       <span className="shrink-0 text-xs text-text-2">{clockLabel(r.at)}</span>
@@ -546,6 +548,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
 }
 
 function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
+  const links = usePageLinks()
   const now = Date.now()
   const th = 'px-2 py-2 text-left text-xs font-semibold text-text-2'
   return (
@@ -586,7 +589,9 @@ function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
                   >
                     <span className="truncate">{r.page.title}</span>
                   </button>
-                  <span className="block text-xs text-text-2">{pageShareLabel(r.page.share, now)}</span>
+                  <span className="block text-xs text-text-2">
+                    {links.find(r.page.id) ? 'Shared by link' : pageShareLabel(r.page.share, now)}
+                  </span>
                 </td>
                 <td className="px-2 py-1.5 align-middle">
                   <Link to={`/t/${r.page.thread_id}`} className="text-accent hover:underline">

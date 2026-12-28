@@ -295,23 +295,27 @@ export function createSocketState(c: SocketCtx) {
     noteUnreadSeq(threadId, seq)
     set((s) => ({ unread: { ...s.unread, [threadId]: (ownValue(s.unread, threadId) ?? 0) + 1 } }))
   }
-  const setQueued = (ids: string[]) => setMeta({ queuedIds: ids })
-  const refreshQueued = () => setQueued(c.outbox.map((e) => e.clientMsgId))
+  const refreshQueued = () => {
+    const waitingFiles = Object.fromEntries(c.outbox.flatMap((e) => (e.files ? [[e.clientMsgId, e.files]] : [])))
+    if (store.getState().waitingFiles || Object.keys(waitingFiles).length) set(() => ({ waitingFiles }))
+    setMeta({ queuedIds: c.outbox.map((e) => e.clientMsgId) })
+  }
 
-  /** Keeps the retry state with the saved entry, so a reload does not send it without the owner's tap. Best effort. */
-  const saveHeld = (clientMsgId: string, held: boolean) => {
+  /** Keeps the failure with the saved entry so a reload does not send it again. */
+  const saveHeld = (clientMsgId: string, held: boolean | 'final') => {
     const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
-    if (!e || (e.held === true) === held) return
+    if (!e || (e.held ?? false) === held) return
     const { held: _h, ...plain } = e
-    const next: OutboxEntry = held ? { ...e, held: true } : plain
+    const next: OutboxEntry = held ? { ...e, held } : plain
     c.outbox = c.outbox.map((x) => (x.id === e.id ? next : x))
     void storage.put('outbox', next.id, next).catch(() => {})
   }
   const markFailed = (clientMsgId: string, kind: 'retry' | 'final') => {
     setMeta({ failed: { ...meta.getState().failed, [clientMsgId]: kind } })
-    if (kind === 'retry') saveHeld(clientMsgId, true)
     // The one place every failed send passes: in a deleted thread the failed row is on no screen.
     const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
+    if (kind === 'retry') saveHeld(clientMsgId, true)
+    else if (e?.files) saveHeld(clientMsgId, 'final')
     if (e) c.tellThreadGone(e)
     refreshQueued()
   }

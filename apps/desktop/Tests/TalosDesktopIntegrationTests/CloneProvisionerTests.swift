@@ -210,7 +210,7 @@ struct CloneProvisionerTests {
     #expect(r == .ok(clone: w.dest), "\(r)")
     let listed = try String(contentsOfFile: lists + "/" + w.tagSha, encoding: .utf8).split(separator: "\n").map(String.init)
     let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", w.dest + "/install.sh"], timeout: 30 * waitScale).out.split(separator: " ")[0]
-    #expect(listed.contains("\(sum) install.sh") && !listed.contains { $0.contains(".git/") }, "\(listed)")
+    #expect(listed.contains("\(sum) install.sh") && listed.contains { $0.hasSuffix(" assets/art") } && !listed.contains { $0.contains(".git/") }, "\(listed)")
     let b = try AutoCloneWorld()
     defer { b.cleanUp() }
     try Data().write(to: URL(fileURLWithPath: b.home + "/blocked"))
@@ -218,14 +218,14 @@ struct CloneProvisionerTests {
     #expect(again == .ok(clone: b.dest), "\(again)")
   }
 
-  @Test func theFirstSetupDownloadsTheReleasesOwnTarballChecksItsHashAndNeverRunsGit() throws {
-    let w = try AutoCloneWorld()  // git and the developer tools ARE there: the tarball is still the route
+  @Test func theFirstSetupCompletesTheCheckedArchiveFromThePinnedCommit() throws {
+    let w = try AutoCloneWorld()
     defer { w.cleanUp() }
     let steps = StepLog()
     let r = w.provisioner({ w.viaArchive(&$0) }).run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
     #expect(w.gitCalls(containing: " clone ") == 0 && w.gitCalls(containing: " ls-remote ") == 0, "no git clone or lookup: the tarball is the source")
-    // a git checkout of the stamped commit, clean, and a repository of its own: what the updater's gate asks of it
+    #expect(try String(contentsOfFile: w.dest + "/assets/art", encoding: .utf8) == "picture")
     #expect(try w.git(["-C", w.dest, "rev-parse", "HEAD"]) == w.tagSha)
     #expect(try w.git(["-C", w.dest, "rev-parse", "--show-toplevel"]) == w.dest)
     #expect(try w.git(["-C", w.dest, "status", "--porcelain", "--ignored"]) == "")
@@ -235,7 +235,6 @@ struct CloneProvisionerTests {
     // git archive's group-writable modes are tightened: the app's own judge accepts the copy
     let rec = AutoSetup.appFolder(home: w.home) + "/checkout"
     #expect(AgentFolderSetup.recordedCloneProblem(w.dest, recordFile: rec, unsafe: [w.home + "/.talos-app"]) == nil)
-    // (the tarball route has no developer tools step: it never needs Apple's tools, so the screen never shows one)
     #expect(CloneProvisioner.Step.allCases.filter { $0 != .developerTools }.allSatisfy { steps.states($0).last == .done })
     #expect(steps.states(.developerTools).isEmpty)
     #expect(w.leftovers().isEmpty, "\(w.leftovers())")
@@ -568,8 +567,8 @@ struct AutoCloneWorld {
     let real = git!
     // what install.sh, the bridge and the mod must be for `cloneProblem`, a stub installer, then main moves on
     let work = dir + "/work"
-    try FileManager.default.createDirectory(atPath: work + "/apps/bridge/src", withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(atPath: work + "/plugins/talos-app-mod", withIntermediateDirectories: true)
+    try write(work + "/apps/desktop/scripts/source-omit.txt", "assets\n")
+    try write(work + "/assets/art", "picture")
     try write(
       work + "/install.sh",
       """
@@ -601,7 +600,7 @@ struct AutoCloneWorld {
     // the release's own source tarball, as release-app.sh makes it (git archive, gzip -n), and its sha256
     let assetDir = dir + "/release/mac-v0.1.4"
     try FileManager.default.createDirectory(atPath: assetDir, withIntermediateDirectories: true)
-    _ = try g(["archive", "--format=tar", "--prefix=talos-0.1.4/", "-o", dir + "/release/src.tar", "mac-v0.1.4"], in: work)
+    _ = try g(["archive", "--format=tar", "--prefix=talos-0.1.4/", "-o", dir + "/release/src.tar", "mac-v0.1.4", "--", ".", ":(top,exclude)assets"], in: work)
     _ = ProcessRunner.run(["/usr/bin/gzip", "-n", "-9", dir + "/release/src.tar"], timeout: 30 * waitScale)
     try FileManager.default.moveItem(atPath: dir + "/release/src.tar.gz", toPath: assetDir + "/talos-source-mac-v0.1.4.tar.gz")
     let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", assetDir + "/talos-source-mac-v0.1.4.tar.gz"], timeout: 30)

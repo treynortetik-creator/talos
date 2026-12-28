@@ -34,8 +34,9 @@ export function addBrowserTool(o: {
     [...theirs, ...addedMcpServers(o.home)].some((s) => BROWSER_SERVER.test(JSON.stringify(s)))
   )
     return 'skipped'
-  // without the package the entry could never start
-  if (!existsSync(join(o.bridgeDir, 'node_modules', '@playwright', 'mcp', 'package.json'))) return 'failed'
+  // without the package the entry could never start. A first setup keeps the packages at the top of the code folder.
+  const has = (dir: string) => existsSync(join(dir, 'node_modules', '@playwright', 'mcp', 'package.json'))
+  if (!has(o.bridgeDir) && !has(join(o.bridgeDir, '..', '..'))) return 'failed'
   // outside the Talos folder proper, which a thread's session may not read, and beside the browser's profile
   const out = join(o.home, '..', 'browser', 'out')
   mkdirSync(out, { recursive: true, mode: 0o700 })

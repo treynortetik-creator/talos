@@ -61,7 +61,10 @@ case "$url" in
   */releases/download/*.zip)
     if [ -f "$S/download.zip" ]; then cp "$S/download.zip" "$out"; else cp "$W_OUT"/*.zip "$out"; fi ;;
   */releases/download/*.dmg)
-    if [ -f "$S/download.dmg" ]; then cp "$S/download.dmg" "$out"; else cp "$W_OUT"/*.dmg "$out"; fi ;;
+    name="$(basename "$url")"
+    if [ -f "$S/$name" ]; then cp "$S/$name" "$out"; exit; fi
+    case "$name" in Talos.dmg) name=Talos-1.2.3-arm64.dmg ;; Talos-Intel.dmg) name=Talos-1.2.3-universal.dmg ;; esac
+    if [ -f "$S/download.dmg" ]; then cp "$S/download.dmg" "$out"; else cp "$W_OUT/$name" "$out"; fi ;;
   */token\\?scope=*) printf '{"token":"anon"}' ;;
   */manifests/stable) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-stable")" ;;
   */manifests/*) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-version")" ;;
@@ -118,6 +121,7 @@ echo "release-app public=\${TALOS_PUBLIC_COMMIT:-} signid=\${TALOS_RELEASE_SIGN_
 [ -f "$W_STATE/app-fails" ] && { cat "$W_STATE/app-fails"; exit 1; }
 mkdir -p "$2" && printf 'zip:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.zip"
 printf 'dmg:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.dmg"
+printf 'arm64' > "$2/Talos-1.2.3-arm64.dmg"
 `
 const SIGN_MANIFEST = `#!/usr/bin/env bash
 echo "release-sign-manifest $*" >> "$W_STATE/calls.log"
@@ -132,7 +136,7 @@ for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; [
 [ "$dry" = 0 ] || { echo "release 1.2.3: dry run ok"; exit 0; }
 [ -f "$W_STATE/publish-not-rc" ] && rc=false
 dmg='{"name":"Talos-1.2.3-universal.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
-printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"Talos.dmg"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
+printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"Talos-1.2.3-universal.dmg.sha256"},{"name":"Talos-1.2.3-arm64.dmg"},{"name":"Talos-1.2.3-arm64.dmg.sha256"},{"name":"Talos-Intel.dmg"},{"name":"Talos.dmg"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
 [ -f "$W_STATE/feed-moves" ] && echo 1.2.3 > "$W_STATE/feed"
 echo "release 1.2.3: ok"
 `

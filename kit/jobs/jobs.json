@@ -99,7 +99,7 @@
   {
     "id": "talos-dream-cycle",
     "name": "Talos Dream Cycle",
-    "description": "Nightly memory consolidation that connects and flags, never rewrites: adds at most 15 verified '## Related' links to the wiki and queues contradictions and stale facts for you in memory/dream/QUEUE.md. Opt-in; one headless session a night; sends nothing.",
+    "description": "Looks for related notes and outdated facts overnight. Adds links and, if you turn on corrections, updates notes while keeping the original wording.",
     "time": "02:30",
     "days": "daily",
     "catchup_min": 240,

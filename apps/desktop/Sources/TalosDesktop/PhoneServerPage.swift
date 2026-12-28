@@ -66,7 +66,10 @@ struct PhoneServerPage: View {
     case .code:
       Button(leave, action: finish).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
-      if case .failed = model.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+      VStack(alignment: .trailing, spacing: 4) {
+        if let problem = model.problem { Text(problem).font(OB.body(14)).foregroundStyle(OB.danger) }
+        if case .failed = model.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+      }
     case .done:
       Spacer()
       Button(PhoneServerCopy.doneButton, action: finish).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)

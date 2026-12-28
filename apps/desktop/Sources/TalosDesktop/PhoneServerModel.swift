@@ -15,6 +15,7 @@ final class PhoneServerModel: ObservableObject {
     /// The code the new server lets this Mac in with: the same one until a join used it up or the person wants another (`fresh`).
     var code: @MainActor (_ fresh: Bool) async -> String? = { _ in nil }
     var join: @MainActor (JoinInvite.Plan) async -> JoinRun = { JoinRun(outcome: .cannotRun, details: $0.host) }
+    var draftWindow: WebController?
     /// The server is set up by the command: each sentence it says, the process to stop, and at the end the address or what went wrong.
     var agent: @MainActor (_ says: @escaping @MainActor (String) -> Void, _ started: @escaping @MainActor (Int32) -> Void) async -> AgentRun = {
       _, _ in .failed(PhoneServerCopy.agentFailed)
@@ -140,18 +141,21 @@ final class PhoneServerModel: ObservableObject {
   func openHost(_ host: PhoneHost) { host.page.map(deps.open) }
 
   func connect() {
-    guard case .steps(let host) = stage, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    guard case .steps(let choice) = stage, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     problem = nil
     needsClearing = false
     stage = .moving
     Task {
       let run = await deps.join(.ownServer(address))
-      guard case .joined = run.outcome else {
+      guard case .joined(let host, _) = run.outcome else {
         (problem, needsClearing) = Self.words(run.outcome)
-        stage = .steps(host)
+        stage = .steps(choice)
         return
       }
       moved = true
+      if let window = deps.draftWindow, await !window.moveDrafts(to: RelayOrigin("https://" + host), expecting: host) {
+        problem = JoinServerModel.draftsNotMoved
+      }
       await showCode()
     }
   }
@@ -267,6 +271,7 @@ extension PhoneServerModel.Deps {
         }.value
       },
       join: { await join.join($0, false) },
+      draftWindow: web,
       agent: { says, started in
         let config = model.configNow
         return await Task.detached {

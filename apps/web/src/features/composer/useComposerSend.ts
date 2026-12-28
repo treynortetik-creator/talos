@@ -17,6 +17,7 @@ import { type TalosClient, TalosClientError } from '../../lib/client.ts'
 import { getPlatform, playChatSound, unlockChatAudio } from '../../lib/platform.ts'
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
+import { fileKey, NO_ROOM } from '../../lib/waitingFiles.ts'
 import type { useSessionController } from '../session/store.ts'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import {
@@ -55,6 +56,7 @@ export function useComposerSend(o: {
   threadId: string
   /** The stored draft is in the box. */
   loaded: boolean
+  filesLoaded: boolean
   text: string
   taRef: RefObject<HTMLTextAreaElement | null>
   chips: Chip[]
@@ -107,14 +109,16 @@ export function useComposerSend(o: {
     },
     [threadId],
   )
-  const ready = chips.filter((c) => c.state === 'ready' && (c.ref || c.memory))
+  const ready = chips.filter((c) => c.state === 'ready' && (c.ref || c.memory || c.local))
   const uploading = chips.some((c) => c.state === 'uploading')
   const picking = picks[0]?.what
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
   // The first message of a new thread is kept in the stored draft while the thread is made: not before that draft was read
-  const canStart = !starter || (starter.can && loaded)
-  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking && canStart
+  const canStart = (!client.attachmentStorage || o.filesLoaded) && (!starter || (starter.can && loaded))
+  const full = chips.some((c) => c.note === NO_ROOM)
+  const canSend =
+    !full && (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking && canStart
 
   // What only a message can take along. A failed upload is not in it: it cannot go, and is said instead (noteNotUploaded).
   // Nor is a reply quote where skills are typed into the session: Send types them too, and the quote stays in the box.
@@ -143,7 +147,7 @@ export function useComposerSend(o: {
   /** Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command. */
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
-    if (!canStart) return
+    if (!canStart || full) return
     const startedIn = generation.current
     const sentText = taRef.current?.value ?? text
     if (picking) {
@@ -171,7 +175,13 @@ export function useComposerSend(o: {
     // Over the protocol's cap: nothing is cleared or queued (a retry could never work). The box offers "Send as a text file".
     if (sentText.trim().length > MAX_MESSAGE_CHARS) return
     // Whatever put the files there (a retry, files taken back with Edit): a message over the limit is never queued.
-    const attachments = ready.flatMap((c) => c.ref ?? [])
+    const attachments = ready.flatMap((c) => c.ref ?? c.local?.ref ?? [])
+    // The connection can drop between a successful upload and Send. Keep its preview and id, too.
+    const offline = client.attachmentStorage && client.store.getState().connection !== 'online'
+    const local = ready.flatMap((c) => {
+      if (c.local) return [c.local]
+      return offline && c.file && c.ref ? [{ file: c.file, ref: c.ref }] : []
+    })
     const refs = ready.flatMap((c) => c.memory ?? [])
     if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
       setError(removeToSendWords(attachments.length - MAX_MESSAGE_ATTACHMENTS))
@@ -215,7 +225,7 @@ export function useComposerSend(o: {
     const resetsAtStart = composerResets()
     // A photo that failed to upload is not sent, and must not vanish unseen: it stays, with a line saying so.
     const left = chips.filter((c) => c.state === 'error')
-    const first = starter && keepFirst(storage, threadId, sentText, ready)
+    const first = (starter || local.length > 0) && keepFirst(storage, threadId, sentText, ready)
     setError(null)
     emptyBox()
     setText('')
@@ -245,6 +255,9 @@ export function useComposerSend(o: {
         threadId: to,
         text: body,
         attachments,
+        ...(local.length
+          ? { waitingFiles: Object.fromEntries(local.map(({ ref, file }) => [ref.media_id, file])) }
+          : {}),
         ...(refs.length > 0 ? { refs } : {}),
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
@@ -260,8 +273,10 @@ export function useComposerSend(o: {
         starter.open(to)
       }
       // Not before the message is stored to go out: until then the draft is its only copy on this device.
-      const sent = await sending.finally(() => first && endFirst(storage, threadId, first))
+      const sent = await sending
+      if (first) await endFirst(storage, threadId, first)
       accepted = true
+      for (const c of ready) if (c.local) void storage.del('drafts', fileKey(threadId, c.key)).catch(() => {})
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
       if (sent.state === 'sent') playChatSound('send')
       announce(sendResultWords(sent.state, ANNOUNCE.sent), SOURCE.sent)
@@ -276,9 +291,11 @@ export function useComposerSend(o: {
       // A sign-out wiped the composer while this was in flight: its words are not given back.
       if (composerResets() !== resetsAtStart) return
       const message =
-        e instanceof ThreadNotMade || (e instanceof TalosClientError && e.code === 'too_large')
-          ? e.message
-          : "Couldn't send. Your message is still here."
+        local.length > 0 && (e as Error)?.name === 'QuotaExceededError'
+          ? NO_ROOM
+          : e instanceof ThreadNotMade || (e instanceof TalosClientError && e.code === 'too_large')
+            ? e.message
+            : "Couldn't send. Your message is still here."
       const here = generation.current === startedIn && to === threadId
       if (first && to === threadId) giveBackFirst(threadId, first, here)
       else if (first) void endFirst(storage, threadId, first)
@@ -307,6 +324,7 @@ export function useComposerSend(o: {
     return accepted
   }, [
     ready,
+    full,
     uploading,
     picking,
     text,

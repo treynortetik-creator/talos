@@ -5,7 +5,7 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { Rec } from './rec.ts'
 
-export function withCronWatch(options: Options, rec: Rec, live: () => boolean): Options {
+export function withCronWatch(options: Options, rec: Pick<Rec, 'hasCrons'>, live: () => boolean): Options {
   rec.hasCrons = false
   return {
     ...options,

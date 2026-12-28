@@ -111,6 +111,7 @@ export function createClientSession(
     },
     knowMac: (fp) => saveMacKey(storage, fp),
     setPinned(pinned) {
+      if (!pinned) c.pendingUpload?.controller.abort()
       set(() => ({ devicePinned: pinned }))
       if (pinned) {
         void c.flushOutbox()
@@ -145,6 +146,12 @@ export function createClientSession(
     },
     close(closeOpts) {
       c.closed = true
+      c.pendingUpload?.controller.abort()
+      if (store.getState().waitingFiles) set(() => ({ waitingFiles: {} }))
+      if (!closeOpts?.keepQueue) {
+        c.outbox = []
+        setMeta({ queuedIds: [] })
+      }
       queueKeptAt.set(c.epoch, closeOpts?.keepQueue === true)
       if (closeOpts?.keepQueue !== true) for (const f of c.wipeListeners) f()
       c.epoch++

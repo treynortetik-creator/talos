@@ -31,33 +31,21 @@ describe('attach', () => {
     const bridge = createShellBridge({ post: (m) => posted.push(m as Record<string, unknown>) })
     const listeners: Record<string, Array<(f: unknown, meta?: { catchup?: boolean }) => void>> = {}
     const sendMessage = vi.fn(async () => ({ clientMsgId: 'x', state: 'sent' as const }))
-    const store = createStore(() => ({
-      ...initialClientState(),
-      config,
-      devicePinned: pinned,
-      threads: config.threads,
-    }))
+    const threads = config.threads
+    const store = createStore(() => ({ ...initialClientState(), config, devicePinned: pinned, threads }))
     const client = {
       store,
       sendMessage,
       onFrame(type: string, fn: (f: unknown, meta?: { catchup?: boolean }) => void) {
-        const list = listeners[type] ?? []
-        listeners[type] = list
-        list.push(fn)
+        listeners[type] = [...(listeners[type] ?? []), fn]
         return () => {}
       },
     } as unknown as TalosClient
     const shell = { kind: 'desktop', bridge, platform: {} } as unknown as Shell
-    return {
-      posted,
-      bridge,
-      client,
-      shell,
-      sendMessage,
-      emit: (t: string, f: unknown, meta?: { catchup?: boolean }) => {
-        for (const l of listeners[t] ?? []) l(f, meta)
-      },
+    function emit(t: string, f: unknown, meta?: { catchup?: boolean }) {
+      for (const l of listeners[t] ?? []) l(f, meta)
     }
+    return { posted, bridge, client, shell, sendMessage, emit }
   }
 
   beforeEach(() => useSession.setState({ status: 'anon' }))
@@ -110,13 +98,8 @@ describe('attach', () => {
       const t = setup(true)
       attachShell(t.shell, t.client)
       useSession.setState({ status: 'authed' })
-      let stored: (v: { clientMsgId: string; state: 'sent' }) => void = () => {}
-      t.sendMessage.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            stored = resolve
-          }),
-      )
+      const stored = Promise.withResolvers<{ clientMsgId: string; state: 'sent' }>()
+      t.sendMessage.mockReturnValueOnce(stored.promise)
       const answer = t.bridge.receive({ type: 'compose', thread_id: threadId, text: 'hello' })
       expect(answer).toBeInstanceOf(Promise) // not true yet: the shell must wait
       let settled = false
@@ -126,7 +109,7 @@ describe('attach', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(settled).toBe(false)
-      stored({ clientMsgId: 'x', state: 'sent' })
+      stored.resolve({ clientMsgId: 'x', state: 'sent' })
       expect(await answer).toBe(true)
       // The device key, the storage write or a sign-out race can make signing and storing throw: the shell is told no.
       t.sendMessage.mockRejectedValueOnce(new Error('storage write failed'))
@@ -146,18 +129,16 @@ describe('attach', () => {
       const t = setup(true)
       attachShell(shell, t.client)
       const compose = JSON.stringify({ type: 'compose', thread_id: threadId, text: 'hello' })
-
       expect(door.receive(compose)).toBe(false) // not signed in: refused, same as before
       useSession.setState({ status: 'authed' })
-      let stored: (v: { clientMsgId: string; state: 'sent' }) => void = () => {}
-      t.sendMessage.mockImplementationOnce(() => new Promise((resolve) => (stored = resolve)))
+      const stored = Promise.withResolvers<{ clientMsgId: string; state: 'sent' }>()
+      t.sendMessage.mockReturnValueOnce(stored.promise)
       expect(door.receive(compose)).toBe(true) // a real boolean at once, while the save has not finished
       t.sendMessage.mockRejectedValueOnce(new Error('storage write failed'))
       expect(door.receive(compose)).toBe(true) // it never was an answer about the save
-      stored({ clientMsgId: 'x', state: 'sent' })
-
-      let pendingStore: (v: { clientMsgId: string; state: 'sent' }) => void = () => {}
-      t.sendMessage.mockImplementationOnce(() => new Promise((resolve) => (pendingStore = resolve)))
+      stored.resolve({ clientMsgId: 'x', state: 'sent' })
+      const pendingStore = Promise.withResolvers<{ clientMsgId: string; state: 'sent' }>()
+      t.sendMessage.mockReturnValueOnce(pendingStore.promise)
       const ack = door.receiveAck(compose)
       expect(ack).toBeInstanceOf(Promise)
       let settled = false
@@ -167,7 +148,7 @@ describe('attach', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(settled).toBe(false)
-      pendingStore({ clientMsgId: 'x', state: 'sent' })
+      pendingStore.resolve({ clientMsgId: 'x', state: 'sent' })
       expect(await ack).toBe(true)
       t.sendMessage.mockRejectedValueOnce(new Error('storage write failed'))
       expect(await door.receiveAck(compose)).toBe(false)
@@ -290,7 +271,6 @@ describe('attach', () => {
         expect(n[0]).toMatchObject({ body: 'A shell on your Mac was opened' })
         expect(JSON.stringify(n[0])).not.toContain('Test Phone')
       })
-
       it('says nothing on the device that opened it', () => {
         const t = setup(true)
         t.client.store.setState({ deviceId: 'd_bbbbbbbbbbbbbbbbbbbb' } as never)
@@ -307,7 +287,6 @@ describe('attach', () => {
       items: [{ id: 'main', name: 'Main', state: 'live', key: '1', panel: 'terminal', action: null, detail: '' }],
     }
     beforeEach(() => useTerminalSessions.getState().reset())
-
     it('a list or a Resume answer before sign-in is refused and stored nowhere', () => {
       const t = setup(true) // device pinned, but no session
       attachShell(t.shell, t.client)
@@ -343,7 +322,6 @@ describe('attach', () => {
   describe('run_result from the Mac app', () => {
     const ok = { type: 'run_result', client_msg_id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V3', ok: true }
     beforeEach(() => useRunResults.getState().reset())
-
     it('is refused before sign-in and stored nowhere', () => {
       const t = setup(true)
       attachShell(t.shell, t.client)
@@ -444,7 +422,6 @@ describe('capture', () => {
       expect(t.acks()).toEqual([{ type: 'capture_ack', req: 'r1', ok: true }])
       expect(t.client.sendMessage).not.toHaveBeenCalled() // nothing is sent until the owner sends
     })
-
     it('a thread already holding the most files one message carries: answered ok, nothing dropped, the composer there says why', async () => {
       const t = setup()
       attachShell(t.shell, t.client, { nav: t.nav })
@@ -461,14 +438,12 @@ describe('capture', () => {
       expect(t.nav).toHaveBeenCalledWith('/t/trip')
       await answer
     })
-
     it('goes to the thread pinned in the Mac app, but never to an archived one', () => {
       const t = setup()
       noteViewedThread('trip')
       expect(captureThread(t.client, 'general')).toBe('general')
       expect(captureThread(t.client, 'old')).toBe('trip')
     })
-
     it('not signed in: answered not_signed_in, nothing in any composer', async () => {
       useSession.setState({ status: 'anon' })
       const t = setup()
@@ -478,15 +453,13 @@ describe('capture', () => {
       expect(useComposerStore.getState().dropped).toEqual({})
       expect(t.nav).not.toHaveBeenCalled()
     })
-
     it('a sign-out while it waits wipes it: answered not_signed_in, never ok', async () => {
       const t = setup()
       noteViewedThread('trip')
       const sent: unknown[] = []
       const done = handleCaptureDrop(drop(), {
-        client: t.client,
+        ...t,
         signedIn: () => true,
-        nav: t.nav,
         send: (a) => sent.push(a),
       })
       expect(dropped('trip')).toHaveLength(1)
@@ -494,16 +467,14 @@ describe('capture', () => {
       await done
       expect(sent).toEqual([{ type: 'capture_ack', req: 'r1', ok: false, reason: 'not_signed_in' }])
     })
-
     it('a composer that never takes it in time: answered no_thread, and the image is taken back', async () => {
       vi.useFakeTimers()
       const t = setup()
       noteViewedThread('trip')
       const sent: unknown[] = []
       const done = handleCaptureDrop(drop(), {
-        client: t.client,
+        ...t,
         signedIn: () => true,
-        nav: t.nav,
         send: (a) => sent.push(a),
         takeMs: 1000,
       })
@@ -522,11 +493,8 @@ describe('shell', () => {
   const UA = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 TalosDesktop/1.0'
   const handler = () => ({ postMessage: () => {} })
   function desktopScope(over: Record<string, unknown> = {}) {
-    const s: Record<string, unknown> = {
-      webkit: { messageHandlers: { talos: handler() } },
-      navigator: { userAgent: UA },
-      ...over,
-    }
+    const webkit = { messageHandlers: { talos: handler() } }
+    const s: Record<string, unknown> = { webkit, navigator: { userAgent: UA }, ...over }
     s.top = s
     return s
   }
@@ -565,8 +533,7 @@ describe('shell', () => {
       for (const path of ['/media/x', '//evil.com', 'https://evil.com', '/%6dedia/x', '/\\evil.com'])
         expect(b.receive({ type: 'navigate', path })).toBe(false)
       expect(navigate).toHaveBeenCalledTimes(1)
-      expect(b.receive('not json')).toBe(false)
-      expect(b.receive({ type: 'eval', js: '1' })).toBe(false)
+      for (const invalid of ['not json', { type: 'eval', js: '1' }]) expect(b.receive(invalid)).toBe(false)
       expect(b.receive({ type: 'compose', thread_id: 'general', text: 'hi', extra: 1 })).toBe(false)
       expect(compose).toHaveBeenCalledTimes(1)
     })
@@ -586,17 +553,13 @@ describe('shell', () => {
       const post = vi.fn()
       const p = createDesktopPlatform(createShellBridge({ post }))
       expect(p.openExternal('https://example.com/a')).toBe(true)
-      expect(p.openExternal('javascript:alert(1)')).toBe(false)
-      expect(p.openExternal('file:///etc/passwd')).toBe(false)
+      for (const url of ['javascript:alert(1)', 'file:///etc/passwd']) expect(p.openExternal(url)).toBe(false)
       expect(post).toHaveBeenCalledTimes(1)
       expect(p.installState()).toBe('installed')
       expect(p.isIos()).toBe(false)
       expect(p.push.permission()).toBe('unsupported')
-      // V3 additions survive the spread
-      expect(typeof p.audioSession.set).toBe('function')
-      expect(typeof p.wakeLock.acquire).toBe('function')
-      expect(typeof p.mediaSession.set).toBe('function')
-      expect(typeof p.speech.speak).toBe('function')
+      for (const fn of [p.audioSession.set, p.wakeLock.acquire, p.mediaSession.set, p.speech.speak])
+        expect(typeof fn).toBe('function')
     })
     it('desktop: http is refused like the browser adapter, https and mailto pass', () => {
       const post = vi.fn()
@@ -644,12 +607,8 @@ describe('thread names', () => {
   ) {
     const posted: Array<Record<string, unknown>> = []
     const bridge = createShellBridge({ post: (m) => posted.push(m as Record<string, unknown>) })
-    const threads = names.map((n, i) => ({
-      ...base.threads[0],
-      ...n,
-      archived: false,
-      order: i,
-    })) as typeof base.threads
+    const first = base.threads[0]
+    const threads = names.map((n, order) => ({ ...first, ...n, archived: false, order })) as typeof base.threads
     const config = { ...base, notifications: { show_thread_names: mode } } as typeof base
     const store = createStore(() => ({ ...initialClientState(), config, devicePinned: true, threads }))
     const client = { store, sendMessage: async () => ({}), onFrame: () => () => {} } as unknown as TalosClient

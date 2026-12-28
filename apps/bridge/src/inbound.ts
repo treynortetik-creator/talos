@@ -801,7 +801,7 @@ export class Inbound {
         if (!owner.ok) return this.ownerFailed(it, owner)
         // the owner check is carried on the item to onMessage, which notes his device once (inbound-messages.ts)
         if (f.type === 'message') it.owner = owner
-        if (f.type === 'thread.session.control') return onThreadSessionControl(this.ctx, f, () => this.done(it))
+        if (f.type === 'thread.session.control') return onThreadSessionControl(this.ctx, f, () => this.done(it), it.raw)
         if (f.type === 'agent.recover') return onAgentRecover(this.ctx, f, it.raw, it.receivedAt, () => this.done(it))
         if (f.type === 'plugin.add.request') return onPluginAddRequest(this.ctx, f, () => this.done(it))
         if (f.type === 'message') return this.onMessage(it, f)

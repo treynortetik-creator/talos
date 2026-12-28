@@ -94,6 +94,13 @@ export function claudeResumeSessionAt(messages: ReadonlyArray<ClaudeHistoryMessa
 
 // Boundary selection runs on every resume. Leave large histories to the CLI's own reader.
 const MAX_BOUNDARY_BYTES = 2 * 1024 * 1024
+const CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES = 32 * 1024 * 1024
+
+export class RewindTooLong extends Error {
+  constructor() {
+    super('This chat is too long to go back in.')
+  }
+}
 
 async function readRange(file: FileHandle, start: number, length: number): Promise<string> {
   const bytes = Buffer.allocUnsafe(length)
@@ -106,11 +113,13 @@ async function readRange(file: FileHandle, start: number, length: number): Promi
   return bytes.toString('utf8', 0, offset)
 }
 
-async function boundaryEntries(path: string, maxBytes = MAX_BOUNDARY_BYTES): Promise<SessionStoreEntry[]> {
+async function boundaryEntries(path: string, mode: 'resume' | 'rewind' = 'resume'): Promise<SessionStoreEntry[]> {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const stat = await file.stat()
-    if (!stat.isFile() || stat.size > maxBytes) return []
+    if (!stat.isFile()) return []
+    if (mode === 'rewind' && stat.size > CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES) throw new RewindTooLong()
+    if (mode === 'resume' && stat.size > MAX_BOUNDARY_BYTES) return []
     const entries: SessionStoreEntry[] = []
     for (const line of (await readRange(file, 0, stat.size)).split('\n')) {
       if (!line.trim()) continue
@@ -147,9 +156,6 @@ export async function savedResumeBoundary(
   })
   return claudeResumeSessionAt(history.flatMap((row) => (isClaudeTranscriptConversationLine(row) ? [row] : [])))
 }
-
-// A rewind reads more of a long history than a resume does.
-const CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES = 32 * 1024 * 1024
 
 /** Is this inbox result's last message that one? */
 function endsWith(result: string, thread: string, messageId: string): boolean {
@@ -202,7 +208,7 @@ export async function forkAtOwnerMessage(
 ): Promise<string | undefined> {
   const path = findTranscript(cwd, sessionId, configDir)
   if (!path) return undefined
-  const entries = await boundaryEntries(path, CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES)
+  const entries = await boundaryEntries(path, 'rewind')
   const sessionStore = {
     load: async () => entries,
     async append(key: { sessionId: string }, forked: SessionStoreEntry[]) {
@@ -319,7 +325,7 @@ export async function rewindStoredThread(
       return
     }
     finish('Chat rewound. Send a message to continue from here.', fork)
-  } catch {
-    finish('The computer could not rewind this conversation.')
+  } catch (e) {
+    finish(e instanceof RewindTooLong ? e.message : 'The computer could not rewind this conversation.')
   }
 }

@@ -125,8 +125,12 @@ export async function runDoctorChecks(
   const bun = bunDoctorRow(Bun.version)
   add(bun.level, 'bun version', bun.detail)
   try {
+    // a first setup keeps the packages at the top of the code folder
+    const at = 'node_modules/@modelcontextprotocol/sdk/package.json'
+    const own = join(BRIDGE_DIR, at)
+    const sdkManifest = existsSync(own) ? own : join(BRIDGE_DIR, '..', '..', at)
     const v = (
-      JSON.parse(readFileSync(join(BRIDGE_DIR, 'node_modules/@modelcontextprotocol/sdk/package.json'), 'utf8')) as {
+      JSON.parse(readFileSync(sdkManifest, 'utf8')) as {
         version: string
       }
     ).version

@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { type MemoryIndexInfoT, projectOf } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
@@ -527,16 +527,18 @@ const scopes = new WeakMap<
 /**
  * The memory scope a thread session reads through: the one memory.json describes, built here because `ctx.memory` is only the
  * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off, only for the screen or
- * unreadable, the app's Memory switch is off, or the thread's own is, or the thread is a project (it looks things up itself:
- * tools/memory-lookup.ts). `thread` null is the main session, which has no switch of its own.
+ * unreadable, or a switch is off. Projects may receive shareable pointers with lookup on. They can open notes only
+ * through memory_lookup, never through the broader memory_note_read. `thread` null is the main session, which has no switch of its own.
  */
 export function scopeFor(
   ctx: BridgeContext,
   thread: string | null | undefined = ctx.worker?.thread,
+  purpose: 'read' | 'pointers' = 'read',
 ): { scope: MemoryScope; agentDir: string; maxBytes: number } | null {
   try {
     const t = ctx.config.config.threads.find((x) => x.id === thread)
-    if (t?.session_opts?.memory === false || projectOf(t)) return null
+    const project = projectOf(t)
+    if (t?.session_opts?.memory === false || (project && (purpose !== 'pointers' || !project.lookup))) return null
     const s = memoryScope(ctx)
     return s?.pointers ? s : null
   } catch {
@@ -610,20 +612,37 @@ function sentFor(ctx: BridgeContext, stateDir: string, lane: string): Sent {
   return cur
 }
 
-function saveSent(ctx: BridgeContext, s: Sent): void {
-  s.ts = ctx.clock.now()
+function saveList(file: string, data: object): boolean {
   try {
-    const dir = dirname(s.file)
+    const dir = dirname(file)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (lstatSync(dir).isSymbolicLink()) return // never written through a link
+    if (lstatSync(dir).isSymbolicLink()) return false // never written through a link
     // a temp file made here (never through a link), then renamed over the list: a link planted AT the list is replaced, not followed
-    const tmp = `${s.file}.tmp.${process.pid}.${Math.random().toString(16).slice(2)}`
-    writeFileSync(tmp, JSON.stringify({ sent: [...s.set].sort(), ts: s.ts }), { mode: 0o600, flag: 'wx' })
-    renameSync(tmp, s.file)
-    s.wrote = true
+    const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(16).slice(2)}`
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
+    renameSync(tmp, file)
+    return true
   } catch {
-    // kept in memory only
+    return false
   }
+}
+
+/** A direct correction can name a note already shown. Keep only the latest public note paths per thread, never the message. */
+function flagCorrection(text: string, gaz: Gazetteer, scope: MemoryScope, sent: Sent, now: number) {
+  if (!/^\s*(?:correction:|actually,|no,|that[’']s (?:wrong|incorrect)\b|you got .{1,50} wrong\b)/i.test(text)) return
+  if (
+    process.env.TALOS_NO_GAPLOG === '1' ||
+    process.env.TALOS_GAP_LOG_OFF === '1' ||
+    existsSync(join(dirname(sent.file), '..', 'gap-log.off'))
+  )
+    return
+  const paths = notesFor(text, { gaz, scope, seen: new Set() }).flatMap(({ root, path }) => {
+    const dir = scope.root(root)?.dir
+    if (!dir) return []
+    const name = relative(scope.agentReal, join(dir, path))
+    return /^(?:memory\/)?wiki\//.test(name) ? [name] : []
+  })
+  if (paths.length) saveList(`${sent.file}.review`, { paths, ts: now })
 }
 
 /** Forgets which notes this process already pointed at, and the files that hold them (tests, and a restart keeps the file). */
@@ -874,9 +893,19 @@ export function forgetIndexState(): void {
 export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE): NotePointer[] {
   try {
     if (ctx.config.config.dev?.note_lookup === false) return []
-    if (process.env.TALOS_MEMORY_REFLEX_OFF === '1') return []
     const thread = threadOfLane(lane)
-    const s = scopeFor(ctx, thread)
+    // A project disables the unscoped hook at launch. Only its own bridge may still look up shareable notes.
+    if (
+      process.env.TALOS_MEMORY_REFLEX_OFF === '1' &&
+      !(
+        thread &&
+        thread === ctx.worker?.thread &&
+        process.env.TALOS_PROJECT_POINTERS === thread &&
+        projectOf(ctx.config.thread(thread))?.lookup
+      )
+    )
+      return []
+    const s = scopeFor(ctx, thread, 'pointers')
     if (!s) {
       dropIndexIfMemoryOff(ctx)
       return []
@@ -889,7 +918,11 @@ export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE):
     if (!gaz) return []
     const sent = sentFor(ctx, dirname(path), thread !== null && THREAD_ID.test(thread) ? lane : MAIN_LANE)
     const out = notesFor(text, { gaz, scope: s.scope, seen: sent.set })
-    if (out.length) saveSent(ctx, sent)
+    if (out.length) {
+      sent.ts = ctx.clock.now()
+      if (saveList(sent.file, { sent: [...sent.set].sort(), ts: sent.ts })) sent.wrote = true
+    }
+    flagCorrection(text, gaz, s.scope, sent, ctx.clock.now())
     return out
   } catch {
     return []

@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import type { TalosClient } from '../../lib/client.ts'
+import { formatBytes } from '../../lib/format.ts'
 import { IconClose, IconFile, IconPencil } from '../../ui/icons.tsx'
 import { type Chip, replaceChipFile, uploadChip, useComposerStore } from './composerStore.ts'
 import { ImageAnnotationDialog } from './ImageAnnotationDialog.tsx'
@@ -118,7 +119,9 @@ export function ChipList({
                   : 'Uploading…'
               : c.state === 'error'
                 ? (c.note ?? "Couldn't upload")
-                : ''}
+                : c.local
+                  ? `Saved here · ${formatBytes(c.local.file.size)}`
+                  : ''}
           </span>
           {c.state === 'error' && c.file && !isTooBigNote(c.note) && (
             <button
@@ -128,7 +131,7 @@ export function ChipList({
               className="min-h-8 px-1 underline"
               onClick={async () => {
                 const from = c.fromText
-                if ((await uploadChip(client, threadId, c.file as File, c.key, from)) && from !== undefined)
+                if ((await uploadChip(client, threadId, c.file as File, c.key, from)) && from !== undefined && !c.paste)
                   await keepAndClear(c.key, from)
               }}
             >

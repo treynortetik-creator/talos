@@ -284,6 +284,8 @@ export const SHELL_FEATURE_MAC_SETTINGS = 'mac-settings'
 export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
 /** Listed beside it by a page that takes `network` in `mac_agent_now`; an older page would refuse the whole message. */
 export const WEB_FEATURE_NETWORK_ASK = 'network-ask/1'
+/** The page can show the Mac's server offer and ask for its Join sheet. */
+export const WEB_FEATURE_ANOTHER_SERVER = 'another-server/1'
 /** The text sizes of the web's own control (apps/web/src/lib/theme.ts `TextSize`). */
 export const MAC_SETTINGS_TEXT_SIZES = ['default', 'large', 'larger', 'largest'] as const
 
@@ -340,7 +342,8 @@ export const NativeMacSettingsSet = z.discriminatedUnion('key', [
  * - ignore clicks for a short time after its part appears, moves, or scrolls to a row;
  * - show nothing for a page that is not signed in, and take clicks only in the key window.
  */
-export const NativeMacSettingsOpen = msg('mac_settings_open', {
+const NativeMacSettingsPart = msg('mac_settings_open', {
+  sheet: z.undefined().optional(),
   section: z.enum(MAC_SETTINGS_SECTIONS),
   rect: z.strictObject({ x: TerminalCoord, y: TerminalCoord, width: TerminalCoord, height: TerminalCoord }).nullable(),
   theme: z.strictObject({ mode: z.enum(['light', 'dark']), name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/) }),
@@ -357,6 +360,12 @@ export const NativeMacSettingsOpen = msg('mac_settings_open', {
   const known = MAC_SETTINGS_ROWS.find((r) => r.id === m.row)
   return known === undefined || (known.draw === 'native' && known.tab === m.section)
 }, 'row is a native row of that section, and row and enter go only with a rect')
+
+/** The server notice opens an empty sheet in the Mac's own window. It supplies no address or invite. */
+export const NativeMacSettingsOpen = z.discriminatedUnion('sheet', [
+  NativeMacSettingsPart,
+  msg('mac_settings_open', { section: z.literal('setup'), row: z.literal('join_server'), sheet: z.literal(true) }),
+])
 
 export const WEB_TO_NATIVE = {
   mac_settings_get: NativeMacSettingsGet,
@@ -706,6 +715,7 @@ export const NativeMacAgentNow = msg('mac_agent_now', {
   stopped: z.boolean(),
   height: z.number().int().min(MAC_AGENT_NOW_ROOM.min).max(MAC_AGENT_NOW_ROOM.max).optional(),
   network: z.strictObject({ reason: z.string().min(1).max(200), ask: z.string().min(1).max(500) }).optional(),
+  offers_another_server: z.boolean().optional(),
 })
 
 export const NATIVE_TO_WEB = {

@@ -217,6 +217,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     macOnline: () => store.getState().presence.bridge_online,
   })
   const client: SocketClient = {
+    attachmentStorage: c.storage,
     schedules,
     search,
     memory,

@@ -47,7 +47,7 @@ const NAMES: Array<[string, string]> = [
   ['notes/people/eve-later.md', 'Eve Later'],
 ]
 
-function setup(opts: { enabled?: boolean } = {}) {
+function setup(opts: { enabled?: boolean; threads?: object[] } = {}) {
   const dir = join(tmp, `c${++seq}`)
   const agent = join(dir, 'agent')
   const home = join(dir, 'apphome')
@@ -56,17 +56,9 @@ function setup(opts: { enabled?: boolean } = {}) {
     mkdirSync(join(agent, p, '..'), { recursive: true })
     writeFileSync(join(agent, p), t)
   }
-  writeFileSync(
-    join(home, 'memory.json'),
-    JSON.stringify({
-      version: 1,
-      enabled: opts.enabled ?? true,
-      agent_dir: agent,
-      roots: [{ id: 'n', label: 'N', path: 'notes' }],
-      max_file_kb: 512,
-    }),
-    { mode: 0o600 },
-  )
+  const roots = [{ id: 'n', label: 'N', path: 'notes' }]
+  const cfgText = { version: 1, enabled: opts.enabled ?? true, agent_dir: agent, roots, max_file_kb: 512 }
+  writeFileSync(join(home, 'memory.json'), JSON.stringify(cfgText), { mode: 0o600 })
   // a planted index: it lists every note above, as a bridge-built file of the current format with the right roots
   const real = realpathSync(agent)
   const file = gazetteerPath(real, process.env)
@@ -97,7 +89,7 @@ function setup(opts: { enabled?: boolean } = {}) {
   if (!cfg.ok) throw new Error(cfg.message)
   const t = 1_700_000_000_000
   const ctx = {
-    config: { config: { memory_browser: true, threads: [], dev: { note_lookup: true } } },
+    config: { config: { memory_browser: true, threads: opts.threads ?? [], dev: { note_lookup: true } } },
     env: { home },
     clock: { now: () => t },
     log: { warn: () => {} },
@@ -118,17 +110,22 @@ const pointers = (s: ReturnType<typeof setup>, text: string) => {
 }
 
 describe('a planted or stale index never gives a pointer to a note that is private now', () => {
-  test('control: an ordinary listed note is pointed at', () => {
-    expect(pointers(setup(), 'Ask Dana Ok about it')).toEqual(['people/dana-ok.md'])
-  })
-  test('a note with a privacy mark in its own frontmatter', () => {
-    expect(pointers(setup(), 'Ask Ann Example about it')).toEqual([])
-  })
-  test('a note under a folder marked .talos-private', () => {
-    expect(pointers(setup(), 'Ask Bob Sample about it')).toEqual([])
-  })
-  test('a note outside every memory root', () => {
-    expect(pointers(setup(), 'Ask Carla Test about it')).toEqual([])
+  for (const [i, [, name]] of NAMES.slice(0, 4).entries())
+    test(`only ordinary listed notes get pointers (case ${i})`, () => {
+      expect(pointers(setup(), `Ask ${name} about it`)).toEqual(i === 3 ? ['people/dana-ok.md'] : [])
+    })
+  test('each agent sees only shareable notes once, and a project must have lookup on', () => {
+    const agents = ['chatgpt', 'gemini', 'grok'].map((agent) => ({ id: agent, agent }))
+    const session_opts = { project: true, memory_lookup: false }
+    const { ctx } = setup({ threads: [...agents, { id: 'site', session_opts }] })
+    const paths = (id: string) =>
+      lookupNotes(ctx, NAMES.map(([, n]) => `Ask ${n} about it.`).join(' '), id).map((p) => p.path)
+    expect(paths('site')).toEqual([])
+    session_opts.memory_lookup = true
+    for (const id of ['site', ...agents.map((a) => a.id)]) {
+      expect(paths(id)).toEqual(['people/dana-ok.md', 'people/eve-later.md'])
+      expect(paths(id)).toEqual([])
+    }
   })
   test('a note that gained a mark AFTER the index was built: the next lookup gives no pointer', () => {
     const s = setup()

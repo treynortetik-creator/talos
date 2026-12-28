@@ -33,6 +33,7 @@ const DEFAULT_DIR = join(root, 'packages/protocol/fixtures/native')
 // ---- one Settings on the Mac: more than one sample per message, and what each side must refuse ----
 const RECT = { x: 320, y: 140, width: 640, height: 600 }
 const macSet = (key: string, value: unknown) => ({ type: 'mac_settings_set', req: 'r12', key, value })
+const joinSheet = { type: 'mac_settings_open', section: 'setup', row: 'join_server', sheet: true }
 const macOpen = {
   type: 'mac_settings_open',
   section: 'permissions',
@@ -70,6 +71,7 @@ const MAC_VALID: Array<[Direction, unknown]> = [
   ['web_to_native', macSet('notify_thread', 'general')],
   ['web_to_native', macSet('notify_thread', null)],
   ['web_to_native', macOpen],
+  ['web_to_native', joinSheet],
   ['web_to_native', { ...macOpen, section: 'accounts', rect: null, theme: { mode: 'light', name: 'paper' } }],
   ...STOCK_THEME_IDS.flatMap((name) =>
     ['light', 'dark'].map((mode): [Direction, unknown] => ['web_to_native', { ...macOpen, theme: { mode, name } }]),
@@ -95,9 +97,12 @@ const MAC_VALID: Array<[Direction, unknown]> = [
   ['web_to_native', { ...macOpen, row: 'newer_row' }],
   ['native_to_web', macResult],
   ['native_to_web', { type: 'mac_agent_now', stopped: false }],
+  ['native_to_web', { type: 'mac_agent_now', stopped: false, offers_another_server: true }],
   ...MAC_SETTING_REASONS.map((reason): [Direction, unknown] => ['native_to_web', { ...macResult, ok: false, reason }]),
 ]
 const MAC_INVALID: Array<[Direction, string, unknown]> = [
+  ['web_to_native', 'Join sheet with an address', { ...joinSheet, address: 'example.com' }],
+  ['web_to_native', 'another row as a sheet', { ...joinSheet, row: 'server_address' }],
   ['web_to_native', 'get with a key', { type: 'mac_settings_get', key: 'open_at_login' }],
   ['web_to_native', 'set a native row', macSet('start_command', 'claude')],
   ['web_to_native', 'agent_now with a row of a tab', { ...macOpen, section: 'agent_now', row: 'agent_screen' }],

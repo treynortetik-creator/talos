@@ -2,8 +2,10 @@
 // then ends after its turn); `return()` from the consumer ends it too. Messages pushed after the end are dropped.
 import { randomUUID } from 'node:crypto'
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { NextMessage } from './next-message.ts'
 
 export type SdkInput = {
+  nextMessage?: NextMessage
   iterable: AsyncIterable<SDKUserMessage>
   push(m: SDKUserMessage): boolean
   end(): void
@@ -15,7 +17,7 @@ export type SdkInput = {
 export const userText = (text: string, uuid: string = randomUUID()): SDKUserMessage =>
   ({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, uuid }) as SDKUserMessage
 
-export function sdkInput(): SdkInput {
+export function sdkInput(nextMessage?: NextMessage): SdkInput {
   const queue: SDKUserMessage[] = []
   let waiter: ((r: IteratorResult<SDKUserMessage>) => void) | null = null
   let ended = false
@@ -30,6 +32,7 @@ export function sdkInput(): SdkInput {
     }
   }
   return {
+    ...(nextMessage ? { nextMessage } : {}),
     iterable: {
       [Symbol.asyncIterator]() {
         return {
@@ -50,6 +53,7 @@ export function sdkInput(): SdkInput {
     },
     push(m) {
       if (ended) return false
+      nextMessage?.start(m.uuid, m.message.content)
       pushed++
       if (waiter) {
         const w = waiter

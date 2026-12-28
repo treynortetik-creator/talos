@@ -58,6 +58,8 @@ public enum WebToNative: Equatable, Sendable {
   case newPairCode
   /// The page asks for every page row of the This Mac group (`mac_settings_get`).
   case macSettingsGet
+  /// Open the empty Join sheet from the server notice.
+  case macJoinSheet
   /// Change one page row (`mac_settings_set`). A native row has no key, so the message does not decode.
   case macSettingsSet(req: String, key: MacSettingKey, value: MacSettingValue)
   /// Where the page left room for a native tab (`mac_settings_open`), nil while the native part must be hidden.
@@ -84,6 +86,8 @@ public enum WebToNative: Equatable, Sendable {
       else { return nil }
       return .macSettingsSet(req: req, key: key, value: value)
     case "mac_settings_open":
+      if only(["section", "row", "sheet"]), o["section"] as? String == "setup", o["row"] as? String == "join_server",
+        JSONValue.bool(o["sheet"]) == true { return .macJoinSheet }
       guard allowed(required: ["section", "rect", "theme", "text_size"], optional: ["row", "enter"]),
         let section = (o["section"] as? String).flatMap(MacSettingsSection.init(rawValue:)),
         let theme = o["theme"] as? [String: Any], Set(theme.keys) == ["mode", "name"],
@@ -291,7 +295,7 @@ public enum NativeToWeb: Equatable, Sendable {
   case macSettingsResult(req: String, reason: MacSettingReason?)
   /// Whether the person's own Stop keeps the agent of this Mac off (`mac_agent_now`), and how high "My agent now" wants to be in the page;
   /// nil: not drawn yet. `network`: only for a page that lists `MacSettingsGate.networkFeature`.
-  case macAgentNow(stopped: Bool, height: Int?, network: NetworkAsk? = nil)
+  case macAgentNow(stopped: Bool, height: Int?, network: NetworkAsk? = nil, offersAnotherServer: Bool = false)
 
   public var object: [String: Any] {
     switch self {
@@ -300,10 +304,11 @@ public enum NativeToWeb: Equatable, Sendable {
       var o: [String: Any] = ["type": "mac_settings_result", "req": r, "ok": reason == nil]
       if let reason { o["reason"] = reason.rawValue }
       return o
-    case .macAgentNow(let stopped, let height, let network):
+    case .macAgentNow(let stopped, let height, let network, let offersAnotherServer):
       var o: [String: Any] = ["type": "mac_agent_now", "stopped": stopped]
       if let height { o["height"] = height }
       if let network { o["network"] = ["reason": network.reason, "ask": network.ask] }
+      if offersAnotherServer { o["offers_another_server"] = true }
       return o
     case .compose(let t, let x, let id, let draft):
       var o: [String: Any] = ["type": "compose", "thread_id": t, "text": x]
@@ -348,7 +353,7 @@ public enum NativeToWeb: Equatable, Sendable {
     switch m {
     case .macSettings(let rev, let rows): return rev >= 0 && MacSettingRow.areValid(rows) ? m : nil
     case .macSettingsResult(let r, _): return CompanionReq.isValid(r) ? m : nil
-    case .macAgentNow(_, let height, let network):
+    case .macAgentNow(_, let height, let network, _):
       let fits = network.map { (1...200).contains($0.reason.utf16.count) && (1...500).contains($0.ask.utf16.count) } ?? true
       return fits && height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
     case .compose(let t, let x, let id, _):

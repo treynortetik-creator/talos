@@ -83,6 +83,18 @@ def front_of(text):
     return NPV.front_of(text)
 
 
+def marked_folder(path):
+    """A folder mark hides the whole branch, even when the mark is a broken link."""
+    folder = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.lexists(os.path.join(folder, ".talos-private")):
+            return True
+        parent = os.path.dirname(folder)
+        if folder == ROOT or parent == folder:
+            return False
+        folder = parent
+
+
 def is_private_note(path):
     """True when the note at `path` (full, or agent-relative) says `confidential:` or `archived:` (any truthy value) or cannot be
     judged, or says `status: archived`: the one rule in hooks/_talos_noteprivacy.py. `status: superseded` is NOT part of this: it
@@ -92,7 +104,7 @@ def is_private_note(path):
     if NPV is None:
         return True
     full = path if os.path.isabs(path) else os.path.join(ROOT, path)
-    return NPV.is_private_file(full, status="archived")
+    return marked_folder(full) or NPV.is_private_file(full, status="archived")
 
 
 def archived_status_only(path):
@@ -112,7 +124,7 @@ def allowed_input(relpath):
         return False
     base = os.path.basename(r).lower()
     if DAILY_RE.match(r):
-        return True
+        return not marked_folder(os.path.join(ROOT, r))
     if not r.startswith(WIKI_REL + "/") or not base.endswith(".md"):
         return False
     if base.startswith("_") or base in SKIP_BASENAMES:

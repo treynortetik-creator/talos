@@ -9,6 +9,7 @@
 // something the device still holds is REQUIRED: when it does not all fit, there is no snapshot and the relay pages as before.
 // Only older rows, which the device can scroll back to, and settled cards it never saw are cut to size.
 import { type CardT, type FrameOf, MAX_FRAME_BYTES, type MessageT } from '@talos-app/protocol'
+import { CATCHUP_PAGE } from './hub-types.ts'
 import type { Store, StoredFrame } from './store.ts'
 
 export const CATCHUP_MAX_REPLAY_EVENTS = 300
@@ -21,13 +22,15 @@ export function decideCatchup(input: { replayEvents: number; replayBytes: number
     : 'replay'
 }
 
-/** Counted in SQL, without opening a row: the stored size stands in for the encoded one. */
+/** One past both limits is enough to decide on a snapshot, a summary and whether another page follows. */
 export function replaySize(store: Store, since: number): { replayEvents: number; replayBytes: number } {
   const r = store.db
     .prepare(
-      "select count(*) n, coalesce(sum(length(body)), 0) b from core_events where seq > ? and audience in ('app', 'both')",
+      `select count(*) n, coalesce(sum(bytes), 0) b from (
+         select length(body) bytes from core_events where seq > ? and audience in ('app', 'both') limit ?
+       )`,
     )
-    .get(since) as { n: number; b: number }
+    .get(since, Math.max(CATCHUP_MAX_REPLAY_EVENTS, CATCHUP_PAGE) + 1) as { n: number; b: number }
   return { replayEvents: r.n, replayBytes: r.b }
 }
 
@@ -158,30 +161,40 @@ function endedViews(store: Store, since: number): Snapshot['app_states'] | null 
   return [...last.values()]
 }
 
-/** Null: what the device must hear does not fit in one frame (or is too much to look through), so it is paged instead. */
-export function buildCatchupSnapshot(
-  store: Store,
-  since: number,
-  eventMessage: EventMessage,
-): Omit<Snapshot, 'v' | 'id' | 'ts' | 'type' | 'relay'> | null {
+function snapshotRows(store: Store, since: number, eventMessage: EventMessage) {
   const settled = settledCards(store, since)
   const appStates = endedViews(store, since)
   if (!settled || !appStates) return null
 
-  const scan = { left: MAX_ROW_SCAN }
+  const scan = { left: MAX_ROW_SCAN, bytes: MAX_FRAME_BYTES - OVERHEAD }
   const threads: string[] = []
   const rows: MessageT[][] = []
   for (const t of movedThreads(store, since)) {
     const found = newestRows(store, t, since, scan, eventMessage)
     if (!found) return null
     if (found.length === 0) continue
+    // Every changed thread needs its newest row. If those alone overflow, page before looking up receipts.
+    scan.bytes -= sizeOf(found[0])
+    if (scan.bytes < 0) return null
     threads.push(t)
     rows.push(found)
   }
+  return { threads, rows, settled, appStates }
+}
+
+/** Null: what the device must hear does not fit in one frame (or is too much to look through), so it is paged instead. */
+export function buildCatchupSnapshot(
+  store: Store,
+  since: number,
+  eventMessage: EventMessage,
+): Omit<Snapshot, 'v' | 'id' | 'ts' | 'type' | 'relay'> | null {
+  const recent = store.steps.time('reading recent messages', () => snapshotRows(store, since, eventMessage))
+  if (!recent) return null
+  const { threads, rows, settled, appStates } = recent
   // Required: a thread named without a row would be emptied on the device.
   const taken = rows.map((r) => [r[0] as MessageT])
   const pending = store.allPendingCards().map((c) => c.id as CardT['id'])
-  const receipts = movedReceipts(store, since)
+  const receipts = store.steps.time('checking delivery marks', () => movedReceipts(store, since))
   const cards = settled.held
   let room = MAX_FRAME_BYTES - OVERHEAD - sizeOf([threads, taken, pending, receipts, cards, appStates])
   if (room < 0) return null

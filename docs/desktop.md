@@ -14,8 +14,10 @@ A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](SE
 - **Notifications** with fixed text only ("New reply in General"), never message content.
 - **A desktop companion** (on for a new install; turn it off in Settings, This Mac, General): a small figure that shows when the agent is working or needs you.
 
-**The easy way to install it:** [download Talos for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg),
-open the file, and double-click Talos. The first time, it moves itself to the Applications folder in your home folder,
+[Download for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg)<br>
+<sub>Mac from 2020 or older with Intel? <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos-Intel.dmg">Download this one.</a></sub>
+
+Open the file and double-click Talos. The first time, it moves itself to the Applications folder in your home folder,
 where it can update itself, and goes on there. Dragging it into Applications works too. The rest of this page builds
 it from source.
 
@@ -59,8 +61,8 @@ A Mac that should not build Talos installs a prebuilt one instead: Developer ID 
 Apple and stapled.
 
 ```bash
-# on the publishing Mac (env: TALOS_RELEASE_SIGN_ID, ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID; see the script's header)
-apps/desktop/scripts/release-app.sh                       # universal (Apple Silicon and Intel); --arch arm64; --no-notarize to try
+# on the publishing Mac (env: TALOS_PUBLIC_COMMIT, TALOS_RELEASE_SIGN_ID, ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID; see the script's header)
+apps/desktop/scripts/release-app.sh                       # both disk images and the universal ZIP
 # on the other Mac, from its own clone
 apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha256> --team <team id>
 ```
@@ -73,10 +75,17 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 - **Its own Python.** On a Mac without Apple's tools the app copies its Python to `<Talos home>/python` and puts it first on `PATH` (`TALOS_PYTHON` names the real one). It has no pip and cannot load compiled packages from a venv: use uv, which brings its own.
 - **"Allow Talos to update itself?"** is asked at launch about a recorded clone nobody has said yes to yet. It needs a real click. Not now hides it until the next release or launch. While the first setup runs it stays away: setup's own page asks.
 - When the scheduler could not be added, setup still finishes and says so once ([`SETUP.md`](SETUP.md), "When the scheduler could not be added").
-- `release-app.sh` also makes the disk image a new user opens (`make-dmg.sh`: the same stapled app beside a link to Applications),
-  signed, notarized and stapled like the app, with its own `.sha256`. It is for the first install only: updates and
-  `install.sh --from-release` use the zip. Finder draws the image's window, so run it in the signed-in desktop; the first time, macOS
-  asks whether Terminal may control Finder. `scripts/release-cut.sh` asks this first, before the CI run and the public tag.
+- The two first-install images come from one build. `Talos-<version>-arm64.dmg` also ships as `Talos.dmg`.
+  `Talos-<version>-universal.dmg` also ships as `Talos-Intel.dmg` and runs on either kind of Mac.
+  Before signing, the build copies the app, keeps only the arm64 part of Talos, bun, tmux and Python in that copy,
+  and removes the Intel database module. Both apps go through the same signing and checks. Each app and its image
+  are notarized and stapled. Each versioned image has its own `.sha256`. Use `--arch arm64` for just the smaller image.
+- Updates and `install.sh --from-release` use the universal ZIP. The signed `latest.json` stays the same.
+  Both apps have the same version, build number and signing requirement. An update needs a newer version.
+  Rollback can restore the saved copy on the same Mac.
+- Run `bash apps/desktop/scripts/release-dryrun.sh` on Apple silicon to check both apps without notarization.
+  The real release also needs Finder to draw the windows for the disk images. Run it from the signed-in desktop.
+  The first time, macOS asks whether Terminal may control Finder. `scripts/release-cut.sh` asks this before the CI run and the public tag.
 - The hardened build takes `Resources/entitlements-release.plist`: Apple Events, microphone (kept for the agent's own use; the web page never gets the microphone or camera: the window's media-capture delegate always refuses, since voice input was archived, [archived/voice.md](archived/voice.md)), camera, Contacts and Photos, the
   resources a local build already has. Without them the hardened runtime refuses them with no prompt.
 - `install.sh --from-release` installs nothing unless, in this order, the sha256 matches, the zip holds only `Talos.app`, the
@@ -99,6 +108,55 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 - After a signer change the new app cannot read the old signer's Keychain items (the launch seal's key, the screen helper's
   allowed-apps record). It keeps its own beside them, under a name for its signer, and leaves the old ones alone; so the
   development-channel card is answered once, and the allowed apps are chosen again once.
+
+### Measuring a Mac release
+
+Run this from the repo root before and after a change. Compare disk images for first installs and ZIPs for updates.
+The app column counts file contents and link targets. The ZIP total includes headers and the directory.
+
+```bash
+cd apps/desktop/.build/release
+stat -f '%z %N' Talos-*.dmg Talos-*.zip
+python3 -I -B - Talos-*.zip <<'PY'
+import collections, os, sys, zipfile
+for path in sys.argv[1:]:
+    sizes = collections.defaultdict(lambda: [0, 0])
+    with zipfile.ZipFile(path) as archive:
+        for f in archive.infolist():
+            if f.is_dir():
+                continue
+            name = f.filename.removeprefix('Talos.app/Contents/').removeprefix('Resources/')
+            part = name.split('/')[0]
+            if name.startswith(('Helpers/', 'server/', 'python/', 'onboarding/')):
+                part = '/'.join(name.split('/')[:2])
+            if name.endswith('.pyc'):
+                part = 'python/bytecode'
+            if name.endswith(('.ttf', '.woff2', '.pfb')):
+                part = 'fonts'
+            sizes[part][0] += f.file_size
+            sizes[part][1] += f.compress_size
+    print(path, 'app bytes, ZIP bytes')
+    for part, pair in sorted(sizes.items()):
+        print(part, *pair)
+    print('total', sum(a for a, b in sizes.values()), os.path.getsize(path))
+    print('ZIP overhead', os.path.getsize(path) - sum(b for a, b in sizes.values()))
+PY
+```
+
+To check both chips and the space used by symbols, unpack one release in a fresh folder. Compare the same files across builds.
+
+```bash
+out=$(mktemp -d)
+ditto -x -k Talos-*-universal.zip "$out"
+codesign --verify --strict --deep "$out/Talos.app"
+cd "$out/Talos.app/Contents"
+for f in MacOS/Talos Helpers/bun Helpers/tmux Resources/python/bin/python3; do
+  lipo -detailed_info "$f"
+  size -m -arch all "$f" | grep -E 'architecture|__DWARF|__LINKEDIT'
+done
+```
+
+`__LINKEDIT` also includes the signature and data needed at launch. Only part of it can be saved.
 
 ### Automatic updates
 

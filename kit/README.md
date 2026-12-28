@@ -278,7 +278,7 @@ prompt you edited are never overwritten. On Linux the jobs that use Claude are n
 | `talos-weekly-snapshot` | Friday 16:11 | `scripts/weekly-snapshot.sh`, a plain command (no Claude usage): stages `memory`, `wiki`, `.learnings` and makes one local commit. **On** from install |
 | `talos-memory-index` | daily 06:41 | refreshes the semantic search index. A plain command (needs Chronos 0.2.1): no Claude session, no usage. Only useful after `scripts/memory/setup.sh`, which enables it |
 | `talos-state-sweep` | weekdays 16:37 | read-only check of `memory/STATE.md`: size, rows that look finished, stale rows, overdue hard dates, dates coming up |
-| `talos-dream-cycle` | daily 02:30 | restricted Claude job: finds links, contradictions and stale facts in what changed, quote-verifies them by script, adds at most 15 `## Related` links and queues the rest in `memory/dream/QUEUE.md`. Sends nothing. [`setup/dream-cycle.md`](setup/dream-cycle.md) |
+| `talos-dream-cycle` | daily 02:30 | restricted Claude job: finds links, contradictions and stale facts in what changed, quote-verifies them by script, adds up to 15 links and, if enabled, up to three checked corrections. The morning brief offers Undo. [`setup/dream-cycle.md`](setup/dream-cycle.md) |
 | `talos-watch-am` / `-mid` / `-pm` / `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | plain commands (no Claude): silent unless a calendar event is close, a STATE.md date is inside 48 hours or an event changed; one short message through your notify command. Needs `~/.config/talos/watcher.json`. [`setup/quiet-checkins.md`](setup/quiet-checkins.md) |
 
 Enable one when setup is finished (the agent offers this at the end of BOOTSTRAP):
@@ -358,7 +358,7 @@ The agent folder's hooks still run, and your deny rules still apply. The files t
 |---|---|
 | `talos-morning-brief` | read and search inside the agent folder; edit and create files only under `memory/briefs/` and `wiki/`; run exactly `refresh-index.sh`, `brief-notes.py` (the wiki notes it may read: confidential and archived ones are left out; a list too long to print goes to `.index/brief-notes.txt`), `wiki-lint.py wiki --extra-dir memory --hide-private` and `date` |
 | `talos-state-sweep` | read and search inside the agent folder; **no write tool**; run exactly `state-sweep.py` and `date` |
-| `talos-dream-cycle` | read and search inside the agent folder; edit and create files only under `memory/dream/` (never `wiki/`: the apply script, not the model, adds at most 15 `## Related` links); run exactly `date` and the five `scripts/dream/*.py` steps with no arguments |
+| `talos-dream-cycle` | read and search inside the agent folder; edit and create files only under `memory/dream/` (never `wiki/`: the apply script, not the model, adds up to 15 links and up to three optional corrections); run exactly `date` and the five `scripts/dream/*.py` steps with no arguments |
 | `talos-memory-index`, `talos-watch-*` | plain command jobs: each runs one fixed script, no Claude, nothing to restrict (the check-ins send one short message through your own notify command, and only when a bar is crossed) |
 
 For all three Claude jobs: no `WebFetch`, no `WebSearch`, no sub-agents, no MCP tool at all unless you add it, and no shell

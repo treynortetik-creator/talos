@@ -193,107 +193,140 @@
       },
       "json_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "mac_settings_open"
-          },
-          "section": {
-            "type": "string",
-            "enum": [
-              "agent_now",
-              "accounts",
-              "permissions",
-              "setup"
-            ]
-          },
-          "rect": {
-            "anyOf": [
-              {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_open"
+              },
+              "sheet": {},
+              "section": {
+                "type": "string",
+                "enum": [
+                  "agent_now",
+                  "accounts",
+                  "permissions",
+                  "setup"
+                ]
+              },
+              "rect": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20000
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20000
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20000
+                      },
+                      "height": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20000
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "theme": {
                 "type": "object",
                 "properties": {
-                  "x": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20000
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
                   },
-                  "y": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20000
-                  },
-                  "width": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20000
-                  },
-                  "height": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20000
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
                   }
                 },
                 "required": [
-                  "x",
-                  "y",
-                  "width",
-                  "height"
+                  "mode",
+                  "name"
                 ],
                 "additionalProperties": false
               },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "theme": {
-            "type": "object",
-            "properties": {
-              "mode": {
+              "text_size": {
                 "type": "string",
                 "enum": [
-                  "light",
-                  "dark"
+                  "default",
+                  "large",
+                  "larger",
+                  "largest"
                 ]
               },
-              "name": {
+              "row": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "enter": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
-              "mode",
-              "name"
+              "type",
+              "section",
+              "rect",
+              "theme",
+              "text_size"
             ],
             "additionalProperties": false
           },
-          "text_size": {
-            "type": "string",
-            "enum": [
-              "default",
-              "large",
-              "larger",
-              "largest"
-            ]
-          },
-          "row": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}$"
-          },
-          "enter": {
-            "type": "boolean",
-            "const": true
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_open"
+              },
+              "section": {
+                "type": "string",
+                "const": "setup"
+              },
+              "row": {
+                "type": "string",
+                "const": "join_server"
+              },
+              "sheet": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "type",
+              "section",
+              "row",
+              "sheet"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "type",
-          "section",
-          "rect",
-          "theme",
-          "text_size"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "ready": {
@@ -1466,6 +1499,9 @@
               "ask"
             ],
             "additionalProperties": false
+          },
+          "offers_another_server": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3012,6 +3048,15 @@
         "direction": "web_to_native",
         "message": {
           "type": "mac_settings_open",
+          "section": "setup",
+          "row": "join_server",
+          "sheet": true
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_open",
           "section": "accounts",
           "rect": null,
           "theme": {
@@ -3826,6 +3871,14 @@
       {
         "direction": "native_to_web",
         "message": {
+          "type": "mac_agent_now",
+          "stopped": false,
+          "offers_another_server": true
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
           "type": "mac_settings_result",
           "req": "r12",
           "ok": false,
@@ -3897,6 +3950,27 @@
       }
     ],
     "invalid": [
+      {
+        "direction": "web_to_native",
+        "name": "Join sheet with an address",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "setup",
+          "row": "join_server",
+          "sheet": true,
+          "address": "example.com"
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "name": "another row as a sheet",
+        "message": {
+          "type": "mac_settings_open",
+          "section": "setup",
+          "row": "server_address",
+          "sheet": true
+        }
+      },
       {
         "direction": "web_to_native",
         "name": "get with a key",

@@ -9,6 +9,7 @@ import type { ToolAskSink } from './can-use-tool.ts'
 import type { FirstTurnPort } from './first-turn.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
 import type { McpSkip } from './mcp-stall.ts'
+import type { NextMessage } from './next-message.ts'
 import type { SdkOptionDeps } from './options.ts'
 import type { Conversation } from './rec.ts'
 import type { TurnRecord } from './rerun.ts'
@@ -228,7 +229,7 @@ export interface SdkThreadPort extends SdkHostPort {
     begin?(thread: string): void
   }
   /** Every message of a thread's query, with the session id the entry holds and the query (usage/sdk-usage-recorder.ts). It never throws; none: no usage is recorded. */
-  usage?(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null): void
+  usage?(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null, next?: NextMessage): void
   /** Did this thread's turn read an `authentication_failed` that the sign-in line tells (auth-expiry.ts)? Asked once at the result, which then posts no stop line; asking clears it. None: false. */
   signInTold?(thread: string): boolean
   /** Who shows a tool ask to the owner and takes it down again (#172). None: an ask is denied at once, as a session with no callback did. */

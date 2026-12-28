@@ -36,6 +36,7 @@ type PageRow = {
   thread_id: string
   created_at: number
   updated_at: number
+  source_media: string | null
   current_hash: string
 }
 type VersionRow = { hash: string; bytes: number; created_at: number }
@@ -105,13 +106,19 @@ export type Published =
  * for every publish that changed the page). The file is written first, then the rows in one transaction; a failed transaction
  * removes the file again. Past the caps (counted after the oldest version a full page drops) nothing is written.
  */
-export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, caps: Caps): Published {
+export function publishPage(
+  d: Deps,
+  q: PagePublishQueryT,
+  html: Uint8Array,
+  caps: Caps,
+  sourceMedia: string | null = null,
+): Published {
   const hash = createHash('sha256').update(html).digest('hex')
   const now = d.clock.now()
   if (q.page_id !== undefined) {
     const p = pageRow(d.db, q.page_id)
     // another thread's page and no page at all look the same
-    if (!p || p.thread_id !== q.thread_id) return { kind: 'not_found' }
+    if (!p || p.source_media || p.thread_id !== q.thread_id) return { kind: 'not_found' }
     const kept = versionRows(d.db, p.page_id)
     if (kept.some((v) => v.hash === hash)) {
       // the file behind a kept version can be gone or cut short: the bytes in hand are the same ones, so they replace it
@@ -124,10 +131,13 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
         .run(hash, q.title, now, p.page_id)
       return { kind: 'ok', status: 200, page_id: p.page_id, version: hash, unchanged: p.current_hash === hash }
     }
-    // the version a full page drops to make room: the oldest one that is not current
+    // the version a full page drops to make room: the oldest one that is neither current nor shared by link
+    const pinned = d.db.prepare('select hash from core_page_links where page_id = ?').get(p.page_id) as
+      | { hash: string }
+      | undefined
     const drop =
       kept.length >= PAGE_LIMITS.versionsPerPage
-        ? [...kept].reverse().find((v) => v.hash !== p.current_hash)
+        ? [...kept].reverse().find((v) => v.hash !== p.current_hash && v.hash !== pinned?.hash)
         : undefined
     if (pagesBytes(d) - (drop?.bytes ?? 0) + html.length > caps.maxBytes) return { kind: 'full' }
     if (caps.roomFor?.(html.length) === false) return { kind: 'no_room' }
@@ -162,9 +172,9 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
     d.db.transaction(() => {
       d.db
         .prepare(
-          'insert into core_pages (page_id, title, thread_id, created_at, updated_at, current_hash) values (?, ?, ?, ?, ?, ?)',
+          'insert into core_pages (page_id, title, thread_id, created_at, updated_at, current_hash, source_media) values (?, ?, ?, ?, ?, ?, ?)',
         )
-        .run(id, q.title, q.thread_id, now, now, hash)
+        .run(id, q.title, q.thread_id, now, now, hash, sourceMedia)
       d.db
         .prepare('insert into core_page_versions (page_id, hash, bytes, created_at) values (?, ?, ?, ?)')
         .run(id, hash, html.length, now)
@@ -192,14 +202,27 @@ export function deletePage(d: Deps, id: string): void {
   rmSync(dirOf(d.dataDir, id), { recursive: true, force: true })
 }
 
+/** Inside a config transaction, leave files to the sweep in case the transaction rolls back. */
+export function prunePageCopies(db: Database.Database, dataDir?: string): void {
+  const copies = db
+    .prepare(`delete from core_pages where source_media is not null
+    and not exists (select 1 from core_page_links where page_id = core_pages.page_id)
+    and not exists (select 1 from core_page_shares where page_id = core_pages.page_id)
+    returning page_id`)
+    .all() as { page_id: string }[]
+  if (dataDir) for (const { page_id } of copies) rmSync(dirOf(dataDir, page_id), { recursive: true, force: true })
+}
+
 /**
- * Ends every share past its end (the page stays), and removes files no row names: a page folder with no page, a version file
+ * Ends every share past its end and removes files no row names: a page folder with no page, a version file
  * with no version, a temp file left by a crash. Returns how many shares ended and how many files went.
  */
 export function sweepPages(d: Pick<Deps, 'db' | 'clock' | 'dataDir'>): { sharesEnded: number; orphans: number } {
   const ended = d.db
     .prepare('delete from core_page_shares where expires_at is not null and expires_at <= ?')
     .run(d.clock.now()).changes
+  const links = d.db.prepare('delete from core_page_links where expires_at <= ?').run(d.clock.now()).changes
+  prunePageCopies(d.db)
   let orphans = 0
   const root = rootOf(d.dataDir)
   if (existsSync(root)) {
@@ -221,5 +244,5 @@ export function sweepPages(d: Pick<Deps, 'db' | 'clock' | 'dataDir'>): { sharesE
       if (!known) rmSync(dir, { recursive: true, force: true })
     }
   }
-  return { sharesEnded: ended, orphans }
+  return { sharesEnded: ended + links, orphans }
 }

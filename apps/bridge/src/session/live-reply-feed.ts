@@ -10,7 +10,7 @@
 //   - One row per thread: the writer that has it keeps it until its reply is sent or withdrawn. A file whose supervisor died is old news.
 import { mkdirSync, watch } from 'node:fs'
 import { join } from 'node:path'
-import { leadPostThreads, REPLY_PARTIAL_CHARS_MAX, REPLY_PARTIAL_FEATURE } from '@talos-app/protocol'
+import { leadPostThreads, PromptSuggestion, REPLY_PARTIAL_CHARS_MAX, REPLY_PARTIAL_FEATURE } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
 import { openWatch } from '../fs-watch.ts'
@@ -33,6 +33,7 @@ export class LiveReplyFeed {
   /** What the app is showing, by thread: a message may hold replies to two threads, and each is withdrawn on its own. */
   private readonly shown = new Map<string, Shown>()
   private readonly sentAt = new Map<string, number>()
+  private readonly offered = new Map<string, string>()
   private readonly refused = new Set<string>()
   private watcher: { close(): void } | undefined
   /** The wait before the next update, by whose file it is: each thread is slowed on its own. */
@@ -158,6 +159,30 @@ export class LiveReplyFeed {
       const f = readLiveReply(this.ctx.paths.home, from)
       if (!f || (f.pid !== undefined && !pidAlive(f.pid))) {
         this.gone({ from })
+        return
+      }
+      if (f.suggestion !== undefined) {
+        if (
+          this.ctx.config.config.prompt_suggestions !== true ||
+          this.offered.get(f.thread) === f.key ||
+          !this.sentAt.has(f.thread) ||
+          this.ctx.config.anotherAgents(f.thread) ||
+          !this.threadOk(f.thread) ||
+          (from && !leadPostThreads(this.ctx.config.config, from).includes(f.thread))
+        )
+          return
+        const message = this.ctx.store.getMessage(f.key)
+        if (message?.author !== 'agent' || message.thread_id !== f.thread || message.choices) return
+        const suggestion = PromptSuggestion.safeParse(f.suggestion)
+        if (!suggestion.success) return
+        this.offered.set(f.thread, f.key)
+        const gone = frames.replyPartialFrame(this.ctx.clock.now(), {
+          thread: f.thread,
+          key: f.key,
+          text: '',
+          state: 'gone',
+        })
+        this.ctx.transport.sendEphemeral({ ...gone, suggestion: suggestion.data })
         return
       }
       // a reply of that thread went out after this one began, or the tool refused it: the file is old news

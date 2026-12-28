@@ -121,6 +121,7 @@ public enum MacSettingsGate {
   public static let pageFeature = "mac-settings/1"
   /// `WEB_FEATURE_NETWORK_ASK`.
   public static let networkFeature = "network-ask/1"
+  public static let serverFeature = "another-server/1"
 
   /// Why a change may not happen, or nil: go ahead. `windowIsKey`: the Talos window is in front, now. `pressed`: a person pressed this very
   /// row a moment ago and nothing has used that press yet; asked for once, for a row that needs it, whatever else would refuse the change

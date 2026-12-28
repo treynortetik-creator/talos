@@ -5,6 +5,7 @@ import Testing
 @Suite("WebPolicy")
 struct WebPolicyTests {
   let relay = RelayOrigin("https://relay.example.com")!
+  let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
   func u(_ s: String) -> URL { URL(string: s)! }
 
   @Test func onlyTheRelayOriginLoads() {
@@ -25,11 +26,9 @@ struct WebPolicyTests {
     let other = u("https://example.org/page")
     #expect(WebPolicy.decide(other, relay: relay) == .openExternally(other))
     // a look-alike host and another port are not the relay
-    #expect(WebPolicy.decide(u("https://relay.example.com.evil.example/"), relay: relay) == .openExternally(u("https://relay.example.com.evil.example/")))
-    #expect(WebPolicy.decide(u("https://relay.example.com:8443/"), relay: relay) == .openExternally(u("https://relay.example.com:8443/")))
-    #expect(WebPolicy.decide(u("http://relay.example.com/"), relay: relay) == .openExternally(u("http://relay.example.com/")))
-    let mail = u("mailto:a@example.com")
-    #expect(WebPolicy.decide(mail, relay: relay) == .openExternally(mail))
+    for link in ["https://relay.example.com.evil.example/", "https://relay.example.com:8443/", "http://relay.example.com/", "mailto:a@example.com"] {
+      #expect(WebPolicy.decide(u(link), relay: relay) == .openExternally(u(link)))
+    }
     for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "talos://x", "about:blank", "ftp://x.com/a", "blob:https://relay.example.com/x"] {
       #expect(WebPolicy.decide(u(bad), relay: relay) == .deny, "\(bad)")
     }
@@ -68,7 +67,6 @@ struct WebPolicyTests {
   }
 
   @Test func subframesMayLoadAPublishedPagesFrameAndNoOtherPagePath() {
-    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
     for ok in ["/p/\(id)/frame", "/p/\(id)/frame?v=abc"] {
       #expect(WebPolicy.decideSubframe(u("https://relay.example.com" + ok), relay: relay) == .allow, "\(ok)")
       #expect(WebPolicy.decideLinkInFrame(u("https://relay.example.com" + ok), relay: relay, userInitiated: false) == .allow, "\(ok)")
@@ -83,8 +81,12 @@ struct WebPolicyTests {
     }
   }
 
+  @Test func sharedPagesOpenInTheBrowser() {
+    let url = u("https://relay.example.com/s/" + String(repeating: "a", count: 43))
+    #expect(WebPolicy.decide(url, relay: relay) == .openExternally(url))
+  }
+
   @Test func aPublishedPagesWrapperAndDownloadLeaveTheWindowLikeMedia() {
-    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
     let base = "https://relay.example.com"
     for path in ["/p/\(id)", "/p/\(id)/download", "/p/\(id)?x=1", "/p/\(id)/download?x=1"] {
       let url = u(base + path)
@@ -98,14 +100,12 @@ struct WebPolicyTests {
   }
 
   @Test func aPageFrameAtTopLevelIsNotSentOut() {
-    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
     let url = u("https://relay.example.com/p/\(id)/frame")
     #expect(WebPolicy.decide(url, relay: relay) == .allow)  // unchanged: the frame route itself answers a top-level load
     #expect(!WebPolicy.isPageDownload(url, relay: relay))
   }
 
   @Test func escapedOrDottedLookAlikesOfAPagePathAreNotMatched() {
-    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
     for bad in ["/p/%70g_01JBF3V7Q8K2M4N6P8R0S2T4V9", "/p/\(id)/%64ownload", "/p/\(id)/download/x", "/p/\(id)/download/", "/p/\(id)/", "/p/\(id)/./download",
       "/p/x/../\(id)/download", "/p/not-a-page", "/p/not-a-page/download", "/p/pg_01JBF3V7Q8K2M4N6P8R0S2T4V", "/P/\(id)", "/x/p/\(id)/download",
       "/p/pg_01JBF3V7Q8K2M4N6P8R0S2T4VI/download"]

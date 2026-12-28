@@ -105,6 +105,7 @@ function TextFullscreen({
         <span className="min-w-0 flex-1 truncate">{att.name}</span>
         <button
           ref={closeBtn}
+          data-document-close=""
           type="button"
           aria-label={TEXT.close}
           title={TEXT.close}
@@ -125,7 +126,9 @@ function TextFullscreen({
             {failed ? TEXT.failed(att.name) : TEXT.loadingAll}
           </p>
         ) : (
-          <pre className={PRE}>{capped ? text.slice(0, TEXT_EXPAND_BYTES) : text}</pre>
+          <pre data-ask-document={att.name} className={PRE}>
+            {capped ? text.slice(0, TEXT_EXPAND_BYTES) : text}
+          </pre>
         )}
       </section>
       {capped && <p className="m-0 border-t border-line px-3 py-1 text-xs text-text-2">{TEXT.cutExpand}</p>}
@@ -249,7 +252,7 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
               aria-label={TEXT.region(att.name)}
               className={`${BOX} max-h-80`}
             >
-              <pre data-testid="text-preview" className={PRE}>
+              <pre data-ask-document={att.name} data-testid="text-preview" className={PRE}>
                 {cut.text}
               </pre>
             </section>

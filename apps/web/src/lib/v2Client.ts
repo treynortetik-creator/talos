@@ -20,6 +20,7 @@ import {
   type MemoryLinkT,
   type MemoryRootInfoT,
   type MessageT,
+  type OvernightNotesT,
   type PresenceT,
   REWIND_FEATURE,
   type SearchFiltersT,
@@ -269,6 +270,7 @@ export type MemoryFolders = {
   enabled: boolean
   /** The Mac's list of notes to bring up; absent when none is expected, or from an older Mac. */
   index?: MemoryIndexInfoT
+  overnight?: OvernightNotesT
   /** Answers a save that was written. */
   saved: boolean
   /** The Mac's plain line when it could not list or save. */
@@ -312,6 +314,7 @@ export interface WidgetsClient {
   tick(id: string, ticks: readonly WidgetTickT[]): Promise<WidgetT | null>
 }
 export interface MemoryFoldersClient {
+  setOvernight?(enabled: boolean, etag: string): Promise<OvernightNotesT>
   list(): Promise<MemoryFolders>
   /** Notes shows exactly these (names from the last list); none turns Notes off. Rejects `mac_offline` when not saved. */
   set(names: readonly string[]): Promise<MemoryFolders>

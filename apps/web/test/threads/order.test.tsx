@@ -299,14 +299,8 @@ describe('timeline card placement', () => {
     it('an optimistic message with no seq stays after the stored rows', () => {
       const optimistic = { ...msg(9, 5), id: 'm_local' } as MessageT
       delete (optimistic as { seq?: number }).seq
-      expect(keys([...stored, optimistic], [card('c_x', 15, 'done')])).toEqual([
-        'm_1',
-        'm_2',
-        'c_x',
-        'm_3',
-        'm_4',
-        'm_local',
-      ])
+      const order = keys([...stored, optimistic], [card('c_x', 15, 'done')])
+      expect(order).toEqual(['m_1', 'm_2', 'c_x', 'm_3', 'm_4', 'm_local'])
     })
 
     it('keeps the first pending card targeted by Needs You between its stored message neighbors', () => {
@@ -327,16 +321,9 @@ describe('timeline card placement', () => {
   })
 
   it('keeps messages between each rewind point and its notice grey after the chat continues', () => {
-    const messages = [
-      msg(1, 0),
-      msg(2, 1),
-      msg(3, 2),
-      { ...msg(4, 3), author: 'system', rewind_after_seq: 1 },
-      msg(5, 4),
-      msg(6, 5),
-      { ...msg(7, 6), author: 'system', rewind_after_seq: 5 },
-      msg(8, 7),
-    ] as MessageT[]
+    const messages = Array.from({ length: 8 }, (_, i) => msg(i + 1, i))
+    messages[3] = { ...msg(4, 3), author: 'system', rewind_after_seq: 1 }
+    messages[6] = { ...msg(7, 6), author: 'system', rewind_after_seq: 5 }
     expect([...rewoundMessages(messages)]).toEqual(['m_2', 'm_3', 'm_6'])
     expect(messages).toHaveLength(8)
   })

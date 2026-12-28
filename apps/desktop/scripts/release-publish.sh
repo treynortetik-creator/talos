@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes a signed Mac release on the public repo's GitHub Releases, where the app's updater finds it: the notarized zip and its .sha256,
-# latest.json and latest.json.sig, and the disk image new users open, with its .sha256 (release-app.sh, then release-sign-manifest.sh). The
-# same image goes up a second time as Talos.dmg, the one name every release has: README's Download button is releases/latest/download/Talos.dmg. Run by hand, as the owner, on the "release" word.
+# latest.json and latest.json.sig, and both disk images with their .sha256 files. The fixed download links use Talos.dmg
+# for arm64 and Talos-Intel.dmg for universal. Run by hand, as the owner, on the "release" word.
 #   release-publish.sh <tag> [--dry-run] [--rc] [--dir DIR] [--repo OWNER/NAME] [--ci-repo OWNER/NAME] [--summary-file FILE]
 #     <tag>           the release's tag; it must already be on the public repo, at the public snapshot of the commit the app
 #                     was built from
@@ -24,7 +24,7 @@
 #      latest.json verifies with a release key the app pins (once one is pinned);
 #   2. the tag is on the public repo and points at latest.json's git_sha (an app is never ahead of the public code);
 #   3. that public commit carries a Talos-Source trailer, and it is the commit the app was built from (release-app.sh's source_sha);
-#      the disk image of that same build is in the folder with its .sha256, and is the one the build's manifest names;
+#      both images and their .sha256 files match the build manifest;
 #   4. that private commit has all five local-ci statuses (check mod image desktop mobile) final and green on --ci-repo: the
 #      newest of each is "success" and says "passed on ...", or, for a job other than check, "skipped: no <job> inputs changed since <sha>";
 #      and check's says "(release)" (a release=true run, which includes the longest installer tests) or nightly-ci/check is green;
@@ -88,9 +88,9 @@ const bytes = fs.readFileSync(zip)
 const sha = crypto.createHash("sha256").update(bytes).digest("hex")
 const line = fs.readFileSync(`${zip}.sha256`, "utf8").trim().split(/\s+/)[0]
 if (sha !== m.zip_sha256 || line !== sha || bytes.length !== m.size) { process.stdout.write("the zip, its .sha256 and latest.json disagree"); process.exit(1) }
-process.stdout.write(`${m.version}\t${m.git_sha}\t${m.zip_name}`)
+process.stdout.write(`${m.version}\t${m.git_sha}\t${m.zip_name}\t${sha}`)
 ' "$ROOT/packages/protocol/src/release-manifest.ts" "$DIR" "$TAG" 2>&1)" || fail "${FIELDS:-could not read latest.json}"
-IFS=$'\t' read -r VERSION SHA ZIPNAME <<<"$FIELDS"
+IFS=$'\t' read -r VERSION SHA ZIPNAME ZIPSHA <<<"$FIELDS"
 
 # 2. The tag on the public repo, at latest.json's commit.
 PUBSHA="$(gh api "repos/$PUB/commits/$TAG" --jq .sha </dev/null 2>/dev/null)" || fail "tag $TAG is not on $PUB (push the public code snapshot first)"
@@ -105,15 +105,28 @@ shopt -s nullglob
 BUILT=("$DIR"/Talos-*.manifest.json)
 shopt -u nullglob
 [ "${#BUILT[@]}" = 1 ] || fail "$DIR must hold exactly one Talos-*.manifest.json from release-app.sh"
-BUILT_SRC="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).source_sha||""))' "${BUILT[0]}")"
+[ "$ZIPNAME" = "Talos-$VERSION-universal.zip" ] || fail "the update must use the universal zip"
+BUILT_SRC="$(node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))
+  if (m.zip !== process.argv[2] || m.sha256 !== process.argv[3]) process.exit(1)
+  process.stdout.write(String(m.source_sha || ""))' "${BUILT[0]}" "$ZIPNAME" "$ZIPSHA")" || fail "the images and the update zip must come from the same build"
 [ "$BUILT_SRC" = "$SRC" ] || fail "the app was built from ${BUILT_SRC:0:7}, but the public snapshot was made from ${SRC:0:7}"
-DMGNAME="${ZIPNAME%.zip}.dmg"
-[ -s "$DIR/$DMGNAME" ] && [ -s "$DIR/$DMGNAME.sha256" ] || fail "the disk image $DMGNAME or its .sha256 is missing from $DIR (run release-app.sh again)"
-DMG_SHA="$(shasum -a 256 "$DIR/$DMGNAME" | awk '{print $1}')"
-DMG_BUILT="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(`${m.dmg} ${m.dmg_sha256}`)' "${BUILT[0]}")"
-[ "$DMG_BUILT" = "$DMGNAME $DMG_SHA" ] && [ "$(awk '{print $1; exit}' "$DIR/$DMGNAME.sha256")" = "$DMG_SHA" ] \
-  || fail "the disk image, its .sha256 and the build's manifest disagree (run release-app.sh again)"
-STABLE_DMG=Talos.dmg  # README's download link names it: never rename it
+NOTES_DIR="$(mktemp -d)" && LOGS_DIR="$(mktemp -d)" || fail "could not make the release folders"
+trap 'rm -rf "$NOTES_DIR" "$LOGS_DIR"' EXIT
+IMAGES=()
+check_image() {
+  local name="Talos-$VERSION-$1.dmg" field="$2" stable="$3" sha built
+  [ -s "$DIR/$name" ] && [ -s "$DIR/$name.sha256" ] || fail "the disk image $name or its .sha256 is missing from $DIR (run release-app.sh again)"
+  sha="$(shasum -a 256 "$DIR/$name" | awk '{print $1}')" || fail "could not read $name"
+  built="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")), k=process.argv[2]
+    process.stdout.write(`${m[k]} ${m[k+"_sha256"]}`)' "${BUILT[0]}" "$field")" || fail "could not read the build manifest"
+  [ "$built" = "$name $sha" ] && [ "$(awk '{print $1; exit}' "$DIR/$name.sha256")" = "$sha" ] \
+    || fail "the disk image, its .sha256 and the build's manifest disagree ($name, run release-app.sh again)"
+  cp "$DIR/$name" "$LOGS_DIR/$stable" && [ "$(shasum -a 256 "$LOGS_DIR/$stable" | awk '{print $1}')" = "$sha" ] \
+    || fail "could not make $stable, the copy of $name the download link opens"
+  IMAGES+=("$DIR/$name" "$DIR/$name.sha256" "$LOGS_DIR/$stable")
+}
+check_image universal dmg Talos-Intel.dmg
+check_image arm64 arm64_dmg Talos.dmg
 
 # 4. The five local-ci statuses on that private commit, newest first per context.
 ROWS="$(gh api --paginate "repos/$CIREPO/commits/$SRC/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" \
@@ -143,8 +156,6 @@ done
 esac
 
 # 5. The notes: a fixed template around the summary or the highlights, then the personal-data check over exactly them.
-NOTES_DIR="$(mktemp -d)" LOGS_DIR="$(mktemp -d)"
-trap 'rm -rf "$NOTES_DIR" "$LOGS_DIR"' EXIT
 TEXT="" NOHIGH=""
 # highlights <last tag>: prints what changed since that release, from the changelogs of the two private commits; else why it can't
 highlights() {
@@ -180,8 +191,8 @@ fi
   printf 'Talos %s for Mac\n\n' "$VERSION"
   printf 'Released %s.\n\n' "$(date -u +%Y-%m-%d)"
   [ -z "$TEXT" ] || printf '%s\n\n' "$TEXT"
-  printf 'New to Talos? Download %s, open it and double-click Talos.\n\n' "$STABLE_DMG"
-  printf 'A signed and notarized build of the Talos Mac app. Installed copies with automatic updates on pick it up by themselves; each one checks this release against a key built into the app before it installs it.\n'
+  printf 'New to Talos? Download **Talos.dmg** for Apple silicon or **Talos-Intel.dmg** for Intel. Open the file and double-click Talos.\n\n'
+  printf 'If you have automatic updates on, Talos updates itself.\n'
 } > "$NOTES_DIR/release-notes.md"
 CHECK_ALL_FILES=1 bash "$ROOT/scripts/check-no-personal.sh" "$NOTES_DIR" >/dev/null 2>&1 || fail "the release notes did not pass the personal-data check"
 
@@ -202,13 +213,9 @@ if [ -n "$STAMP" ]; then
   [ -f "$SRC.sha256" ] && SRC_ASSETS+=("$SRC.sha256") || SRC_ASSETS+=("$NOTES_DIR/$(basename "$SRC").sha256")
 fi
 
-# The same image under the name that never changes, and really the same bytes.
-cp "$DIR/$DMGNAME" "$NOTES_DIR/$STABLE_DMG" && [ "$(shasum -a 256 "$NOTES_DIR/$STABLE_DMG" | awk '{print $1}')" = "$DMG_SHA" ] \
-  || fail "could not make $STABLE_DMG, the copy of $DMGNAME the download link opens"
-
 if [ "$DRY" = 1 ]; then echo "release $VERSION: dry run ok$NOHIGH"; exit 0; fi
 gh release view "$TAG" --repo "$PUB" >/dev/null 2>&1 </dev/null && fail "a release for $TAG already exists on $PUB; it is never changed in place"
-ASSETS=("$DIR/$ZIPNAME" "$DIR/$ZIPNAME.sha256" "$DIR/$DMGNAME" "$DIR/$DMGNAME.sha256" "$NOTES_DIR/$STABLE_DMG" "$DIR/latest.json" "$DIR/latest.json.sig")
+ASSETS=("$DIR/$ZIPNAME" "$DIR/$ZIPNAME.sha256" "${IMAGES[@]}" "$DIR/latest.json" "$DIR/latest.json.sig")
 KIND=(--title "Talos $VERSION")
 [ "$RC" = 0 ] || KIND=(--prerelease --latest=false --title "Talos $VERSION (release candidate)")
 gh release create "$TAG" --repo "$PUB" --verify-tag "${KIND[@]}" --notes-file "$NOTES_DIR/release-notes.md" \

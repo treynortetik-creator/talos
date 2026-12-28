@@ -53,52 +53,26 @@ describe('enter key', () => {
     return { box, send }
   }
 
-  describe('Enter in the message box', () => {
-    it('sends on a computer', async () => {
-      const { box, send } = await setup(false)
-      await userEvent.keyboard('{Enter}')
-      expect(send).toHaveBeenCalledTimes(1)
-      expect(box.value).toBe('')
-    })
-
-    it('sends on a computer whose primary pointer reports coarse (a VM or remote desktop) but has a mouse (#1319)', async () => {
-      const { box, send } = await setup(true, true)
-      await userEvent.keyboard('{Enter}')
-      expect(send).toHaveBeenCalledTimes(1)
-      expect(box.value).toBe('')
-    })
-
-    it('does not send on a touch screen: the text stays and Enter adds a new line', async () => {
-      const { box, send } = await setup(true)
-      await userEvent.keyboard('{Enter}')
-      expect(send).not.toHaveBeenCalled()
-      expect(box.value).toBe('some words\n')
-    })
-
-    it('does not send with Shift held, on a computer', async () => {
-      const { box, send } = await setup(false)
-      await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
-      expect(send).not.toHaveBeenCalled()
-      expect(box.value).toBe('some words\n')
-    })
-
-    it('does not send while an input method is composing', async () => {
-      const { box, send } = await setup(false)
-      fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
-      expect(send).not.toHaveBeenCalled()
-      expect(box.value).toBe('some words')
-    })
-
-    it('does not send on the Enter an input method reports as keyCode 229 (Safari ends a composition that way)', async () => {
-      const { box, send } = await setup(false)
-      fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
-      expect(send).not.toHaveBeenCalled()
-      expect(box.value).toBe('some words')
-    })
-  })
-
   const NEWLINE = '{Shift>}{Enter}{/Shift}'
   const COMMAND_ENTER = '{Meta>}{Enter}{/Meta}'
+  it.each([
+    ['computer', false, false, '{Enter}', 1, ''],
+    ['touch screen with a mouse', true, true, '{Enter}', 1, ''],
+    ['touch screen', true, false, '{Enter}', 0, 'some words\n'],
+    ['computer with Shift held', false, false, NEWLINE, 0, 'some words\n'],
+  ] as const)('Enter on a %s', async (_, coarse, fine, keys, calls, value) => {
+    const { box, send } = await setup(coarse, fine)
+    await userEvent.keyboard(keys)
+    expect(send).toHaveBeenCalledTimes(calls)
+    expect(box.value).toBe(value)
+  })
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])('Enter during composition %j', async (event) => {
+    const { box, send } = await setup(false)
+    fireEvent.keyDown(box, { key: 'Enter', ...event })
+    expect(send).not.toHaveBeenCalled()
+    expect(box.value).toBe('some words')
+  })
 
   describe('the "Send messages with" setting', () => {
     // which key, on a message of one line or two, sends or starts a new line
@@ -125,24 +99,25 @@ describe('enter key', () => {
   })
 })
 
+function msg(thread: string, i: number, author: 'owner' | 'agent', text: string, via: string = 'app') {
+  return Message.parse({
+    id: `m_01JBF3V7Q8K2M4N6P8R0S2T${String(i).padStart(3, '0')}`,
+    thread_id: thread,
+    seq: i,
+    author,
+    kind: 'text',
+    text,
+    via,
+    created_at: '2026-10-28T15:00:00.000Z',
+  })
+}
+
 // Up and Down in the box walk the owner's own sent prompts of this thread (T3 Code's composer history). Only from an
 // empty box or while walking; multi-line text keeps its caret movement; an input-method key and an open `/` list are left alone.
 describe('history recall', () => {
   afterEach(() => cleanup())
 
   let n = 0
-  function msg(thread: string, i: number, author: 'owner' | 'agent', text: string, via: string = 'app') {
-    return Message.parse({
-      id: `m_01JBF3V7Q8K2M4N6P8R0S2T${String(i).padStart(3, '0')}`,
-      thread_id: thread,
-      seq: i,
-      author,
-      kind: 'text',
-      text,
-      via,
-      created_at: '2026-10-28T15:00:00.000Z',
-    })
-  }
   function setup(rows: Array<[number, 'owner' | 'agent', string, string?]>, otherThread = true) {
     const thread = `hist_${++n}`
     const client = createFakeClient()
@@ -199,17 +174,7 @@ describe('history recall', () => {
 describe('history recall older', () => {
   afterEach(() => cleanup())
 
-  const row = (seq: number, author: 'owner' | 'agent', text: string): MessageT =>
-    Message.parse({
-      id: `m_01JBF3V7Q8K2M4N6P8R0S2T${String(seq).padStart(3, '0')}`,
-      thread_id: 'general',
-      seq,
-      author,
-      kind: 'text',
-      text,
-      via: 'app',
-      created_at: '2026-10-28T15:00:00.000Z',
-    })
+  const row = (seq: number, author: 'owner' | 'agent', text: string): MessageT => msg('general', seq, author, text)
 
   // What the Mac holds, oldest first; the device starts with only `held` of it (the newest rows).
   const BACKLOG = [

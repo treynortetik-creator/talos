@@ -11,6 +11,7 @@ import { prepareImageForAttachment } from '../../lib/imageCompression.ts'
 import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
+import { fileKey, interrupted, keepFile, type LocalFile, NO_ROOM } from '../../lib/waitingFiles.ts'
 import { useWaitingEditStore } from '../threads/waitingEditStore.ts'
 import { exclusive, forgetHeld } from './fileWords.ts'
 import type { Mark } from './ImageAnnotationOverlay.tsx'
@@ -26,6 +27,7 @@ export type Chip = {
   name: string
   state: 'uploading' | 'ready' | 'error'
   ref?: AttachmentRefT
+  local?: LocalFile
   /** A note from Memory instead of a file: always ready, with nothing to upload (see noteChip). */
   memory?: MessageRefT
   note?: string
@@ -33,12 +35,14 @@ export type Chip = {
   preparing?: boolean
   /** 0..1 while uploading (only when the client reports it). */
   progress?: number
-  /** The bytes, kept so a failed upload can be retried. Not stored anywhere durable. */
+  /** The bytes, kept so a failed upload can be retried. */
   file?: File
   /** Set when this file is a message too long for the box ("Send as a text file"): the words it was made from. */
   fromText?: string
   /** True once those words are kept aside and the box has been emptied of them (see fileWords.ts). */
   kept?: boolean
+  /** Where a paste would have gone. Only replace that selection if the draft is still the same. */
+  paste?: { draft: string; start: number; end: number }
   /** The file itself is gone (a restart cut its upload off, or the relay let it go): only attaching it again helps. */
   lost?: true
   /** A Send went without this file and said so: a restart does not bring it up again. */
@@ -78,6 +82,8 @@ export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention'; in
 /** What a message is quoting: its id (sent as `reply_to`) and a short excerpt to show. */
 export type ReplyTarget = { id: string; author: 'owner' | 'agent' | 'other'; excerpt: string }
 
+type ComposerNotice = string | { kind: 'ok'; text: string }
+
 type State = {
   prefill: Record<string, Prefill | undefined>
   /** `append` adds the text after what is already in the box (Edit on a failed message); the default replaces it. */
@@ -109,16 +115,16 @@ type State = {
   addSendFailure(threadId: string, text: string, message: string): void
   /** The thread's box takes the failed words and the line; they are not kept after that. */
   takeSendFailure(threadId: string): SendFailure | undefined
-  /** A line for a thread's composer from outside it (a screenshot that did not fit): the box shows it as its error line, once. */
-  notices: Record<string, string | undefined>
-  setNotice(threadId: string, text: string): void
-  takeNotice(threadId: string): string | undefined
+  /** A line for a thread's composer from outside it (a screenshot that did not fit): the box shows it once. */
+  notices: Record<string, ComposerNotice | undefined>
+  setNotice(threadId: string, text: ComposerNotice): void
+  takeNotice(threadId: string): ComposerNotice | undefined
   /** The folder a thread's box is asking about, one at a time. */
   folders: Record<string, FolderDrop | undefined>
   setFolder(threadId: string, folder: FolderDrop | undefined): void
   replyTo: Record<string, ReplyTarget | undefined>
   setReplyTo(threadId: string, target: ReplyTarget | undefined, opts?: { focus?: boolean }): void
-  /** Terminal output the owner chose to quote, waiting in a thread's draft. In memory only; goes out inside the message on Send. */
+  /** Passages the owner chose to quote, waiting in a thread's draft. In memory only; goes out inside the message on Send. */
   quotes: Record<string, TerminalQuote[]>
   addQuote(threadId: string, quote: TerminalQuote): void
   addQuotes(threadId: string, quotes: TerminalQuote[]): void
@@ -634,7 +640,11 @@ export async function uploadChip(
   const key = existingKey ?? newKey ?? newChipKey(file.name)
   const patch = (p: Partial<Chip>) => setChips(threadId, (c) => c.map((x) => (x.key === key ? { ...x, ...p } : x)))
   const chip = startChip(key, file, fromText, photo)
-  setChips(threadId, (c) => (existingKey ? c.map((x) => (x.key === key ? chip : x)) : addChip(c, chip)))
+  setChips(threadId, (c) =>
+    existingKey
+      ? c.map((x) => (x.key !== key ? x : x.paste ? { ...chip, paste: x.paste, kept: true } : chip))
+      : addChip(c, chip),
+  )
   if (chip.state === 'error') return false
   const ctl = new AbortController()
   aborts.set(key, ctl)
@@ -648,9 +658,29 @@ export async function uploadChip(
     }
     patch({ file, name: file.name, preparing: false })
   }
+  // A question card uses the same chips but requires a completed upload before an answer.
+  const storage = threadId.startsWith('question:') ? undefined : client.attachmentStorage
+  const savedKey = fileKey(threadId, key)
+  let local: LocalFile | undefined
   try {
+    if (storage) {
+      const chips = ownValue(useComposerStore.getState().chips, threadId) ?? []
+      const other = chips.reduce((n, c) => n + (c.local?.file.size ?? 0), 0)
+      local = await keepFile(storage, savedKey, file, other, ctl.signal).catch(() => undefined)
+      if (ctl.signal.aborted) return false
+      const state = client.store.getState()
+      if (state.connection !== 'online' || !state.devicePinned) {
+        if (!local) {
+          patch({ state: 'error', note: NO_ROOM })
+          return false
+        }
+        patch({ state: 'ready', local })
+        return true
+      }
+    }
     const ref = await uploadWithStallLimit(client, file, {
       name: file.name,
+      ...(local ? { uploadId: local.ref.media_id, expectedHash: local.ref.sha256 } : {}),
       signal: ctl.signal,
       onProgress: (f) => patch({ progress: f }),
     })
@@ -658,6 +688,10 @@ export async function uploadChip(
     patch({ state: 'ready', ref, progress: 1 })
     return true
   } catch (e) {
+    if (local && !ctl.signal.aborted && interrupted(e)) {
+      patch({ state: 'ready', local })
+      return true
+    }
     if (e instanceof UploadStalledError) {
       patch({ state: 'error', note: STALL_NOTE })
       return false
@@ -667,6 +701,8 @@ export async function uploadChip(
     patch({ state: 'error', ...(note ? { note } : {}) })
     return false
   } finally {
+    const kept = ownValue(useComposerStore.getState().chips, threadId)?.some((x) => x.key === key && x.local)
+    if (local && (!kept || fromText !== undefined)) void storage?.del('drafts', savedKey).catch(() => {})
     aborts.delete(key)
   }
 }
@@ -688,6 +724,7 @@ export async function replaceChipFile(client: TalosClient, threadId: string, key
   if (!ownValue(chips, threadId)?.some((c) => c.key === key)) return
   aborts.get(key)?.abort()
   aborts.delete(key)
+  void client.attachmentStorage?.del('drafts', fileKey(threadId, key)).catch(() => {})
   const next = newChipKey(file.name)
   setChips(threadId, (cur) => cur.map((c) => (c.key === key ? { ...c, key: next, drawing: undefined } : c)))
   await uploadChip(client, threadId, file, next)

@@ -109,7 +109,7 @@ export function oldestStoredKey(rows: Row[]): string | undefined {
 export function rewoundMessages(messages: readonly MessageT[]): Set<string> {
   const ranges = messages.flatMap((m) =>
     m.author === 'system' && m.seq !== undefined && m.rewind_after_seq !== undefined
-      ? [{ after: m.rewind_after_seq, before: m.seq }]
+      ? [{ after: m.rewind_after_seq, before: Math.min(m.seq, (m.rewind_through_seq ?? m.seq) + 1) }]
       : [],
   )
   return new Set(

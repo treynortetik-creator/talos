@@ -19,7 +19,17 @@ export function shellFeatures(scope: unknown = globalThis): string[] {
   }
 }
 
-export type Shell = { kind: 'desktop'; bridge: ShellBridge; platform: Platform; features?: readonly string[] }
+export type Shell = {
+  kind: 'desktop'
+  bridge: ShellBridge
+  platform: Platform
+  features?: readonly string[]
+  drafts?: {
+    read(id: string): Promise<string>
+    moved(id: string): Promise<boolean>
+    restore(raw: string): Promise<boolean>
+  }
+}
 
 type PostTarget = { postMessage(message: unknown): unknown }
 
@@ -42,6 +52,7 @@ export function installShell(scope: unknown = globalThis): Shell | null {
   })
   const platform = createDesktopPlatform(bridge)
   setPlatform(platform)
+  const shell: Shell = { kind: 'desktop', bridge, platform, features: shellFeatures(scope) }
   // The shell calls window.talosNative.receive(json) or receiveAck(json). They exist in the top frame of a detected shell
   // only, so an agent-written page in an iframe never sees it.
   //  - `receive` is always a plain boolean ("the page accepted it"). An older Mac app reads it with evaluateJavaScript, which
@@ -50,6 +61,9 @@ export function installShell(scope: unknown = globalThis): Shell | null {
   //    or false. A newer Mac app uses it when it exists, and keeps the owner's text until then.
   Object.defineProperty(s, 'talosNative', {
     value: Object.freeze({
+      readDrafts: (id: string) => shell.drafts?.read(id),
+      movedDrafts: (id: string) => shell.drafts?.moved(id),
+      restoreDrafts: (raw: string) => shell.drafts?.restore(raw),
       receive: (raw: unknown): boolean => {
         const answer = bridge.receive(raw)
         return typeof answer === 'boolean' ? answer : true
@@ -60,6 +74,6 @@ export function installShell(scope: unknown = globalThis): Shell | null {
     enumerable: false,
     writable: false,
   })
-  installed = { kind: 'desktop', bridge, platform, features: shellFeatures(scope) }
+  installed = shell
   return installed
 }

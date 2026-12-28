@@ -19,6 +19,7 @@ Output: memory/dream/<date>/collect.json and shards/shard-NN.json. Works with no
 """
 import argparse
 import datetime
+import hashlib
 import importlib.util
 import json
 import math
@@ -69,7 +70,8 @@ NOTE_CHARS = {"wiki": 6000, "daily-log": 5000}
 EXCERPT_CHARS = 420
 MAX_SHARD = 4
 LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
-STALE_OUTPUTS = ("verified.json", "dropped.json", "verify-summary.json", "judged.json", "run.json", "digest.txt")
+STALE_OUTPUTS = ("verified.json", "dropped.json", "verify-summary.json", "judged.json", "run.json", "digest.txt",
+                 "corrections.json", "corrections-verified.json", "corrections-dropped.json", "corrections-verify-summary.json")
 
 
 def _git_bin():
@@ -141,7 +143,7 @@ def parse_note(path):
     txt = C.read(path)
     slug = os.path.splitext(os.path.basename(path))[0]
     links = {os.path.basename(l.split("|")[0].split("#")[0].strip()).lower() for l in LINK_RE.findall(txt) if l.strip()}
-    return slug.lower(), {"slug": slug, "links": links}
+    return slug.lower(), {"slug": slug, "links": links, "path": C.rel(path), "title": title_desc(txt, path)[0]}
 
 
 def load_graph():
@@ -237,7 +239,74 @@ def recall_neighbours(queries, k=8, timeout=300):
     return d.get("batch") or {}, warns
 
 
-def gap_leads(run_root, date, nf, days=14):
+def correction_leads(gl, seen, nf, nodes):
+    """Hints only. The bridge saves note paths, never the owner's words. Recheck privacy before using them."""
+    hints = []
+
+    def add(note, stamp):
+        text = "Check for a correction"
+        if len(hints) >= 3 or nf.hits(note) or any(h["note"] == note for h in hints):
+            return
+        key = hashlib.sha256((note + "|" + text + "|" + stamp).encode()).hexdigest()[:12]
+        if key not in seen:
+            hints.append({"id": key, "kind": "wrong", "note": note, "what": text})
+            seen.add(key)
+
+    folder = os.path.join(gl.state_dir(), "reflex-sessions")
+    if os.path.isdir(folder) and not os.path.islink(folder):
+        for name in os.listdir(folder):
+            if not name.startswith("thread-") or not name.endswith(".json.review"):
+                continue
+            try:
+                path = os.path.join(folder, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                with os.fdopen(gl._open_regular(path, os.O_RDONLY | os.O_NONBLOCK), encoding="utf-8") as fh:
+                    row = json.loads(fh.read(4096))
+                if not 0 <= time.time() - row["ts"] / 1000 <= 3 * 86400:
+                    continue
+                for note in row["paths"][:3]:
+                    if isinstance(note, str) and gl.clean(note) == note and C.plain_note_path(note) and not C.NPV.is_private_file(os.path.join(C.ROOT, note)):
+                        add(note, str(row["ts"]))
+            except (ValueError, OSError, TypeError, KeyError):
+                continue
+
+    def allowed(path):
+        if C.is_personal_path(path) or os.path.islink(path):
+            return False
+        if os.path.isdir(path):
+            return not C.marked_folder(os.path.join(path, "entry"))
+        return os.path.isfile(path) and not C.marked_folder(path) and not C.NPV.is_private_file(path)
+
+    # Use the same dated entries as the compaction hook, even on a day with no compaction.
+    hook = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(gl.__file__))), "hooks", "compaction-guard.py")
+    if os.path.isfile(hook):
+        try:
+            spec = importlib.util.spec_from_file_location("compaction_guard", hook)
+            guard = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(guard)
+            if guard.C.ROOT == C.ROOT and not guard.C.killed(guard.KILL_NAME):
+                for line in guard.corrections(allowed):
+                    if len(hints) >= 3:
+                        break
+                    if not line.startswith("- ") or nf.hits(line) or re.search(r"(?i)\bpersonal\b", line):
+                        continue
+                    # Match titles and filenames here. Only a note path goes to recall or into a shard.
+                    words = " " + " ".join(re.findall(r"[^\W_]+", line.casefold())) + " "
+                    for node in nodes.values():
+                        names = (" ".join(re.findall(r"[^\W_]+", n.casefold())) for n in (node["slug"], node["title"]))
+                        if any(len(n) >= 3 and " " + n + " " in words for n in names):
+                            note = node["path"]
+                            if gl.clean(note) == note and C.plain_note_path(note):
+                                add(note, line)
+                            if len(hints) >= 3:
+                                break
+        except (Exception, SystemExit):
+            pass
+    return hints
+
+
+def gap_leads(run_root, date, nf, nodes, days=14):
     """Leads from scripts/gap_log.py: weak searches and notes an agent flagged as wrong or missing. A lead already handed to an
     earlier run (its id is in that run's gaps.json) is skipped. A lead says WHERE to look and is NEVER evidence: nothing in it
     may be quoted or written into a note. Only a run that FINISHED counts as having been handed its leads: its folder holds
@@ -257,6 +326,8 @@ def gap_leads(run_root, date, nf, days=14):
         # a lead that points at a confidential or archived note (the note a flag is about, the top hit of a weak search) is not handed on
         fl = [f for f in fl if not (f.get("note") and C.is_private_note(f["note"]))]
         se = [g for g in se if not (g.get("top") and C.is_private_note(g["top"]))]
+        if hasattr(gl, "state_dir"):
+            fl = correction_leads(gl, seen, nf, nodes) + fl
         return fl, se, ""
     except Exception as e:
         return [], [], "gap_leads: %s: %s" % (type(e).__name__, str(e)[:120])
@@ -342,11 +413,28 @@ def main(argv=None):
     if err:
         errors.append(err)
 
-    nb = {}
-    if not a.no_recall and notes:
+    gap_flags, gap_searches, gap_err = gap_leads(C.DREAM, date, nf, nodes)
+    if gap_err:
+        errors.append(gap_err)
+
+    # Use the existing batch. Even on a quiet night a lead can point to a pair of older notes.
+    queries = [f.get("note") or f.get("what") for f in gap_flags[:3]] + [g["query"] for g in gap_searches[:3]]
+    queries = [q.replace("/", " ").replace("-", " ")[:160].strip() for q in queries if q][:6]
+    nb, neighbours = {}, []
+    if not a.no_recall and (notes or queries):
         qmap = {n["path"]: (n["title"] + " " + n["description"])[:200].strip() for n in notes}
-        res, warns = recall_neighbours(sorted(set(q for q in qmap.values() if q)))
+        res, warns = recall_neighbours(sorted(set(q for q in list(qmap.values()) + queries if q)))
         errors += warns
+        for q in queries:
+            for hit in res.get(q, []):
+                path = hit.get("file", "")
+                if len(neighbours) >= 4 or hit.get("file_altered") or not C.plain_note_path(path):
+                    continue
+                excerpt = " ".join((hit.get("chunk") or hit.get("snippet") or "").split()[:50])[:EXCERPT_CHARS]
+                if excerpt and not nf.hits(path + " " + excerpt) and C.norm(excerpt) in C.norm(C.readable_text(path) or ""):
+                    item = {"path": path, "excerpt": excerpt}
+                    if item not in neighbours:
+                        neighbours.append(item)
         for pth, q in qmap.items():
             lst = []
             for h in res.get(q, []):
@@ -362,10 +450,6 @@ def main(argv=None):
             nb[pth] = lst
     elif a.no_recall:
         errors.append("recall skipped (--no-recall)")
-
-    gap_flags, gap_searches, gap_err = gap_leads(C.DREAM, date, nf)
-    if gap_err:
-        errors.append(gap_err)
 
     try:                          # notes past their own stale_after, listed before any model sees anything (no model here)
         stale = stale_check.stale_notes()
@@ -391,7 +475,7 @@ def main(argv=None):
     os.makedirs(os.path.join(run, "proposals"), exist_ok=True)
     size = max(1, min(a.shard_size, MAX_SHARD))
     shards = 0
-    for i in range(0, len(notes), size):
+    for i in range(0, len(notes) or (1 if gap_flags or gap_searches else 0), size):
         grp = notes[i:i + size]
         slugs = {n["slug"].lower() for n in grp}
         sh = {"date": date, "shard": shards + 1,
@@ -400,6 +484,7 @@ def main(argv=None):
               "candidate_links": [p for p in pairs if p["a"].lower() in slugs or p["b"].lower() in slugs][:15],
               "lint_hits": [l for l in lint if any(s in l.lower() for s in slugs)][:10]}
         if shards == 0 and (gap_flags or gap_searches):          # the leads go to the run once, in the first shard
+            sh["gap_neighbours"] = neighbours
             sh["gap_leads"] = {"instructions": "Leads say where to look, never what is true: they are NEVER evidence. Quote only notes.",
                                "flags": gap_flags, "searches": [{k: v for k, v in g.items() if k != "ids"} for g in gap_searches]}
         if shards == 0 and stale:

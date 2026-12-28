@@ -5,7 +5,7 @@ import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
-import { clockTime, formatDuration } from '../../lib/format.ts'
+import { clockTime, formatBytes, formatDuration } from '../../lib/format.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { copyReplyRich } from '../../lib/replyClipboard.ts'
@@ -61,7 +61,7 @@ async function chipsOf(m: MessageT): Promise<Chip[]> {
 }
 
 /** Delete and Edit for a message that did not go: Edit takes it back into the box (text and files), Delete drops it. */
-function FailedActions({ m }: { m: MessageT }) {
+function FailedActions({ m, removeOnly = false }: { m: MessageT; removeOnly?: boolean }) {
   const client = useTalosClient()
   // The quoted message, so a failed reply can be edited and still be a reply.
   const parent = useTalos((s) =>
@@ -106,7 +106,7 @@ function FailedActions({ m }: { m: MessageT }) {
     <span className="ml-auto flex flex-col items-end">
       <span className="flex justify-end gap-1">
         {/* A voice note has no words to take back: its recording is gone once it fails for good, so only Delete is honest. */}
-        {m.kind !== 'voice_note' && (
+        {!removeOnly && m.kind !== 'voice_note' && (
           <button
             type="button"
             data-testid="send-failed-edit"
@@ -126,7 +126,7 @@ function FailedActions({ m }: { m: MessageT }) {
           }}
           className="min-h-11 rounded-pill px-3 text-sm text-danger underline"
         >
-          Delete
+          {removeOnly ? 'Remove' : 'Delete'}
         </button>
       </span>
       {deleteFailed && (
@@ -144,7 +144,17 @@ function SendState({ m }: { m: MessageT }) {
   const client = useTalosClient()
   const failed = useConnectionMeta((s) => s.failed[m.id])
   const queued = useConnectionMeta((s) => s.queuedIds.includes(m.id))
+  const waiting = useTalos((s) => s.waitingFiles?.[m.id])
   const waitingForPin = useTalos((s) => s.deviceId !== null && !s.devicePinned)
+  if (waiting && !failed)
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        <span role="status" className="text-sm text-text-2">
+          {waitingForPin ? placeWords('Waiting for your Mac to confirm this device', host) : 'Waiting for a connection'}
+        </span>
+        <FailedActions m={m} removeOnly />
+      </div>
+    )
   if (failed === 'retry') {
     return (
       <div className="flex flex-wrap items-center justify-end">
@@ -156,7 +166,7 @@ function SendState({ m }: { m: MessageT }) {
         >
           Failed, tap to retry
         </button>
-        <FailedActions m={m} />
+        <FailedActions m={m} removeOnly={Boolean(waiting)} />
       </div>
     )
   }
@@ -166,7 +176,16 @@ function SendState({ m }: { m: MessageT }) {
         <p role="status" data-testid="send-failed" className="m-0 text-sm text-danger">
           {m.kind === 'voice_note' ? "Couldn't send this voice note." : "Couldn't send this message."}
         </p>
-        <FailedActions m={m} />
+        {waiting && ( // a limit or a full server passes, and the file is still on this device
+          <button
+            type="button"
+            onClick={() => 'retryMessage' in client && (client as SocketClient).retryMessage(m.id)}
+            className="block min-h-11 rounded-pill px-3 text-sm text-accent-text underline"
+          >
+            Try again
+          </button>
+        )}
+        <FailedActions m={m} removeOnly={Boolean(waiting)} />
       </div>
     )
   }
@@ -350,6 +369,7 @@ function MessageActions({
     const sel = window.getSelection?.()
     const row = rowRef.current
     if (!sel || sel.isCollapsed || !sel.anchorNode || !row?.contains(sel.anchorNode)) return ''
+    if (sel.anchorNode.parentElement?.closest('[data-ask-document]')) return ''
     return quoteOf(sel.toString())
   }
   useEffect(
@@ -407,7 +427,7 @@ function MessageActions({
             setQuote(readSelection())
           }}
           onContextMenu={(e) => {
-            if ((e.target as HTMLElement).closest('a, button, input, textarea')) return
+            if ((e.target as HTMLElement).closest('a, button, input, textarea, [data-ask-document]')) return
             // Text was already selected in this message: the browser's own menu (with its Copy of just the selection) is what
             // they want. Read at mouse-down, because Safari selects the word under a right-click by itself.
             const had = selectedBefore.current
@@ -418,7 +438,7 @@ function MessageActions({
           }}
           onPointerDown={(e) => {
             // A finger on Copy, Listen or a link is a press on that control, not the start of a long-press on the row.
-            if ((e.target as HTMLElement).closest('a, button, input, textarea')) return
+            if ((e.target as HTMLElement).closest('a, button, input, textarea, [data-ask-document]')) return
             if (e.pointerType !== 'touch') {
               const sel = window.getSelection()
               selectedBefore.current = Boolean(
@@ -622,7 +642,30 @@ function useOpenFile(threadId: string): ((path: string, line?: number) => void) 
   return navigate ? (path, line) => navigate(threadFilesPath(threadId, path, line)) : undefined
 }
 
+function WaitingFile({ file }: { file: File }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!file.type.startsWith('image/') || !URL.createObjectURL) return
+    const src = URL.createObjectURL(file)
+    setUrl(src)
+    return () => URL.revokeObjectURL(src)
+  }, [file])
+  return url ? (
+    <img
+      src={url}
+      alt={file.name}
+      className="max-h-56 max-w-full rounded-button object-contain"
+      onError={() => setUrl('')}
+    />
+  ) : (
+    <span className="break-words text-sm">
+      {file.name} · {formatBytes(file.size)}
+    </span>
+  )
+}
+
 function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT) => void }) {
+  const waiting = useTalos((s) => s.waitingFiles?.[m.id])
   const attachments = m.attachments ?? []
   const pictures = m.author === 'agent' && attachments.length > 1 && attachments.every((a) => a.kind === 'image')
   const openFile = useOpenFile(m.thread_id)
@@ -658,7 +701,11 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
               key={a.media_id}
               className={pictures ? 'flex w-28 max-w-full flex-col' : 'flex min-w-0 flex-col gap-2'}
             >
-              <AttachmentView att={a} message={m} onOpenImage={onOpenImage} />
+              {waiting?.[a.media_id] ? (
+                <WaitingFile file={waiting[a.media_id]} />
+              ) : (
+                <AttachmentView att={a} message={m} onOpenImage={onOpenImage} />
+              )}
             </NearView>
           ))}
         </div>

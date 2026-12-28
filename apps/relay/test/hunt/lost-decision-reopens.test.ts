@@ -1,6 +1,4 @@
-// Bug hunt h1-07: with BUFFER_DAYS under 7, a card's Approve tapped in the app can outlive the relay's queue while the card still
-// has days to live. The relay tells the owner "The card may need deciding again" but, unlike for the same tap on a
-// notification, left the card resolved, and the same sweep then deleted it: nothing was left to decide.
+// A queued decision can age out while its card still has time left.
 import {
   bindingFrom,
   type CardT,
@@ -33,12 +31,12 @@ type Action = 'primary' | 'kill' | 'revise'
 
 /** BUFFER_DAYS=2, a card that lives `days`, decided in the app while the Mac is away; the Mac stays away past the buffer. */
 async function lostDecision(days: number, action: Action = 'primary') {
-  const { r, k, app, card, clock } = await queuedDecision(days, action)
+  const { r, k, app, other, card, clock } = await queuedDecision(days, action)
   clock.set(clock.now() + 2 * DAY + HOUR)
   r.runtime.hub.sweep()
   const note = await app.expectFrame('message.stored', (f) => f.message.author === 'system')
   expect(note.message.text).toContain('The card may need deciding again.')
-  return { r, k, app, card }
+  return { r, k, app, other, card }
 }
 
 async function queuedDecision(days: number, action: Action) {
@@ -47,6 +45,7 @@ async function queuedDecision(days: number, action: Action) {
   const r = relay
   const k = kit(r)
   const app = await k.connectedApp({ visible: false })
+  const other = await k.connectedApp({ visible: false })
   const bridge = await k
     .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, verifyOwner: false, autoReply: false })
     .connect()
@@ -55,23 +54,21 @@ async function queuedDecision(days: number, action: Action) {
   await app.expectFrame('card.create', (f) => f.card.id === card.id)
   await bridge.close()
   await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'the Mac is away')
-  const sent = await app.resolveCard(
-    card,
-    action,
-    payloadHash(bindingFrom(card)),
-    action === 'revise' ? { note: 'Shorter, please' } : {},
-  )
+  const extra = action === 'revise' ? { note: 'Shorter, please' } : {}
+  const sent = await app.resolveCard(card, action, payloadHash(bindingFrom(card)), extra)
   await app.expectFrame('ack', (f) => f.ref === sent.id)
-  return { r, k, app, card, clock }
+  return { r, k, app, other, card, clock }
 }
 
 describe('a decision made in the app that the relay drops unsent', () => {
   it.each<Action>(['primary', 'kill', 'revise'])(
     'puts a card that still has time back after a lost %s, and every device can decide it',
     async (action) => {
-      const { r, k, app, card } = await lostDecision(7, action)
-      const back = await app.expectFrame('card.update', (f) => f.card_id === card.id)
-      expect(back.state).toBe('pending')
+      const { r, k, app, other, card } = await lostDecision(7, action)
+      for (const device of [app, other]) {
+        await device.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'pending')
+        expect(device.rec.of('card.update', 'in').map((f) => f.state)).toEqual(['resolved', 'pending'])
+      }
       const fresh = await k.connectedApp()
       const ready = fresh.rec.of('ready', 'in')[0] as unknown as { open_cards: Array<{ id: string }> }
       expect(ready.open_cards.map((c) => c.id)).toEqual([card.id])
@@ -88,9 +85,8 @@ describe('a decision made in the app that the relay drops unsent', () => {
     r.runtime.store.setCardState(card.id, { state: 'resolved', resolution })
     clock.set(clock.now() + 2 * DAY + HOUR)
     r.runtime.hub.sweep()
-    app.send({ type: 'ping', nonce: 'swept' })
-    await app.expectFrame('pong', (f) => f.nonce === 'swept')
-    expect(app.rec.of('card.update', 'in')).toEqual([])
+    await settled(app)
+    expect(app.rec.of('card.update', 'in').map((f) => f.state)).toEqual(['resolved'])
     expect(app.rec.of('message.stored', 'in')).toEqual([])
   })
 })

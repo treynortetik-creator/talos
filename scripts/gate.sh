@@ -393,7 +393,9 @@ fi
 # own tests' made-up repos). Outside the second count: no changed file decides it.
 CONTRACT=0
 if [ "$CHECKS_ONLY$LIGHT$DIRECT" = 000 ] && grep -qs '"test:contract"[[:space:]]*:' apps/bridge/package.json; then CONTRACT=1; fi
-NEED_BUN=0
+BRIDGE_LOCK=0
+if [ -f pnpm-lock.yaml ] || [ -f scripts/bridge.lock ]; then BRIDGE_LOCK=1; fi
+NEED_BUN="$BRIDGE_LOCK"
 { [ "$BUN_ALL" = 1 ] || [ "${#BUN[@]}" -gt 0 ] || [ "$CONTRACT" = 1 ]; } && NEED_BUN=1
 
 # The whole bridge suite on a small machine: about 5 minutes on the fast Macs, 30 or more on 2 cores. Say so, and the way out.
@@ -414,6 +416,7 @@ if [ "$PLAN" = 1 ]; then
   # one step per line; a suite's files follow it, one per line, indented by a tab
   if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
   [ "$DIRECT" = 0 ] || echo direct
+  [ "$BRIDGE_LOCK" = 0 ] || echo bridge-lock
   echo typecheck
   [ "$NYX" = 0 ] || echo nyx-typecheck
   printf '%s\n' lint notices personal retries timing
@@ -467,7 +470,7 @@ command -v pnpm >/dev/null 2>&1 || refuse "no pnpm on PATH: the gate cannot run"
 if [ -f node_modules/.modules.yaml ] && [ pnpm-lock.yaml -nt node_modules/.modules.yaml ] && ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml; then # newer, same content: only a rebase
   refuse "pnpm-lock.yaml is newer than node_modules: run pnpm install"
 fi
-[ "$NEED_BUN" = 0 ] || command -v bun >/dev/null 2>&1 || refuse "no bun on PATH: the bridge tests cannot run"
+[ "$NEED_BUN" = 0 ] || command -v bun >/dev/null 2>&1 || refuse "no bun on PATH: the bridge checks cannot run"
 # Bun and the SQLite under bun:sqlite, named at the top of every run: a test can pass on one and fail on another (on macOS
 # bun:sqlite is the system SQLite, older than the one other machines have). The repo's floor is Bun 1.4.4 (README, CI):
 # an older one refuses whenever the bridge tests run.
@@ -729,6 +732,7 @@ lines_check() {
 STAMP_BEFORE="" STAMP_SKIPPED="" # the state the steps start from, and what was skipped (checks_stamp)
 if [ "$IN_LOCK" = 0 ]; then
   STAMP_BEFORE="$(rec_state)" || STAMP_BEFORE=""
+  [ "$BRIDGE_LOCK" = 0 ] || step bridge-lock twrap bun --no-env-file "$GS/gate/bridge-lock.ts"
   step typecheck twrap pnpm -s typecheck
   # apps/nyx is its own npm package (own tsconfig), so `pnpm typecheck` never sees it; typecheck it when the change touches it (GATE-NYX-TC)
   [ "$NYX" = 0 ] || step "nyx typecheck" nyx_typecheck

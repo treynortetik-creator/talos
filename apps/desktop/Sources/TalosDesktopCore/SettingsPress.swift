@@ -12,7 +12,7 @@ import Foundation
 /// The limit: the page chooses what it marks. A server that was taken over can put a mark under something else the person presses.
 public struct SettingsPress: Sendable {
   private var event: Double?
-  private var press: (key: MacSettingKey, at: Double)?
+  private var press: (key: String, at: Double)?
 
   public init() {}
 
@@ -30,15 +30,22 @@ public struct SettingsPress: Sendable {
   public mutating func released(at now: Double) { if event != nil { event = now } }
 
   /// The script saw it land on the row of `key`. Without an event of a person that nothing has used yet, this is nothing.
-  public mutating func pressed(_ key: MacSettingKey) {
-    press = event.map { (key, $0) }
+  public mutating func pressed(_ key: MacSettingKey) { pressed(id: key.rawValue) }
+  /// The same for a button of the page that opens one of the app's own rows.
+  public mutating func pressed(_ row: MacSettingsNativeRow) { pressed(id: row.rawValue) }
+  private mutating func pressed(id: String) {
+    press = event.map { (id, $0) }
     event = nil
   }
 
   /// Spends the press: true when it was on the row of `key` and no more than `seconds` ago.
   public mutating func take(_ key: MacSettingKey, now: Double, within seconds: Double = PaneRun.clickSeconds) -> Bool {
+    take(id: key.rawValue, now: now, within: seconds)
+  }
+  public mutating func take(_ row: MacSettingsNativeRow, now: Double) -> Bool { take(id: row.rawValue, now: now, within: PaneRun.clickSeconds) }
+  private mutating func take(id: String, now: Double, within seconds: Double) -> Bool {
     defer { press = nil }
-    guard let press, press.key == key, now >= press.at else { return false }
+    guard let press, press.key == id, now >= press.at else { return false }
     return now - press.at <= seconds
   }
 }

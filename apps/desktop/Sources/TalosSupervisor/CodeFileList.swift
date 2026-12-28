@@ -8,7 +8,7 @@ enum CodeFileList {
   /// False: nothing was written (the update then keeps the old folder, as for any folder without a list).
   @discardableResult
   static func write(of tree: String, commit: String, into folder: String) -> Bool {
-    guard let lines = Self.lines(of: tree) else { return false }
+    guard let lines = Self.lines(of: tree, skipping: [".git"]) else { return false }
     do {
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try AtomicFile.write(Data((lines.joined(separator: "\n") + "\n").utf8), to: folder + "/" + commit, mode: 0o600)

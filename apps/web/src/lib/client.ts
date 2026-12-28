@@ -52,6 +52,8 @@ import type {
 /** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
 /** `onProgress` gets 0..1 as bytes go out; `signal` cancels the upload. Both optional. */
 export type UploadMeta = {
+  uploadId?: string
+  expectedHash?: string
   name: string
   durationMs?: number
   waveform?: string
@@ -98,8 +100,11 @@ export type CatchupSummary = {
   overnight?: { counts: Record<string, number> }
 }
 
+export type WaitingFiles = Record<string, File>
 /** Everything the UI renders from. Immutable: every change produces a new object (and new arrays where changed). */
 export type ClientState = {
+  /** Local previews by message and media id. Never part of the render cache. */
+  waitingFiles?: Record<string, WaitingFiles>
   connection: ConnectionState
   /** True once the device key has been pinned on the Mac; owner frames are held locally until then. */
   devicePinned: boolean
@@ -109,6 +114,8 @@ export type ClientState = {
   threads: ThreadT[]
   /** Messages per thread, oldest first. */
   messages: Record<string, MessageT[]>
+  /** Live only, keyed by thread and bound to the last delivered reply. */
+  nextMessages?: Record<string, { reply: string; text: string }>
   unread: Record<string, number>
   /** The relay's read mark per thread (`ready.read_upto`, then what this device marked). Absent from an older relay. */
   readUpto?: Record<string, number>
@@ -223,6 +230,7 @@ export type SendResult = { clientMsgId: string; state: 'sent' | 'queued' | 'held
 export type FrameMeta = { catchup?: boolean }
 
 export interface TalosClient {
+  attachmentStorage?: import('./storage.ts').Storage
   /** Signs in to an MCP server (protocol mcp-signin.ts): the two signed frames; the app calls them through features/mcp-signin only. */
   mcpSignIn?: {
     start(server: string): Promise<{ ok: boolean; why?: string; url?: string }>
@@ -239,6 +247,7 @@ export interface TalosClient {
     threadId: string
     text: string
     attachments?: AttachmentRefT[]
+    waitingFiles?: WaitingFiles
     /** Notes from Memory; the Mac checks each again before the agent may open it. */
     refs?: MessageRefT[]
     replyTo?: string

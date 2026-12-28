@@ -1,14 +1,10 @@
-// Org pages, phase 1 (docs/ORG-PAGES-SPEC.md, "Owner decisions" last): the routes. The bridge publishes a thread's HTML,
-// signed with its key; the store (core/pages-store.ts) keeps it versioned past the 7-day media buffer, under the relay-wide
-// caps (PAGES_MAX_MB, PAGES_MAX: 507 pages_full). The page is served to the owner's own logged-in devices only, under the
-// page policy every agent page runs in (PAGE_CSP: sandboxed, opaque origin, no network). A share (scope, who, until when) is
-// stored and ended by the sweeper, but no one else can open a page before viewer sign-in (phase 3). The agent never shares:
-// share, unshare, restore and delete are owner frames signed by the device key, fresh and single use, as bug reports are.
+// The bridge publishes. Only signed owner actions can share, restore or delete a page.
 import { createHash } from 'node:crypto'
 import {
   appCsp,
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
+  MediaId,
   PAGE_CSP,
   PAGE_LIMITS,
   PAGE_SANDBOX_ATTR,
@@ -30,8 +26,17 @@ import { getSession, requireCsrf, requireSession } from '../auth/contract.ts'
 import type { AppEnv } from '../services.ts'
 import { bodyTimeout, idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
 import { bridgeAuth } from './index.ts'
-import { type Deps, deletePage, pageInfo, pageRow, pagesBytes, publishPage, readVersion } from './pages-store.ts'
-import { findRuntime } from './runtime.ts'
+import { escapeHtml, listLinks, makeLink, pageCaps, sharedPage } from './page-links.ts'
+import {
+  type Deps,
+  deletePage,
+  pageInfo,
+  pageRow,
+  pagesBytes,
+  prunePageCopies,
+  publishPage,
+  readVersion,
+} from './pages-store.ts'
 import { burnNonce, signedTsFresh } from './signed-nonce.ts'
 
 const DAY_MS = 86_400_000
@@ -77,11 +82,7 @@ pageRoutes.post('/bridge/pages', ...publishBodyGuard, async (c) => {
     return c.json({ error: 'bad_html' }, 400)
   }
   const env = c.get('services').env
-  const out = publishPage(deps(c), parsed.data, html, {
-    maxBytes: env.PAGES_MAX_MB * 1024 * 1024,
-    maxPages: env.PAGES_MAX,
-    roomFor: (n) => findRuntime(c.get('services'))?.media.roomFor(n) ?? true,
-  })
+  const out = publishPage(deps(c), parsed.data, html, pageCaps(c.get('services')))
   if (out.kind === 'not_found') return notFound(c)
   if (out.kind === 'full') return c.json(PAGES_FULL, 507)
   if (out.kind === 'no_room') return c.json(RELAY_STORAGE_LOW, 507)
@@ -96,16 +97,24 @@ pageRoutes.post('/bridge/pages', ...publishBodyGuard, async (c) => {
   )
 })
 
+pageRoutes.get('/s/:token', (c) => sharedPage(c, deps(c)))
+pageRoutes.get('/s/*', (c) => sharedPage(c, deps(c)))
+pageRoutes.get('/api/page-links', requireSession, listLinks)
+
 pageRoutes.get('/api/pages', requireSession, (c) => {
   const s = c.get('services')
-  // ?thread=<id>: one thread's pages only (a thread's Pages pane); none = every page
+  // ?thread=<id>: one thread's pages only (a thread's Pages pane); none = every page. A shared attachment's copy is no page of its own.
   const thread = c.req.query('thread')
   if (thread !== undefined && !ThreadId.safeParse(thread).success) return c.json({ error: 'bad_request' }, 400)
   const ids = (
     thread === undefined
-      ? s.db.prepare('select page_id from core_pages order by updated_at desc, page_id desc').all()
+      ? s.db
+          .prepare('select page_id from core_pages where source_media is null order by updated_at desc, page_id desc')
+          .all()
       : s.db
-          .prepare('select page_id from core_pages where thread_id = ? order by updated_at desc, page_id desc')
+          .prepare(
+            'select page_id from core_pages where thread_id = ? and source_media is null order by updated_at desc, page_id desc',
+          )
           .all(thread)
   ) as { page_id: string }[]
   return c.json({
@@ -159,7 +168,8 @@ async function ownerAction(c: Context<AppEnv>, want: ActionType): Promise<PageOw
     return c.json({ error: 'bad_signature' }, 401)
   const now = services.clock.now()
   if (!signedTsFresh(a.ts, now)) return c.json({ error: 'stale' }, 400)
-  if (!pageRow(services.db, a.page_id)) return notFound(c)
+  const media = a.type === 'page.share' && a.scope === 'link' && MediaId.safeParse(a.page_id).success
+  if (!media && !pageRow(services.db, a.page_id)) return notFound(c)
   if (!burnNonce(services.db, `page:${a.device_id}:${a.nonce}`, now)) return c.json({ error: 'replay' }, 409)
   return a
 }
@@ -184,6 +194,7 @@ pageRoutes.post('/api/pages/:id/share', ...actionGuard, async (c) => {
         ? null
         : Date.parse(a.expires_at)
   if (expires !== null && expires <= now) return c.json({ error: 'bad_request' }, 400)
+  if (a.scope === 'link') return makeLink(c, deps(c), a, now, expires)
   s.db
     .prepare(
       'insert into core_page_shares (page_id, scope, emails, shared_at, expires_at) values (?, ?, ?, ?, ?) on conflict (page_id) do update set scope = excluded.scope, emails = excluded.emails, shared_at = excluded.shared_at, expires_at = excluded.expires_at',
@@ -196,8 +207,12 @@ pageRoutes.post('/api/pages/:id/unshare', ...actionGuard, async (c) => {
   const a = await ownerAction(c, 'page.unshare')
   if (a instanceof Response) return a
   const s = c.get('services')
-  s.db.prepare('delete from core_page_shares where page_id = ?').run(a.page_id)
-  return c.json(pageInfo(s.db, a.page_id))
+  if (a.type === 'page.unshare' && a.scope === 'link')
+    s.db.prepare('delete from core_page_links where page_id = ?').run(a.page_id)
+  else s.db.prepare('delete from core_page_shares where page_id = ?').run(a.page_id)
+  const info = pageInfo(s.db, a.page_id)
+  prunePageCopies(s.db, s.env.DATA_DIR)
+  return c.json(info)
 })
 
 pageRoutes.post('/api/pages/:id/current', ...actionGuard, async (c) => {
@@ -219,9 +234,6 @@ pageRoutes.delete('/api/pages/:id', ...actionGuard, async (c) => {
   deletePage(deps(c), a.page_id)
   return c.body(null, 204)
 })
-
-const escapeHtml = (t: string) =>
-  t.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string)
 
 // The page's link: a small trusted page under the app's own policy that frames the page. Its `frame-src 'self'` is what
 // stops the page from navigating itself to another site (PAGE_CSP cannot); it holds no script and no owner data. Phase 1:

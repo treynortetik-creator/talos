@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """dream/apply.py: step 4. NO LLM. The only code in the dream cycle that writes into wiki/.
 
-Applies ONLY type=link proposals the judge accepted (max 15 a night) into the from-note's `## Related`
+Applies type=link proposals the judge accepted (max 15 a night) into the from-note's `## Related`
 (`- [[to]] - context (dream <date>)`), de-duplicated, ABOVE any <!-- TIMELINE:APPEND-ONLY --> separator. Links
-only: no prose edits, no frontmatter edits. Ledger: <run>/applied.json, plus preimage/ copies for a byte-exact undo.
+and optional checked corrections only, no frontmatter edits. Ledger: <run>/applied.json, plus preimage/ copies for a byte-exact undo.
 Every other accepted item (and links over the cap) is appended to memory/dream/QUEUE.md with its quotes, file:line
 and a proposed action. If the file memory/dream/QUEUE-ONLY exists, links are queued too and nothing is applied.
 One row is added to wiki/_changelog.md when links were applied.
@@ -169,7 +169,7 @@ def _one(c, run, date, dry, cap, flag_on, earlier, nf, applied, queued, skipped,
         why = "no seal key (the state folder is not writable)"
     if why:
         queued.append(corr_queue_entry(c, date, why))
-        skipped.append({"id": c["id"], "reason": why})
+        skipped.append({"id": c["id"], "reason": why, "queued": True})
         return
     c2, bad = VC.verify_one(c, nf, earlier)             # once more, right before the edit (an earlier edit tonight may matter)
     text = C.read_exact(os.path.join(C.ROOT, c2["target_path"])) if c2 else None
@@ -207,7 +207,25 @@ def _one(c, run, date, dry, cap, flag_on, earlier, nf, applied, queued, skipped,
     C.history_add("applied", entry["file"], entry["old"])
 
 
-def process_corrections(run, date, dry=False, cap=None, flag_path=None, on_entry=None):
+def matches_finding(c, accepted):
+    """The automatic proposal must use the two quotes the script verified and the judge accepted."""
+    if not isinstance(c, dict) or not isinstance(c.get("id"), str):
+        return False
+    v = accepted.get(c["id"])
+    if not v or v["type"] != "stale-fact" or not v.get("quote_to"):
+        return False
+    if any(c.get(key) != v.get(field) for key, field in (("target_path", "file_from"), ("old", "quote_from"),
+                                                         ("evidence_path", "file_to"), ("evidence_quote", "quote_to"))):
+        return False
+    date, new = c.get("evidence_date"), c.get("new")
+    if not isinstance(date, str) or not isinstance(new, str) or not new.startswith(c["old"]):
+        return False
+    added = new[len(c["old"]):]
+    return (date in added and len(added) <= 200 and len(added.splitlines()) == 1
+            and (date in v["quote_to"] or date in os.path.basename(v["file_to"])))
+
+
+def process_corrections(run, date, dry=False, cap=None, flag_path=None, on_entry=None, accepted=None):
     """Prose corrections (<run>/corrections-verified.json when verify_corrections.py ran, else <run>/corrections.json). Every one is
     checked again NOW against the notes as they are (verify_corrections.verify_all), whatever file it came from. A correction is applied
     only when ALL hold: the switch file exists (default: it does not), its confidence is high, it passes the check, and fewer than `cap`
@@ -219,8 +237,10 @@ def process_corrections(run, date, dry=False, cap=None, flag_path=None, on_entry
     items = C.jload(vf, None) if os.path.isfile(vf) else VC.load_items(run)
     if not isinstance(items, list) or not items:
         return [], [], []
+    if accepted is not None:
+        items = [c for c in items if matches_finding(c, accepted)][:3]
     cap = C.dream_config()["corrections"]["cap"] if cap is None else cap
-    flag_on = os.path.isfile(flag_path or C.corrections_flag())
+    flag_on = not os.path.exists(C.QUEUE_ONLY) and os.path.isfile(flag_path or C.corrections_flag())
     earlier = C.earlier_corrections(run)
     ok, dropped = VC.verify_all(items, earlier)
     skipped = [{"id": d["id"], "reason": d["drop_reason"]} for d in dropped]
@@ -367,12 +387,18 @@ def _main(argv, lock):
     cap = C.dream_config()["corrections"]["cap"] if a.max_corrections is None else a.max_corrections
     cap = max(0, cap - len(prior_corr))         # the cap is for the night, not for one run: a --force rerun gets what is left
     try:
-        ca, corr_new, corr_skipped = process_corrections(run, date, a.dry_run, cap, on_entry=None if a.dry_run else on_corr)
+        accepted = None if a.unsealed else {v["id"]: v for v, _, _ in queued}
+        ca, corr_new, corr_skipped = process_corrections(run, date, a.dry_run, cap, on_entry=None if a.dry_run else on_corr,
+                                                        accepted=accepted)
     except Exception as e:          # a fault in the corrections step never stops the links or the queue, and never loses an undo record
         ca = list(corr_cur)         # what was already written stays in the ledger and gets its changelog row
         corr_err = "%s: %s" % (type(e).__name__, str(e)[:160])
         corr_skipped = [{"id": "-", "reason": "corrections step failed: %s" % type(e).__name__}]
     corr_cur[:] = ca
+    # Keep one item per finding even when corrections are in queue-only mode.
+    fixed = {str(e["id"]) for e in ca}
+    fixed.update(str(e["id"]) for e in corr_skipped if e.get("queued"))
+    queued = [(v, j, why) for v, j, why in queued if v["id"] not in fixed]
     ctxt = ("; corrections: %s %d, queued %d, skipped %d" % ("would apply" if a.dry_run else "applied", len(ca), len(corr_new), len(corr_skipped))
             if (ca or corr_new or corr_skipped) else "")
     if corr_err:

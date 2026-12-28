@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Builds the prebuilt Talos.app that a second Mac installs instead of building: Developer ID signed with the hardened runtime and a
 # secure timestamp, notarized by Apple, the ticket stapled, zipped, with a .sha256 file and a small manifest beside the zip.
-# The same stapled app also goes into a disk image (make-dmg.sh), signed, notarized and stapled too: a new user opens that and
-# double-clicks Talos. Updates and install.sh keep using the zip.
+# Two disk images from one build, each signed, notarized and stapled. Updates and install.sh keep using the universal zip.
 #   release-app.sh [--out DIR] [--arch universal|arm64] [--no-notarize]
-#     --out          where the zip, the disk image, their .sha256 files and the manifest go (default: apps/desktop/.build/release)
-#     --arch         universal (default: arm64 + x86_64, one binary) or arm64 (Apple Silicon only; an Intel Mac refuses to open it)
+#     --out          where the zip, the disk images, their .sha256 files and the manifest go (default: apps/desktop/.build/release)
+#     --arch         universal (default: both images and one universal zip) or arm64 (only the smaller image, no update files)
 #     --no-notarize  a local trial: signed and hardened, but not sent to Apple. The files are named ...-UNNOTARIZED and the
 #                    manifest says "notarized": false; install.sh --from-release refuses it (Gatekeeper does not accept it).
 # Env (read here, never printed):
@@ -19,7 +18,7 @@
 #                          its key id and the issuer id. Required unless --no-notarize. Only the path is passed on; the key's
 #                          contents are never read or printed here.
 # Exit codes: 0 done; 1 a step failed (it says which); 64 bad arguments; 65 something it needs is missing (identity, key, tool).
-# The build itself is build-app.sh (--release --no-checkout-stamp --hardened, --universal for universal): the same checks, the
+# The build itself is build-app.sh (--release --no-checkout-stamp --hardened, --universal --also-arm64): the same checks, the
 # same sealed hooks, and the app's own --selftest, run on the hardened build.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -83,95 +82,42 @@ if [ -n "$PUB_COMMIT" ]; then
   GIT_TERMINAL_PROMPT=0 git -c protocol.allow=never -c protocol.https.allow=always clone --quiet "$PUB_URL" "$SRC_TMP/pub" </dev/null \
     || { rm -rf "$SRC_TMP"; die "could not clone $PUB_URL to make the source tarball" 65; }
   git -C "$SRC_TMP/pub" cat-file -e "$PUB_COMMIT^{commit}" || { rm -rf "$SRC_TMP"; die "the public repository has no commit $PUB_COMMIT" 65; }
-  git -C "$SRC_TMP/pub" archive --format=tar --prefix="talos-$PKG_VERSION/" "$PUB_COMMIT" | gzip -n -9 > "$SRC_TAR" \
+  # Leave out the Mac build, original art and tests. Keep workspace manifests and the web build inputs for refresh-local.sh.
+  # CloneProvisioner puts these folders back from the pinned commit on a Mac with git.
+  git -C "$SRC_TMP/pub" show "$PUB_COMMIT:apps/desktop/scripts/source-omit.txt" > "$SRC_TMP/omit" \
+    || { rm -rf "$SRC_TMP"; die "missing source folder list" 65; }
+  SKIP=()
+  while IFS= read -r folder || [ -n "$folder" ]; do
+    [[ "$folder" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]] && [ "$(git -C "$SRC_TMP/pub" cat-file -t "$PUB_COMMIT:$folder")" = tree ] \
+      || { rm -rf "$SRC_TMP"; die "invalid source folder: $folder" 65; }
+    SKIP+=(":(top,exclude)$folder")
+  done < "$SRC_TMP/omit"
+  git -C "$SRC_TMP/pub" archive --format=tar --prefix="talos-$PKG_VERSION/" "$PUB_COMMIT" -- . "${SKIP[@]}" | gzip -n -9 > "$SRC_TAR" \
     || { rm -rf "$SRC_TMP"; die "git archive failed" 65; }
   rm -rf "$SRC_TMP"
   SRC_SHA="$(shasum -a 256 "$SRC_TAR" | awk '{print $1}')"
   printf '%s  %s\n' "$SRC_SHA" "$(basename "$SRC_TAR")" > "$SRC_TAR.sha256"
   say "source tarball $(basename "$SRC_TAR"): sha256 $SRC_SHA"
 fi
-WORK="$OUT/work"
-rm -rf "$WORK"
-mkdir -p "$WORK"
-BUILD_ARGS=(--release --out "$WORK" --no-checkout-stamp --hardened --bundle-tools)
-[ "$ARCH" = universal ] && BUILD_ARGS+=(--universal)
-say "building ($ARCH, hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
+BUILD_DIR="$OUT/work"
+rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR"
+BUILD_ARGS=(--release --out "$BUILD_DIR" --no-checkout-stamp --hardened --bundle-tools --universal --also-arm64)
+say "building both apps (hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
 TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
-APP="$WORK/Talos.app"
-[ -d "$APP" ] || die "build-app.sh finished but $APP is not there"
 
-# No path of the builder's Mac inside any Mach-O (all slices): refuse before anything goes to Apple.
-bash "$HERE/scripts/path-leak-check.sh" "$APP" "$REPO" || die "the build carries paths of this Mac (see the line above); nothing was sent to Apple" 1
+# install.sh compares these requirements on update and rollback. Both copies must also carry the same version and source.
+designated() { codesign -d -r- "$1" 2>&1 | grep designated; }
+UNIVERSAL="$BUILD_DIR/Talos.app"
+THIN="$BUILD_DIR/arm64/Talos.app"
+cmp -s "$UNIVERSAL/Contents/Info.plist" "$THIN/Contents/Info.plist" || die "the apps have different Info.plist files"
+DR="$(designated "$UNIVERSAL")" || die "could not read the universal app's designated requirement"
+[ "$DR" = "$(designated "$THIN")" ] || die "the apps have different signing requirements"
 
-# The signature, read back: strict and deep, the hardened runtime flag, a secure timestamp, a team, no clone path inside.
-codesign --verify --strict --deep --verbose=1 "$APP" || die "codesign --verify --strict --deep failed on the build"
-INFO="$(codesign -dv --verbose=4 "$APP" 2>&1)"
-printf '%s\n' "$INFO" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the build is not signed with the hardened runtime"
-printf '%s\n' "$INFO" | grep -q '^Timestamp=' || die "the signature has no secure timestamp (codesign --timestamp needs Apple's timestamp server)"
-TEAM="$(printf '%s\n' "$INFO" | sed -n 's/^TeamIdentifier=//p')"
-case "$TEAM" in ''|"not set") die "the signature carries no team id (a self-signed identity cannot make a release)" ;; esac
-# The release entitlements are in the signature (without them the hardened runtime refuses Apple Events, the microphone, the camera,
-# Contacts and Photos with no prompt).
-ENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
-for k in $(sed -n 's/.*<key>\(com\.apple\.security\.[a-z.-]*\)<\/key>.*/\1/p' "$HERE/Resources/entitlements-release.plist"); do
-  case "$ENTS" in *"<key>$k</key><true/>"*) ;; *) die "the signature does not carry the entitlement $k" ;; esac
+# Check both trees before submitting either one.
+for APP in "$UNIVERSAL" "$THIN"; do
+  bash "$HERE/scripts/path-leak-check.sh" "$APP" "$REPO" || die "the build carries paths of this Mac (see the line above); nothing was sent to Apple" 1
 done
-/usr/libexec/PlistBuddy -c 'Print :TalosCheckout' "$APP/Contents/Info.plist" >/dev/null 2>&1 \
-  && die "the build carries TalosCheckout (a path on this Mac); a prebuilt app must not"
-GOT_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Talos")"
-if [ "$ARCH" = universal ]; then
-  case " $GOT_ARCHS " in *" arm64 "*) ;; *) die "the universal build has no arm64 slice ($GOT_ARCHS)" ;; esac
-  case " $GOT_ARCHS " in *" x86_64 "*) ;; *) die "the universal build has no x86_64 slice ($GOT_ARCHS)" ;; esac
-fi
-
-# The bundled tools: each signed with this identity's team under the hardened runtime (notarization refuses unsigned nested code),
-# bun with its engine's entitlements and tmux without any, a licence text for each, and no library outside the system in tmux.
-[ -z "$PUB_COMMIT" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceCommit' "$APP/Contents/Info.plist" 2>/dev/null)" = "$PUB_COMMIT" ] || die "the build does not carry the public commit it was asked to pin (TalosSourceCommit)"
-[ -z "$SRC_SHA" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceSHA256' "$APP/Contents/Info.plist" 2>/dev/null)" = "$SRC_SHA" ] || die "the build does not carry the source tarball's sha256 (TalosSourceSHA256)"
-[ -s "$APP/Contents/Resources/claude-install.sh" ] || die "the build has no bundled Claude Code installer"
-[ -s "$APP/Contents/Resources/licenses/python.txt" ] || die "the build has no licence text for the bundled python"
-bash "$HERE/scripts/python-signature-check.sh" "$APP" --timestamped || die "the bundled python is not signed as notarization needs (see above)"
-for tool in bun tmux; do
-  T="$APP/Contents/Helpers/$tool"
-  [ -x "$T" ] || die "the build has no bundled $tool"
-  codesign --verify --strict "$T" || die "the bundled $tool does not verify"
-  TI="$(codesign -dv --verbose=4 "$T" 2>&1)"
-  printf '%s\n' "$TI" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the bundled $tool is not signed with the hardened runtime"
-  [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the bundled $tool is signed by another team than the app"
-  [ -s "$APP/Contents/Resources/licenses/$tool.txt" ] || die "the build has no licence text for the bundled $tool"
-done
-# The server's two database modules: codesign does not count programs in Resources as nested code, so each is asked by itself, as above.
-for arch in arm64 x64; do
-  T="$APP/Contents/Resources/server/node_modules/better-sqlite3/prebuilds/darwin-$arch.node"
-  [ -s "$T" ] || die "the build has no database module for $arch"
-  codesign --verify --strict "$T" || die "the database module for $arch does not verify"
-  TI="$(codesign -dv --verbose=4 "$T" 2>&1)"
-  printf '%s\n' "$TI" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the database module for $arch is not signed with the hardened runtime"
-  [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the database module for $arch is signed by another team than the app"
-done
-codesign -d --entitlements - --xml "$APP/Contents/Helpers/bun" 2>/dev/null | grep -q 'cs.allow-jit' || die "the bundled bun lacks its JIT entitlement (it would crash under the hardened runtime)"
-# The signed bun must really start, and load the server's database module: a new Mac runs its whole setup with it.
-(cd "$APP/Contents/Resources" && env -i PATH=/usr/bin:/bin "$APP/Contents/Helpers/bun" --no-env-file --no-install -e '
-  const fs = require("node:fs"), db = "./server/node_modules/better-sqlite3"
-  if (fs.existsSync(db)) { const D = require(fs.realpathSync(db)); new D(":memory:").prepare("select 1").get() }') \
-  || die "the bundled bun does not start, or cannot load the server's database module"
-/usr/bin/otool -L "$APP/Contents/Helpers/tmux" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)' && die "the bundled tmux depends on a library outside the system"
-# The signed tmux must really start (#1435: a build that printed its version still crashed on every start). Each slice this Mac can run is
-# asked on a private socket; a crash or a non-zero exit stops the release. An x86_64 slice with no Rosetta here cannot be asked: it says so.
-for slice in $(lipo -archs "$APP/Contents/Helpers/tmux"); do
-  if [ "$slice" != "$(uname -m)" ] && ! /usr/bin/arch "-$slice" /usr/bin/true >/dev/null 2>&1; then
-    echo "release-app: NOT PROBED: the $slice slice of the bundled tmux cannot run on this Mac" >&2; continue
-  fi
-  bash "$HERE/scripts/tmux-probe.sh" "$APP/Contents/Helpers/tmux" --arch "$slice" || die "the bundled tmux ($slice) crashes or fails when it starts"
-done
-
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
-GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
-BASE="Talos-$VERSION-$ARCH"
-[ "$NOTARIZE" = 1 ] || BASE="$BASE-UNNOTARIZED"
-ZIP="$OUT/$BASE.zip"
-DMG="$OUT/$BASE.dmg"
 
 notarize() {  # notarize <file> <what it is>: sends it to Apple and waits; anything but Accepted stops the release
   local RESULT STATUS SUB_ID
@@ -193,52 +139,142 @@ notarize() {  # notarize <file> <what it is>: sends it to Apple and waits; anyth
   say "notarized the $2 (submission $SUB_ID)"
 }
 
-STAPLED=false
-if [ "$NOTARIZE" = 1 ]; then
-  SUBMIT="$WORK/submit.zip"
-  ditto -c -k --keepParent "$APP" "$SUBMIT"
-  notarize "$SUBMIT" build
-  xcrun stapler staple "$APP" || die "stapler could not staple the ticket to the app"
-  xcrun stapler validate "$APP" || die "the stapled ticket does not validate"
-  STAPLED=true
-  # What a Mac that downloads it will ask: Gatekeeper must accept it as notarized Developer ID.
-  ASSESS="$(spctl --assess --type execute --verbose=2 "$APP" 2>&1)" || die "Gatekeeper refuses the notarized build: $ASSESS"
-  case "$ASSESS" in *"source=Notarized Developer ID"*) ;; *) die "Gatekeeper accepted the build but not as notarized Developer ID: $ASSESS" ;; esac
-  codesign --verify --strict --deep "$APP" || die "the app no longer verifies after stapling"
-fi
+# Finish the smaller image first so the one build manifest records both final hashes.
+ARCHES=(arm64)
+[ "$ARCH" != universal ] || ARCHES+=(universal)
+for ARCH in "${ARCHES[@]}"; do
+  WORK="$BUILD_DIR"
+  [ "$ARCH" != arm64 ] || WORK="$BUILD_DIR/arm64"
+  APP="$WORK/Talos.app"
+  say "checking the $ARCH app"
+  # The signature, read back: strict and deep, the hardened runtime flag, a secure timestamp, a team, no clone path inside.
+  codesign --verify --strict --deep --verbose=1 "$APP" || die "codesign --verify --strict --deep failed on the build"
+  INFO="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+  printf '%s\n' "$INFO" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the build is not signed with the hardened runtime"
+  printf '%s\n' "$INFO" | grep -q '^Timestamp=' || die "the signature has no secure timestamp (codesign --timestamp needs Apple's timestamp server)"
+  TEAM="$(printf '%s\n' "$INFO" | sed -n 's/^TeamIdentifier=//p')"
+  case "$TEAM" in ''|"not set") die "the signature carries no team id (a self-signed identity cannot make a release)" ;; esac
+  # The release entitlements are in the signature (without them the hardened runtime refuses Apple Events, the microphone, the camera,
+  # Contacts and Photos with no prompt).
+  ENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
+  for k in $(sed -n 's/.*<key>\(com\.apple\.security\.[a-z.-]*\)<\/key>.*/\1/p' "$HERE/Resources/entitlements-release.plist"); do
+    case "$ENTS" in *"<key>$k</key><true/>"*) ;; *) die "the signature does not carry the entitlement $k" ;; esac
+  done
+  /usr/libexec/PlistBuddy -c 'Print :TalosCheckout' "$APP/Contents/Info.plist" >/dev/null 2>&1 \
+    && die "the build carries TalosCheckout (a path on this Mac); a prebuilt app must not"
+  GOT_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Talos")"
+  if [ "$ARCH" = universal ]; then
+    case " $GOT_ARCHS " in *" arm64 "*) ;; *) die "the universal build has no arm64 slice ($GOT_ARCHS)" ;; esac
+    case " $GOT_ARCHS " in *" x86_64 "*) ;; *) die "the universal build has no x86_64 slice ($GOT_ARCHS)" ;; esac
+  else
+    [ "$GOT_ARCHS" = arm64 ] || die "expected only arm64 in the smaller build ($GOT_ARCHS)"
+  fi
 
-rm -f "$ZIP" "$ZIP.sha256" "$DMG" "$DMG.sha256" "$OUT/$BASE.manifest.json"
-ditto -c -k --keepParent "$APP" "$ZIP"
-SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
-printf '%s  %s\n' "$SHA" "$(basename "$ZIP")" > "$ZIP.sha256"
+  # The bundled tools: each signed with this identity's team under the hardened runtime (notarization refuses unsigned nested code),
+  # bun with its engine's entitlements and tmux without any, a licence text for each, and no library outside the system in tmux.
+  [ -z "$PUB_COMMIT" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceCommit' "$APP/Contents/Info.plist" 2>/dev/null)" = "$PUB_COMMIT" ] || die "the build does not carry the public commit it was asked to pin (TalosSourceCommit)"
+  [ -z "$SRC_SHA" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceSHA256' "$APP/Contents/Info.plist" 2>/dev/null)" = "$SRC_SHA" ] || die "the build does not carry the source tarball's sha256 (TalosSourceSHA256)"
+  [ -s "$APP/Contents/Resources/claude-install.sh" ] || die "the build has no bundled Claude Code installer"
+  [ -s "$APP/Contents/Resources/licenses/python.txt" ] || die "the build has no licence text for the bundled python"
+  bash "$HERE/scripts/python-signature-check.sh" "$APP" --timestamped || die "the bundled python is not signed as notarization needs (see above)"
+  for tool in bun tmux; do
+    T="$APP/Contents/Helpers/$tool"
+    [ -x "$T" ] || die "the build has no bundled $tool"
+    codesign --verify --strict "$T" || die "the bundled $tool does not verify"
+    TI="$(codesign -dv --verbose=4 "$T" 2>&1)"
+    printf '%s\n' "$TI" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the bundled $tool is not signed with the hardened runtime"
+    [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the bundled $tool is signed by another team than the app"
+    [ -s "$APP/Contents/Resources/licenses/$tool.txt" ] || die "the build has no licence text for the bundled $tool"
+  done
+  # The server's database modules: codesign does not count programs in Resources as nested code, so each is asked by itself, as above.
+  for arch in arm64 x64; do
+    T="$APP/Contents/Resources/server/node_modules/better-sqlite3/prebuilds/darwin-$arch.node"
+    if [ "$arch" = x64 ] && [ "$ARCH" != universal ]; then [ ! -e "$T" ] || die "the smaller build has the database module for Intel"; continue; fi
+    [ -s "$T" ] || die "the build has no database module for $arch"
+    codesign --verify --strict "$T" || die "the database module for $arch does not verify"
+    TI="$(codesign -dv --verbose=4 "$T" 2>&1)"
+    printf '%s\n' "$TI" | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' || die "the database module for $arch is not signed with the hardened runtime"
+    [ "$(printf '%s\n' "$TI" | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ] || die "the database module for $arch is signed by another team than the app"
+  done
+  codesign -d --entitlements - --xml "$APP/Contents/Helpers/bun" 2>/dev/null | grep -q 'cs.allow-jit' || die "the bundled bun lacks its JIT entitlement (it would crash under the hardened runtime)"
+  # The signed bun must really start, and load the server's database module: a new Mac runs its whole setup with it.
+  (cd "$APP/Contents/Resources" && env -i PATH=/usr/bin:/bin "$APP/Contents/Helpers/bun" --no-env-file --no-install -e '
+    const fs = require("node:fs"), db = "./server/node_modules/better-sqlite3"
+    if (fs.existsSync(db)) { const D = require(fs.realpathSync(db)); new D(":memory:").prepare("select 1").get() }') \
+    || die "the bundled bun does not start, or cannot load the server's database module"
+  /usr/bin/otool -L "$APP/Contents/Helpers/tmux" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)' && die "the bundled tmux depends on a library outside the system"
+  # The signed tmux must really start (#1435: a build that printed its version still crashed on every start). Each slice this Mac can run is
+  # asked on a private socket; a crash or a non-zero exit stops the release. An x86_64 slice with no Rosetta here cannot be asked: it says so.
+  for slice in $(lipo -archs "$APP/Contents/Helpers/tmux"); do
+    if [ "$slice" != "$(uname -m)" ] && ! /usr/bin/arch "-$slice" /usr/bin/true >/dev/null 2>&1; then
+      echo "release-app: NOT PROBED: the $slice slice of the bundled tmux cannot run on this Mac" >&2; continue
+    fi
+    bash "$HERE/scripts/tmux-probe.sh" "$APP/Contents/Helpers/tmux" --arch "$slice" || die "the bundled tmux ($slice) crashes or fails when it starts"
+  done
 
-# The disk image, around the same stapled app. (release-cut.sh takes what is printed after this line as the reason when it fails.)
-say "making the disk image"
-bash "$HERE/scripts/make-dmg.sh" "$APP" "$DMG" "$ID" || die "could not make the disk image (see the line above)"
-if [ "$NOTARIZE" = 1 ]; then
-  notarize "$DMG" disk-image
-  xcrun stapler staple "$DMG" || die "stapler could not staple the ticket to the disk image"
-  xcrun stapler validate "$DMG" || die "the disk image's stapled ticket does not validate"
-  ASSESS="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1)" || die "Gatekeeper refuses the disk image: $ASSESS"
-  case "$ASSESS" in *"source=Notarized Developer ID"*) ;; *) die "Gatekeeper accepted the disk image but not as notarized Developer ID: $ASSESS" ;; esac
-fi
-DMGSHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
-printf '%s  %s\n' "$DMGSHA" "$(basename "$DMG")" > "$DMG.sha256"
+  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+  BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
+  GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+  BASE="Talos-$VERSION-$ARCH"
+  [ "$NOTARIZE" = 1 ] || BASE="$BASE-UNNOTARIZED"
+  DMG="$OUT/$BASE.dmg"
+
+  STAPLED=false
+  if [ "$NOTARIZE" = 1 ]; then
+    SUBMIT="$WORK/submit.zip"
+    ditto -c -k --keepParent "$APP" "$SUBMIT"
+    notarize "$SUBMIT" build
+    xcrun stapler staple "$APP" || die "stapler could not staple the ticket to the app"
+    xcrun stapler validate "$APP" || die "the stapled ticket does not validate"
+    STAPLED=true
+    # What a Mac that downloads it will ask: Gatekeeper must accept it as notarized Developer ID.
+    ASSESS="$(spctl --assess --type execute --verbose=2 "$APP" 2>&1)" || die "Gatekeeper refuses the notarized build: $ASSESS"
+    case "$ASSESS" in *"source=Notarized Developer ID"*) ;; *) die "Gatekeeper accepted the build but not as notarized Developer ID: $ASSESS" ;; esac
+    codesign --verify --strict --deep "$APP" || die "the app no longer verifies after stapling"
+  fi
+
+  rm -f "$DMG" "$DMG.sha256"
+  if [ "$ARCH" = universal ]; then
+    ZIP="$OUT/$BASE.zip"
+    rm -f "$ZIP" "$ZIP.sha256" "$OUT/$BASE.manifest.json"
+    ditto -c -k --zlibCompressionLevel 9 --keepParent "$APP" "$ZIP"
+    SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
+    printf '%s  %s\n' "$SHA" "$(basename "$ZIP")" > "$ZIP.sha256"
+  fi
+  # The disk image, around the same stapled app. (release-cut.sh takes what is printed after this line as the reason when it fails.)
+  say "making the disk image"
+  bash "$HERE/scripts/make-dmg.sh" "$APP" "$DMG" "$ID" || die "could not make the disk image (see the line above)"
+  if [ "$NOTARIZE" = 1 ]; then
+    notarize "$DMG" disk-image
+    xcrun stapler staple "$DMG" || die "stapler could not staple the ticket to the disk image"
+    xcrun stapler validate "$DMG" || die "the disk image's stapled ticket does not validate"
+    ASSESS="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1)" || die "Gatekeeper refuses the disk image: $ASSESS"
+    case "$ASSESS" in *"source=Notarized Developer ID"*) ;; *) die "Gatekeeper accepted the disk image but not as notarized Developer ID: $ASSESS" ;; esac
+  fi
+  DMGSHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+  printf '%s  %s\n' "$DMGSHA" "$(basename "$DMG")" > "$DMG.sha256"
+  say "image:    $DMG"
+  if [ "$ARCH" = arm64 ]; then
+    ARM_DMG="$(basename "$DMG")"
+    ARM_SHA="$DMGSHA"
+  fi
+done
+if [ "$ARCH" = arm64 ]; then rm -rf "$BUILD_DIR"; exit 0; fi
 NOTARIZED="$([ "$NOTARIZE" = 1 ] && echo true || echo false)"
 M_VERSION="$VERSION" M_BUILD="$BUILD_NUM" M_SHA="$GIT_SHA" M_ZIP="$(basename "$ZIP")" M_ZIPSHA="$SHA" M_DMG="$(basename "$DMG")" M_DMGSHA="$DMGSHA" M_ARCH="$ARCH" \
-M_ARCHS="$GOT_ARCHS" M_TEAM="$TEAM" M_NOTARIZED="$NOTARIZED" M_STAPLED="$STAPLED" node -e '
+M_ARM_DMG="$ARM_DMG" M_ARM_SHA="$ARM_SHA" M_ARCHS="$GOT_ARCHS" M_TEAM="$TEAM" M_NOTARIZED="$NOTARIZED" M_STAPLED="$STAPLED" node -e '
 const e = process.env
 const m = {
   app: "Talos.app", bundle_id: "app.talos.desktop", version: e.M_VERSION, build: e.M_BUILD, git_sha: e.M_SHA, source_sha: e.M_SHA,
   zip: e.M_ZIP, sha256: e.M_ZIPSHA, dmg: e.M_DMG, dmg_sha256: e.M_DMGSHA, arch: e.M_ARCH, slices: e.M_ARCHS.split(/\s+/).filter(Boolean), team_id: e.M_TEAM,
+  arm64_dmg: e.M_ARM_DMG, arm64_dmg_sha256: e.M_ARM_SHA,
   hardened_runtime: true, notarized: e.M_NOTARIZED === "true", stapled: e.M_STAPLED === "true",
   built_at: new Date().toISOString(),
 }
 process.stdout.write(JSON.stringify(m, null, 2) + "\n")' > "$OUT/$BASE.manifest.json"
-rm -rf "$WORK"
+rm -rf "$BUILD_DIR"
 say "zip:      $ZIP"
 say "sha256:   $SHA"
-say "image:    $DMG (for a new user: open it, double-click Talos)"
 say "manifest: $OUT/$BASE.manifest.json"
 say "team:     $TEAM ($GOT_ARCHS; notarized: $NOTARIZED)"
 say "install on another Mac, from its own clone: bash apps/desktop/scripts/install.sh --from-release <https url of the zip> --sha256 $SHA --team $TEAM"

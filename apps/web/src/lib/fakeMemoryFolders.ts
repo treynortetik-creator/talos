@@ -12,8 +12,16 @@ export const FAKE_MEMORY_FOLDERS = [
 
 export function createFakeMemoryFolders(d: { macOnline: () => boolean }): MemoryFoldersClient & { chosen: string[] } {
   const state = { chosen: [] as string[] }
+  let overnight = {
+    enabled: false,
+    job_enabled: false,
+    brief_enabled: false,
+    awake: false,
+    etag: `sha256:${'0'.repeat(64)}`,
+  }
   const answer = (extra: Partial<MemoryFolders> = {}): MemoryFolders => ({
     folders: FAKE_MEMORY_FOLDERS,
+    overnight,
     chosen: [...state.chosen],
     enabled: state.chosen.length > 0,
     saved: false,
@@ -29,6 +37,11 @@ export function createFakeMemoryFolders(d: { macOnline: () => boolean }): Memory
     async list() {
       online()
       return answer()
+    },
+    async setOvernight(enabled) {
+      online()
+      overnight = { ...overnight, enabled, job_enabled: enabled }
+      return overnight
     },
     async set(names) {
       online()

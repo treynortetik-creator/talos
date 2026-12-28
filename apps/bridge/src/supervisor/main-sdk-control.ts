@@ -99,6 +99,9 @@ export function resultLimit(
 /** The owner's permission request, applied to the live child; one call at a time, so a stuck control call never holds the host's tick. */
 export class MainPermissionFollow {
   private changing: SdkQuery | null = null
+  get pending() {
+    return this.changing !== null
+  }
   tick(
     child: SdkQuery,
     home: string,

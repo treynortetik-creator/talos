@@ -31,10 +31,14 @@ import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, bridgeFetch, kit, silentBridge } from './helpers.ts'
 
+let relay: TestRelay | null = null
+afterEach(async () => {
+  await relay?.stop()
+  relay = null
+})
+
 describe('bridge refused', () => {
-  // D40: a Mac whose key the relay refuses used to look the same as a Mac that is asleep. The REAL relay (real auth, real hub,
-  // real sockets): a refused hello closes 4401 and /api/status says so while the bridge is offline; a good hello clears it;
-  // the field never shows while the bridge is online; and an older web client's strict status parser still accepts it.
+  // A refused hello stays visible until a bridge signs in. Older apps can still read the status.
   vi.setConfig({ testTimeout: t(40_000) })
 
   let r: RealRelay | null = null
@@ -168,17 +172,8 @@ describe('two bridges', () => {
 })
 
 describe('ping rate', () => {
-  // The ping rate each socket gets. A phone keeps the radio asleep with a 25 s ping (it checks the link at once when the app opens,
-  // the network changes or the owner sends). A 5 s ping goes only to a desktop page whose hello lists keepalive-late/1 (it forgives a
-  // timer a hidden tab runs late); an older page, and every bridge, get 25 s. The relay reads the platform the page names in its
-  // hello (ios, android, desktop) and its features, and advertises that rate in `ready` and pings at it.
+  // The platform and features in the hello decide the ping rate advertised in ready.
   vi.setConfig({ testTimeout: t(30_000) })
-
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
 
   describe('the relay pings each socket at its own rate', () => {
     it('in 100 s a desktop app that lists the feature gets a ping every 5 s, a phone every 25 s, and the bridge every 5 s (its ping tick)', async () => {
@@ -212,12 +207,6 @@ describe('ping rate', () => {
 })
 
 describe('review', () => {
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
   describe('limits before bridge authentication', () => {
     // On the relay's own clock, never a 10 s real wait (that flaked under load): the deadline is armed when the challenge
     // goes out, nothing closes 1 ms before it, and the close at the deadline is 4408.
@@ -254,14 +243,7 @@ describe('review', () => {
 })
 
 describe('shutdown hang', () => {
-  // BUGHUNT (packaging / SIGTERM): one WebSocket that has not finished its handshake (a /bridge socket that never sends
-  // `hello`, or an /ws socket before its app `hello`) keeps `stop()` (the SIGTERM handler in src/index.ts) from ever
-  // resolving. hub.stop() clears the 10 s handshake timers and only closes sockets it already registered as authed
-  // (this.bridge / authed apps), wss.close() does not close existing clients (ws 8), and http.closeAllConnections() does not
-  // see upgraded sockets. Reproduced against the production image too: `docker stop -t 45` with one idle /bridge socket
-  // open took 45 s and exited 137 (SIGKILL), so a redeploy waits for the platform's kill and WAL checkpoint/close never run.
-  // Suggested fix: in stop(), terminate every client in `wss.clients` (or track pending sockets in the hub) before
-  // awaiting http.close.
+  // An upgraded socket can outlive both HTTP and the hub, leaving shutdown waiting for the close handshake.
   vi.setConfig({ testTimeout: t(20_000) })
   let relay: TestRelay | null = null
   let ws: WebSocket | null = null
@@ -315,13 +297,7 @@ describe('shutdown hang', () => {
 })
 
 describe('data key mismatch', () => {
-  // BUGHUNT (packaging / env at boot): a redeploy with a DIFFERENT but well-formed DATA_KEY (a typo, a regenerated key,
-  // the wrong password-manager entry) is not detected at boot. .env.example and docs/SETUP.md promise "the relay refuses to
-  // start if a required value is missing or malformed and says which one" / "It names the variable".
-  // Observed: with a stored config the relay crash-loops on an opaque "Unsupported state or unable to authenticate data"
-  // (no variable named); with only events stored it boots, /healthz says ok (so the deploy goes green), and every read of
-  // stored data throws later. Suggested fix: store an encrypted canary in core_state at first boot and check it in
-  // createRelayServices, throwing "DATA_KEY does not match the key this volume was created with".
+  // A valid key for a different volume must fail at boot, even if no config has been saved.
   const otherKey = () => randomBytes(32).toString('base64')
   let open: TestRelay | null = null
   afterEach(async () => {
@@ -367,12 +343,6 @@ describe('bridge resend dedupe', () => {
   // relay has to know that id however late it comes, or the owner gets the message and its push a second time (#1596).
   vi.setConfig({ testTimeout: t(30_000) })
   const DAY = 86_400_000
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
   describe('a bridge frame resent long after the relay took it', () => {
     it('a reply resent over the socket 9 days later is acked and not shown or stored again', async () => {
       const c = fakeClock(new Date().toISOString())
@@ -449,16 +419,8 @@ describe('bridge resend dedupe', () => {
 })
 
 describe('offline queue', () => {
-  // Owner messages sent while no bridge is connected wait in the relay's outbox and are all replayed, in order, once each, on
-  // the next authed hello, including after the bridge process restarted. Presence (the stored last-seen time) moves on a hello
-  // and on a close. The real hub, a fake clock.
+  // A new connection replays every unconsumed message in order, including after a restart.
   vi.setConfig({ testTimeout: t(30_000) })
-
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
 
   const WAIT_MS = 10_000
   const ids = (b: { received: Array<Record<string, unknown>> }) =>
@@ -522,12 +484,6 @@ describe('offline queue', () => {
 describe('h2 dedup vs buffer', () => {
   vi.setConfig({ testTimeout: t(30_000) })
   const DAY = 86_400_000
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
   it('with BUFFER_DAYS=30, resending a message 9 days later is acked as the same message, not refused as a failed write', async () => {
     const c = fakeClock(new Date().toISOString())
     relay = await startTestRelay({ clock: c, env: { BUFFER_DAYS: '30' } })
@@ -550,12 +506,6 @@ describe('h2 dedup vs buffer', () => {
 describe('restore seq', () => {
   // After `restore-snapshot`, the relay must not hand out seqs the phone has already seen, or the phone's catch-up skips new rows.
   vi.setConfig({ testTimeout: t(60_000) })
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
   describe('restore-snapshot and the phone catch-up', () => {
     it('a phone that saw seqs past the snapshot still gets replies stored after the restore', async () => {
       relay = await startTestRelay()
@@ -746,12 +696,6 @@ describe('catchup snapshot', () => {
 describe('features cap', () => {
   // The features cap: a bridge hello may list up to FEATURES_MAX features (an older relay took FEATURES_MAX_V1 and refused
   // the hello over it), and what the relay passes on to an app stays at FEATURES_MAX_V1, the most an older app reads.
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
   const names = (n: number) => Array.from({ length: n }, (_, i) => `f${String(i).padStart(2, '0')}/1`)
 
   async function helloWith(features: string[]) {
@@ -825,12 +769,6 @@ describe('features cap', () => {
 describe('misc', () => {
   // Remaining WP1 behaviour: catch-up summary, owner-frame forwarding, fan-out of bridge frames, keep-alive, logs.
   vi.setConfig({ testTimeout: t(30_000) })
-
-  let relay: TestRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
 
   /** The row enrollment writes: the hub passes an ok pin on only for a device it knows (test-auth writes none). */
   const addDevice = (r: TestRelay, id: string) =>

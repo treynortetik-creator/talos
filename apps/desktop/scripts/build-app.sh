@@ -3,6 +3,7 @@
 #   build-app.sh [--release] [--out DIR] [--universal] [--no-checkout-stamp] [--hardened]
 #     default out: apps/desktop/.build/app
 #     --universal          one binary for Apple Silicon and Intel (arm64 + x86_64)
+#     --also-arm64         from the universal build with bundled tools, also sign a thin copy in <out>/arm64
 #     --no-checkout-stamp  leave out TalosCheckout (the path of this clone): a prebuilt app for another Mac, where install.sh
 #                          records that Mac's own clone instead (release-app.sh)
 #     --bundle-tools       put the pinned bun and tmux (and their licences) inside the app: Contents/Helpers, Contents/Resources/licenses
@@ -27,12 +28,13 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 cd "$HERE"
 
-CONFIG=debug OUT="$HERE/.build/app" UNIVERSAL=0 STAMP_CHECKOUT=1 HARDENED=0 BUNDLE_TOOLS=0 CHECK_IDENTITY=0
+CONFIG=debug OUT="$HERE/.build/app" UNIVERSAL=0 ALSO_ARM64=0 STAMP_CHECKOUT=1 HARDENED=0 BUNDLE_TOOLS=0 CHECK_IDENTITY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) CONFIG=release; shift ;;
     --out) [ $# -ge 2 ] || { echo "build-app: --out needs a folder" >&2; exit 64; }; OUT="$2"; shift 2 ;;
     --universal) UNIVERSAL=1; shift ;;
+    --also-arm64) ALSO_ARM64=1; shift ;;
     --no-checkout-stamp) STAMP_CHECKOUT=0; shift ;;
     --hardened) HARDENED=1; shift ;;
     --check-identity) CHECK_IDENTITY=1; shift ;;
@@ -40,6 +42,11 @@ while [ $# -gt 0 ]; do
     *) echo "build-app: unknown argument $1" >&2; exit 64 ;;
   esac
 done
+
+if [ "$ALSO_ARM64" = 1 ] && { [ "$UNIVERSAL" != 1 ] || [ "$BUNDLE_TOOLS" != 1 ]; }; then
+  echo "build-app: --also-arm64 needs --universal and --bundle-tools" >&2
+  exit 64
+fi
 
 # Signing identity, decided before anything is built: explicit, then the local self-signed one, never a silent ad hoc.
 IDENTITY_NAME="${TALOS_IDENTITY_NAME:-Talos Local Signing}"
@@ -125,6 +132,8 @@ cp "$BIN" "$APP/Contents/MacOS/Talos"
 # every slice; /usr/lib/swift and @loader_path stay. scripts/rpath-scrub-test.sh holds this.
 if [ "$CONFIG" = release ]; then
   bash "$HERE/scripts/rpath-scrub.sh" "$APP/Contents/MacOS/Talos" || { echo "build-app: could not take the build Mac's rpaths out of the app" >&2; exit 1; }
+  # Keep the original build for crash reports. Remove local symbols from the copy before signing it.
+  /usr/bin/strip -x "$APP/Contents/MacOS/Talos"
 fi
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUM/" Resources/Info.plist.template > "$APP/Contents/Info.plist"
 # The clone this app was built from: Create, Adopt and Choose run its install.sh and bridge (the path may hold any character, so it goes in with plutil, which takes the value as one argument; not sed, and not PlistBuddy, whose command string has quotes of its own). The physical path: the app refuses a clone that is a link.
@@ -270,7 +279,7 @@ fi
 # The Talos server for a Mac without an invite (`talos-app own-server`), run by the bundled bun. Its database module is signed below like any
 # nested code.
 if [ "$BUNDLE_TOOLS" = 1 ] && [ "${TALOS_APP_OWN_SERVER:-1}" != 0 ]; then
-  node "$REPO/apps/relay/scripts/build-for-mac.mjs" "$APP/Contents/Resources/server" >/dev/null || { echo "build-app: the server inside the app could not be built" >&2; exit 1; }
+  node "$REPO/apps/relay/scripts/build-for-mac.mjs" "$APP/Contents/Resources/server" "$TOOLS_ARCH" >/dev/null || { echo "build-app: the server inside the app could not be built" >&2; exit 1; }
 fi
 
 # The thread sessions' permission hook and the helper it imports, plus the thread-state hook (thread-state.py) and the compaction guard
@@ -346,64 +355,91 @@ for f in pack-folders.py unpack-folders.py; do
   chmod 0444 "$PACK_OUT"
 done
 
-# Signing (the identity was chosen at the top). Hardened: the runtime flag and a secure timestamp, which notarization requires.
-SIGN=(codesign --force --sign "$ID")
-[ "$HARDENED" = 1 ] && SIGN+=(--options runtime --timestamp)
-# Python's programs and libraries always run under the hardened runtime, in every build; only the timestamp needs a real identity.
-PYSIGN=(codesign --force --sign "$ID" --options runtime)
-[ "$HARDENED" = 1 ] && PYSIGN+=(--timestamp)
-# Any other Mach-O in the bundle is signed first, deepest first, so the outer signature seals signed code (inside-out). Today the
-# bundle holds one Mach-O (Contents/MacOS/Talos); this keeps a later helper or framework from shipping unsigned.
-while IFS= read -r nested; do
-  [ -n "$nested" ] || continue
-  echo "build-app: signing nested code $nested"
-  case "$nested" in
-    */Contents/Helpers/bun) "${SIGN[@]}" --entitlements Resources/entitlements-bun.plist "$nested" ;;
-    */Contents/Resources/python/*) "${PYSIGN[@]}" "$nested" ;;  # no entitlements
-    *) "${SIGN[@]}" "$nested" ;;
-  esac
-done < <(bash scripts/nested-code.sh "$APP")  # the list is nested-code.sh, tested by nested-code-test.sh
-# The hardened build takes the release entitlements: the resources a local build has without asking (Resources/entitlements-release.plist).
-ENTITLEMENTS=Resources/entitlements.plist
-[ "$HARDENED" = 1 ] && ENTITLEMENTS=Resources/entitlements-release.plist
-"${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$APP"
-codesign --verify --strict --verbose=1 "$APP"
-# The bundled python is signed with the app's one identity and NO entitlements of its own. codesign does not treat programs in
-# Resources as nested code, so the outer signature and --strict --deep would let an unsigned one through: each is asked by itself.
-# Then the signed interpreter must start, load ssl, sqlite3 and ctypes, and make a ctypes callback (libffi closures need executable
-# memory), or the build fails.
-if [ -d "$APP/Contents/Resources/python" ]; then
-  PYCHECK=(bash scripts/python-signature-check.sh "$APP")
-  [ "$HARDENED" = 1 ] && PYCHECK+=(--timestamped)
-  "${PYCHECK[@]}" || exit 1
-  env -i "$APP/Contents/Resources/python/bin/python3" -I -B -c 'import ssl, sqlite3, ctypes; ctypes.CFUNCTYPE(None)(lambda: None)()' \
-    || { echo "build-app: the signed bundled python does not run under the hardened runtime (it may need an entitlement)" >&2; exit 1; }
+# Copy before signing. Keep the same Info.plist, source pins, hooks and Python links in both apps.
+APPS=("$APP")
+if [ "$ALSO_ARM64" = 1 ]; then
+  THIN="$OUT/arm64/Talos.app"
+  [ ! -L "$OUT/arm64" ] || { echo "build-app: $OUT/arm64 is a link" >&2; exit 1; }
+  mkdir -p "$OUT/arm64"
+  rm -rf "$THIN"
+  /usr/bin/ditto "$APP" "$THIN"
+  for f in MacOS/Talos Helpers/bun Helpers/tmux Resources/python/bin/python3.12; do
+    bin="$THIN/Contents/$f"
+    lipo "$bin" -thin arm64 -output "$bin.thin"
+    mv "$bin.thin" "$bin"
+    [ "$(lipo -archs "$bin")" = arm64 ] || { echo "build-app: expected only arm64 in $f" >&2; exit 1; }
+  done
+  if [ -d "$THIN/Contents/Resources/server" ]; then
+    db="$THIN/Contents/Resources/server/node_modules/better-sqlite3/prebuilds"
+    rm "$db/darwin-x64.node"
+    [ "$(lipo -archs "$db/darwin-arm64.node")" = arm64 ] || { echo "build-app: expected the arm64 database module" >&2; exit 1; }
+  fi
+  APPS+=("$THIN")
 fi
-echo "signed: $([ "$ID" = "-" ] && echo 'ad hoc' || echo "$ID")$([ "$HARDENED" = 1 ] && echo ', hardened runtime')"
 
-# After signing: the hook is still in place and read-only, and the signature covers it (the selftest below asks the app itself,
-# through the same check every thread session's start makes).
-if [ "$(stat -f %Lp "$HOOKS_OUT")" != 755 ]; then
-  echo "build-app: $HOOKS_OUT is not a folder only its owner can write (0755) after signing" >&2
-  exit 1
-fi
-for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.py; do
-  if [ ! -s "$HOOKS_OUT/$f" ] || [ "$(stat -f %Lp "$HOOKS_OUT/$f")" != 444 ]; then
-    echo "build-app: $HOOKS_OUT/$f is missing or not read-only after signing" >&2
+for APP in "${APPS[@]}"; do
+  HOOKS_OUT="$APP/Contents/Resources/talos-hooks"
+  # Signing (the identity was chosen at the top). Hardened: the runtime flag and a secure timestamp, which notarization requires.
+  SIGN=(codesign --force --sign "$ID")
+  [ "$HARDENED" = 1 ] && SIGN+=(--options runtime --timestamp)
+  # Python's programs and libraries always run under the hardened runtime, in every build; only the timestamp needs a real identity.
+  PYSIGN=(codesign --force --sign "$ID" --options runtime)
+  [ "$HARDENED" = 1 ] && PYSIGN+=(--timestamp)
+  # Sign nested code deepest first so the outer signature seals the signed files.
+  while IFS= read -r nested; do
+    [ -n "$nested" ] || continue
+    echo "build-app: signing nested code $nested"
+    case "$nested" in
+      */Contents/Helpers/bun) "${SIGN[@]}" --entitlements Resources/entitlements-bun.plist "$nested" ;;
+      */Contents/Resources/python/*)
+        # Keep exported symbols for ctypes. The interpreter has finished compiling the library.
+        if [ "$CONFIG" = release ]; then /usr/bin/strip -S -x "$nested"; fi
+        "${PYSIGN[@]}" "$nested" ;;  # no entitlements
+      *) "${SIGN[@]}" "$nested" ;;
+    esac
+  done < <(bash scripts/nested-code.sh "$APP")  # the list is nested-code.sh, tested by nested-code-test.sh
+  # The hardened build takes the release entitlements: the resources a local build has without asking (Resources/entitlements-release.plist).
+  ENTITLEMENTS=Resources/entitlements.plist
+  [ "$HARDENED" = 1 ] && ENTITLEMENTS=Resources/entitlements-release.plist
+  "${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$APP"
+  codesign --verify --strict --verbose=1 "$APP"
+  # The bundled python is signed with the app's one identity and NO entitlements of its own. codesign does not treat programs in
+  # Resources as nested code, so the outer signature and --strict --deep would let an unsigned one through: each is asked by itself.
+  # Then the signed interpreter must start, load ssl, sqlite3 and ctypes, and make a ctypes callback (libffi closures need executable
+  # memory), or the build fails.
+  if [ -d "$APP/Contents/Resources/python" ]; then
+    PYCHECK=(bash scripts/python-signature-check.sh "$APP")
+    [ "$HARDENED" = 1 ] && PYCHECK+=(--timestamped)
+    "${PYCHECK[@]}" || exit 1
+    env -i "$APP/Contents/Resources/python/bin/python3" -I -B -c 'import ssl, sqlite3, ctypes; ctypes.CFUNCTYPE(None)(lambda: None)()' \
+      || { echo "build-app: the signed bundled python does not run under the hardened runtime (it may need an entitlement)" >&2; exit 1; }
+  fi
+  echo "signed: $([ "$ID" = "-" ] && echo 'ad hoc' || echo "$ID")$([ "$HARDENED" = 1 ] && echo ', hardened runtime')"
+
+  # After signing: the hook is still in place and read-only, and the signature covers it (the selftest below asks the app itself,
+  # through the same check every thread session's start makes).
+  if [ "$(stat -f %Lp "$HOOKS_OUT")" != 755 ]; then
+    echo "build-app: $HOOKS_OUT is not a folder only its owner can write (0755) after signing" >&2
     exit 1
   fi
+  for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.py; do
+    if [ ! -s "$HOOKS_OUT/$f" ] || [ "$(stat -f %Lp "$HOOKS_OUT/$f")" != 444 ]; then
+      echo "build-app: $HOOKS_OUT/$f is missing or not read-only after signing" >&2
+      exit 1
+    fi
+  done
+
+  for f in pack-folders.py unpack-folders.py; do
+    PACK_OUT="$APP/Contents/Resources/$f"
+    if [ ! -s "$PACK_OUT" ] || [ "$(stat -f %Lp "$PACK_OUT")" != 444 ]; then
+      echo "build-app: $PACK_OUT is missing or not read-only after signing" >&2
+      exit 1
+    fi
+  done
+
+  # no file but the intended read-only ones that its owner can't write (the move to Applications must be able to clear the download flag)
+  bash scripts/bundle-modes-check.sh "$APP" || exit 1
+
+  "$APP/Contents/MacOS/Talos" --selftest
+  echo "built: $APP"
 done
-
-for f in pack-folders.py unpack-folders.py; do
-  PACK_OUT="$APP/Contents/Resources/$f"
-  if [ ! -s "$PACK_OUT" ] || [ "$(stat -f %Lp "$PACK_OUT")" != 444 ]; then
-    echo "build-app: $PACK_OUT is missing or not read-only after signing" >&2
-    exit 1
-  fi
-done
-
-# no file but the intended read-only ones that its owner can't write (the move to Applications must be able to clear the download flag)
-bash scripts/bundle-modes-check.sh "$APP" || exit 1
-
-"$APP/Contents/MacOS/Talos" --selftest
-echo "built: $APP"

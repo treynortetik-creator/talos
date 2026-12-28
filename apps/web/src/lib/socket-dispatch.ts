@@ -63,7 +63,7 @@ export function createSocketDispatch(c: SocketCtx) {
       case 'quiet.lines':
         return onQuietLines(frame)
       case 'reply.partial':
-        return onReplyPartial(frame)
+        return onReplyPartial(frameCtx, frame)
       case 'status':
         return onStatus(frameCtx, frame)
       case 'presence':

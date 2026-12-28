@@ -151,7 +151,8 @@ extension WebController {
     guard pageHasMacSettings, let model = SupervisorController.current else { return }
     let now = NativeToWeb.macAgentNow(
       stopped: model.stoppedByPerson, height: agentNowHeight,
-      network: pageFeatures.contains(MacSettingsGate.networkFeature) ? StatusCoordinator.shared.network : nil)
+      network: pageFeatures.contains(MacSettingsGate.networkFeature) ? StatusCoordinator.shared.network : nil,
+      offersAnotherServer: offersAnotherServer && pageFeatures.contains(MacSettingsGate.serverFeature))
     guard now != agentNowTold, deliver(now) else { return }
     agentNowTold = now
   }

@@ -76,8 +76,18 @@ export function onQuietLines(frame: FrameOf<'quiet.lines'>): void {
 }
 
 /** The agent's reply so far (an ephemeral frame): kept in memory under its thread, never a row. `gone`: it will not become a message. */
-export function onReplyPartial(frame: FrameOf<'reply.partial'>): void {
+export function onReplyPartial(ctx: FrameContext, frame: FrameOf<'reply.partial'>): void {
   const live = useLiveReply.getState()
+  if (frame.state === 'gone' && frame.suggestion) {
+    const { thread_id, key, suggestion } = frame
+    ctx.set((s) => {
+      const last = ownValue(s.messages, thread_id)?.at(-1)
+      if (s.config?.prompt_suggestions !== true || last?.author !== 'agent' || last.id !== key || last.choices)
+        return {}
+      return { nextMessages: { ...s.nextMessages, [thread_id]: { reply: key, text: suggestion } } }
+    })
+    return
+  }
   if (frame.state === 'gone') live.drop(frame.thread_id, frame.key)
   else live.set(frame.thread_id, frame.key, frame.text, Date.now())
 }

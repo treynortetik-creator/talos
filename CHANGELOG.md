@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.1.77
+
+- When your Mac moves to another server, the words you haven't sent come along: they stand in the message box of the same thread, and nothing is sent by itself. Photos and files stay behind; Talos says so before you switch.
+- The server no longer stands still for seconds when a device comes back after days away.
+
+## 0.1.76
+
+- When your Talos server is gone for good, Talos says so instead of "You're offline". On your Mac, **Use another server…** takes you to the right place; your messages, threads and schedules stay. Your phone tells you to do it on your Mac.
+- The hint waits a few minutes, and your Mac first checks that your internet works.
+
+## 0.1.75
+
+- Choose **Share link** on a page or an attached web page so anyone with the link can see that version without signing in.
+- A link ends after 30 days unless you pick 1 day, 7 days or **Never**. You can turn it off any time; deleting the chat ends it too.
+- In **Settings** under **Share from other apps**, open **Shared pages** to copy a link or turn it off.
+
+## 0.1.74
+
+- Send photos and files without a connection: they wait on your device with your message and go by themselves when you are back online. You can remove them before that.
+- Select words in a note, a text file or a PDF and choose **Ask about this**: the passage goes into your message, with the name of the document.
+- A very long paste (over 32,000 characters) becomes a text file by itself. **Put back as text** undoes it.
+- New and off at first: **Suggest my next message**, in **Settings** under **Appearance**. After an answer, a gray suggestion stands in the message box; tap it or press Tab to edit it, nothing is sent by itself. Each one reads the whole chat again and uses your plan.
+- When a message fails to send, its words come back above anything you typed since.
+- Your server tries to copy its data before each update and keeps the two latest copies. When there is too little space, or it would take too long, it starts without one and the log says so.
+
+## 0.1.73
+
+- If your server at Railway doesn’t start, Talos tries once more on the same server and tells you right away if it fails again.
+- A new Mac with Apple silicon downloads about 150 MB less until Talos is ready. For an Intel Mac there is a download of its own, **Talos-Intel**.
+- A notification opens the very card, and **Reply** in a browser opens the box to type in.
+- When you answered a card, its alert and its line in the bell go away on your other devices too. Until your Mac has your answer they say “Waiting for your Mac to confirm.”
+- In **Settings**, **Memory folders**, turn on **Tidy up notes overnight**: related notes get linked and outdated ones fixed. Your morning brief says what changed, also over a weekend, and how to undo it.
+- Every agent gets the notes your message names, also in projects where you allow lookups and in ChatGPT, Gemini and Grok threads.
+- **Rewind chat** also works in your main chat: your agent goes back to one of your messages and forgets what came after. Notes and files stay. Before that it names the other threads this touches.
+
 ## 0.1.72
 
 - When your agent starts a thread, it can leave notes on the goal, where to find things, what’s done, and what to do first.

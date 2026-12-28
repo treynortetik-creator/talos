@@ -4,11 +4,14 @@ import { askAgainMessageId, newId } from '@talos-app/protocol'
 import { NotSentError, TalosClientError } from './client.ts'
 import { MAX_MESSAGE_CHARS, overFrameLimit } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
-import type { SocketClient } from './socket-types.ts'
+import type { OutboxEntry, SocketClient } from './socket-types.ts'
 
 export function createClientSend(
   c: SocketCtx,
-): Pick<SocketClient, 'outboxSize' | 'retryMessage' | 'discardMessage' | 'fetchMedia' | 'onFrame' | 'sendMessage'> {
+): Pick<
+  SocketClient,
+  'outboxSize' | 'retryMessage' | 'holdMessage' | 'discardMessage' | 'fetchMedia' | 'onFrame' | 'sendMessage'
+> {
   const { discarding, listeners, meta, now, set, store, writtenOn } = c
   return {
     outboxSize: () => c.outbox.length,
@@ -24,9 +27,21 @@ export function createClientSend(
       c.keepTap(clientMsgId)
       void c.flushOutbox()
     },
+    holdMessage(clientMsgId) {
+      return c.withEntryLock(clientMsgId, async () => {
+        const entry = c.outbox.find((e) => e.clientMsgId === clientMsgId)
+        if (!entry) throw new Error('Message left the queue')
+        if (!entry.held) c.markFailed(clientMsgId, 'retry')
+        // markFailed saves the hold best-effort. Before copying the text, verify it survived.
+        const saved = await c.storage.get<OutboxEntry>('outbox', entry.id)
+        if (!saved?.held || saved.clientMsgId !== clientMsgId) throw new Error('Message still waiting')
+      })
+    },
     async discardMessage(clientMsgId) {
       // Flagged first, so a flush half way through this message writes nothing more; then it waits for that step to end.
+      const waiting = c.outbox.some((e) => e.clientMsgId === clientMsgId && e.files)
       discarding.add(clientMsgId)
+      if (c.pendingUpload?.id === clientMsgId) c.pendingUpload.controller.abort()
       try {
         await c.withEntryLock(clientMsgId, async () => {
           for (const e of c.outbox.filter((x) => x.clientMsgId === clientMsgId)) {
@@ -50,6 +65,7 @@ export function createClientSend(
         ),
       }))
       c.refreshQueued()
+      if (waiting) await c.saveCacheNow().catch(() => {})
       void c.flushOutbox() // what waited behind it can go
     },
     fetchMedia(mediaId) {
@@ -65,6 +81,7 @@ export function createClientSend(
       threadId,
       text,
       attachments = [],
+      waitingFiles,
       refs,
       replyTo,
       intent,
@@ -106,7 +123,7 @@ export function createClientSend(
       if (runBlock) fields.run_block = runBlock
       if (runWhere) fields.run_where = runWhere
       try {
-        return await c.enqueue('message', threadId, clientMsgId, fields)
+        return await c.enqueue('message', threadId, clientMsgId, fields, waitingFiles)
       } catch (e) {
         // Nothing was queued: the row shown for it goes too, and the caller gets the words back.
         set((st) => ({

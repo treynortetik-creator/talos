@@ -1,9 +1,5 @@
-// Org pages, phase 1, against the REAL relay (docs/ORG-PAGES-SPEC.md): only the bridge's signature publishes; versions are
-// named by their bytes and capped at 10; the store's caps answer 507 pages_full; the frame carries the exact page policy and
-// is the owner's alone; a page that is missing, malformed or not this thread's looks exactly the same; the owner's changes
-// are device-signed; the sweeper ends shares past their end.
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   appCsp,
@@ -18,44 +14,30 @@ import {
   PAGE_WRAPPER_SCRIPT,
   PAGES_FULL,
   type PageInfoT,
-  signOwnerFrame,
 } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sweepPages } from '../../src/core/pages-store.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch } from './helpers.ts'
+import { action, owner, ownerDevice } from './page-helpers.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
-
 let relay: TestRelay | null = null
 afterEach(async () => {
   await relay?.stop()
   relay = null
 })
-
 const THREAD = 'trip'
 const html = (n: number | string) => `<!doctype html><title>t</title><p>version ${n}</p>`
 // what the relay serves: the link script right after a leading doctype
 const withScript = (h: string) => new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(h)))
-
 async function world(opts: Parameters<typeof startTestRelay>[0] = {}) {
   const r = await startTestRelay(opts)
   relay = r
-  const dev = await createDeviceKey()
-  r.relay.services.db
-    .prepare(
-      'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 1, 0, ?)',
-    )
-    .run(dev.deviceId, 'phone', JSON.stringify(dev.publicJwk), 'b', Date.now())
-  return { r, dev }
+  return { r, dev: await ownerDevice(r.relay.services) }
 }
-
-const sha = async (s: string | Uint8Array) =>
-  Buffer.from(
-    await crypto.subtle.digest('SHA-256', typeof s === 'string' ? new TextEncoder().encode(s) : (s as BufferSource)),
-  ).toString('hex')
-
+const sha = (s: string | Uint8Array) => createHash('sha256').update(s).digest('hex')
 async function publish(
   r: TestRelay,
   body: string | Uint8Array,
@@ -66,19 +48,11 @@ async function publish(
   const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body
   return bridgeFetch(r, 'POST', `/bridge/pages?${qs}`, bytes, {
     'content-type': 'text/html; charset=utf-8',
-    'x-talos-sha256': await sha(bytes),
+    'x-talos-sha256': sha(bytes),
   })
 }
-
-const owner = (dev: DeviceKey) => ({
-  'X-Test-Session': dev.deviceId,
-  Origin: ORIGIN,
-  'X-Talos-CSRF': '1',
-  'content-type': 'application/json',
-})
 const get = (r: TestRelay, path: string, h: Record<string, string> = {}) =>
   fetch(`${r.httpBase}${path}`, { headers: h, redirect: 'manual' })
-
 async function act(
   r: TestRelay,
   dev: DeviceKey,
@@ -87,18 +61,7 @@ async function act(
   over: Record<string, unknown> = {},
   signer: DeviceKey = dev,
 ) {
-  const frame = await signOwnerFrame(
-    {
-      v: 1,
-      type,
-      device_id: dev.deviceId,
-      page_id: pageId,
-      ts: new Date(r.relay.services.clock.now()).toISOString(),
-      nonce: newUlid().toLowerCase(),
-      ...over,
-    },
-    signer.privateKey,
-  )
+  const frame = await action(r.relay.services, dev, pageId, type, over, signer)
   const path = { 'page.share': 'share', 'page.unshare': 'unshare', 'page.current': 'current', 'page.delete': '' }[type]
   return fetch(`${r.httpBase}/api/pages/${pageId}${path ? `/${path}` : ''}`, {
     method: type === 'page.delete' ? 'DELETE' : 'POST',
@@ -106,13 +69,10 @@ async function act(
     body: JSON.stringify(frame),
   })
 }
-
 const pageRows = (r: TestRelay) =>
   (r.relay.services.db.prepare('select count(*) n from core_pages').get() as { n: number }).n
 const versionRows = (r: TestRelay, id: string) =>
-  r.relay.services.db.prepare('select hash from core_page_versions where page_id = ? order by created_at').all(id) as {
-    hash: string
-  }[]
+  r.relay.services.db.prepare('select hash from core_page_versions where page_id = ?').all(id)
 
 describe('publishing (the bridge, signed)', () => {
   it('a signed publish makes a page (201): pg_ id, its version, the owner link; stored encrypted', async () => {
@@ -121,7 +81,7 @@ describe('publishing (the bridge, signed)', () => {
     expect(res.status).toBe(201)
     const out = (await res.json()) as { page_id: string; version: string; unchanged: boolean; owner_url: string }
     expect(out.page_id).toMatch(/^pg_[0-9A-HJKMNP-TV-Z]{26}$/)
-    expect(out.version).toBe(await sha(html(1)))
+    expect(out.version).toBe(sha(html(1)))
     expect(out.unchanged).toBe(false)
     expect(out.owner_url).toBe(`${ORIGIN}/p/${out.page_id}`)
     const dir = join(r.dir, 'pages', out.page_id)
@@ -131,18 +91,12 @@ describe('publishing (the bridge, signed)', () => {
   })
   it('unsigned, or signed by another key, is refused (401) and stores nothing', async () => {
     const { r } = await world()
-    const plain = await fetch(`${r.httpBase}/bridge/pages?thread_id=${THREAD}&title=x`, {
-      method: 'POST',
-      headers: { 'content-type': 'text/html' },
-      body: html(1),
-    })
+    const path = `/bridge/pages?thread_id=${THREAD}&title=x`
+    const headers = { 'content-type': 'text/html' }
+    const plain = await fetch(r.httpBase + path, { method: 'POST', headers, body: html(1) })
     expect(plain.status).toBe(401)
-    const forged = await bridgeFetch(
-      { httpBase: r.httpBase, bridgeKey: await generateBridgeKey() },
-      'POST',
-      `/bridge/pages?thread_id=${THREAD}&title=x`,
-      html(1),
-    )
+    const fake = { httpBase: r.httpBase, bridgeKey: await generateBridgeKey() }
+    const forged = await bridgeFetch(fake, 'POST', path, html(1))
     expect(forged.status).toBe(401)
     expect(pageRows(r)).toBe(0)
   })
@@ -199,7 +153,7 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     expect(await res.text()).toBe(withScript(html(2)))
     // a kept older version, by its hash
-    const old = await get(r, `/p/${page_id}/frame?v=${await sha(html(1))}`, owner(dev))
+    const old = await get(r, `/p/${page_id}/frame?v=${sha(html(1))}`, owner(dev))
     expect(old.status).toBe(200)
     expect(old.headers.get('content-security-policy')).toBe(PAGE_CSP)
     expect(await old.text()).toBe(withScript(html(1)))
@@ -213,13 +167,9 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
   it('missing, malformed, a hash it does not keep: identical 404s', async () => {
     const { r, dev } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const frame = `/p/${page_id}/frame`
     const answers = await Promise.all(
-      [
-        `/p/pg_${newUlid()}/frame`,
-        '/p/nope/frame',
-        `/p/${page_id}/frame?v=${'0'.repeat(64)}`,
-        `/p/${page_id}/frame?v=x`,
-      ].map(async (p) => {
+      [`/p/pg_${newUlid()}/frame`, '/p/nope/frame', `${frame}?v=${'0'.repeat(64)}`, `${frame}?v=x`].map(async (p) => {
         const res = await get(r, p, owner(dev))
         return [res.status, await res.text(), res.headers.get('cache-control')]
       }),
@@ -263,19 +213,15 @@ describe('the owner’s list and changes (device-signed)', () => {
     const { r, dev } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
     const now = r.relay.services.clock.now()
-    const shared = (await (
-      await act(r, dev, page_id, 'page.share', { scope: 'people', emails: ['ann@example.com'] })
-    ).json()) as PageInfoT
+    const share = async (fields: Record<string, unknown>) =>
+      (await (await act(r, dev, page_id, 'page.share', fields)).json()) as PageInfoT
+    const shared = await share({ scope: 'people', emails: ['ann@example.com'] })
     expect(shared.share?.scope).toBe('people')
     expect(Date.parse(shared.share?.expires_at as string) - now).toBeGreaterThanOrEqual(30 * 86_400_000 - 5_000)
     const later = new Date(now + 60 * 86_400_000).toISOString()
-    const extended = (await (
-      await act(r, dev, page_id, 'page.share', { scope: 'org', emails: [], expires_at: later })
-    ).json()) as PageInfoT
+    const extended = await share({ scope: 'org', emails: [], expires_at: later })
     expect(extended.share).toMatchObject({ scope: 'org', expires_at: later })
-    const forever = (await (
-      await act(r, dev, page_id, 'page.share', { scope: 'org', emails: [], expires_at: null })
-    ).json()) as PageInfoT
+    const forever = await share({ scope: 'org', emails: [], expires_at: null })
     expect(forever.share?.expires_at).toBeNull()
     const off = (await (await act(r, dev, page_id, 'page.unshare')).json()) as PageInfoT
     expect(off.share).toBeNull()
@@ -285,67 +231,25 @@ describe('the owner’s list and changes (device-signed)', () => {
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
     const stranger = await createDeviceKey()
     expect((await act(r, dev, page_id, 'page.unshare', {}, stranger)).status).toBe(401)
-    const wrong = await signOwnerFrame(
-      {
-        v: 1,
-        type: 'page.unshare',
-        device_id: stranger.deviceId,
-        page_id,
-        ts: new Date().toISOString(),
-        nonce: newUlid().toLowerCase(),
-      },
-      stranger.privateKey,
-    )
-    expect(
-      (
-        await fetch(`${r.httpBase}/api/pages/${page_id}/unshare`, {
-          method: 'POST',
-          headers: owner(dev),
-          body: JSON.stringify(wrong),
-        })
-      ).status,
-    ).toBe(403)
-    const frame = await signOwnerFrame(
-      {
-        v: 1,
-        type: 'page.share',
-        device_id: dev.deviceId,
-        page_id,
-        ts: new Date().toISOString(),
-        nonce: newUlid().toLowerCase(),
-        scope: 'org',
-        emails: [],
-      },
-      dev.privateKey,
-    )
-    const send = () =>
-      fetch(`${r.httpBase}/api/pages/${page_id}/share`, {
-        method: 'POST',
-        headers: owner(dev),
-        body: JSON.stringify(frame),
-      })
+    const wrong = await action(r.relay.services, stranger, page_id, 'page.unshare')
+    const post = (path: string, body: unknown) =>
+      fetch(r.httpBase + path, { method: 'POST', headers: owner(dev), body: JSON.stringify(body) })
+    expect((await post(`/api/pages/${page_id}/unshare`, wrong)).status).toBe(403)
+    const frame = await action(r.relay.services, dev, page_id, 'page.share', { scope: 'org', emails: [] })
+    const send = () => post(`/api/pages/${page_id}/share`, frame)
     expect((await send()).status).toBe(200)
     expect((await send()).status).toBe(409)
     // a frame for one page posted at another page's path
     const { page_id: other } = (await (await publish(r, html(2))).json()) as { page_id: string }
-    expect(
-      (
-        await fetch(`${r.httpBase}/api/pages/${other}/unshare`, {
-          method: 'POST',
-          headers: owner(dev),
-          body: JSON.stringify(
-            await signOwnerFrame({ ...wrong, device_id: dev.deviceId, nonce: newUlid().toLowerCase() }, dev.privateKey),
-          ),
-        })
-      ).status,
-    ).toBe(400)
+    const mismatch = await action(r.relay.services, dev, page_id, 'page.unshare')
+    expect((await post(`/api/pages/${other}/unshare`, mismatch)).status).toBe(400)
   })
   it('current restores a kept version; delete removes the page, its versions and its files', async () => {
     const { r, dev } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
     await publish(r, html(2), { page_id })
-    const back = (await (await act(r, dev, page_id, 'page.current', { hash: await sha(html(1)) })).json()) as PageInfoT
-    expect(back.current).toBe(await sha(html(1)))
+    const back = (await (await act(r, dev, page_id, 'page.current', { hash: sha(html(1)) })).json()) as PageInfoT
+    expect(back.current).toBe(sha(html(1)))
     expect(await (await get(r, `/p/${page_id}/frame`, owner(dev))).text()).toBe(withScript(html(1)))
     expect((await act(r, dev, page_id, 'page.current', { hash: '0'.repeat(64) })).status).toBe(404)
     expect((await act(r, dev, page_id, 'page.delete')).status).toBe(204)
@@ -367,7 +271,6 @@ describe('the sweeper', () => {
     expect(sweepPages(deps)).toEqual({ sharesEnded: 0, orphans: 0 })
     clock.set(clock.now() + 2 * 86_400_000)
     const orphanDir = join(r.dir, 'pages', `pg_${newUlid()}`)
-    const { mkdirSync, writeFileSync } = await import('node:fs')
     mkdirSync(orphanDir)
     writeFileSync(join(orphanDir, `${'1'.repeat(64)}.bin`), 'x')
     // a stray file beside the page folders goes too, and does not stop the sweep

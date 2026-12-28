@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { JOIN_CODE_RE } from '@talos-app/protocol'
+import { validDataKey } from './env.ts'
 
 type Source = Record<string, string | undefined>
 
@@ -43,6 +44,9 @@ type Kept = {
 
 /** A start refused for a reason the owner can act on: the message is all that is printed. */
 export class SetupRefused extends Error {}
+
+export const wrongSavedKey = () =>
+  new SetupRefused('Restore the original key from your backup so this server can open its data.')
 
 function readKept(file: string): Kept | undefined {
   let text: string
@@ -152,6 +156,13 @@ export function fillEnv(source: Source, now = Date.now()): { env: Source; ownFil
       throw new SetupRefused(
         `Talos did not start: the disk at ${dir} had this server's data and is empty now. Attach the old disk again, or deploy again to begin from nothing.`,
       )
+    if (
+      !byHand &&
+      kept &&
+      (kept.data_key !== undefined || sealed) &&
+      (typeof kept.data_key !== 'string' || !validDataKey(kept.data_key))
+    )
+      throw wrongSavedKey()
     if (!byHand && !kept?.data_key && sealed)
       throw new SetupRefused(
         'Talos did not start: this server has data, but the key that opens it is missing. Put the old DATA_KEY back in its variables.',

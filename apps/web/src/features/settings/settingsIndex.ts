@@ -113,6 +113,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['text-size', 'Text size', 'font bigger smaller larger zoom words letters read'],
     ['chat-width-group', 'Chat width', 'wide narrow full width comfortable', { needs: 'computer' }],
     ['code-font', 'Code font and size', 'monospace font code text size'],
+    ['next-message', 'Suggest my next message', 'suggestions reply gray text tab typing'],
     ['original-photos', 'Send photos at original size', 'picture image camera quality resolution compress shrink data'],
     ['icon-tiles', 'Icon tiles', 'app icon tile shape'],
     ['mascot-look', 'Look', 'amphora plain mascot jar', { offered: hasJar }],
@@ -150,7 +151,10 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     ['saved-keys', 'Saved keys', 'password secret api key token delete replace'],
     ['permission-relay', 'Show questions as cards', 'permission approve ask'],
   ],
-  'memory-folders': ['notes files remember look in'],
+  'memory-folders': [
+    'notes files remember look in',
+    ['overnight-notes', 'Tidy up notes overnight', 'fix outdated notes corrections morning brief'],
+  ],
   storage: [
     'history delete space disk',
     ['chat-keep', 'Keep chats on your Mac', 'history delete old messages days forever'],

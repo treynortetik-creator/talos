@@ -15,14 +15,14 @@ import {
   type MessageT,
   NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
-  NATIVE_ACT_TYPE,
   type NativeActWireT,
   nativeReplyMessageId,
   noticeSubtitle,
+  ownValue,
   sha256Hex,
   shownHash,
 } from '@talos-app/protocol'
-import { approvedCard, decidedAgainSince } from './card-decisions.ts'
+import { approvedCard, decidedAgainSince, decidedCard } from './card-decisions.ts'
 import { checkResolve } from './cards.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { BridgeFeatures } from './features.ts'
@@ -98,14 +98,7 @@ export const cardsFrames = {
 
   expireCard(this: CardsCtx, card: CardT): void {
     if (this.d.store.getCard(card.id)?.state !== 'pending') return
-    // One transaction with the update a device that was away catches up on: a failed write leaves the card pending, to try again.
-    const stamped = this.d.store.db.transaction(() => {
-      this.d.store.setCardState(card.id, { state: 'expired' })
-      return this.stampForApps(
-        mkFrame(this.d.clock, 'card.update', { card_id: card.id, state: 'expired', reason: 'expired' }),
-      )
-    })()
-    this.fanOut(stamped)
+    closeCard(this, card.id, 'expired')
   },
 
   /** The `card.resolve` frame: device check, duplicate check, step-up, then the card-state check. The `case` of that name in Hub.onAppFrameBuiltin. */
@@ -153,10 +146,14 @@ export const cardsFrames = {
       return this.appError(a, 'bad_frame', "the answers don't fit this card's questions", frame.id)
     // A second resolve of the same card finds it no longer pending, whatever the bridge does with the first. The card
     // change is written in the same transaction as the outbox row, so a failed write leaves the card pending.
-    const stamped = this.acceptOwner(a, frame, raw, check.card.thread_id, [], () =>
-      store.setCardState(frame.card_id, { state: 'resolved' }),
-    )
-    if (stamped) this.cardAnswered(check.card)
+    let update: StoredFrame | undefined
+    const stamped = this.acceptOwner(a, frame, raw, check.card.thread_id, [], () => {
+      update = queueDecision(this, frame.card_id)
+    })
+    if (stamped && update) {
+      this.fanOut(update)
+      this.cardAnswered(check.card)
+    }
     return
   },
 
@@ -223,12 +220,23 @@ export const cardsFrames = {
           }
           // The app's own copy, stored for apps: catch-up and thread history show the question even if the app was closed.
           const forApps = this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: msgId, message }))
+          // A notification reply gives no indication which of several unread messages the owner saw.
+          const unread = ownValue(store.unreadByThread(), act.thread_id) ?? 0
+          const read =
+            unread <= 1
+              ? mkFrame(this.d.clock, 'thread.read', {
+                  thread_id: act.thread_id,
+                  up_to_seq: store.setRead(act.thread_id, stamped.relay.seq),
+                  count: 0,
+                })
+              : null
           this.enqueueRow(stamped, this.d.env.BUFFER_DAYS * DAY_MS)
           return {
             duplicate: false,
             after: () => {
               this.afterEnqueue(stamped)
               this.fanOut(forApps)
+              if (read) this.fanOut(read)
               this.clearNeedsYou(act.thread_id)
             },
           }
@@ -237,7 +245,7 @@ export const cardsFrames = {
         if (!known) throw new NativeRefusal(404, 'card_not_pending', 'unknown card')
         // The act-device key approves every kind and risk. The notification key keeps its narrow rule: low risk, and
         // only a card the notification shows whole. Some cards need the app's own signed tap whichever key signed.
-        if (certified ? actCertAppOnly(known) : known.risk === 'high')
+        if (actCertAppOnly(known) || (!certified && known.risk === 'high'))
           throw new NativeRefusal(403, 'open_in_app', 'This card is approved in the app, not from a notification.')
         const notice = cardNotice(known)
         if (!certified && !notice.complete)
@@ -262,12 +270,13 @@ export const cardsFrames = {
         } as FrameOf<'card.resolve'>)
         if (!verdict.ok) throw new NativeRefusal(409, verdict.code, verdict.message, verdict.expired)
         const stamped = store.appendEvent({ frame: raw, audience: 'bridge', threadId: verdict.card.thread_id })
-        store.setCardState(act.card_id, { state: 'resolved' })
+        const update = queueDecision(this, act.card_id)
         this.enqueueRow(stamped, this.d.env.BUFFER_DAYS * DAY_MS)
         return {
           duplicate: false,
           after: () => {
             this.afterEnqueue(stamped)
+            this.fanOut(update)
             this.cardAnswered(verdict.card)
           },
         }
@@ -288,28 +297,21 @@ export const cardsFrames = {
    * native Approve, and whatever code a later Mac adds. A list of codes that roll back was tried first and left every
    * code not on it as a card resolved here and pending on the Mac, which nobody could answer.
    *
-   * Three things are left alone. A card the Mac did decide (its card.update carried the resolution) is kept by the guard in
-   * putCardBackToPending. And a tap from the app that the Mac refuses because the card itself is closed there
-   * (CARD_CLOSED_ON_MAC) is not reopened: the Mac's own card.update, sent before the refusal, carries the real state.
-   * And a card the owner has decided again since (decidedAgainSince): the Mac repeats a refusal when the relay resends a frame
-   * whose `consumed` ack was lost, and by then the newer decision may be queued right behind it.
+   * Keep the Mac's own update and any newer decision. A repeated refusal can arrive after a lost ack.
+   * If only the refusal arrived and it says the card is closed, end the wait on every device.
    */
   rollbackRejectedResolve(this: CardsCtx, frame: FrameOf<'error'>): void {
     if (!frame.ref) return
-    const ev = this.d.store.getEventByFrameId(frame.ref) as { type?: string; card_id?: string; body?: string } | null
-    let cardId: string | undefined
-    if (ev?.type === 'card.resolve') {
-      if (CARD_CLOSED_ON_MAC.includes(frame.code)) {
-        // the card stays as the Mac left it, but this answer decided nothing (unless its resolution is already here)
-        if (typeof ev.card_id === 'string') this.cardJudged(ev.card_id, true)
-        return
-      }
-      cardId = ev.card_id
-    } else if (ev?.type === NATIVE_ACT_TYPE) {
-      cardId = this.nativeApproveCard(ev.body)
-    }
-    if (typeof cardId === 'string' && !decidedAgainSince(this.d.store, ev as Record<string, unknown>))
-      this.putCardBackToPending(cardId, 'resolve_rejected')
+    const store = this.d.store
+    const ev = store.getEventByFrameId(frame.ref)
+    if (!ev) return
+    const cardId = decidedCard(ev.type, ev)
+    if (!cardId || decidedAgainSince(store, ev)) return
+    if (CARD_CLOSED_ON_MAC.includes(frame.code)) {
+      const card = store.getCard(cardId)
+      if (card?.state === 'resolved' && !card.resolution && !card.result) closeCard(this, cardId, frame.code)
+      this.cardJudged(cardId, true)
+    } else this.putCardBackToPending(cardId, 'resolve_rejected')
   },
 
   /** The card a stored native.act frame approves, or undefined for a reply or a body this build cannot read. */
@@ -349,6 +351,22 @@ export const cardsFrames = {
     if (deferred) deferred.push(...after)
     else for (const send of after) send()
   },
+}
+
+// Keep the state and the update for devices that were away in one transaction.
+function closeCard(ctx: CardsCtx, card_id: string, reason: string): void {
+  const stamped = ctx.d.store.db.transaction(() => {
+    ctx.d.store.setCardState(card_id, { state: 'expired' })
+    return ctx.stampForApps(mkFrame(ctx.d.clock, 'card.update', { card_id, state: 'expired', reason }))
+  })()
+  ctx.fanOut(stamped)
+}
+
+// Commit the update with the tap so other devices see it even while the Mac sleeps. Only the Mac supplies
+// a resolution. A refusal still returns the card to pending through putCardBackToPending.
+function queueDecision(ctx: CardsCtx, card_id: string): StoredFrame {
+  ctx.d.store.setCardState(card_id, { state: 'resolved' })
+  return ctx.stampForApps(mkFrame(ctx.d.clock, 'card.update', { card_id, state: 'resolved' }))
 }
 
 /** A native action the relay refuses. Thrown inside the transaction so everything it wrote is rolled back. */

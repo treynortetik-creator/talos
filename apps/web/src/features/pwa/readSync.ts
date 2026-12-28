@@ -186,7 +186,16 @@ export function startReadSync(
     lastBadge = -1
     sync()
   }
-  const offReady = client.onFrame?.('ready', (f) => heard(f.workers_status))
+  const offReady = client.onFrame?.('ready', (f) => {
+    heard(f.workers_status)
+    // A card can arrive and be answered while the phone is asleep, without ever entering its local store.
+    if (live() && f.open_cards)
+      clearNativeDelivered(
+        [],
+        scope,
+        f.open_cards.map((c) => `card:${c.id}`),
+      )
+  })
   const offWorkers = client.onFrame?.('workers.status', (f) => heard(f.status))
   sync()
   const offStore = client.store.subscribe(sync)

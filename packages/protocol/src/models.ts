@@ -193,6 +193,7 @@ export const Message = z
     format: z.enum(['markdown', 'plain']).default('plain'),
     reply_to: MsgId.optional(),
     rewind_after_seq: z.number().int().positive().optional().catch(undefined),
+    rewind_through_seq: z.number().int().positive().optional().catch(undefined),
     /**
      * On a system row the Mac writes when the owner changed a message the agent had not read (frames-waiting.ts): the message, and its new
      * words, or no `text` when it was withdrawn. The app applies it to its copy of that message. An unreadable value reads as absent.

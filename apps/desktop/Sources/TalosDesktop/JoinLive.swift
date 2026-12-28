@@ -74,7 +74,7 @@ enum JoinLive {
       log: { DesktopLog.join($0) },
       scrubPasteboard: { scrub(.general, secrets: $0) },
       hostedMainRunning: { model.status.mainRuntime == .sdk && model.status.sdkMainUp },
-      clipboardHasText: { offersText(.general) })
+      clipboardHasText: { offersText(.general) }, draftWindow: WebController.shared)
   }
 
   /// Asks only which kinds of thing the pasteboard holds, never for its content.

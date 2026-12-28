@@ -10,6 +10,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   static let shared = WebController()
 
   @Published private(set) var relay: RelayOrigin?
+  @Published var offersAnotherServer = false {
+    didSet {
+      if offersAnotherServer != oldValue {
+        updateFailureOverlay()
+        tellAgentNow()
+      }
+    }
+  }
   @Published private(set) var signedIn = false {
     didSet {
       if signedIn { refreshDevicePinned() }
@@ -27,6 +35,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     didSet {
       if !pageReady {
         pageFeatures = []
+        deliveringDrafts = nil
         failPendingAcks()
         onPageGone?()
         companionGone()
@@ -210,6 +219,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     localChat?.close()
     PdfWindow.closeAll(); macSettings.pageGone()
     if relay != nil, signedIn { setSignedIn(false) }  // the page there now is another server's: whoever waits for a sign-in waits for the new one
+    offersAnotherServer = false
     relay = r
     devicePinned = nil
     if r == nil { window?.orderOut(nil) }
@@ -223,6 +233,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// Typed in the small chat and not sent: into the page's box once it is signed in. `taken` means they lie in its stored drafts; a page
   /// that goes before that leaves them here for the next one.
   private var carried: NativeToWeb?
+  var deliveringDrafts: UUID?
   private func handOverWords() {
     guard let words = carried, pageReady, signedIn else { return }
     sendAcknowledged(words) { [weak self] in if $0 == .taken, self?.carried == words { self?.carried = nil } }
@@ -254,7 +265,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     help.isSelectable = true
     help.preferredMaxLayoutWidth = 420
     help.identifier = NSUserInterfaceItemIdentifier("outage-help")
-    let stack = NSStackView(views: [label, button, help])
+    let stack = NSStackView(views: offersAnotherServer && loadFailed ? [serverHelp(), button] : [label, button, help])
     stack.orientation = .vertical
     stack.spacing = 12
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -583,11 +594,16 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     switch m {
     case .ready(let signedIn, let features):
       pageFeatures = features
+      if pageReady, self.signedIn == signedIn {
+        offerServerDrafts()
+        break
+      }
       pageReady = true
       if replaced { replaced = false; onPageReplaced?() }
-      setSignedIn(signedIn)  // also lays the terminal out: `signedIn` is set on every ready
+      setSignedIn(signedIn)  // also lays the terminal out
       handOverWords()
       if followAgentPlace(atStart: true) { break }  // what waits for the page waits for the new one
+      offerServerDrafts()
       if terminalRect != nil { startTerminalSessions() }
       let pending = queued
       queued = []
@@ -598,6 +614,11 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       applyLook()
       if companionReplies { deliver(.companionReplies(on: true, shown: [], epoch: companionRepliesEpoch)) }  // a reloaded page starts at off: tell it again
     case .badge(let n): needsYou = n
+    case .macJoinSheet:
+      guard pageHasMacSettings, !shellPaneBarred, windowIsKey, offersAnotherServer,
+        pageFeatures.contains(MacSettingsGate.serverFeature), (window as? WebNSWindow)?.takeJoinPress() == true  // a person's own press on that button
+      else { return }
+      openLocalJoin?()
     case .threads(let t): threads = t
     case .openExternal(let u): routeExternal(u)
     case .notify(let title, let body, let navigate, let tag):
@@ -742,8 +763,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   ) {
     let status = navigationResponse.isForMainFrame ? (navigationResponse.response as? HTTPURLResponse)?.statusCode : nil
     let empty = PageState.isEmptyAnswer(status: status)
-    if PageState.isServerDown(status: status) || (empty && (!pageReady || loadFailed)) { noteServerDown(status) }
-    decisionHandler(empty || PageState.isServerDown(status: status) ? .cancel : .allow)
+    let missing = status == 404 && navigationResponse.response.url == relay?.url
+    if missing || PageState.isServerDown(status: status) || (empty && (!pageReady || loadFailed)) { noteServerDown(status) }
+    decisionHandler(missing || empty || PageState.isServerDown(status: status) ? .cancel : .allow)
   }
 
   private func noteServerDown(_ status: Int?) {
@@ -914,6 +936,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// Wipes every kind of site data for the relay host, cookies and IndexedDB included.
   func wipeSiteData() async {
+    deliveringDrafts = nil
+    if let home = localChat?.home { await ServerDraftFile.store.clear(home: home) }
     guard let relay, let wv = webView else { return }
     let store = wv.configuration.websiteDataStore
     let types = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -951,6 +975,7 @@ extension WebController {
       let id = await self.thisDeviceId()
       let outcome = await Task.detached { Self.revoke(config: config, id: id) }.value
       var note = outcome.note
+      var failed = outcome.kind == .failed
       var wipe = outcome.ok
       if outcome.kind == .needsName {
         let ask = NSAlert()
@@ -961,6 +986,7 @@ extension WebController {
         if ask.runModal() == .alertFirstButtonReturn {
           let byName = await Task.detached { Self.revokeByName(config: config) }.value
           note = byName.note
+          failed = byName.kind == .failed
           wipe = byName.wipe
         } else {
           note = "Nothing was disconnected and nothing was deleted."
@@ -971,7 +997,12 @@ extension WebController {
       let done = NSAlert()
       done.messageText = wipe ? "This Mac is disconnected" : "This Mac is still connected"
       done.informativeText = note
-      done.runModal()
+      if failed && offersAnotherServer {
+        done.informativeText = note.replacingOccurrences(of: " Try again.", with: "") + "\n\n" + ServerHelp.next
+        done.addButton(withTitle: "OK")
+        done.addButton(withTitle: JoinCopy.settingsButton)
+      }
+      if done.runModal() == .alertSecondButtonReturn { openLocalJoin?() }
     }
   }
 

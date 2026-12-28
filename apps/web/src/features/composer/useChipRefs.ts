@@ -1,3 +1,4 @@
+// A file saved on this device is restored by chip key until it has a relay reference.
 // A ready attachment survives a reload: its upload reference (the media id the bridge keeps, with the name, size and hash; never
 // the file's bytes) is stored beside the thread's draft, and the chip comes back ready. Without it the caption returned and
 // the file silently did not. An upload that was still running, or that failed, has no reference: its name is stored under
@@ -14,6 +15,7 @@
 import { AttachmentRef, type AttachmentRefT, MessageRef, ownValue } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { Storage } from '../../lib/storage.ts'
+import { fileKey, type LocalFile, NO_ROOM } from '../../lib/waitingFiles.ts'
 import { getKnownLimits } from '../health/limits.ts'
 import { fetchStatus } from '../health/useHealthStatus.ts'
 import { type Chip, composerResets, firstFiles, newChipKey, noteChip, useComposerStore } from './composerStore.ts'
@@ -47,7 +49,7 @@ async function loadRefs(storage: Storage, threadId: string, now: number): Promis
 }
 
 /** A file with no reference to store. `note` is kept only where the restart is not the reason: a lost file, one too big. */
-type Lost = { key: string; name: string; tab: string; note?: string }
+type Lost = { local?: LocalFile; key: string; name: string; tab: string; note?: string }
 const isLost = (v: unknown): v is Lost =>
   typeof v === 'object' &&
   v !== null &&
@@ -62,18 +64,25 @@ async function loadLost(storage: Storage, threadId: string): Promise<Lost[]> {
   const v = await storage.get<unknown>('drafts', lostKey(threadId))
   const all = Array.isArray(v) ? v.filter(isLost) : []
   const elsewhere = await Promise.all(all.map((e) => otherTabOpen(e.tab)))
-  return all.filter((_, i) => !elsewhere[i])
+  return Promise.all(
+    all
+      .filter((_, i) => !elsewhere[i])
+      .map(async (e) => {
+        const local = await storage.get<LocalFile>('drafts', fileKey(threadId, e.key)).catch(() => undefined)
+        return local?.file instanceof File && AttachmentRef.safeParse(local.ref).success ? { ...e, local } : e
+      }),
+  )
 }
 const lostOf = (chips: Chip[]): Lost[] =>
   chips.flatMap((c) =>
-    c.state === 'ready' || c.told || c.fromText !== undefined
+    (c.state === 'ready' && !c.local) || c.told || c.fromText !== undefined
       ? []
       : [
           {
             key: c.key,
             name: c.name,
             tab: tabId(),
-            ...(c.note && (c.lost || isTooBigNote(c.note)) ? { note: c.note } : {}),
+            ...(c.note && (c.lost || c.note === NO_ROOM || isTooBigNote(c.note)) ? { note: c.note } : {}),
           },
         ],
   )
@@ -81,7 +90,7 @@ const lostOf = (chips: Chip[]): Lost[] =>
 function notAgain(lost: Lost[], added: Chip[]): Lost[] {
   const rest = [...lost]
   for (const c of added) {
-    const i = c.file && c.fromText === undefined ? rest.findIndex((e) => e.name === c.name) : -1
+    const i = c.file && c.fromText === undefined ? rest.findIndex((e) => !e.local && e.name === c.name) : -1
     if (i >= 0) rest.splice(i, 1)
   }
   return rest
@@ -171,7 +180,7 @@ function writeRefs(storage: Storage, threadId: string, chips: Chip[], kept: Kept
     kept.notes = notesRaw
     save(notesKey(threadId), notes)
   }
-  const lost = lostOf(chips)
+  const lost = lostOf([...firstFiles(threadId), ...chips])
   const lostRaw = JSON.stringify(lost)
   if (lostRaw === kept.lost) return
   kept.lost = lostRaw
@@ -210,7 +219,7 @@ function storeWhileAway(storage: Storage, threadId: string, kept: Kept): void {
  */
 const reading = new Map<string, Set<string>>()
 
-export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip[] }): void {
+export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip[] }): boolean {
   const { storage, threadId, chips } = o
   // The thread whose stored list has been read: nothing is written before that (the chips would still be empty).
   const readFor = useRef<string | null>(null)
@@ -262,7 +271,12 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
       const lost = notAgain(
         (lostRead ?? []).filter((e) => !keys.has(e.key) && !before.has(e.key)),
         live.filter((c) => !before.has(c.key)),
-      ).map((e): Chip => ({ key: e.key, name: e.name, state: 'error', note: e.note ?? UNFINISHED_NOTE, lost: true }))
+      ).map(
+        (e): Chip =>
+          e.local
+            ? { key: e.key, name: e.name, file: e.local.file, local: e.local, state: 'ready' }
+            : { key: e.key, name: e.name, state: 'error', note: e.note ?? UNFINISHED_NOTE, lost: true },
+      )
       const notes = (notesRead ?? []).filter((c) => !keys.has(c.key) && !before.has(c.key))
       if (lost.length + notes.length > 0) useComposerStore.getState().setChips(threadId, [...lost, ...notes, ...live])
       // Nothing is put back (an empty stored list, or every stored file already in memory): the chips in memory are left as they are.
@@ -300,7 +314,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
           mine.stamps,
         )
       }
-      mine.lost = JSON.stringify(lostRead ?? lostOf(live))
+      mine.lost = JSON.stringify(lostRead?.map(({ local: _, ...e }) => e) ?? lostOf(live))
       mine.notes = JSON.stringify(notesOfChips(notesRead ?? live))
       if (gone) return storeWhileAway(storage, threadId, mine)
       readFor.current = threadId
@@ -316,6 +330,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
     if (readFor.current !== threadId) return
     writeRefs(storage, threadId, chips, kept.current)
   }, [storage, threadId, chips, readTick])
+  return readFor.current === threadId
 }
 
 const stampedRaw = (refs: AttachmentRefT[], stamps: Map<string, number>) =>

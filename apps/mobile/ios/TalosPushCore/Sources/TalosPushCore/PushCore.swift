@@ -182,7 +182,17 @@ public enum PushCore {
     /// Which delivered notifications to take away: those whose `threadIdentifier` (the push's `aps.thread-id`: `thread:<key>`
     /// or `card:<id>`) is one of `tags`. Empty tags, and blank tags, match nothing, so a notification
     /// with no thread (an empty `threadIdentifier`) can never be swept up.
-    public static func identifiersToClear(delivered: [(identifier: String, threadIdentifier: String)], tags: [String]) -> [String] {
+    /// With a full list of pending cards, drop only card alerts from this pairing that no longer wait.
+    public static func identifiersToClear(
+        delivered: [(identifier: String, threadIdentifier: String)], tags: [String], pendingCards: [String]? = nil
+    ) -> [String] {
+        if let pendingCards {
+            let pending = Set(pendingCards)
+            return delivered.filter {
+                let tag = $0.threadIdentifier
+                return tag.hasPrefix("card:") && tagNamesOneRelay(tag) && !pending.contains(tag)
+            }.map { $0.identifier }
+        }
         let wanted = Set(tags.prefix(maxClearTags).filter { !$0.isEmpty })
         guard !wanted.isEmpty else { return [] }
         return delivered.filter { wanted.contains($0.threadIdentifier) }.map { $0.identifier }

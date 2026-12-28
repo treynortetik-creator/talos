@@ -6,6 +6,7 @@
 import { findPastedKey, ownValue } from '@talos-app/protocol'
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import { startTyping } from '../../lib/keyboardViewport.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
@@ -15,7 +16,7 @@ import { useWarmThread } from '../thread-sessions/useWarmThread.ts'
 import { WaitingMessages } from '../threads/WaitingMessages.tsx'
 import { AsideDrafts } from './AsideDrafts.tsx'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
-import { ErrorLine, NoteLine, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
+import { ErrorLine, NoteLine, PastedFileBar, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
 import { type Chip, EMPTY_ASIDES, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
@@ -31,16 +32,19 @@ import { useComposerKeyboard } from './useComposerKeyboard.ts'
 import { hasWords, type Note, PICK_WAIT, useComposerSend } from './useComposerSend.ts'
 import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
+import { useNextMessage } from './useNextMessage.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
 import { useWaitingEdit } from './useWaitingEdit.ts'
 
 export function Composer({
   threadId,
   placeholder,
+  replyFocus,
   starter,
 }: {
   threadId: string
   placeholder?: string
+  replyFocus?: string | undefined
   /** The box of a thread that is not made yet: its first message makes it. The cursor starts in the box. */
   starter?: ThreadStarter
 }) {
@@ -51,6 +55,7 @@ export function Composer({
   const [text, setText] = useState('')
   // Chips live in the store, per thread: switching threads and coming back keeps them, and an upload goes on meanwhile.
   const chips = useComposerStore((s) => ownValue(s.chips, threadId)) ?? EMPTY_CHIPS
+  const pastedFile = chips.findLast((c) => c.paste)
   const storeSetChips = useComposerStore((s) => s.setChips)
   const setChips = useCallback(
     (next: Chip[] | ((cur: Chip[]) => Chip[])) => storeSetChips(threadId, next),
@@ -77,7 +82,7 @@ export function Composer({
   const holdsKey = useRef(false) // a pasted key waits above the box
 
   const loaded = useComposerDraft({ storage, threadId, text, setText, setError, taRef })
-  useChipRefs({ storage, threadId, chips })
+  const filesLoaded = useChipRefs({ storage, threadId, chips })
   useReplyQuote({ storage, threadId, target: replyTarget })
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
   const { send, carries, noteNotUploaded, uploading, tooLong, canSend } = useComposerSend({
@@ -86,6 +91,7 @@ export function Composer({
     storage,
     threadId,
     loaded,
+    filesLoaded,
     text,
     taRef,
     chips,
@@ -163,13 +169,17 @@ export function Composer({
   useEffect(() => setHeldKey((h) => (h?.threadId === threadId ? h : null)), [threadId])
   const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError, holdKey })
 
-  // A line sent to this thread's composer from outside (see handleCaptureDrop): shown as the error line, then forgotten.
+  // A line sent to this thread's composer from outside (see handleCaptureDrop): shown once above the box.
   const notice = useComposerStore((s) => ownValue(s.notices, threadId))
   useEffect(() => {
     if (notice === undefined) return
     const line = useComposerStore.getState().takeNotice(threadId)
-    if (line !== undefined) setError(line || null) // an empty line clears the last one
+    if (typeof line === 'object') setNote(line)
+    else if (line !== undefined) setError(line || null) // an empty line clears the last one
   }, [notice, threadId])
+  useEffect(() => {
+    if (replyFocus) startTyping(taRef.current)
+  }, [replyFocus])
   const startsEmpty = starter !== undefined
   useChipUpkeep({ chips, chipsRef, leftNote, setNote })
   useEffect(() => {
@@ -183,6 +193,25 @@ export function Composer({
   useEffect(() => {
     if (!picking) setNote((n) => (n?.text.startsWith(PICK_WAIT) ? null : n))
   }, [picking])
+  const suggestion = useNextMessage(
+    threadId,
+    taRef,
+    text,
+    setText,
+    loaded &&
+      !starter &&
+      !editingWaiting &&
+      !carries &&
+      !chips.length &&
+      !replyTarget &&
+      !holdsKey.current &&
+      !note &&
+      !error &&
+      !stop.can &&
+      !stop.busy &&
+      !picker.open &&
+      !mentions.open,
+  )
   const focusPadding = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) taRef.current?.focus({ preventScroll: true })
   }
@@ -241,6 +270,9 @@ export function Composer({
         {note && <NoteLine note={note} />}
         {picking && <PickingBar what={picking} onStop={att.stopWaiting} />}
         {error && <ErrorLine error={error} />}
+        {pastedFile && (
+          <PastedFileBar failed={pastedFile.state === 'error'} onUndo={() => att.removeFileChip(pastedFile)} />
+        )}
         {tooLong && (
           <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />
         )}
@@ -258,6 +290,7 @@ export function Composer({
         )}
 
         <ComposerToolbar
+          suggestion={suggestion}
           placeholder={placeholder}
           text={text}
           setText={setText}

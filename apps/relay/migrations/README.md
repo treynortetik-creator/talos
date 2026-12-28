@@ -13,7 +13,7 @@ Rules:
 
 - Files are named `NNNN_<name>.sql` and applied in lexical order **per module**. Modules run in this order: `core`,
   `auth`, `hooks`, `voice`.
-- Each file runs in **one transaction**. A failing file aborts boot and leaves the database as it was.
+- At startup all pending files run in **one transaction** with a savepoint per file. It commits as soon as they finish.
 - Applied files are recorded in `_migrations(module TEXT, name TEXT, applied_at TEXT, PRIMARY KEY (module, name))`.
   The runner is `src/migrate.ts`; it checks the file names and the table prefixes inside each transaction.
 - Tables are prefixed with their module: `core_`, `auth_`, `hooks_`, `voice_`. A module never touches another
@@ -25,17 +25,22 @@ Rules:
 
 ## Snapshots and the way back
 
-Before the first pending migration of a boot, the relay takes SQLite's exclusive lock on its database and copies it to
-`<DATA_DIR>/snapshots/relay-<UTC stamp>-before-v<version>.sqlite` (`VACUUM INTO`: one consistent read; the file is written
-under a temporary name and renamed, so a snapshot is always whole). `<version>` is the NEW build, the one about to migrate.
-What a snapshot holds is its last applied migration (`module/name`): the log line and `snapshots` print it. The newest 3 are
-kept, and the one just written is never deleted. A brand-new database, or a boot with nothing pending, takes none. The
-snapshots directory counts toward `VOLUME_SOFT_CAP_MB`.
+On a version change, the relay tries one `VACUUM INTO` before checking for pending migrations. This consistent read
+allows the previous server to keep writing. A new database needs no copy. An empty marker in the snapshots folder
+records the attempt. Earlier builds clear it when they start. Returning to a version with a retained copy makes
+another only if the newest copy is over a day old.
 
-When the next snapshot does not fit, the relay deletes older ones first, oldest first and only until it fits. Three sound ones
-always stay (one file can be more than one of them): the newest, the newest from before the database's last migration, and the
-oldest named `before-v<version>` for the build that is now starting. If deleting the others would not make enough room, it
-deletes none.
+The relay skips this copy and logs why if it finds an interrupted attempt, runs out of space, encounters an error
+or estimates more than 20 seconds at 25 MB/s. Older copies except the newest may go first to make room.
+The two latest copies stay in `<DATA_DIR>/snapshots/relay-<UTC stamp>-before-v<version>.sqlite`. The version is
+the incoming build. The log and `snapshots` show the last migration in the copy. Copies count toward `VOLUME_SOFT_CAP_MB`.
+
+Pending migrations still require a separate copy under SQLite's exclusive lock. The relay waits up to 30 seconds
+for the previous server to close, then replaces any copy it just made so rollback includes the last writes.
+When making room for this copy, the relay keeps the newest sound copy from before the last migration and the
+first sound one for this build unless it matches the live database's last migration. Under the lock, sound copies
+that match the live database's last migration can go last. The first copy for a build can survive rotation as an extra
+way back if an earlier build stopped between files.
 
 - The relay refuses to migrate, with a log line and a non-zero exit, when another process has the database open (an old deploy
   still draining on the same volume keeps serving), when the volume has too little room for the copy even without the older

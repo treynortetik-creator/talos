@@ -9,6 +9,8 @@ import { Link } from '../../ui/link.tsx'
 import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { PinButton } from '../files/pins.tsx'
+import { DocumentSelection } from '../memory/AskAboutNote.tsx'
+import './pdfText.css'
 import { FilePasswordPrompt } from './FilePasswordPrompt.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
@@ -36,6 +38,7 @@ function PdfPage({
   fill: boolean
   timeoutMs: number
 }) {
+  const words = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
 
@@ -43,10 +46,12 @@ function PdfPage({
     const target = canvas.current
     if (!target) return
     let disposed = false
+    let stopText: (() => void) | undefined
     let task: RenderTask | undefined
     const cancel = () => {
       disposed = true
       task?.cancel()
+      stopText?.()
     }
     const timer = setTimeout(() => {
       setState('failed')
@@ -54,16 +59,23 @@ function PdfPage({
     }, timeoutMs)
 
     void (async () => {
-      const { AnnotationMode } = await import('./pdfDocument.ts')
+      const reader = await import('./pdfDocument.ts')
       const next = await pdf.getPage(page)
       if (disposed) return
       const { width, height } = next.getViewport({ scale: 1 })
       const viewport = next.getViewport({ scale: Math.min(1200 / width, 1600 / height) })
       target.width = Math.ceil(viewport.width)
       target.height = Math.ceil(viewport.height)
-      task = next.render({ canvas: target, viewport, annotationMode: AnnotationMode.DISABLE })
+      task = next.render({ canvas: target, viewport, annotationMode: reader.AnnotationMode.DISABLE })
       await task.promise
-      if (!disposed) setState('ready')
+      if (disposed) return
+      setState('ready')
+      // Text is optional. A scan or a damaged text layer still has a readable page.
+      if (full && words.current) {
+        try {
+          stopText = reader.selectPageText(next, words.current, target)
+        } catch {}
+      }
     })()
       .catch(() => {
         if (!disposed) setState('failed')
@@ -74,7 +86,7 @@ function PdfPage({
       clearTimeout(timer)
       cancel()
     }
-  }, [pdf, page, timeoutMs])
+  }, [pdf, page, timeoutMs, full])
 
   return (
     <>
@@ -83,20 +95,22 @@ function PdfPage({
           {state === 'loading' ? 'Loading page…' : 'This page could not be displayed.'}
         </span>
       )}
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label={`${name}, page ${page}`}
-        className={
-          full
-            ? 'block h-auto max-w-none bg-white'
-            : fill
-              ? 'block h-auto w-full'
-              : 'block h-auto max-h-80 max-w-full object-contain'
-        }
-        style={full ? { width: `${zoom}%` } : undefined}
-        hidden={state !== 'ready'}
-      />
+      <div className={full ? 'relative overflow-hidden' : 'contents'} style={full ? { width: `${zoom}%` } : undefined}>
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={`${name}, page ${page}`}
+          className={
+            full
+              ? 'block h-auto w-full bg-white'
+              : fill
+                ? 'block h-auto w-full'
+                : 'block h-auto max-h-80 max-w-full object-contain'
+          }
+          hidden={state !== 'ready'}
+        />
+        {full && <div ref={words} data-ask-document={name} data-ask-page={page} className="pdf-words" />}
+      </div>
     </>
   )
 }
@@ -280,6 +294,7 @@ export function PdfPreview({
   if (standalone) {
     return (
       <section aria-label={name} className="flex min-h-0 flex-1 flex-col" onKeyDown={onPageKey}>
+        <DocumentSelection listRef={pages} key={page} />
         {viewer}
       </section>
     )

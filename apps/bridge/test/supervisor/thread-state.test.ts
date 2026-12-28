@@ -113,10 +113,7 @@ describe('what the generated settings register', () => {
       expect(pc?.matcher).toBeUndefined()
       const inject = ss?.hooks[0]?.command as string
       const save = pc?.hooks[0]?.command as string
-      for (const [cmd, mode] of [
-        [inject, 'inject'],
-        [save, 'save'],
-      ] as const) {
+      for (const [mode, cmd] of Object.entries({ inject, save })) {
         // the verified copy, never the checkout or the agent folder; the agent folder as an argument and in the fixed env
         expect(cmd).toContain(`f='${script}'`)
         expect(cmd).toContain(`${mode} '${w.agentDir}' '/nonexistent'`)
@@ -145,14 +142,9 @@ describe('what the generated settings register', () => {
 describe('the allow rule covers the state file; its children and every sibling stay refused', () => {
   // the generated settings of a real start (allow and deny as a session gets them), not hand-written shapes
   const w = () => {
-    const g = start()
-    const perms = (g.settings as Settings).permissions
-    return {
-      agent: g.agentDir,
-      file: `${g.agentDir}/threads/trip.state.md`,
-      allow: perms.allow ?? [],
-      deny: perms.deny,
-    }
+    const { agentDir: agent, settings } = start()
+    const { allow = [], deny } = (settings as Settings).permissions
+    return { agent, file: `${agent}/threads/trip.state.md`, allow, deny }
   }
   it('the allow is exactly one absolute path, the deny is its children', () => {
     const { agent, allow, deny } = w()
@@ -196,16 +188,8 @@ describe('the allow rule covers the state file; its children and every sibling s
         expect(allowed(allow, deny, tool, path), path).toBe(false)
     })
   it('a folder name with a rule metacharacter or a quote gets no rule (the session asks instead)', () => {
-    for (const bad of [
-      '/home/user/a*b',
-      '/home/user/a[b]',
-      '/home/user/a(b)',
-      "/home/user/a'b",
-      '/home/user/a"b',
-      '/home/user/a\\b',
-      '/home/user/a\nb',
-      '/home/user/a{b}',
-    ]) {
+    for (const tail of ['*b', '[b]', '(b)', "'b", '"b', '\\b', '\nb', '{b}']) {
+      const bad = `/home/user/a${tail}`
       expect(stateFileAllowRules(bad, 'trip')).toEqual([])
       expect(stateFileDenyRules(bad, 'trip')).toEqual([])
     }
@@ -223,6 +207,20 @@ describe('the seed', () => {
     writeFileSync(file, 'my notes\n')
     expect(seedThreadState(agent, 'trip', 'Trip')).toEqual({ ok: 'exists' })
     expect(readFileSync(file, 'utf8')).toBe('my notes\n')
+  })
+  it('a folder inherits earlier notes once and skips links', () => {
+    const agent = tmp()
+    const folder = tmp()
+    const seed = (id: string) => seedThreadState(folder, id, id, false, '.talos-threads', '', agent)
+    const read = (id: string) => readFileSync(join(folder, '.talos-threads', `${id}.state.md`), 'utf8')
+    seedThreadState(agent, 'trip', 'Trip', false, undefined, 'starting notes')
+    seed('trip')
+    writeFileSync(threadStatePath(agent, 'trip'), 'later')
+    seed('trip')
+    expect(read('trip')).toContain('starting notes')
+    symlinkSync(threadStatePath(agent, 'trip'), threadStatePath(agent, 'other'))
+    seed('other')
+    expect(read('other')).not.toContain('later')
   })
   it('refuses a symlinked threads/ and a symlinked state file, and writes through neither', () => {
     const agent = tmp()

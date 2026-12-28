@@ -16,7 +16,7 @@ import { isPlainReason } from '../../lib/plainReason.ts'
 import type { MemoryFolders } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
-import { Button } from '../../ui/index.ts'
+import { Button, Switch } from '../../ui/index.ts'
 import type { SectionProps } from './sections.tsx'
 
 /** The Mac's reason when it is written for a person; its broken-file sentence names a command, so it gets its own here. */
@@ -100,6 +100,20 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
     }
   }, [feature, mf])
 
+  const tidy = async (enabled: boolean) => {
+    if (!mf?.setOvernight || !data?.overnight || busy) return
+    setBusy(true)
+    setNote(null)
+    try {
+      const overnight = await mf.setOvernight(enabled, data.overnight.etag)
+      setData((old) => old && { ...old, overnight })
+    } catch (e) {
+      setNote({ ...failure(e, "Couldn't confirm the change. Check Schedules and try again."), bad: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const shown = data ? [...new Set(data.chosen)].filter((n) => data.folders.some((f) => f.name === n)) : []
   const changed = data !== null && (picked.size !== shown.length || shown.some((n) => !picked.has(n)))
   const save = async () => {
@@ -168,6 +182,8 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
     }
   }
 
+  const linksOnly = data?.overnight?.job_enabled && !data.overnight.enabled
+  const tidyDisabled = readOnly || busy || feature !== 'on'
   return (
     <section aria-labelledby="memory-folders" className="flex flex-col gap-3" data-testid="memory-folders">
       <h2 id="memory-folders" className="m-0 text-base font-semibold">
@@ -233,6 +249,44 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
           role="status"
           className="m-0 text-sm text-warn"
         />
+      )}
+      {data?.overnight && mf?.setOvernight && (
+        <div>
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <label htmlFor="overnight-notes" className="text-base font-medium">
+              Tidy up notes overnight
+            </label>
+            <Switch
+              id="overnight-notes"
+              checked={data.overnight.enabled}
+              disabled={tidyDisabled}
+              aria-describedby="overnight-help"
+              onCheckedChange={(v) => void tidy(v)}
+            />
+          </div>
+          <div className="flex items-start gap-2">
+            <p id="overnight-help" className="m-0 text-sm text-text-2">
+              {linksOnly
+                ? 'Links related notes each night. Turn this on to fix outdated ones as well.'
+                : 'Links related notes and fixes outdated ones.'}{' '}
+              {data.overnight.brief_enabled
+                ? 'Your morning brief says what changed and how to undo it.'
+                : 'Ask your agent what changed.'}{' '}
+              Uses a little of your plan each night.
+              {!data.overnight.awake && ' Your Mac needs to be awake when this runs.'}
+            </p>
+            {linksOnly && (
+              <Button
+                variant="ghost"
+                className="shrink-0 px-2"
+                disabled={tidyDisabled}
+                onClick={() => void tidy(false)}
+              >
+                Turn off
+              </Button>
+            )}
+          </div>
+        </div>
       )}
       {listError && <FailureNote said={listError} className="m-0 text-sm text-danger" />}
       {note && (

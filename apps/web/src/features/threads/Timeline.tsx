@@ -1024,6 +1024,7 @@ export function Timeline({
                 message?.author === 'owner' &&
                 message.seq !== undefined &&
                 message.seq < lastSeq &&
+                (rewind.through === undefined || (message.seq > 0 && message.seq < rewind.through)) &&
                 !grey
               const day = dayLabel(r.at)
               const sep = day !== prevDay

@@ -3,11 +3,20 @@ import { MAC_AGENT_NOW_ROOM, type NativeToWebT } from '@talos-app/protocol'
 import { createStore, useStore } from 'zustand'
 
 export type NetworkAsk = NonNullable<Extract<NativeToWebT, { type: 'mac_agent_now' }>['network']>
-type AgentNow = { stopped: boolean; height: number; network?: NetworkAsk | undefined }
-const state = createStore<AgentNow>(() => ({ stopped: false, height: MAC_AGENT_NOW_ROOM.max }))
+type AgentNow = { stopped: boolean; height: number; network?: NetworkAsk | undefined; offersAnotherServer: boolean }
+const state = createStore<AgentNow>(() => ({
+  stopped: false,
+  height: MAC_AGENT_NOW_ROOM.max,
+  offersAnotherServer: false,
+}))
 
-export const takeMacAgentNow = (stopped: boolean, height: number = MAC_AGENT_NOW_ROOM.max, network?: NetworkAsk) =>
-  state.setState({ stopped, height, network })
+export const takeMacAgentNow = (
+  stopped: boolean,
+  height: number = MAC_AGENT_NOW_ROOM.max,
+  network?: NetworkAsk,
+  offersAnotherServer = false,
+) => state.setState({ stopped, height, network, offersAnotherServer })
+export const useOffersAnotherServer = () => useStore(state, (s) => s.offersAnotherServer)
 /** The company's network keeps the agent of this Mac off the server: why, and what to ask its IT team. */
 export const useNetworkAsk = () => useStore(state, (s) => s.network)
 /** The person's own Stop keeps the agent of this Mac off. */

@@ -22,12 +22,11 @@ struct SettingsPressTests {
     #expect(taken([(.autoUpdate, 10)], clicked: false) == [false], "the page's word without an event of a person")
     #expect(taken([(.autoUpdate, 10.1)], before: { _ = $0.take(.autoUpdate, now: 10); $0.pressed(.autoUpdate) }) == [false], "one event, one press")
     var held = SettingsPress(), none = SettingsPress()
-    held.reached(at: 7)
-    held.released(at: 10)
-    none.released(at: 10)
-    held.pressed(.autoUpdate)
-    none.pressed(.autoUpdate)
+    held.reached(at: 7); held.released(at: 10); none.released(at: 10)
+    held.pressed(.autoUpdate); none.pressed(.autoUpdate)
     #expect(held.take(.autoUpdate, now: 10.1) && !none.take(.autoUpdate, now: 10.1), "a held Space counts from its release, and a release alone is no press")
     #expect(taken([(.autoUpdate, 10.1)], before: { $0.began() }) == [false], "something else was pressed since, by whoever it was")
+    let row = MacSettingsNativeRow.joinServer; var join = SettingsPress(); join.reached(at: 10); join.pressed(row)
+    #expect(join.take(row, now: 10.1) && !join.take(row, now: 10.1), "\"Use another server…\" is a press of its own")
   }
 }

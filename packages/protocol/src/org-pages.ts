@@ -1,10 +1,10 @@
 // Org pages, phase 1 (docs/ORG-PAGES-SPEC.md, and its "Owner decisions"): an agent publishes an HTML page from a thread; the
 // relay keeps it, versioned, past the 7-day media buffer, and serves it to the owner's own logged-in devices in the sandbox
-// every agent page runs in. A share (scope and expiry) is stored, but no one else can open a page until viewer sign-in lands
+// every agent page runs in. A public link opens one frozen version. Company shares wait for viewer sign-in
 // (phase 3). The agent publishes and updates; it never shares: share, unshare, restore and delete are owner frames, signed by
 // the device key.
 import { z } from 'zod'
-import { DeviceId, IsoTs, PageId, ThreadId } from './ids.ts'
+import { DeviceId, IsoTs, MediaId, PageId, ThreadId } from './ids.ts'
 
 const KIB = 1024
 const MIB = KIB * KIB
@@ -13,7 +13,7 @@ const MIB = KIB * KIB
 export const PAGE_LIMITS = {
   /** One version's HTML (UTF-8). */
   versionBytes: 10 * MIB,
-  /** Versions kept per page: the 11th drops the oldest (never the current one). */
+  /** Versions kept per page: the 11th drops the oldest (never the current or linked version). */
   versionsPerPage: 10,
   titleChars: 200,
   /** Default relay-wide caps (env PAGES_MAX_MB / PAGES_MAX, clamped); past either a publish is refused with 507 pages_full. */
@@ -55,7 +55,7 @@ export const PagePublished = z.strictObject({
   version: PageHash,
   /** The bytes were already the current version: the page did not change. False when an older version became current again. */
   unchanged: z.boolean(),
-  /** Where the owner opens it (signed in): the page's link, the same one a share will use. */
+  /** Where the owner opens it (signed in): the private link. */
   owner_url: z.string().url(),
 })
 export type PagePublishedT = z.infer<typeof PagePublished>
@@ -73,12 +73,25 @@ export const PageRef = z.strictObject({
 })
 export type PageRefT = z.infer<typeof PageRef>
 
-// ---- the share (stored in phase 1, served from phase 3) ------------------------------------------------------------------
+// ---- public links and company shares ------------------------------------------------------------------
 
-export const PageShareScope = z.enum(['people', 'org'])
+export const PAGE_LINKS_FEATURE = 'page_links/1'
+
+// Link details travel only on the owner's link routes. Older readers keep their strict PageInfo shape.
+export const PageLink = z.strictObject({
+  page_id: PageId,
+  media_id: MediaId.nullable(),
+  title: PageTitle,
+  version: PageHash,
+  shared_at: IsoTs,
+  expires_at: IsoTs.nullable(),
+  url: z.string().url(),
+})
+export type PageLinkT = z.infer<typeof PageLink>
+export const PageShareScope = z.enum(['people', 'org', 'link'])
 
 export const PageShare = z.strictObject({
-  scope: PageShareScope,
+  scope: PageShareScope.exclude(['link']),
   /** `people`: who; `org`: empty (everyone at the company, behind the org sign-in). */
   emails: z.array(z.email().max(254)).max(PAGE_LIMITS.shareEmails),
   shared_at: IsoTs,
@@ -129,15 +142,24 @@ const signed = {
  * the page in the path. `page.share` makes or replaces the share: to extend one, share again with a later (or no) end;
  * `expires_at` left out = PAGE_LIMITS.shareDefaultDays from now.
  */
-export const PageOwnerAction = z.discriminatedUnion('type', [
+export const PageOwnerAction = z.union([
   z.strictObject({
     ...signed,
     type: z.literal('page.share'),
-    scope: PageShareScope,
+    scope: z.literal('link'),
+    page_id: z.union([PageId, MediaId]),
+    thread_id: ThreadId,
+    version: PageHash,
+    expires_at: IsoTs.nullable().optional(),
+  }),
+  z.strictObject({
+    ...signed,
+    type: z.literal('page.share'),
+    scope: PageShareScope.exclude(['link']),
     emails: z.array(z.email().max(254)).max(PAGE_LIMITS.shareEmails),
     expires_at: IsoTs.nullable().optional(),
   }),
-  z.strictObject({ ...signed, type: z.literal('page.unshare') }),
+  z.strictObject({ ...signed, type: z.literal('page.unshare'), scope: z.literal('link').optional() }),
   z.strictObject({ ...signed, type: z.literal('page.current'), hash: PageHash }),
   z.strictObject({ ...signed, type: z.literal('page.delete') }),
 ])

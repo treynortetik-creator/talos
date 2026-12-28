@@ -7,6 +7,7 @@ import { forgetMacAppFeatures } from '../../lib/macAppFeatures.ts'
 import { clearNativeFollow } from '../../lib/nativeFollow.ts'
 import { clearNativeGrant } from '../../lib/nativePush.ts'
 import { clearNativeWidgets } from '../../lib/nativeWidgets.ts'
+import { serverHintAt } from '../../lib/serverOutage.ts'
 import { EMPTY_WAIT_MS, type Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { stopUploadRetries } from '../../lib/uploadStall.ts'
@@ -39,6 +40,7 @@ export type SessionState = {
   me: Me | null
   /** True when `me` is the cached copy because /api/me could not be reached (offline or the server is down). */
   offline: boolean
+  serverHintAt?: number | undefined
   /** Goes up when a good answer needs the client started (again), not when it confirms the saved identity. */
   starts: number
   /**
@@ -287,7 +289,12 @@ export const useSession = create<SessionState>((set, get) => ({
         set({ status: 'authed', me: cached, offline: true })
         return 'authed'
       }
-      set({ status: 'error', offline: true })
+      const previous = get().status === 'error' ? get().serverHintAt : undefined
+      set({
+        status: 'error',
+        offline: true,
+        serverHintAt: serverHintAt(e, globalThis.navigator?.onLine === true, Date.now(), previous),
+      })
       return 'error'
     }
   },

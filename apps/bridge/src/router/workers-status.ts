@@ -18,6 +18,7 @@ import { fileStamp } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
 import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
 import { MAIN_INVENTORY_FILE, readMainInventory } from '../session/sdk-main-inventory.ts'
+import { mainRewindStatus } from '../session/sdk-main-rewind.ts'
 import { threadLane, threadOfLane } from '../session-lane.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
 import { agentList, claudeModels } from '../thread-agents.ts'
@@ -83,6 +84,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     threads: capThreads(threads),
     governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
     at: new Date(now).toISOString(),
+    main_rewind: mainRewindStatus(ctx, now),
     rewind: true, // controls.ts rewindChat
     warm: true, // warm.ts
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew

@@ -66,11 +66,20 @@ export function dispatchMainControl(ctx: BridgeContext, f: Control, raw: Record<
     state.tasks,
   )
   if (refused) return refused
-  const path = file(home)
-  const stage = `${path}.${f.control_id}`
+  return dispatchMainRequest(ctx, file(home), f.control_id, `main:${state.epoch}`, { epoch: state.epoch, frame: raw })
+}
+
+export function dispatchMainRequest(
+  ctx: BridgeContext,
+  path: string,
+  id: string,
+  mark: string,
+  request: object,
+): Result | undefined {
+  const stage = `${path}.${id}`
   try {
-    ctx.store.kvSet(`ctd:${f.control_id}`, `main:${state.epoch}`)
-    writeJsonAtomic(stage, { epoch: state.epoch, frame: raw })
+    ctx.store.kvSet(`ctd:${id}`, mark)
+    writeJsonAtomic(stage, request)
     linkSync(stage, path)
   } catch {
     return fail('worker_unavailable', 'Main could not take this control. Try again.')

@@ -327,7 +327,11 @@ export class CorePush implements PushService {
       }
     }
     const badge = this.badge(cfg)
-    const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg, opts.rich?.openOnly)
+    const openOnly = opts.rich?.openOnly === true
+    const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg, openOnly)
+    // A browser without action buttons follows the notification's own link.
+    if (payload.talos.kind === 'reply' && payload.talos.thread_id && !payload.talos.card_id)
+      payload.notification.navigate = `/t/${payload.talos.thread_id}?reply=1`
     const events = opts.events ?? []
     const took = tookAll(this.d.store, events)
     const ntfy =
@@ -343,7 +347,7 @@ export class CorePush implements PushService {
       this.withWords(intent, cfg, payload, opts.rich),
       apple,
       opts.rich ? this.richFor(intent, cfg, payload, opts.rich) : undefined,
-      opts.rich?.openOnly === true,
+      openOnly,
       {
         events,
         took,

@@ -75,6 +75,7 @@ public struct BridgeStatus: Equatable, Sendable {
   public var startedAt: Date? = nil
   /// `relay.trouble`: why the relay is out of reach; nil while connected, while not known yet, and from an older bridge.
   public var relayTrouble: RelayTrouble? = nil
+  public var relayCause: String? = nil
   public static let governorStates: Set<String> = ["ok", "paused", "park_all", "off", "unknown"]
 
   /// Strict about shape, tolerant of extra fields. A torn or half-written file (invalid JSON) is nil, never a guess.
@@ -98,6 +99,7 @@ public struct BridgeStatus: Equatable, Sendable {
     status.mainResend = JSONValue.bool(o["main_resend"]) == true
     status.lastStopAt = (o["last_stop_at"] as? String).flatMap(isoDate)
     status.relayTrouble = RelayTrouble.decode(relay["trouble"])
+    status.relayCause = (relay["trouble"] as? [String: Any])?["cause"] as? String
     return status
   }
 

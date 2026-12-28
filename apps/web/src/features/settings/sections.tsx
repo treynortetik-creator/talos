@@ -11,6 +11,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
 import { type Failure, failure } from '../../lib/failure.ts'
 import { capital, phoneLinkStep } from '../../lib/hostWords.ts'
@@ -118,8 +119,27 @@ export function AccountSection(_props: SectionProps) {
   // did), revoking the row that holds this browser's own key still confirms and signs this browser out. The "This device"
   // marker keeps using the relay's answer alone.
   const localId = useTalos((s) => s.deviceId)
+  // The outbox can also hold a message queued by another tab since this one connected.
+  const [stored, setStored] = useState(false)
+  const queued = useConnectionMeta((s) => s.queuedIds.length > 0)
+  const waiting = useTalos((s) => Object.keys(s.waitingFiles ?? {}).length > 0) || queued || stored
   const selfId = myId ?? localId
   const storage = useStorage()
+  useEffect(() => {
+    if (queued) return
+    let gone = false
+    void storage.all<{ kind?: string }>('outbox').then(
+      (rows) => {
+        if (!gone) setStored(rows.some((row) => row.kind === 'message'))
+      },
+      () => {
+        if (!gone) setStored(true)
+      },
+    )
+    return () => {
+      gone = true
+    }
+  }, [storage, queued])
   const [loadFailed, setLoadFailed] = useState(false)
   const listRequest = useRef(0)
   const [devices, setDevices] = useState<Device[] | null>(null)
@@ -312,7 +332,7 @@ export function AccountSection(_props: SectionProps) {
           // On the iPhone app a signed-out phone can only come back through a new setup link from the Mac, so it asks first (U10)
           onClick={(e) => {
             opener.current = e.currentTarget
-            if (onIphone()) setConfirm({ kind: 'sign-out-here' })
+            if (onIphone() || waiting) setConfirm({ kind: 'sign-out-here' })
             else void signOut('/api/auth/logout')
           }}
         >
@@ -347,6 +367,9 @@ export function AccountSection(_props: SectionProps) {
                   : 'Sign out everywhere?'}
           </DialogTitle>
           <DialogDescription id="acct-confirm-desc" className="mt-2 space-y-2 text-sm text-text-2">
+            {waiting && confirm?.kind !== 'revoke-other' && (
+              <span className="block">Signing out removes waiting messages and their files from this device.</span>
+            )}
             {confirm?.kind === 'revoke-other' ? (
               <>
                 <span className="block">It is signed out and stops getting notifications.</span>
@@ -362,13 +385,17 @@ export function AccountSection(_props: SectionProps) {
                 <span className="block">To use it again, {phoneLinkStep()} to get a new link, and open it here.</span>
               </>
             ) : confirm?.kind === 'sign-out-here' ? (
-              <>
-                <span className="block">This signs this iPhone out and turns off its notifications.</span>
-                <span className="block">
-                  To sign back in you need a new setup link: {phoneLinkStep()} to get one. Nothing is deleted from your
-                  Mac.
-                </span>
-              </>
+              !onIphone() ? (
+                <span className="block">You’ll need to sign in again to use this device.</span>
+              ) : (
+                <>
+                  <span className="block">This signs this iPhone out and turns off its notifications.</span>
+                  <span className="block">
+                    To sign back in you need a new setup link: {phoneLinkStep()} to get one. Nothing is deleted from
+                    your Mac.
+                  </span>
+                </>
+              )
             ) : (
               <>
                 <span className="block">
@@ -883,6 +910,44 @@ function CodeTypeRow() {
     </div>
   )
 }
+function NextMessageRow({ readOnly }: SectionProps) {
+  const client = useTalosClient()
+  const config = useTalos((s) => s.config)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<Failure | null>(null)
+  const save = async (on: boolean) => {
+    if (saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      await client.patchConfig({ prompt_suggestions: on })
+    } catch (e) {
+      setError(patchFailure(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <>
+      <Row>
+        <label htmlFor="next-message">Suggest my next message</label>
+        <Switch
+          id="next-message"
+          checked={config?.prompt_suggestions === true}
+          disabled={readOnly || !config}
+          aria-busy={saving}
+          onCheckedChange={(on) => void save(on)}
+        />
+      </Row>
+      <p className="m-0 text-sm text-text-2">
+        After an answer, a gray suggestion stands in the message box. Each one reads the whole chat again and uses your
+        plan. Chats that are open now change after their next restart.
+      </p>
+      {error && <FailureNote said={error} />}
+    </>
+  )
+}
+
 export function AppearanceSection(p: SectionProps) {
   const theme = useTheme()
   const size = useTextSize()
@@ -948,6 +1013,7 @@ export function AppearanceSection(p: SectionProps) {
       <p className="m-0 text-sm text-text-2">On this device. Makes the whole app bigger or smaller.</p>
       {!phone && <ChatWidthRow />}
       <CodeTypeRow />
+      <NextMessageRow {...p} />
       <Row>
         <label htmlFor="original-photos">Send photos at original size</label>
         <Switch id="original-photos" checked={original} onCheckedChange={setOriginalPhotos} />

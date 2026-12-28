@@ -17,6 +17,8 @@ export type BannerEntry = {
   icon: 'worried' | 'clock'
   /** What is wrong, in a few words: it is the whole line while the banner is shut. */
   cause: ReactNode
+  /** Keep the whole notice and its controls visible even when there are other notices. */
+  wrap?: boolean
   /** The next step, instructions or countdown: only in the open view. */
   detail?: ReactNode
   /** Said under the line while the banner is shut, over its whole width and never cut (the open view has it in `detail`). */
@@ -83,7 +85,10 @@ export function BannerLine({ entries }: { entries: BannerEntry[] }) {
             </span>,
             <span
               key="cause"
-              className={cn('my-1 min-w-0 flex-1 break-words', canOpen && 'max-md:line-clamp-2 md:truncate')}
+              className={cn(
+                'my-1 min-w-0 flex-1 break-words',
+                canOpen && !first.wrap && 'max-md:line-clamp-2 md:truncate',
+              )}
             >
               {first.cause}
             </span>,

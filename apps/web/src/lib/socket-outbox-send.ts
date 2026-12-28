@@ -1,14 +1,86 @@
 // Writing one outbox entry to the socket: re-signing an old frame, the failure messages, and the rule for a message
 // that may already be delivered.
-import { newUlid, ORIGINAL_TS_FEATURE, RUN_MAX_AGE_MS, signOwnerFrame } from '@talos-app/protocol'
+import {
+  type AttachmentRefT,
+  newUlid,
+  ORIGINAL_TS_FEATURE,
+  RUN_MAX_AGE_MS,
+  signOwnerFrame,
+  verifyOwnerFrame,
+} from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { holdUntilAck } from './reloadHold.ts'
-import { DEDUPE_WINDOW_MS, MAYBE_DELIVERED, RESIGN_AFTER_MS, RunStaleError } from './socket-constants.ts'
+import {
+  DEDUPE_WINDOW_MS,
+  MAYBE_DELIVERED,
+  overFrameLimit,
+  RESIGN_AFTER_MS,
+  RunStaleError,
+} from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
+import { uploadWithStallLimit } from './uploadStall.ts'
 
 export function createOutboxSend(c: SocketCtx) {
   const { discarding, queueKeptAt, signedTs, storage, store, writtenOn } = c
+
+  /** The saved signature covers the local ids and hashes. Only the relay's checked references go on the wire. */
+  async function finishFiles(e: OutboxEntry, live: () => boolean): Promise<OutboxEntry | undefined> {
+    const { files, ...plain } = e
+    if (!files) return e
+    const key = c.key
+    const frame = JSON.parse(e.bytes)
+    if (
+      !key ||
+      frame.type !== 'message' ||
+      frame.client_msg_id !== e.clientMsgId ||
+      !Array.isArray(frame.pending_media) ||
+      !(await verifyOwnerFrame(frame, key.publicJwk))
+    )
+      throw new Error('Invalid queued message')
+    const { pending_media, ...fields } = frame
+    const attachments: AttachmentRefT[] = [...frame.attachments]
+    const controller = new AbortController()
+    c.pendingUpload = { id: e.clientMsgId, controller }
+    const current = () => live() && c.key === key && store.getState().devicePinned && !discarding.has(e.clientMsgId)
+    // A second tab can have discarded this message during sleep or during an upload.
+    const stillHere = async () => {
+      const saved = await storage.get<OutboxEntry>('outbox', e.id)
+      if (!current()) return false
+      if (saved) return true
+      c.outbox = c.outbox.filter((x) => x.id !== e.id)
+      c.refreshQueued()
+      await c.removeUnsentRows(new Set([e.clientMsgId]))
+      return false
+    }
+    try {
+      for (const id of pending_media) {
+        const index = attachments.findIndex((a) => a.media_id === id)
+        const a = attachments[index]
+        const file = files[id]
+        if (!a || !file || a.size !== file.size) throw new Error('Missing attachment')
+        if (!(await stillHere())) return
+        const ref = await uploadWithStallLimit({ uploadMedia: c.uploadMediaNow }, file, {
+          name: file.name,
+          uploadId: id,
+          expectedHash: a.sha256,
+          signal: controller.signal,
+        })
+        attachments[index] = c.ownerAttachment(ref)
+      }
+      const bytes = JSON.stringify(await signOwnerFrame({ ...fields, attachments }, key.privateKey))
+      if (overFrameLimit(bytes)) throw new Error('Message too large')
+      if (!(await stillHere())) return
+      c.patchMessage(e.clientMsgId, (m) => ({ ...m, attachments }))
+      return { ...plain, bytes }
+    } catch (err) {
+      // A wake after a long sleep can leave the old HTTP request frozen even on a working socket.
+      if (controller.signal.aborted) throw new TypeError('Interrupted')
+      throw err
+    } finally {
+      delete c.pendingUpload
+    }
+  }
 
   /**
    * Signs again if old, saves the written mark and writes to the socket, as one step under the message's lock. Nothing is
@@ -19,10 +91,13 @@ export function createOutboxSend(c: SocketCtx) {
     return c.withEntryLock(clientMsgId, async () => {
       const cur = c.outbox.find((x) => x.clientMsgId === clientMsgId)
       if (!live() || !cur || discarding.has(clientMsgId)) return false
-      const fresh = await freshEntry(cur, cur.tapped === true, began)
-      if (discarding.has(clientMsgId)) return false
-      const marked = await c.markWritten(fresh, began)
+      const ready = cur.files ? await finishFiles(cur, live) : cur
+      if (!ready || !live() || !store.getState().devicePinned || discarding.has(clientMsgId)) return false
+      const fresh = await freshEntry(ready, cur.tapped === true, began)
       if (!live() || discarding.has(clientMsgId)) return false
+      const marked = await c.markWritten(fresh, began)
+      if (cur.files) c.refreshQueued()
+      if (!live() || !store.getState().devicePinned || discarding.has(clientMsgId)) return false
       c.ws?.send(marked.bytes)
       c.noteOwnerSend() // after the write: a dead link found now replaces the socket and this goes out again on the next
       writtenOn.set(clientMsgId, c.connection)

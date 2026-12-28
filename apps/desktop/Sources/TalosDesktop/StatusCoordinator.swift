@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import Network
 import TalosDesktopCore
 import TalosSupervisor
 
@@ -43,6 +44,19 @@ final class StatusCoordinator: ObservableObject {
   /// The helper's published `needsYou` is a current stuck (SDK Main only; the app's own supervisor never sees it).
   private(set) var helperStuck = false
   private(set) var relayChecks = StatusMenuModel.RelayChecks()
+  private let path = NWPathMonitor()
+  private struct Outage {
+    let origin: RelayOrigin
+    let start: TimeInterval
+    var missingSince: TimeInterval?
+    var checkingInternet = false
+
+    func hintDue(at now: TimeInterval) -> Bool {
+      now - start >= 600 || now - (missingSince ?? now) >= 120
+    }
+  }
+  private var outage: Outage?
+  private var bridgeAllowsOutage = true
   private var sdkDown = StatusMenuModel.DownClock()
   /// Banners dropped inside the quiet window since launch (Morning reports them).
   private(set) var collected = 0
@@ -114,6 +128,10 @@ final class StatusCoordinator: ObservableObject {
     SuperviseAgentHost.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)  // "stopping" shows at once
     model.$status.removeDuplicates().sink { [weak self] _ in onMainLoop { self?.recompute() } }.store(in: &bag)
     timers.append(Timer.paced(every: 2, idle: 10) { [weak self] in self?.recompute() })
+    path.pathUpdateHandler = { [weak self] p in
+      if p.status != .satisfied { Task { @MainActor in self?.clearOutage() } }
+    }
+    path.start(queue: .main)
     schedule(5) { $0.readBridge() }
     schedule(60) { $0.pollRelay() }
     readBridge()
@@ -162,7 +180,8 @@ final class StatusCoordinator: ObservableObject {
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
       let h = BridgeStatus.readHealth(data, now: Date())
-      let trouble = h == .relayDown ? data.flatMap(BridgeStatus.decode)?.relayTrouble : nil
+      let down = h == .relayDown ? data.flatMap(BridgeStatus.decode) : nil
+      let trouble = down?.relayTrouble
       let network = trouble?.networkAsk(host: nil) == nil
         ? nil : trouble?.networkAsk(host: JoinUndo.currentHost(bridgeEnv: try? String(contentsOfFile: home + "/bridge.env", encoding: .utf8)))
       let supStatus = FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile)
@@ -175,6 +194,12 @@ final class StatusCoordinator: ObservableObject {
         let justCut = h == .relayDown && self.bridge == .healthy
         self.bridge = h
         self.network = network
+        // A working link, a blocked network or a refusal has its own explanation.
+        switch down?.relayCause {
+        case nil, "dns_failed", "refused", "timeout", "unexpected_response": self.bridgeAllowsOutage = h != .healthy
+        default: self.bridgeAllowsOutage = false
+        }
+        if !self.bridgeAllowsOutage { self.clearOutage() }
         if justCut { self.pollRelay() }
         self.helperStopped = stopped
         self.helperStuck = stuck
@@ -187,16 +212,52 @@ final class StatusCoordinator: ObservableObject {
     }
   }
 
+  private func clearOutage() {
+    outage = nil
+    WebController.shared.setIfChanged(\.offersAnotherServer, to: false)
+  }
+
+  /// Only the existing health check counts. A missing chat or a sign-in page is not a missing server.
+  private func noteOutage(_ relay: RelayOrigin, status: Int?, error: URLError.Code?) {
+    let web = WebController.shared
+    guard !web.onOwnServer, bridgeAllowsOutage, path.currentPath.status == .satisfied,
+      status == 404 || (status ?? 0) >= 500 || error == .cannotFindHost || error == .cannotConnectToHost || error == .timedOut
+    else { clearOutage(); return }
+    let now = ProcessInfo.processInfo.systemUptime
+    if outage?.origin != relay {
+      clearOutage()
+      outage = Outage(origin: relay, start: now)
+    }
+    guard var current = outage, !web.offersAnotherServer else { return }
+    let missing = status == 404 || error == .cannotFindHost
+    current.missingSince = missing ? (current.missingSince ?? now) : nil
+    outage = current
+    guard current.hintDue(at: now), !current.checkingInternet else { return }
+    outage?.checkingInternet = true
+    Task {
+      let online = await Reachability.githubAnswers()
+      guard outage?.start == current.start else { return }
+      outage?.checkingInternet = false
+      guard online, web.relay == relay, !web.onOwnServer else { clearOutage(); return }
+      if outage?.hintDue(at: now) == true { web.offersAnotherServer = true }
+    }
+  }
+
   /// Also the menu's "Try again".
   func pollRelay() {
-    guard let relay = WebController.shared.relay else { relayOK = nil; relayChecks = .init(); return }
-    var req = URLRequest(url: relay.url.appending(path: "healthz"))
+    guard let relay = WebController.shared.relay else { clearOutage(); relayOK = nil; relayChecks = .init(); return }
+    let url = relay.url.appending(path: "healthz")
+    var req = URLRequest(url: url)
     req.timeoutInterval = 8
     let session = URLSession(configuration: .default, delegate: OwnServerPin.Delegate(), delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
-    session.dataTask(with: req) { data, resp, _ in
+    session.dataTask(with: req) { data, resp, error in
+      let status = (resp as? HTTPURLResponse)?.statusCode
+      let direct = resp?.url == url
       let ok = (resp as? HTTPURLResponse).map { RelayHealth.ok(status: $0.statusCode, body: data ?? Data()) } ?? false
       Task { @MainActor in
+        guard relay == WebController.shared.relay else { return }
+        self.noteOutage(relay, status: direct ? status : nil, error: (error as? URLError)?.code)
         self.relayOK = ok
         if let wait = self.relayChecks.answered(ok: ok) {
           Task { @MainActor in

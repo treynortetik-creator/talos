@@ -12,6 +12,8 @@ const flag01 = z
 const int = (def: number, min = 0, max = Number.MAX_SAFE_INTEGER) =>
   z.coerce.number().int().min(min).max(max).default(def)
 
+export const validDataKey = (v: string) => /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(v) && atob(v).length === 32
+
 const base = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: int(8080, 1, 65535),
@@ -69,7 +71,7 @@ const base = z.object({
   /** 1 = the env key wins over rotated keys in the database (recovery). */
   BRIDGE_PUBKEY_FORCE: flag01,
   /** 32 random bytes, base64 (`openssl rand -base64 32`). AES-256-GCM key for data at rest. */
-  DATA_KEY: z.string().refine((v) => /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(v) && atob(v).length === 32, {
+  DATA_KEY: z.string().refine(validDataKey, {
     message:
       'must be 32 random bytes in base64 (44 characters, "=" at the end), and this value is not. On a new server take it out: the server then makes its own',
   }),
@@ -148,6 +150,11 @@ const base = z.object({
   PAGES_MAX_MB: int(500, 1, 100_000),
   /** Org pages the relay keeps at most; a new page past it is refused (507 pages_full). Versions of a kept page still go in. */
   PAGES_MAX: int(500, 1, 100_000),
+  // Set PUBLIC_PAGE_LINKS=0 to hide Share link and make every public page unavailable.
+  PUBLIC_PAGE_LINKS: z
+    .enum(['0', '1'])
+    .default('1')
+    .transform((v) => v === '1'),
   /**
    * Signs the bug-report webhook (Standard Webhooks): `whsec_` plus base64. The webhook is off unless this is set AND the
    * owner put a URL in config.json (`bug_webhook_url`, set at the Mac). Without it no report is ever sent anywhere.

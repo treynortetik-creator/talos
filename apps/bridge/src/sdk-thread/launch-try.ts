@@ -11,8 +11,8 @@ import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
 import { withHelperRules } from './helper-rules.ts'
-import { sdkInput } from './input.ts'
 import { mcpMissingNote, mcpPlan, type StallMode, skipStands, waitForServers } from './mcp-stall.ts'
+import { claudeInput } from './next-message.ts'
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
 import { blocksOnMcpConnect } from './query-environment.ts'
@@ -136,7 +136,6 @@ export async function launchTry(
   const { lockNote, ...told } = plan
   if (lockNote) tellLaunch(rec, p, { lockNote })
   let options: ReturnType<typeof checkedSessionOptions>
-  const input = sdkInput()
   const gen = ++rec.gen
   try {
     options = checkedSessionOptions(plan, thread, rec, p)
@@ -187,6 +186,7 @@ export async function launchTry(
     await boundary
     if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
   }
+  const input = claudeInput(p.homePaths.home, options, () => rec.q, rec.id)
   rec.input = input
   rec.steer = noSteer()
   rec.exitedTold = false

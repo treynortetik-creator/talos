@@ -2,7 +2,7 @@ import AppKit
 import TalosDesktopCore
 
 /// "Remove Talos from this Mac…" (Settings, This Mac, Setup): asked first; then the agent, the threads, the background helper and the scheduler
-/// stop and leave the login items, and Talos quits and shows itself in Finder for the Trash. It deletes nothing: the agent's folder, notes,
+/// stop and leave the login items, and Talos quits and shows itself in Finder for the Trash. It clears the draft transfer file. The agent's folder, notes,
 /// messages and schedules stay, and are shown in Finder too when the person ticks that.
 @MainActor
 final class RemoveTalos: ObservableObject {
@@ -102,6 +102,8 @@ final class RemoveTalos: ObservableObject {
   }
 
   private static func leave(_ model: SupervisorController) async -> Outcome {
+    let home = PathUtil.expandTilde(model.workersHome, home: NSHomeDirectory())
+    await ServerDraftFile.store.clear(home: home)
     let login = LoginItemController.shared.set(false)
     let out = await stopEverything(model, moved: false)
     if !login { DesktopLog.setup("remove Talos: Talos is still in the login items") }

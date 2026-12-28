@@ -7,13 +7,14 @@
 // relay's, never the message's. A page the relay no longer has says so (without the message's title). A version that is no
 // longer the current one says this message is about an older one; the card still shows the current page, inline and full screen, in the
 // sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
-// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. There is
-// no Share button until sharing exists.
+// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Sharing signs the version shown.
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { HtmlFrameCard } from './HtmlFrameCard.tsx'
+import { PageLinkButton } from './PageLinks.tsx'
+import { usePageLinks } from './pageLinks.ts'
 import {
   fetchPage,
   fetchPageDownloadable,
@@ -113,6 +114,7 @@ function Card({
   className?: string | undefined
 }) {
   const downloadable = useDownloadable(page.id)
+  const links = usePageLinks()
   const older = version !== page.current
   return (
     <article
@@ -128,18 +130,21 @@ function Card({
             {PAGE_CARD_TEXT.version(page.versions.length, page.versions[0]?.hash === page.current)}
           </span>
         </div>
-        <span data-chip="share" className="shrink-0 rounded-pill border border-line px-2 py-0.5 text-xs text-text-2">
-          {pageShareLabel(page.share, nowMs)}
-        </span>
+        {(!links.enabled || page.share || (links.links && !links.find(page.id))) && (
+          <span data-chip="share" className="shrink-0 rounded-pill border border-line px-2 py-0.5 text-xs text-text-2">
+            {pageShareLabel(page.share, nowMs)}
+          </span>
+        )}
       </div>
       <HtmlFrameCard
         name={page.title}
         published
         pin={{ id: page.id, kind: 'page', title: page.title }}
-        frameSrc={pageFrameUrl(page.id)}
+        frameSrc={links.enabled ? `${pageFrameUrl(page.id)}?v=${page.current}` : pageFrameUrl(page.id)}
         newTabHref={pagePageUrl(page.id)}
         downloadHref={downloadable ? pageDownloadUrl(page.id) : undefined}
       />
+      <PageLinkButton target={{ id: page.id, title: page.title, version: page.current, thread: page.thread_id }} />
       {downloadable === false && (
         <p data-testid="page-no-download" className="m-0 text-xs text-text-2">
           {PAGE_CARD_TEXT.noDownload}

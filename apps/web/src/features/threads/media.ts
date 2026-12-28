@@ -336,3 +336,22 @@ export function useMediaGate(
   }, [clear])
   return { state, relayFull, retry, load: startAsk, url, bytes, name }
 }
+
+/** A previously opened preview can still be on screen after its relay copy expired. */
+export function restoreForSharing(client: TalosClient, att: AttachmentRefT): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = (ok: boolean) => {
+      clearTimeout(timer)
+      off()
+      offFail()
+      if (ok) resolve()
+      else reject(new Error('media unavailable'))
+    }
+    const timer = setTimeout(() => finish(false), fetchTimeoutFor(att.size))
+    const off = client.onFrame('media.ready', (f) => {
+      if (f.media_id === att.media_id) finish(true)
+    })
+    const offFail = onMediaFetchFailed(client, att.media_id, () => finish(false))
+    askMac(client, att.media_id)
+  })
+}

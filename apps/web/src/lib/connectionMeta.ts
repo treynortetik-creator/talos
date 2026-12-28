@@ -17,6 +17,8 @@ export type ConnectionMeta = {
   failed: Record<string, 'retry' | 'final'>
   /** Navigator reports no network. */
   networkOffline: boolean
+  /** When to suggest moving after unanswered /api/me checks on a working network. */
+  serverHintAt?: number | undefined
   /** A relay close code that explains the last drop (4409, 4429...). */
   lastCloseCode: number | null
   /** The relay answers over HTTPS but the live connection cannot open (socket-blocked.ts); 'maybe' while that could still be a slow link. Absent until first found; means something only while the link is down. */

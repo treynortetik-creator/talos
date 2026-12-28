@@ -125,6 +125,10 @@ final class PushCoreTests: XCTestCase {
         // nothing named, nothing removed; a blank tag never sweeps up a notification that has no thread
         XCTAssertEqual(PushCore.identifiersToClear(delivered: delivered, tags: []), [])
         XCTAssertEqual(PushCore.identifiersToClear(delivered: delivered, tags: [""]), [])
+        let card = "card:c_01JABCDEFGHJKMNPQRSTVWXYZ0"
+        let tray = delivered + [("f", card)]
+        XCTAssertEqual(PushCore.identifiersToClear(delivered: tray, tags: [], pendingCards: []), ["f"])
+        XCTAssertEqual(PushCore.identifiersToClear(delivered: tray, tags: [], pendingCards: [card]), [])
         // at most 50 tags are honoured
         let many = (0..<60).map { "thread:x\($0)" } + ["thread:general"]
         XCTAssertEqual(PushCore.identifiersToClear(delivered: delivered, tags: many), [])

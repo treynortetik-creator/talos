@@ -194,8 +194,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
     },
     audit: p.audit,
     signInTold: (t) => signInTold.delete(t),
-    usage: (t, s, m, q) => {
-      live.onMessage(t, m) // first: what follows must not delay the words
+    usage: (t, s, m, q, next) => {
+      live.onMessage(t, m, next) // first: what follows must not delay the words
       p.signInHeard?.(m)
       if (expired?.(t, m)) signInTold.add(t) // only a line that was told, a sub-agent's too
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to

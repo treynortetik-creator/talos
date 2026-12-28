@@ -32,6 +32,7 @@ struct CloneProvisionerNoGitTests {
     #expect(st.st_mode & 0o222 == 0, "read-only")
     #expect(!FileManager.default.fileExists(atPath: w.dest + "/.git"), "no repository: the bridge treats `.talos-commit` alone as a release")
     #expect(FileManager.default.fileExists(atPath: w.dest + "/install.sh"))
+    #expect(!FileManager.default.fileExists(atPath: w.dest + "/assets"))
     #expect(w.leftovers().isEmpty)
   }
 

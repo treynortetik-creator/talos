@@ -330,11 +330,12 @@ export const mainSessionHome = (home: string) => join(home, 'threads', 'main-ses
 export function sdkMainState(
   home: string,
   now: number,
-): { epoch?: string; state: SessionStateT; tasks: boolean; moved: boolean } | undefined {
+): { epoch?: string; rewind?: true; state: SessionStateT; tasks: boolean; moved: boolean } | undefined {
   const live = readJsonFile<{
     session?: string
     at?: number
     epoch?: string
+    rewind?: boolean
     busy?: boolean
     tasks?: number
     moved?: number
@@ -369,6 +370,7 @@ export function sdkMainState(
         : undefined
   return {
     ...(epoch ? { epoch } : {}),
+    ...(live.rewind === true ? { rewind: true as const } : {}),
     // the host says background tasks are live (its tracker): what an idle Stop stops
     tasks: bg === true,
     moved: moved === true,

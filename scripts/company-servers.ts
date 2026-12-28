@@ -560,7 +560,7 @@ https://${address}/join#c=${code}
       environmentId,
       input: {
         healthcheckPath: '/healthz',
-        healthcheckTimeout: 60,
+        healthcheckTimeout: 300,
         numReplicas: 1,
         sleepApplication: false,
         restartPolicyType: 'ON_FAILURE',

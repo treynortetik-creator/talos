@@ -669,17 +669,23 @@ export class Hub implements Bus {
   private resendDue(): void {
     if (!this.bridgeOnline()) return
     const now = this.d.clock.now()
-    for (const row of this.d.store.outboxDue(now)) {
-      this.deliverStored(row.frame)
-      this.d.store.touchOutbox(row.frame_id, now + (RESEND_MS[row.attempts + 1] ?? RESEND_MS[RESEND_MS.length - 1]!))
-    }
+    const rows = this.d.store.outboxDue(now)
+    this.d.store.steps.time('retrying delivery', () => {
+      for (const row of rows) {
+        this.deliverStored(row.frame)
+        this.d.store.touchOutbox(row.frame_id, now + (RESEND_MS[row.attempts + 1] ?? RESEND_MS[RESEND_MS.length - 1]!))
+      }
+    })
   }
 
   /** On every bridge hello: all unconsumed frames, in relay.seq order, original bytes. */
   private resendAllUnconsumed(): void {
-    for (const row of this.d.store.outboxAll()) {
-      if (row.consumable || !row.delivered) this.deliverStored(row.frame)
-    }
+    const rows = this.d.store.outboxAll()
+    this.d.store.steps.time('resending waiting messages', () => {
+      for (const row of rows) {
+        if (row.consumable || !row.delivered) this.deliverStored(row.frame)
+      }
+    })
   }
 
   // ---- presence ---------------------------------------------------------------------------------------------------

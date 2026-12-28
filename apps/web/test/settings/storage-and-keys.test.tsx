@@ -123,22 +123,15 @@ describe('media retention', () => {
   })
 })
 
+const journal = { name: 'journal', notes: 2 }
+const folders = [{ name: 'notes', notes: 1 }, journal]
 describe('memory folder picker', () => {
   it('keeps still-listed checked folders when a save is refused because one was renamed', async () => {
     const client = setup()
-    vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({
-      chosen: [],
-      folders: [
-        { name: 'notes', notes: 1 },
-        { name: 'journal', notes: 2 },
-      ],
-    } as never)
+    vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({ chosen: [], folders } as never)
     vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({
       chosen: [],
-      folders: [
-        { name: 'archive', notes: 1 },
-        { name: 'journal', notes: 2 },
-      ],
+      folders: [{ name: 'archive', notes: 1 }, journal],
       error: "One of those folders isn't in your agent folder anymore. Pick again.",
     } as never)
     renderWith(<MemoryFoldersSection readOnly={false} />, client)
@@ -153,10 +146,6 @@ describe('memory folder picker', () => {
 
   it('does not save over a folder another tab saved: it shows the newer choice and asks to review', async () => {
     const client = setup()
-    const folders = [
-      { name: 'notes', notes: 1 },
-      { name: 'journal', notes: 2 },
-    ]
     const list = vi.spyOn(client.memoryFolders!, 'list')
     list.mockResolvedValueOnce({ chosen: [], folders } as never)
     const set = vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({ chosen: ['journal'], folders } as never)
@@ -213,15 +202,8 @@ describe('memory folders', () => {
     })
 
     it('a folder two roots share is chosen once, so a written save is not refused', () => {
-      const f = {
-        ...ok,
-        folders: [
-          { name: 'notes', notes: 2 },
-          { name: 'journal', notes: 1 },
-        ],
-        saved: true,
-      }
-      const r = toMemoryFolders({ ...f, chosen: ['notes', 'notes', 'journal'] }, ['notes', 'journal'])
+      const f = { ...ok, folders, saved: true, chosen: ['notes', 'notes', 'journal'] }
+      const r = toMemoryFolders(f, ['notes', 'journal'])
       expect(r.chosen).toEqual(['notes', 'journal'])
     })
 

@@ -6,6 +6,7 @@
 // begun after a good HTTPS answer count, and another good answer must follow them.
 import { TalosClientError } from './client.ts'
 import { MAC_NEWS_WAIT_MS } from './linkShown.ts'
+import { serverHintAt } from './serverOutage.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
 /** The first question, this long into an outage: a blip heals on the quick redial and asks nothing. */
@@ -87,7 +88,11 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
     searchFrom = c.now()
     c.setMeta({ blockedSearchFrom: searchFrom })
   }
+  function setHint(at?: number) {
+    if (at !== c.meta.getState().serverHintAt) c.setMeta({ serverHintAt: at })
+  }
   function end() {
+    setHint()
     run++
     watching = false
     if (timer) clearTimeout(timer)
@@ -108,6 +113,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
   }
   /** Maybe another network by now: what was found out counts for nothing, and finding out again may cost early dials again. */
   function startOver() {
+    setHint()
     run++
     forget()
     setBlocked(false)
@@ -136,7 +142,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
    * `ok` only for a real answer of the relay: a sign-in page answers any address, with a page. `silent`: no answer at all, in time
    * or because the request failed.
    */
-  async function ask(path: string): Promise<{ ok: boolean; limited: boolean; silent: boolean }> {
+  async function ask(path: string): Promise<{ ok: boolean; limited: boolean; silent: boolean; error?: unknown }> {
     const abort = new AbortController()
     let late: ReturnType<typeof setTimeout> | undefined
     try {
@@ -151,7 +157,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
       return { ok: typeof body?.device_pinned === 'boolean', limited: false, silent: body === null }
     } catch (e) {
       const refused = e instanceof TalosClientError
-      return { ok: false, limited: refused && e.code === 'rate_limited', silent: !refused }
+      return { ok: false, limited: refused && e.code === 'rate_limited', silent: !refused, error: e }
     } finally {
       clearTimeout(late)
       abort.abort()
@@ -176,9 +182,11 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
   async function httpsWorks(): Promise<boolean | null> {
     const [mine, look, away, asked, question] = [run, looks, awayMs, c.now(), ++questions]
     // /api/me, not /healthz: an ended session is refused at the dial too, and that is not the network
-    const { ok } = await ask('/api/me')
+    const { ok, silent, error } = await ask('/api/me')
     if (run !== mine) return null
     const dropped = looks !== look
+    if (!dropped && question > answered)
+      setHint(silent ? serverHintAt(error, c.isOnline(), c.now(), c.meta.getState().serverHintAt) : undefined)
     if (ok) {
       answered = Math.max(answered, question)
       missed = false
@@ -245,6 +253,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
       if (!watching) return
       hangingSince = code === 4001 ? (hangingSince ?? c.dialAt) : null
       if (!saysNothing(code)) {
+        setHint()
         forget()
         setBlocked(false)
       } else if (code === 4001 && nowhereFor(c.dialAt) >= HUNG_FOR_CERTAIN_MS) failed = FAILED_DIALS

@@ -25,6 +25,7 @@ import {
 import { appResponseFrame, errorFrame, historyPageFrame, readAnswerFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { type Item, type Of, READ_MAX_AGE_MS } from './inbound-shared.ts'
+import { overnightNotes } from './memory/overnight.ts'
 import { say } from './owner-words.ts'
 import { RelayHttpError } from './relay-http.ts'
 import { warmThread } from './router/warm.ts'
@@ -369,7 +370,13 @@ export const readsFrames = {
           // which folders Notes shows (src/memory/roots.ts): names checked against this Mac's own listing before any use
           const mr = ctx.memoryRoots
           if (!mr?.available) return fail('internal', MEMORY_ROOTS_WORDING.notSetUp)
-          const body = f.type === 'memory.folders' ? mr.list() : await mr.set(f.names)
+          const change = f.type === 'memory.roots_set' ? f.overnight : undefined
+          const body = f.type === 'memory.roots_set' && f.names ? await mr.set(f.names) : mr.list()
+          const overnight = !body.error ? await overnightNotes(ctx, change) : undefined
+          if (change && !overnight)
+            return fail('scheduler_unavailable', 'Check the overnight job in Schedules and try again.')
+          if (overnight) body.overnight = overnight
+          if (change) body.saved = true
           out = readAnswerFrame(now(), 'memory.folders_result', f.request_id, body)
           break
         }

@@ -64,5 +64,6 @@ you write a file, and do not `cd`.
 
 7. Your final message IS the Chronos report (Chronos writes the report file for you; you cannot, and need not).
    It is what gets delivered to the owner's phone or notification center, and only its first few hundred
-   characters survive. Start it with the three most important things from the brief as plain text (no tables,
+   characters survive. If step 2 printed an overnight update with Undo, copy that one line exactly at the start of
+   both the brief and the report. Never list proposals or ask for approvals. Give the three most important things from the brief as plain text (no tables,
    no markdown headings), then the path to the full brief, then anything that failed or was skipped.

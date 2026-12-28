@@ -39,7 +39,12 @@ export type ThreadSessionsController = {
   readonly store: StoreApi<State>
   start(): () => void
   /** The target is a timer ID for cancel_wake, a message ID for rewind, or the waiting list's hash for main_take. */
-  control(threadId: string, action: ThreadSessionActionT, targetId?: string): Promise<ControlOutcome>
+  control(
+    threadId: string,
+    action: ThreadSessionActionT,
+    targetId?: string,
+    main?: FrameOf<'thread.session.control'>['main_rewind'],
+  ): Promise<ControlOutcome>
 }
 
 const RESULT_WAIT_MS = 30_000
@@ -84,7 +89,7 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
         }
       }
     },
-    async control(threadId, action, targetId) {
+    async control(threadId, action, targetId, main) {
       const send = client.sendOwnerFrame
       if (!send) return { ok: false, text: 'This build cannot send that.' }
       const id = newUlid()
@@ -100,7 +105,7 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
           ...(targetId === undefined
             ? {}
             : action === 'rewind'
-              ? { message_id: targetId }
+              ? { message_id: targetId, ...(main ? { main_rewind: main } : {}) }
               : action === 'main_take'
                 ? { ids_hash: targetId }
                 : { wake_id: targetId }),

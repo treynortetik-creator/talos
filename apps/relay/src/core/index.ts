@@ -103,9 +103,9 @@ const asBody = (b: Uint8Array): BodyInit => b as unknown as BodyInit
 /** An MCP app page is at most this big (spec M3.5). */
 const APP_PAGE_MAX_BYTES = 8 * MIB
 /** Spec M3.5, byte for byte. */
-const APP_PERMISSIONS_POLICY =
+export const APP_PERMISSIONS_POLICY =
   'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), fullscreen=()'
-const RESERVED = /^\/(api|hook|bridge|media|ws|healthz|p|oauth|\.well-known)(\/|$)/
+const RESERVED = /^\/(api|hook|bridge|media|ws|healthz|p|s|oauth|\.well-known)(\/|$)/
 
 /** The descriptor's body per relay instance, made at register(): the public route only reads it. */
 const descriptors = new WeakMap<object, string>()
@@ -677,10 +677,23 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
   if (bytes.length === 0) return refused({ error: 'bad_request' }, 400)
   if (bytes.length > max) return c.json({ error: 'too_large' }, 413)
   const r = rt(c)
+  const id = c.req.header('x-talos-upload-id')
+  if (id !== undefined && !MediaId.safeParse(id).success) return refused({ error: 'bad_request' }, 400)
   const claimed = c.req.header('x-talos-sha256')
   const sha = sha256Hex(bytes)
   if (claimed && claimed.toLowerCase() !== sha) return refused({ error: 'sha256 mismatch' }, 400)
   const now = c.get('services').clock.now()
+  // A lost reply can cause a second POST. Never replace an existing file or charge twice for it.
+  const name = decodeName(c.req.header('x-talos-name'))
+  const prior = id && r.store.getMediaRow(id)
+  if (prior) {
+    if (prior.origin !== 'app' || prior.sha256 !== sha || prior.name !== cleanName(name) || prior.duration_ms !== null)
+      return refused({ error: 'bad_request' }, 400)
+    if (!prior.evicted) {
+      const { media_id, mime, kind, size } = prior
+      return c.json({ media_id, mime, kind, size, name: prior.name, sha256: sha, role: 'attachment' })
+    }
+  }
   // Share uploads have their own daily budget (core/share.ts) and do not count against the owner's daily budget (MEDIA_DAILY_MAX_MB, 200 by default).
   // Its own word, so the app does not call the hourly limit "daily" or the other way round, and both say when to retry.
   const cap = c.get('services').env.MEDIA_DAILY_MAX_MB * MIB
@@ -698,7 +711,8 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
     bytes,
     claimedMime: c.req.header('content-type') ?? '',
     declaredType,
-    name: decodeName(c.req.header('x-talos-name')),
+    name,
+    ...(id ? { id } : {}),
     durationMs: Number.isFinite(dur) && dur > 0 ? Math.trunc(dur) : undefined,
     origin: 'app',
   })

@@ -15,7 +15,7 @@ export function QuoteList({ quotes, onRemove }: { quotes: TerminalQuote[]; onRem
           className="flex items-start gap-2 rounded-button border border-line bg-surface px-3 py-2 text-sm"
         >
           <div className="min-w-0 flex-1">
-            <p className="m-0 font-medium">{q.label}</p>
+            <p className="m-0 font-medium [overflow-wrap:anywhere]">{q.label}</p>
             <p className="m-0 truncate font-mono text-xs text-text-2">{q.text.slice(0, PREVIEW_CHARS)}</p>
             {q.truncated && <p className="m-0 text-xs text-warn">Cut at 16,000 characters.</p>}
           </div>

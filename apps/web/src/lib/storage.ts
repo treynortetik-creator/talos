@@ -16,6 +16,8 @@ export interface Storage {
   putSync?(store: StoreName, key: string, value: unknown): void
   /** Every value in the store, in key order. */
   all<T>(store: StoreName): Promise<T[]>
+  /** Includes drafts saved just as the last page closed, without reading any file contents. */
+  draftKeys?(): Promise<string[]>
   clear(store: StoreName): Promise<void>
   /**
    * Clears all of these within a limit. A write that a page left open as it went away can block every other write to its database for
@@ -377,6 +379,12 @@ export function createIdbStorage(): Storage {
     async all<T>(store: StoreName) {
       return (await run(store, (d) => d.getAll(store))) as T[]
     },
+    async draftKeys() {
+      const prefix = pendingKey('drafts', '')
+      const keys = (await run('drafts', (d) => d.getAllKeys('drafts'))) ?? []
+      for (const k of Object.keys(ls() ?? {})) if (k.startsWith(prefix)) keys.push(k.slice(prefix.length))
+      return keys
+    },
     clear,
     async empty(stores) {
       const one = async (old: Holder) => {
@@ -439,6 +447,9 @@ export function createMemoryStorage(): Storage {
     },
     async all<T>(store: StoreName) {
       return [...s(store).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v as T)
+    },
+    async draftKeys() {
+      return [...s('drafts').keys()]
     },
     async clear(store) {
       s(store).clear()

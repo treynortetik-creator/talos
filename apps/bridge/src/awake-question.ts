@@ -15,7 +15,7 @@ function powerSettings(...args: string[]): string {
   return spawnSync('/usr/bin/pmset', ['-g', ...args], { encoding: 'utf8', env: {}, timeout: 500 }).stdout ?? ''
 }
 
-function sleepDisabled(read: typeof powerSettings): boolean {
+export function sleepDisabled(read = powerSettings): boolean {
   const ac =
     read('custom')
       .split('AC Power:')[1]

@@ -291,10 +291,15 @@ export function retryNativeViewing(scope: unknown = globalThis, fetchRef: RefFet
  * Takes read notifications off the lock screen and Notification Center: every delivered one whose `thread-id` is in `tags`
  * (`thread:<key>` or `card:<id>`). Fire and forget; an older shell without the method does nothing.
  */
-export function clearNativeDelivered(tags: readonly string[], scope: unknown = globalThis): void {
+export function clearNativeDelivered(
+  tags: readonly string[],
+  scope: unknown = globalThis,
+  pendingCards?: string[],
+): void {
   try {
     const p = plugin(scope) as { clearDelivered?: Method } | null
-    if (!nativePushAvailable(scope) || !p?.clearDelivered || tags.length === 0) return
+    if (!nativePushAvailable(scope) || !p?.clearDelivered) return
+    if (pendingCards) void Promise.resolve(p.clearDelivered({ pendingCards })).catch(() => {})
     // the shell reads at most 50 tags a call (PushCore.maxClearTags)
     for (let i = 0; i < tags.length; i += 50)
       void Promise.resolve(p.clearDelivered({ tags: tags.slice(i, i + 50) })).catch(() => {})

@@ -24,6 +24,7 @@ import {
 } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useInRouterContext, useLocation } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -40,7 +41,13 @@ import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { answeredSaid, choiceLabel, quoted } from './announceAnswer.ts'
-import { type AnswerDraft, forgetAnswerDraft, loadAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
+import {
+  type AnswerDraft,
+  forgetAnswerDraft,
+  loadAnswerDraft,
+  updateAnswerDraft,
+  useAnswerDraft,
+} from './answerDrafts.ts'
 import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
 import { CardBody } from './CardBody.tsx'
@@ -51,6 +58,7 @@ import { DialogCard, dialogFolded } from './DialogCard.tsx'
 import { loadEditDraft, saveEditDraft } from './editDrafts.ts'
 import { KindIcon } from './KindIcon.tsx'
 import {
+  awaitingConfirmation,
   COUNTDOWN_WINDOW_MS,
   canTryAgain,
   collapseLine,
@@ -215,6 +223,29 @@ function MainOffer(props: CardViewProps) {
   )
 }
 
+// A notification can open the existing note field. Sending it still takes a press on the card.
+function ReplyFromNotification({
+  id,
+  hash,
+  field,
+  open,
+}: {
+  id: string
+  hash: string
+  field: React.RefObject<HTMLTextAreaElement | null>
+  open: boolean
+}) {
+  const { pathname, search, key } = useLocation()
+  const focused = useRef<string | null>(null)
+  useEffect(() => {
+    if (pathname !== `/card/${id}` || search !== '?reply=1' || focused.current === key) return
+    if (!open) return updateAnswerDraft(id, hash, () => ({ open: true }))
+    focused.current = key
+    startTyping(field.current)
+  }, [pathname, search, key, id, hash, open, field])
+  return null
+}
+
 function CardViewWithReview(props: CardViewProps) {
   if (props.card.kind === 'secret') return <SecretCard key={props.card.id} {...props} />
   if (props.card.state === 'pending' && offersMain(props.card)) return <MainOffer key={props.card.id} {...props} />
@@ -246,8 +277,12 @@ function CardView({
   const hash = useMemo(() => renderedHash(card), [card])
   const expired = isExpiredNow(card, now)
   const reasonLine = expiredReasonLine(card, host)
-  const line = collapseLine(card, { agent, nowMs: now, host })
+  // Keep the sender's own words until the Mac confirms or the relay puts the card back.
+  const [pressed, setPressed] = useState<'primary' | 'kill' | 'revise' | null>(null)
+  const decided = pressed !== null
   const live = card.state === 'pending' && !altered && !expired
+  const sending = decided && (live || awaitingConfirmation(card))
+  const line = sending ? null : collapseLine(card, { agent, nowMs: now, host })
   // a dialog card has a line from the tap on, but its status button only once it is answered
   useFocusStatusOnResolve(rootRef, (card.kind === 'dialog' ? dialogFolded(card) : Boolean(line)) && !altered)
 
@@ -261,6 +296,7 @@ function CardView({
   const [{ open: reviseOpen, text: note, unsent }, onAnswerDraft] = useAnswerDraft(card.id, hash)
   const setReviseOpen = (open: boolean) => onAnswerDraft(() => ({ open }))
   const noteRef = useRef<HTMLTextAreaElement>(null)
+  const routed = useInRouterContext()
   const settled = card.state !== 'pending'
   useEffect(() => {
     if (settled) forgetAnswerDraft(card.id)
@@ -270,10 +306,6 @@ function CardView({
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   useQuestionFiles(client, card)
-  // The button that was pressed, set once the Mac has been sent the decision; the card stays buttonless until `card.state`
-  // leaves 'pending' or the relay puts it back (usePutBack).
-  const [pressed, setPressed] = useState<'primary' | 'kill' | 'revise' | null>(null)
-  const decided = pressed !== null
   const [failed, setError] = useState<string | null>(null)
   const unsentLine = useUnsentLine(unsent)
   const error = failed ?? unsentLine
@@ -707,7 +739,7 @@ function CardView({
   }
 
   // ---- decision sent, waiting for the Mac -----------------------------------------------------------------------
-  if (decided && live) {
+  if (sending) {
     return (
       <article
         ref={rootRef}
@@ -921,6 +953,9 @@ function CardView({
         </div>
       ) : null}
 
+      {routed && ownThread && card.allow_revise && !editing && (
+        <ReplyFromNotification id={card.id} hash={hash} field={noteRef} open={reviseOpen} />
+      )}
       {reviseOpen ? (
         <div className="mt-2 space-y-2" data-reveal-whole="">
           <Textarea

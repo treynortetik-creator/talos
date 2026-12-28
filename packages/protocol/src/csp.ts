@@ -61,7 +61,19 @@ document.addEventListener('click',function(e){
 var t=e.target,a=t&&t.closest?t.closest('a[href]'):null;
 if(!a||!framed())return;
 var raw=a.getAttribute('href');
-if(raw.charAt(0)==='#')return;
+if(location.href.indexOf('about:srcdoc')===0){
+if(raw.trim().toLowerCase().indexOf('javascript:')===0)return;
+e.preventDefault();
+if(!e.isTrusted)return;
+if(raw.charAt(0)==='#'){
+var id=raw.slice(1);
+try{id=decodeURIComponent(id)}catch(x){}
+var target=document.getElementById(id)||document.getElementsByName(id)[0];
+if(target)target.scrollIntoView();
+else if(!id||id.toLowerCase()==='top')window.scrollTo(0,0);
+return;
+}
+}else if(raw.charAt(0)==='#')return;
 var href=resolve(raw);
 if(href===null)return;
 e.preventDefault();

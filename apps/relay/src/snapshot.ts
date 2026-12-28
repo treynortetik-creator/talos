@@ -1,9 +1,5 @@
-// Database snapshots for the relay: one consistent copy of relay.sqlite before pending migrations run, kept beside the
-// database, and a way back. Design after T3 Code's service launcher (back up the database before an update, restore it
-// when the new version fails, drop the backup once the update holds); here the relay itself takes the copy, with
-// `VACUUM INTO` (one read transaction, so writers never tear it) instead of copying files.
-// Nothing here touches the live file unless it holds SQLite's exclusive lock on it (`lockDatabase`): another process with the
-// database open (an old deploy still draining, a shell on the same volume) makes every step refuse instead of racing it.
+// VACUUM INTO reads one consistent view, even while the previous server is writing.
+// Only migrations and restores need exclusive access to the live database.
 import {
   chmodSync,
   closeSync,
@@ -22,7 +18,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { SEQ_BEFORE_MAC_KEY, WENT_BACK_KEY } from './core/went-back.ts'
 
-export const SNAPSHOT_KEEP = 3
+export const SNAPSHOT_KEEP = 2
 export const SNAPSHOT_DIR = 'snapshots'
 const DB_FILE = 'relay.sqlite'
 const NAME = /^relay-\d{8}T\d{9}Z-before-v[A-Za-z0-9.-]{1,40}\.sqlite$/
@@ -34,7 +30,7 @@ export type SnapshotLog = (level: 'info' | 'warn', msg: string, fields?: Record<
 export type SnapshotOptions = {
   /** The build that is about to migrate (the NEW one); written into the file name as `before-v<version>`. */
   version: string
-  /** How many snapshots to keep (newest first). Default 3. */
+  /** How many snapshots to keep (newest first). Default 2. */
   keep?: number
   now?: () => Date
   log?: SnapshotLog
@@ -61,8 +57,9 @@ export class SnapshotSpaceError extends Error {
 }
 
 const snapshotDir = (dataDir: string) => join(dataDir, SNAPSHOT_DIR)
-const nameSuffix = (version: string) =>
-  `-before-v${version.replace(/[^A-Za-z0-9.-]/g, '-').slice(0, 40) || 'unknown'}.sqlite`
+const fileVersion = (version: string) => version.replace(/[^A-Za-z0-9.-]/g, '-').slice(0, 40) || 'unknown'
+const nameSuffix = (version: string) => `-before-v${fileVersion(version)}.sqlite`
+const stampOf = (date: Date) => date.toISOString().replace(/[-:.]/g, '')
 
 function syncPath(path: string): void {
   const fd = openSync(path, 'r')
@@ -77,7 +74,21 @@ function syncPath(path: string): void {
  * Takes SQLite's exclusive lock on `db`'s file and keeps it (exclusive locking mode) until `unlockDatabase`. It fails, with
  * nothing changed, when any other connection has the file open, in this process or another.
  */
-export function lockDatabase(db: Database.Database): void {
+export function lockDatabase(db: Database.Database, waitMs = 0): void {
+  const deadline = performance.now() + waitMs
+  for (;;) {
+    try {
+      tryLock(db)
+      return
+    } catch (e) {
+      const left = deadline - performance.now()
+      if (!(e instanceof DatabaseBusyError) || left <= 0) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(100, left))
+    }
+  }
+}
+
+function tryLock(db: Database.Database): void {
   try {
     db.pragma('busy_timeout = 0')
     // First use in normal mode: a connection that goes exclusive before touching a WAL database keeps its index in memory for good
@@ -101,10 +112,11 @@ export function unlockDatabase(db: Database.Database): void {
   }
   try {
     db.pragma('locking_mode = NORMAL')
-    db.pragma('busy_timeout = 5000')
-    db.prepare('select count(*) from sqlite_master').get() // the next access lets go of the lock
+    db.prepare('select count(*) from sqlite_master').get() // release without adding a busy timeout to each retry
   } catch {
     // closed, or already gone
+  } finally {
+    if (db.open) db.pragma('busy_timeout = 5000')
   }
 }
 
@@ -167,14 +179,15 @@ function soundSnapshot(file: string): string | undefined {
 }
 
 /**
- * The snapshots that may go when space is short, oldest first. These stay, all sound ones: the newest; the newest from before
- * the live database's last migration; and the oldest made for the version that is starting (starts killed in different
- * migrations of one update each leave a copy of a half-updated state, and those must not push out the way back). A damaged one
- * is never counted as any of these, and is left alone.
+ * Routine cleanup keeps the newest sound copy, the newest from before the live database's last migration
+ * and the first for this version. An interrupted update can leave several partial copies, so keep the way back.
+ * Under the migration lock, sound copies at the live database's last migration can go as a last resort.
+ * Each group goes oldest first. Damaged copies are ignored and left alone.
  */
-function spareSnapshots(db: Database.Database, dataDir: string, version: string): string[] {
+function spareSnapshots(db: Database.Database, dataDir: string, version: string, migrating = false): string[] {
   const live = lastMigration(db)
   const spare: string[] = []
+  const matching: string[] = []
   let newest = false
   let before = false
   let first: string | undefined
@@ -182,16 +195,17 @@ function spareSnapshots(db: Database.Database, dataDir: string, version: string)
     const holds = soundSnapshot(join(snapshotDir(dataDir), name))
     if (holds === undefined) continue
     if (name.endsWith(nameSuffix(version))) first = name
-    if (newest && (before || holds === live)) spare.unshift(name)
+    if (migrating && holds === live) matching.unshift(name)
+    else if (newest && (before || holds === live)) spare.unshift(name)
     newest = true
     before ||= holds !== live
   }
-  return spare.filter((name) => name !== first)
+  return spare.filter((name) => name !== first).concat(matching)
 }
 
 /**
- * The volume is nearly full (core/runtime.ts): half-written copies and every spare snapshot go, by the rule above, so the way back
- * from the last update stays. Called while this process has the database open, so no start can be writing a copy (`removeUnfinished`).
+ * The volume is nearly full (core/runtime.ts): spare snapshots go, by the rule above, so the way back
+ * from the last update stays.
  */
 export function freeSpareSnapshots(
   db: Database.Database,
@@ -199,20 +213,21 @@ export function freeSpareSnapshots(
   version: string,
   log: SnapshotLog = () => {},
 ): void {
-  removeUnfinished(dataDir)
+  if (listSnapshots(dataDir).length <= SNAPSHOT_KEEP) return
   for (const name of spareSnapshots(db, dataDir, version)) {
     rmSync(join(snapshotDir(dataDir), name), { force: true })
     log('info', 'old database snapshot deleted: the volume is nearly full', { snapshot: name })
   }
 }
 
-/**
- * Makes sure the next snapshot fits. When it does not, half-written copies go, then the oldest spare snapshots, one at a time and
- * only until it fits; none goes when all of them together would not be enough. Called with the exclusive lock held.
- */
-function makeRoom(db: Database.Database, dataDir: string, opts: SnapshotOptions): void {
-  const pages = Number(db.pragma('page_count', { simple: true }))
-  const size = pages * Number(db.pragma('page_size', { simple: true }))
+// Include pages still in the write-ahead log.
+function databaseBytes(db: Database.Database): number {
+  return Number(db.pragma('page_count', { simple: true })) * Number(db.pragma('page_size', { simple: true }))
+}
+
+/** Only remove older copies if there is enough space to gain. Only migrations need the full check of each file. */
+function makeRoom(db: Database.Database, dataDir: string, opts: SnapshotOptions, update: boolean): void {
+  const size = databaseBytes(db)
   const need = Math.ceil(size * 1.2) + 16 * MIB // the copy is never larger than the file; the margin covers the rename and the migration's own growth
   const free = (): number => {
     if (opts.freeBytes) return opts.freeBytes()
@@ -220,14 +235,15 @@ function makeRoom(db: Database.Database, dataDir: string, opts: SnapshotOptions)
     return Number(st.bavail) * Number(st.bsize)
   }
   if (free() >= need) return
-  removeUnfinished(dataDir)
-  const spare = free() >= need ? [] : spareSnapshots(db, dataDir, opts.version)
+  if (!update) removeUnfinished(dataDir)
+  if (free() >= need) return
+  const spare = update ? listSnapshots(dataDir).slice(0, -1) : spareSnapshots(db, dataDir, opts.version, true)
   const path = (name: string) => join(snapshotDir(dataDir), name)
   if (free() + spare.reduce((n, name) => n + statSync(path(name)).size, 0) < need) throw new SnapshotSpaceError()
   for (const name of spare) {
     if (free() >= need) return
     rmSync(path(name))
-    opts.log?.('info', 'oldest database snapshot deleted to make room for a new one', { snapshot: name })
+    if (!update) opts.log?.('info', 'The server deleted a backup to make room for a new one.', { snapshot: name })
   }
   if (free() < need) throw new SnapshotSpaceError()
 }
@@ -237,11 +253,11 @@ function makeRoom(db: Database.Database, dataDir: string, opts: SnapshotOptions)
  * synced, then renamed, so a snapshot file is always whole. When the volume is short of space, older snapshots make room
  * (`makeRoom`), or it refuses (SnapshotSpaceError). Otherwise `pruneSnapshots` deletes old ones once the migration has held.
  */
-export function takeSnapshot(db: Database.Database, dataDir: string, opts: SnapshotOptions): Snapshot {
+export function takeSnapshot(db: Database.Database, dataDir: string, opts: SnapshotOptions, update = false): Snapshot {
   const dir = snapshotDir(dataDir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  makeRoom(db, dataDir, opts)
-  const stamp = (opts.now?.() ?? new Date()).toISOString().replace(/[-:.]/g, '')
+  makeRoom(db, dataDir, opts, update)
+  const stamp = stampOf(opts.now?.() ?? new Date())
   const name = `relay-${stamp}${nameSuffix(opts.version)}`
   const path = join(dir, name)
   const tmp = join(dir, `.${name}.tmp`)
@@ -259,14 +275,79 @@ export function takeSnapshot(db: Database.Database, dataDir: string, opts: Snaps
   return { dataDir, name, path, holds: lastMigrationOf(path) }
 }
 
-/**
- * Deletes the temporary files of starts that were killed while copying. Only safe while this process has the database open and
- * read: a start that is writing a copy holds the exclusive lock.
- */
-export function removeUnfinished(dataDir: string): void {
+// Earlier builds remove temporary files on every start. That also clears this empty
+// version marker on a downgrade, even though those builds never recorded their version.
+const MARKER = /^\.version-[A-Za-z0-9.-]{1,40}\.tmp$/
+
+export function copyForVersion(
+  db: Database.Database,
+  dataDir: string,
+  opts: SnapshotOptions,
+  fresh = false,
+): Snapshot | undefined {
+  const dir = snapshotDir(dataDir)
+  let claim: Database.Database | undefined
+  const warn = (reason: string) => opts.log?.('warn', `The server skipped a backup because ${reason}.`)
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const suffix = nameSuffix(opts.version)
+    const marker = `.version-${fileVersion(opts.version)}.tmp`
+    const files = readdirSync(dir)
+    const interrupted = files.some(
+      (f) => f.startsWith('.relay-') && f.replace(/-journal$/, '').endsWith(`${suffix}.tmp`),
+    )
+    if (files.includes(marker) && !interrupted) return
+    if (!files.includes(marker)) {
+      // Claim the attempt before copying so that a stopped start cannot loop on a slow disk.
+      try {
+        closeSync(openSync(join(dir, marker), 'wx', 0o600))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EEXIST') return
+        throw e
+      }
+      for (const f of files) if (MARKER.test(f)) rmSync(join(dir, f), { force: true })
+    }
+    // A second start may see the first one's partial copy. Coordinate on the empty marker
+    // alone, without holding a write transaction on the live database.
+    claim = new Database(join(dir, marker), { fileMustExist: true, timeout: 0 })
+    claim.exec('BEGIN IMMEDIATE')
+    removeUnfinished(dataDir)
+    if (interrupted) {
+      warn('the last copy was interrupted')
+      return
+    }
+    if (fresh) return
+    const names = listSnapshots(dataDir)
+    const now = opts.now?.() ?? new Date()
+    const newest = names.at(-1)
+    if (
+      newest &&
+      names.some((n) => n.endsWith(suffix)) &&
+      newest >= `relay-${stampOf(new Date(now.getTime() - 86_400_000))}`
+    )
+      return
+
+    // Budget 25 MB/s, including rebuilding indexes.
+    const seconds = Math.ceil(Math.max(statSync(db.name).size, databaseBytes(db)) / 25_000_000)
+    if (seconds > 20) {
+      warn(`it would take about ${seconds} seconds`)
+      return
+    }
+    const snap = takeSnapshot(db, dataDir, { ...opts, now: () => now }, true)
+    pruneSnapshots(dataDir, opts.keep ?? SNAPSHOT_KEEP, snap.name)
+    return snap
+  } catch (e) {
+    warn(e instanceof SnapshotSpaceError ? 'there is too little space' : 'it could not finish the copy')
+    return
+  } finally {
+    claim?.close()
+  }
+}
+
+function removeUnfinished(dataDir: string): void {
   try {
     for (const f of readdirSync(snapshotDir(dataDir)))
-      if (/^\..*\.tmp(-journal)?$/.test(f)) rmSync(join(snapshotDir(dataDir), f), { force: true })
+      if (/^\.relay-.*\.sqlite\.tmp(-journal)?$/.test(f)) rmSync(join(snapshotDir(dataDir), f), { force: true })
   } catch {
     // no directory
   }
@@ -276,11 +357,14 @@ export function removeUnfinished(dataDir: string): void {
  * Keeps `protect` (the snapshot this boot just wrote: never deleted, whatever the clock said when older ones were named) plus
  * the newest others, `keep` files in all. Temporary files left by a crash go too.
  */
-export function pruneSnapshots(dataDir: string, keep: number, protect?: string): void {
+export function pruneSnapshots(dataDir: string, keep: number, protect?: string, migrating?: string): void {
   const room = Math.max(0, Math.max(1, keep) - (protect ? 1 : 0))
   const others = listSnapshots(dataDir).filter((n) => n !== protect)
+  // A previous build may have stopped between files. Keep its first way back through this migration.
+  const previous = migrating ? others.filter((n) => n.endsWith(nameSuffix(migrating))) : []
+  const first = previous.length > 1 ? previous[0] : undefined
   for (const old of others.slice(0, Math.max(0, others.length - room)))
-    rmSync(join(snapshotDir(dataDir), old), { force: true })
+    if (old !== first) rmSync(join(snapshotDir(dataDir), old), { force: true })
   removeUnfinished(dataDir)
 }
 

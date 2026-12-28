@@ -50,14 +50,12 @@ describe('the whole cut', () => {
     const publishes = calls.split('\n').filter((l) => l.startsWith('release-publish '))
     expect(publishes).toHaveLength(2)
     expect(publishes[0]).toMatch(new RegExp(`^release-publish ${TAG} --rc --dir .* --dry-run$`))
-    expect(publishes[1]).toMatch(
-      new RegExp(`^release-publish ${TAG} --rc --dir .*talos-rel-out-${VERSION} --ci-repo owner/private`),
-    )
+    const args = `--rc --dir .*talos-rel-out-${VERSION} --ci-repo owner/private`
+    expect(publishes[1]).toMatch(new RegExp(`^release-publish ${TAG} ${args}`))
     expect(publishes[1]).not.toContain('--dry-run')
     expect(calls).toContain(`check-relay-image ${VERSION}`)
     expect(w.pubRef('refs/heads/main')).not.toBe(pubSha) // only the tag was pushed
-    for (const n of ['1', '2', '3', '4'])
-      expect(readFileSync(w.markerFile(`${n}.done`), 'utf8').split('\n')[0]).toBe(w.sha)
+    for (const n of [1, 2, 3, 4]) expect(readFileSync(w.markerFile(`${n}.done`), 'utf8').split('\n')[0]).toBe(w.sha)
     expect(readFileSync(w.markerFile('3.done'), 'utf8')).toContain(`public=${pubSha}`)
     expect(r.out).toContain(`promote ${VERSION}`)
   })
@@ -276,8 +274,7 @@ describe('step 2: the release run', () => {
   it('lesson-same-sha-rerun-1218: a failed release run is never dispatched again for the sha', async () => {
     const w = world()
     w.wr('conclusion', 'failure')
-    refused(await w.cut(), 2, /quarantine the flake, new sha/)
-    refused(await w.cut(), 2, /quarantine the flake, new sha/)
+    for (let i = 0; i < 2; i++) refused(await w.cut(), 2, /quarantine the flake, new sha/)
     expect(count(w.gh(), 'workflow run')).toBe(1)
   })
 })
@@ -296,7 +293,10 @@ describe('steps 3 and 4', () => {
       ['publish-fails', '', /release-publish\.sh --rc --dry-run refused: FAILED: the stub refuses/],
       ['publish-not-rc', '', /it is not a prerelease/],
       ['download.zip', 'other bytes', /downloaded zip is not the zip that was built/],
-      ['publish-no-dmg', '', /missing the disk image/],
+      ['publish-no-dmg', '', /missing Talos-1.2.3-universal.dmg/],
+      ['Talos.dmg', 'other bytes', /downloaded Talos.dmg .*arm64/],
+      ['Talos-Intel.dmg', 'other bytes', /downloaded Talos-Intel.dmg .*universal/],
+      ['Talos-1.2.3-arm64.dmg', 'other bytes', /downloaded disk image .*arm64/],
       ['download.dmg', 'other bytes', /downloaded disk image is not the disk image that was built/],
       ['spctl-fails', '', /Gatekeeper does not accept the app/],
       ['app-does-not-start', '', /downloaded app does not start .*Library not loaded/],

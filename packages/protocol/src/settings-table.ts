@@ -455,6 +455,7 @@ export const SETTINGS_TABLE = defineSettingsTable({
   },
   // How long chat messages stay on this computer: only the owner may have chats deleted.
   chat_keep_days: { phone: 'leaf', agent: false, risk: 'low', refusedByName: true, default: null },
+  prompt_suggestions: { phone: 'leaf', agent: false, risk: 'low', refusedByName: true, default: false },
   // "Lock Talos settings": the agent may turn it ON when asked (true is the only value it may propose); only the owner turns it
   // off, from the app or at the computer. On, the agent changes nothing itself (config-propose/service.ts).
   // "Always allow" (always-allow.ts): the owner's, from a card's third button or Settings (a signed tap). Through the agent, ADDING

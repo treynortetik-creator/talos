@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type SessionInventoryT } from '@talos-app/protocol'
@@ -15,11 +16,13 @@ import { MainDebtGate } from '../reply-debt-turn.ts'
 import { limitFromEvent, rememberLimit, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
+import { withCronWatch } from '../sdk-thread/cron-hook.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { APP_AWAY } from '../sdk-thread/host-gate.ts'
-import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
+import { type SdkInput, userText } from '../sdk-thread/input.ts'
 import { LiveReply } from '../sdk-thread/live-reply.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
+import { claudeInput } from '../sdk-thread/next-message.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { withReplyHold } from '../sdk-thread/reply-hold.ts'
@@ -33,6 +36,7 @@ import { mainTraceStore } from '../sdk-thread/trace-service.ts'
 import { takeMainCommand } from '../session/sdk-main-command.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
 import { type commandsOfMessage, writeMainInventory } from '../session/sdk-main-inventory.ts'
+import { rewindFile } from '../session/sdk-main-rewind.ts'
 import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { buildMainEnv } from './launch-env.ts'
 import { AddedMcpSync } from './main-added-mcp.ts'
@@ -50,6 +54,7 @@ import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { followMainMode, restoredMainMode } from './main-permission-state.ts'
 import { MainReach } from './main-reach.ts'
+import { noteMainRewind, takeMainRewind } from './main-rewind.ts'
 import { mainSpawn } from './main-sdk-child.ts'
 import { answerMainCommand, shareMainCommands } from './main-sdk-command.ts'
 import { launchConfigDir } from './main-sdk-config-dir.ts'
@@ -88,6 +93,8 @@ export class MainSdkHost {
   private readonly asked: MainAsks
   private input: SdkInput | null = null
   private env: Record<string, string> | null = null
+  private savedAt?: { agentDir: string; configDir: string }
+  private readonly crons = { hasCrons: false }
   private owed = false
   private readonly debt = new MainDebtGate({
     deps: () => this.d,
@@ -424,6 +431,8 @@ export class MainSdkHost {
       }
       const home = env.HOME ?? this.home
       const claudeDir = mainClaudeDir(env, home)
+      this.savedAt = { agentDir: cfg.agentDir, configDir: resolve(cfg.agentDir, env.CLAUDE_CONFIG_DIR || claudeDir) }
+      noteMainRewind(bridgeHome, id, options)
       const sources = options.settingSources ?? []
       const folder = { agentDir: cfg.agentDir, talosHome: bridgeHome, home, claudeDir, env }
       const trusting = trustMainFolder(sources, folder)
@@ -481,13 +490,14 @@ export class MainSdkHost {
         options,
         withReplyHold(options, this.asked.asks, () => started !== undefined && started === this.child),
       )
+      options = withCronWatch(options, this.crons, () => started !== undefined && started === this.child)
       this.last.watch(options, fewer?.last === true, () => {
         if (started !== this.child || !this.nothingWaits()) return false
         const tasks = this.agents?.backgroundState().live !== false
         if (stopHookHasWork({ agentDir: cfg.agentDir, env: options.env ?? {}, given: own, tasks })) return false
         return writeNoTasks(bridgeHome, this.state.sessionId, Math.floor(this.d.wallMs()))
       })
-      const input = sdkInput()
+      const input = claudeInput(bridgeHome, options, () => started)
       options.spawnClaudeCodeProcess = mainSpawn({
         active: () => !this.halted && this.input === input,
         audit: this.d.audit,
@@ -686,6 +696,7 @@ export class MainSdkHost {
         pid,
         at,
         session: this.state.sessionId ?? undefined,
+        ...(this.bridge.up ? { rewind: true } : {}),
         ...(this.state.phase === 'running' ? { epoch: this.epoch, busy: this.busy } : {}),
         ...this.agents?.liveFields(), // the tasks that run, and the commands we moved (main-agents-host.ts)
         ...this.inUse.live(),
@@ -792,7 +803,7 @@ export class MainSdkHost {
         if (tellAuthExpired(this.d, msg)) this.authTold = true
         this.trace?.append('main', msg)
         this.asked.asks.noteStep(msg)
-        this.live?.onMessage(msg)
+        this.live?.onMessage(msg, this.input?.nextMessage)
         // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
         const background =
           msg.type === 'result' &&
@@ -956,6 +967,35 @@ export class MainSdkHost {
     }
     const home = this.env?.TALOS_APP_HOME ?? this.home
     const active = this.child
+    if (active && this.savedAt && this.env && existsSync(rewindFile(home))) {
+      let closed = false
+      let gone = false
+      await takeMainRewind(home, this.d, {
+        ...this.savedAt,
+        baseHome: this.home,
+        session: this.state.sessionId,
+        env: this.env,
+        current: (epoch) => this.epoch === epoch && !this.halted && !this.pendingStops && this.bridge.up,
+        reminder: () => this.crons.hasCrons,
+        idle: () =>
+          active === this.child &&
+          this.restIdle() &&
+          !this.queuedPointer &&
+          !this.first.asking &&
+          !this.agents?.backgroundState().live &&
+          !this.asked.asks.pending().length &&
+          !this.answeringCommand &&
+          !this.permission.pending,
+        close: async () => {
+          closed = true
+          this.state.phase = 'cleaning_up'
+          gone = await this.close(DEFAULT_BOUNDS.graceMs)
+          return gone
+        },
+      }).catch(() => this.d.audit('main_rewind_failed'))
+      if (closed) return gone ? this.start() : this.finish('model_changed')
+      if (active !== this.child) return
+    }
     if (this.agents?.tick(this.busy)) this.writeLive() // a moved command began or ended
     this.debt.quiet(this.turnIdle())
     if (active)

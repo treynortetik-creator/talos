@@ -34,7 +34,7 @@ public struct CompanionSpot: Codable, Equatable, Sendable {
 public enum CompanionPlacement {
   public static let standardSize = CGSize(width: 96, height: 104)
   public static let miniSize = CGSize(width: 44, height: 44)
-  public static let controlsSize = CGSize(width: 164, height: 74)
+  public static let controlsSize = CGSize(width: 192, height: 74)
   public static let bubbleHeight: CGFloat = 30
   public static let bubbleMaxWidth: CGFloat = 240
   public static let composeSize = CGSize(width: 520, height: 260)

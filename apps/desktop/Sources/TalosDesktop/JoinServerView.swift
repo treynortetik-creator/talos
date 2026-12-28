@@ -123,12 +123,19 @@ struct JoinServerContent: View {
     .accessibilityElement(children: .combine).accessibilityIdentifier("join-working")
   }
 
+  @ViewBuilder private var draftNote: some View {
+    if let note = model.draftNote {
+      Text(note).font(OB.body(15)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
   private func replace(_ why: String) -> some View {
     VStack(spacing: 14) {
       sentence(why)
+      draftNote
       HStack(spacing: 12) {
         Button(JoinCopy.keepButton) { model.send(.replaceNo) }.buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("join-keep")
-        Button(JoinCopy.switchButton) { model.send(.replaceYes) }.buttonStyle(PillStyle()).accessibilityIdentifier("join-switch")
+        Button(JoinCopy.switchButton) { model.send(.replaceYes) }.buttonStyle(PillStyle()).disabled(model.checkingDrafts).accessibilityIdentifier("join-switch")
       }
     }
   }
@@ -137,9 +144,10 @@ struct JoinServerContent: View {
     VStack(spacing: 14) {
       Text(JoinCopy.askUndo(to: to, from: from)).font(OB.body(15)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 480).accessibilityIdentifier("join-ask-undo")
+      draftNote
       HStack(spacing: 12) {
         Button(JoinCopy.stay(host: from)) { model.send(.undoNo) }.buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("join-stay")
-        Button(JoinCopy.goBack(host: to)) { model.send(.undoYes) }.buttonStyle(PillStyle()).accessibilityIdentifier("join-go-back")
+        Button(JoinCopy.goBack(host: to)) { model.send(.undoYes) }.buttonStyle(PillStyle()).disabled(model.checkingDrafts).accessibilityIdentifier("join-go-back")
       }
     }
   }
@@ -190,6 +198,7 @@ struct JoinServerContent: View {
       }
       .accessibilityElement(children: .combine).accessibilityIdentifier("join-done")
       if let note { Text(note).font(OB.body(14)).foregroundStyle(OB.muted).multilineTextAlignment(.center).frame(maxWidth: 440) }
+      draftNote
       Button(button, action: action).buttonStyle(PillStyle(height: 52, padding: 36, size: 17)).keyboardShortcut(.defaultAction)
         .accessibilityIdentifier("join-continue")
     }
@@ -243,12 +252,13 @@ struct CopyForIT: View {
 /// The screen as a sheet over Mac settings.
 struct JoinServerSheet: View {
   @ObservedObject var model: JoinServerModel
+  @ObservedObject var web = WebController.shared
   var joined: JoinServerButtons
   var close: () -> Void
 
   var body: some View {
     VStack(spacing: 0) {
-      JoinServerContent(model: model, joined: joined, back: close).padding(.vertical, 28)
+      JoinServerContent(model: model, joined: joined, back: close, mayUndo: !web.offersAnotherServer).padding(.vertical, 28)
       HStack {
         Spacer()
         Button(JoinCopy.closeButton, action: close).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)

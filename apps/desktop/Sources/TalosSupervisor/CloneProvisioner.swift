@@ -389,7 +389,16 @@ public struct CloneProvisioner: Sendable {
     } else {
       return fail(.dependencies, "Neither pnpm nor bun was found, and Talos's packages need one. Press Retry; if it keeps failing, reinstall Talos.")
     }
-    let deps = MacProxy.eitherWay(env) { SetupChildren.shared.run(installer, env: $0, cwd: dest, timeout: config.installTimeout) }
+    let deps = MacProxy.eitherWay(env) { environment in
+      if config.pnpm == nil, let bun = config.bun, !fm.fileExists(atPath: dest + "/node_modules"),
+        fm.fileExists(atPath: dest + "/scripts/install-bridge.mjs")
+      {
+        let first = SetupChildren.shared.run(
+          [bun, "--no-env-file", "scripts/install-bridge.mjs"], env: environment, cwd: dest, timeout: config.installTimeout)
+        if first.ok { return first }
+      }
+      return SetupChildren.shared.run(installer, env: environment, cwd: dest, timeout: config.installTimeout)
+    }
     guard deps.ok else {
       let why = deps.timedOut ? "Installing the packages took too long and was stopped." : "Installing the packages failed.\n\(Self.said(deps))"
       return fail(.dependencies, "\(why) The download is kept; press Retry.")
@@ -554,6 +563,17 @@ public struct CloneProvisioner: Sendable {
     // HEAD and the index to the commit, the files untouched
     let r = g(["reset", "--quiet", commit])
     guard r.ok else { return "Talos couldn't set the download to the release's commit.\n\(Self.said(r))\nNothing was kept." }
+    // The release leaves build inputs out of the archive. Take only those folders from the commit we already fetched.
+    // Use the commit's list, never one from the unpacked files. Don't overwrite any part of the download before comparing it.
+    let list = g(["show", commit + ":apps/desktop/scripts/source-omit.txt"])
+    let folders = list.out.split(separator: "\n").map(String.init)
+    var info = stat()
+    guard list.ok, !folders.isEmpty, folders.allSatisfy({
+      $0.range(of: "^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$", options: .regularExpression) != nil &&
+        lstat(dir + "/" + $0, &info) != 0 && errno == ENOENT
+    }), g(["restore", "--worktree", "--"] + folders).ok else {
+      return "Talos couldn't finish putting the downloaded files in place. Nothing was kept. Press Retry."
+    }
     let st = g(["status", "--porcelain", "--ignored"])
     guard st.ok else { return "Talos couldn't compare the download with the release's commit.\n\(Self.said(st))\nNothing was kept." }
     guard st.stdout.isEmpty else {
@@ -593,20 +613,18 @@ public struct CloneProvisioner: Sendable {
     }
     let x = ProcessRunner.run([config.tar, "-xzf", file, "-C", staging + "/src", "--strip-components", "1"], env: ["PATH": "/usr/bin:/bin"], timeout: 300)
     guard x.ok else { return "The download could not be unpacked.\n\(Self.said(x))\nNothing was kept. Press Retry." }
+    // Keep the verified archive for a retry, including a failure to fetch the commit.
+    if rename(file, keep) != 0 { unlink(file) }
+    // A Mac with git needs the whole checkout for updates. Finish and check it before locking permissions and listing files.
+    if let git, let why = makeCheckout(at: staging + "/src", commit: commit, git: git) { return why }
     // nobody but the owner may write what Talos will run
     let m = ProcessRunner.run(["/bin/chmod", "-R", "go-w", staging + "/src"], timeout: 60)
     guard m.ok else { return "Talos couldn't lock the download's permissions.\n\(Self.said(m))\nNothing was kept." }
-    // kept for a setup that is cut short after this; what can't be kept is downloaded again
-    if rename(file, keep) != 0 { unlink(file) }
-    // the released files, listed before anything else writes into the tree (a list that can't be written does not stop setup)
+    // the released files, listed before adding packages or a marker (a list that can't be written does not stop setup)
     if let lists = config.fileLists { CodeFileList.write(of: staging + "/src", commit: commit, into: lists) }
     // No safe git on this Mac (no developer tools): nothing runs git. The copy is marked with the commit stamped in the signed app and the
     // sha256 above is the proof; the bridge and the kit read `.talos-commit` and treat that alone as a release checkout.
-    guard let git else { return markWithCommit(at: staging + "/src", commit: commit) }
-    // Make it a git checkout of the stamped commit, which the updater needs, and prove the tarball IS that commit's tree: the commit is
-    // fetched from the public repository, the index set to it, and the working tree (the unpacked files) must show no difference
-    // and no extra file. Any failure and nothing is kept.
-    return makeCheckout(at: staging + "/src", commit: commit, git: git)
+    return git == nil ? markWithCommit(at: staging + "/src", commit: commit) : nil
   }
 
   /// Copies the kept archive, a plain file, to `file`: what is hashed and unpacked is the copy, never the file others know the name of.

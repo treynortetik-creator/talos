@@ -11,16 +11,12 @@ vi.mock('../src/lib/native/detect.ts', async (orig) => ({
 }))
 
 const width = (phone: boolean) =>
-  vi.stubGlobal(
-    'matchMedia',
-    (q: string) =>
-      ({
-        matches: phone && q.includes('max-width'),
-        media: q,
-        addEventListener() {},
-        removeEventListener() {},
-      }) as unknown as MediaQueryList,
-  )
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    matches: phone && q.includes('max-width'),
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+  }))
 
 afterEach(() => {
   cleanup()
@@ -34,7 +30,9 @@ it.each([
 ] as const)('draws %s', (_name, kind, phone, state) => {
   shell.kind = kind
   width(phone)
+  window.dispatchEvent(new Event('load'))
   const { container } = render(<Mascot state="pleased" size={56} />)
   expect(container.querySelector('.mascot')?.getAttribute('data-state')).toBe(state)
   expect(container.innerHTML === '').toBe(state === undefined)
+  if (state) expect(container.querySelector('source')?.getAttribute('src')).toMatch(/\.mov$/)
 })

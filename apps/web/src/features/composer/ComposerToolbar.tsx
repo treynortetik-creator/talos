@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type RefObject,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react'
@@ -21,10 +22,12 @@ import { MENTION_LIST, mentionOptionId, type ThreadMentionPickerState } from './
 import type { AsideDraft } from './useAsideDrafts.ts'
 import { touchKeyboardOnly } from './useComposerKeyboard.ts'
 import type { ComposerStop } from './useComposerStop.ts'
+import type { useNextMessage } from './useNextMessage.ts'
 
 type Which = 'photos' | 'camera' | 'files'
 
 export function ComposerToolbar(p: {
+  suggestion?: ReturnType<typeof useNextMessage>
   placeholder: string | undefined
   text: string
   setText: (v: string) => void
@@ -60,6 +63,7 @@ export function ComposerToolbar(p: {
   onSend: () => void
 }) {
   const { text, picker, mentions } = p
+  const suggestionId = useId()
   const mentioned = mentions.items[mentions.active]
   // Said on Send only when Enter alone does not send
   const sendKey =
@@ -119,6 +123,9 @@ export function ComposerToolbar(p: {
         onChange={p.onPick}
       />
 
+      <span id={suggestionId} className="sr-only" aria-live="polite" data-no-capture="">
+        {p.suggestion && `Suggested message “${p.suggestion.text}”. Press Tab to use it.`}
+      </span>
       <textarea
         ref={p.taRef}
         value={text}
@@ -136,11 +143,15 @@ export function ComposerToolbar(p: {
         onBlur={p.syncFromDom}
         onCompositionEnd={p.syncFromDom}
         onKeyUp={p.syncFromDom}
-        onKeyDown={p.onKeyDown}
+        onKeyDown={(e) => {
+          if (!p.suggestion?.onKey(e)) p.onKeyDown(e)
+        }}
         onPaste={p.onPaste}
-        placeholder={p.placeholder ?? 'Message'}
+        placeholder={p.suggestion ? '' : (p.placeholder ?? 'Message')}
+        style={p.suggestion ? { gridRow: 1 } : undefined}
         data-private-placeholder // the Mac's name may be in it: a bug picture leaves it out
         aria-label="Message"
+        aria-describedby={p.suggestion ? suggestionId : undefined}
         {...(picker.open && picker.items.length > 0
           ? { 'aria-controls': 'slash-list', 'aria-activedescendant': picker.items[picker.active]?.id }
           : mentions.open && mentioned
@@ -150,6 +161,22 @@ export function ComposerToolbar(p: {
         spellCheck={macSpellCheck()}
         className="composer-box mt-2 mb-1 block min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-2.5 text-text placeholder:text-text-2 focus-visible:outline-none"
       />
+
+      {p.suggestion && (
+        <button
+          type="button"
+          tabIndex={-1}
+          data-no-capture=""
+          className="composer-box z-10 mt-2 mb-1 min-h-11 max-w-full justify-self-start px-2.5 text-left wrap-anywhere whitespace-pre-wrap text-text-2"
+          style={{ gridRow: 1 }}
+          aria-label={`Use “${p.suggestion.text}”`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={p.suggestion.accept}
+        >
+          {p.suggestion.text}
+          <kbd className="ml-2 hidden rounded border border-line px-1 text-xs md:inline">Tab</kbd>
+        </button>
+      )}
 
       {straightToFiles ? (
         attachButton

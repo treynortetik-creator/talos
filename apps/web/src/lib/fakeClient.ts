@@ -269,6 +269,7 @@ export const DEMO_FOLDERS: FakeFolderTree = {
 }
 
 export type FakeClient = TalosClient & {
+  discardMessage(id: string): Promise<void>
   /** Every owner frame the client signed, in order (raw objects, as they would go on the wire). */
   readonly sent: Array<Record<string, unknown>>
   /** Public half of the fake device key, for verifying `sent` in tests. */
@@ -713,7 +714,19 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       }
       return () => void set_.delete(listener as never)
     },
+    async discardMessage(id) {
+      set((s) => {
+        const { [id]: _, ...waitingFiles } = s.waitingFiles ?? {}
+        return {
+          waitingFiles,
+          messages: Object.fromEntries(
+            Object.entries(s.messages).map(([t, rows]) => [t, rows.filter((m) => m.id !== id)]),
+          ),
+        }
+      })
+    },
     async sendMessage({
+      waitingFiles,
       threadId,
       text,
       attachments = [],
@@ -730,6 +743,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       const clientMsgId = aboutCard ? askAgainMessageId(aboutCard) : newId('m')
       // the real client stamps the row's receipt when the relay acks it: a queued or held send has none yet
       const state = sendState()
+      if (waitingFiles) set((s) => ({ waitingFiles: { ...s.waitingFiles, [clientMsgId]: waitingFiles } }))
       await owner({
         type: 'message',
         thread_id: threadId,
@@ -757,7 +771,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         created_at: iso(),
         ...(state === 'sent' ? { receipt: 'sent' as const } : {}),
       })
-      if (store.getState().presence.bridge_online) {
+      if (!waitingFiles && store.getState().presence.bridge_online) {
         setTimeout(() => {
           // "ask me ..." gets a question with answer buttons, so specs can drive tap-to-answer
           const asks = text.startsWith('ask me')

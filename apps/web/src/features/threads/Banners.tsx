@@ -26,7 +26,8 @@ import { CopyForIT } from '../health/CopyForIT.tsx'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
 import { macMessage, OWN_LINK_DOWN, presenceMacState } from '../health/rows.ts'
-import { useNetworkAsk } from '../settings/thismac/agentNow.ts'
+import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from '../health/serverHint.ts'
+import { useNetworkAsk, useOffersAnotherServer } from '../settings/thismac/agentNow.ts'
 import { type BannerEntry, BannerLine } from './BannerLine.tsx'
 import { StartAgentButton } from './StartAgentButton.tsx'
 
@@ -72,8 +73,11 @@ export function Banners() {
   const blocked = useNetworkBlocked()
   const network = useNetworkAsk()
   // the Mac app's own window: the owner is sitting at the Mac, so the words are about this Mac
-  const ownMac = getShell() !== null
+  const shell = getShell()
+  const ownMac = shell !== null
+  const offer = useOffersAnotherServer()
   const ownDown = OWN_LINK_DOWN[onOwnServer() ? 'own_server' : 'no_server']
+  const hint = useServerHint()
   const entries: BannerEntry[] = []
 
   if (netOffline || connection === 'offline') {
@@ -89,6 +93,31 @@ export function Banners() {
               : "You're offline. Messages send later.",
           }),
       action: retryButton('Retry', () => client.reconnect()),
+    })
+  } else if (shell && offer && connection === 'unreachable') {
+    entries.push({
+      key: 'relay',
+      icon: 'worried',
+      wrap: true,
+      cause: (
+        <span className="flex flex-wrap items-center gap-2 py-1">
+          <span className="min-w-0 grow basis-[32rem]">
+            {SERVER_DOWN} If it's gone for good, you can move to another one; your messages, threads and schedules stay.
+          </span>
+          <span className="flex flex-wrap gap-2">
+            <Button
+              className="px-3"
+              data-talos-setting="join_server" // the Mac app takes only a person's own press on it
+              onClick={() =>
+                shell.bridge.send({ type: 'mac_settings_open', section: 'setup', row: 'join_server', sheet: true })
+              }
+            >
+              Use another server…
+            </Button>
+            {retryButton('Retry now', () => client.reconnect())}
+          </span>
+        </span>
+      ),
     })
   } else if (network && connection === 'unreachable') {
     entries.push({
@@ -115,6 +144,15 @@ export function Banners() {
       icon: 'worried',
       cause: liveBlockedCause(blocked),
       detail: liveBlockedNext(),
+      action: retryButton('Retry now', () => client.reconnect()),
+    })
+  } else if (connection === 'unreachable' && hint) {
+    entries.push({
+      key: 'relay',
+      icon: 'worried',
+      cause: SERVER_DOWN,
+      note: MOVE_ON_MAC,
+      detail: MOVE_ON_MAC,
       action: retryButton('Retry now', () => client.reconnect()),
     })
   } else if (connection === 'unreachable') {

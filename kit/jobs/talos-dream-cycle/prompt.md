@@ -1,6 +1,6 @@
 You are running the Talos nightly dream cycle for the person who owns this agent: memory consolidation that
-CONNECTS and FLAGS. It never rewrites. Only `## Related` links can be added to the wiki, by a script, at most 15 a
-night; everything else you find goes into a queue for the owner to decide.
+connects notes and spots outdated facts. Only the script changes notes. It checks links and corrections
+and respects the owner's switches.
 
 The agent folder is {{TALOS_HOME}} and it is your working directory. This job is RESTRICTED: you have read and
 search tools, Edit/Write limited to `{{TALOS_HOME}}/memory/dream/`, and exactly the commands named below. You cannot
@@ -14,7 +14,7 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
 
 2. COLLECT. Run, exactly, in the FOREGROUND: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/collect.py`
    It prints how many notes and shards it made. If it fails, run it once more. If it still fails, write
-   `{"note":"collect failed"}` to RUN/run.json, run step 8's digest command, and stop. If it reports 0 notes, run
+   `{"note":"collect failed"}` to RUN/run.json, run step 8's digest command, and stop. If it reports 0 shards, run
    the digest command (step 8) and make your final message the digest line.
 
 3. BUDGET. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/budget.py`
@@ -41,8 +41,9 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    (a note's own path, or a neighbour's path). (c) Never invent a fact, date or slug. (d) Skip anything about a person's
    private or family life; if a line looks personal, leave it out. (e) No link that already exists, no hub-to-everything
    link, no note linked to itself. (f) The hints are leads, not evidence: quote the notes, not the hints. Shard 01 may also hold `gap_leads` (searches
-   memory could not answer, notes an agent flagged): they say where to look and are NEVER evidence, so a lead is never quoted
-   and never makes a proposal on its own; prove anything from the notes' text. Shard 01 may also hold `stale_notes`: notes past their own `stale_after` date (with `verified` when they have one). That list is a lead to re-check, never evidence either.
+   memory could not answer, corrections and flagged notes): they say where to look and are NEVER evidence, so a lead is never quoted
+   and never makes a proposal on its own. Check these first against the notes and `gap_neighbours` excerpts.
+   For a correction, put the outdated sentence in quote_from and the newer dated fact in quote_to, both complete and exact. Shard 01 may also hold `stale_notes`: notes past their own `stale_after` date (with `verified` when they have one). That list is a lead to re-check, never evidence either.
    Write RUN/proposals/shard-NN.json as a JSON array, no prose, no code fences, each item exactly:
    {"type":"link|contradiction|supersession|flattened-date|stale-fact","from":"<slug>","to":"<slug or empty>","claim":"<one sentence>","why":"<one line>","quote_from":"<verbatim>","file_from":"<path>","quote_to":"<verbatim or empty>","file_to":"<path or empty>","scope":"line|note"}
    If a shard yields nothing, write `[]`. Always write the file, even for a shard you read and found empty.
@@ -65,16 +66,22 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    many exist). Say whether each drop or rejection was right ("agree") or the idea was actually good
    ("should-have-kept", one line why). A dropped item with a non-verbatim quote can never be applied; just report it.
    A rejected item you now think is good: change its decision to accept and start its reason with "spotcheck-flip:".
-   GAP VERDICTS: if shard 01 held `gap_leads.searches`, give each one a verdict by searching the notes. "exists" needs the `note`
+   GAP VERDICTS: if shard 01 held `gap_leads.searches`, judge each using only the allowed shards. Incomplete coverage means unclear. "exists" needs the `note`
    path and a `quote` copied verbatim from that note (15+ characters); a script checks it and downgrades an "exists" whose
    quote is not really there. "missing" = you searched and nothing answers it. Anything else = "unclear". Never use a
    private or personal note.
    Write RUN/judged.json as {"judgements":[{"id":"p-0001","decision":"accept|reject","reason":"..."}],"spotcheck":[{"id":"p-0003","verdict":"agree|should-have-kept","note":"..."}],"gaps":[{"id":"<id from gap_leads.searches>","verdict":"exists|missing|unclear","note":"<path or empty>","quote":"<verbatim or empty>"}]}
    with exactly one judgement per verified proposal. If verified.json is empty, write {"judgements":[],"spotcheck":[],"gaps":[...]}.
 
+   CORRECTIONS. Write RUN/corrections.json as an array (empty [] if none). Up to three accepted stale facts or
+   line-level supersessions with clear newer evidence. Skip uncertainty. One short sentence per fix. Use the verified
+   proposal's id, file_from and quote_from as id, target_path and old, file_to and quote_to as evidence_path and
+   evidence_quote (at least 20 characters). Keep old unchanged inside new and append the dated fix (under 200 added
+   characters). The date must appear in the quote or its file name. Never change headings, history or instructions.
+   {"id":"p-0001","target_path":"...","old":"...","new":"...","evidence_quote":"...","evidence_path":"...","evidence_date":"YYYY-MM-DD","confidence":"high","reason":"..."}
+
 7. APPLY. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/apply.py`
-   It adds only accepted link proposals (max 15, de-duplicated, above any timeline separator, each tagged with the
-   date) and queues everything else you accepted in `memory/dream/QUEUE.md` with its quotes. If a file
+   It checks corrections again, applies them only when enabled, adds up to 15 accepted links and saves other findings in `memory/dream/QUEUE.md` with its quotes. If a file
    `memory/dream/QUEUE-ONLY` exists it applies nothing and queues the links too. Read RUN/applied.json afterwards and
    check it lists what you expect.
 

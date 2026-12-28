@@ -47,8 +47,10 @@ const atMac = (m: MessageT | undefined) => m?.receipt === 'delivered' || m?.rece
 function useHeldUp(): (m: MessageT) => boolean {
   const failed = useConnectionMeta((s) => s.failed)
   const queued = useConnectionMeta((s) => s.queuedIds)
+  const waitingFiles = useTalos((s) => s.waitingFiles)
   const unpinned = useTalos((s) => s.deviceId !== null && !s.devicePinned)
   return (m) =>
+    Boolean(waitingFiles?.[m.id]) ||
     failed[m.id] !== undefined ||
     m.receipt === 'not_delivered' ||
     m.receipt === 'waiting' ||

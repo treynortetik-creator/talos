@@ -80,7 +80,8 @@ def build(run):
     acc = {j.get("id") for j in jud if isinstance(j, dict) and str(j.get("decision", "")).lower() == "accept"}
     meta = C.jload(os.path.join(run, "run.json"), {}) or {}
     n_links = len(led.get("applied", []))
-    q = [v for v in ver if v.get("id") in acc and v.get("type") != "link"]
+    fixed = {str(e.get("id")) for e in led.get("corrections", []) if isinstance(e, dict)}
+    q = [v for v in ver if v.get("id") in acc - fixed and v.get("type") != "link"]
     parts = []
     if n_links:
         parts.append(plural(n_links, "link") + " added")

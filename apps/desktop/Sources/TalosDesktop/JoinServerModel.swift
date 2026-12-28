@@ -30,6 +30,8 @@ final class JoinServerModel: ObservableObject {
     /// Whether the clipboard holds text, asked without reading it (macOS may put a question to the owner for a read).
     var clipboardHasText: @MainActor () -> Bool = { false }
 
+    var draftWindow: WebController?
+
     /// Nothing wired: the command is not found, nothing is read, copied, logged or changed. The default of a screen that is only drawn.
     static let inert = Deps(
       join: { plan, _ in JoinRun(outcome: .cannotRun, details: "Join \(plan.host)") }, undo: { JoinRun(outcome: .cannotRun, details: "") },
@@ -43,6 +45,11 @@ final class JoinServerModel: ObservableObject {
   /// The server this Mac is on now, for the question before going back.
   @Published private(set) var currentHost: String?
   private(set) var bridgeWillConnect = false
+  @Published private(set) var checkingDrafts = false
+  @Published private(set) var draftNote: String?
+  private var draftCheck: Task<Void, Never>?
+  private static let mayLose = "Messages you haven't sent may be lost."
+  static let draftsNotMoved = "Messages you haven't sent couldn't be moved."
   @Published private(set) var copied = false
   /// What "Copy details" gives for the last run: redacted when it was made.
   private(set) var details = ""
@@ -71,6 +78,24 @@ final class JoinServerModel: ObservableObject {
     if e == .join, screen.canJoin, holdJoin() { return }
     var next = screen
     let effects = next.apply(e)
+    if next.phase != screen.phase {
+      draftCheck?.cancel()
+      draftNote = nil
+      checkingDrafts = false
+      switch next.phase {
+      case .askReplace, .askUndo:
+        if let window = deps.draftWindow {
+          checkingDrafts = true
+          draftCheck = Task { [weak self] in
+            let snapshot = await window.readDrafts("")
+            guard !Task.isCancelled else { return }
+            self?.draftNote = snapshot == nil ? Self.mayLose : snapshot?.note
+            self?.checkingDrafts = false
+          }
+        }
+      default: break
+      }
+    }
     screen = next
     if e == .tryAgain || e == .join || e == .undoYes || e == .discardYes { copied = false }
     perform(effects)
@@ -81,6 +106,9 @@ final class JoinServerModel: ObservableObject {
   /// A fresh screen: the field empty, the undo offer read again. The model of a window that is opened a second time.
   func reset() {
     guard !screen.busy else { return }
+    draftCheck?.cancel()
+    draftNote = nil
+    checkingDrafts = false
     screen = JoinScreen()
     bridgeWillConnect = false
     copied = false
@@ -119,15 +147,16 @@ final class JoinServerModel: ObservableObject {
         let run = deps.join
         Task { [weak self] in
           let r = await run(plan, replace)
-          self?.finished(r, kind: .join)
+          await self?.finishSwitch(r, kind: .join, host: plan.host, target: RelayOrigin(plan.input))
         }
-      case .runUndo:
+      case .runUndo(let host):
         bridgeWillConnect = false  // only a first join connects by itself
         deps.log("join: going back started")
         let run = deps.undo
+        let earlier = deps.bridgeEnv().flatMap { RelayConfig.envValue("TALOS_APP_RELAY_URL_PREV", in: $0) }
         Task { [weak self] in
           let r = await run()
-          self?.finished(r, kind: .undo)
+          await self?.finishSwitch(r, kind: .undo, host: host, target: earlier.flatMap { RelayOrigin($0) })
         }
       case .runDiscard:
         deps.log("join: clearing an unfinished change started")
@@ -144,6 +173,16 @@ final class JoinServerModel: ObservableObject {
   }
 
   private enum Kind { case join, undo, discard }
+
+  /// The command has finished, but the old page is still in the window until relayChanged.
+  private func finishSwitch(_ r: JoinRun, kind: Kind, host: String?, target: RelayOrigin?) async {
+    var moved = true
+    if let host, case .joined(let joined, _) = r.outcome, joined == host, let window = deps.draftWindow {
+      moved = await window.moveDrafts(to: target, expecting: host)
+    }
+    finished(r, kind: kind)
+    if !moved { draftNote = Self.draftsNotMoved }
+  }
 
   private func finished(_ r: JoinRun, kind: Kind) {
     details = r.details

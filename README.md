@@ -7,13 +7,14 @@
 <p align="center"><b>An agent orchestrator for people who don't read code. On your Mac and on your phone.</b></p>
 
 <p align="center">
-  <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
+  <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a><br>
+  <sub>Mac from 2020 or older with Intel? <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos-Intel.dmg">Download this one.</a></sub>
 </p>
 
 <p align="center">You need a Mac with macOS 14 or newer and a paid Claude plan for your main agent; threads can also run on your ChatGPT plan or your Google account.</p>
 
-1. Press the button. If your browser asks, press Allow.
-2. Open **Talos.dmg** in your Downloads folder, and double-click Talos. It walks you through the rest.
+1. If you’re unsure, open the Apple menu and choose **About This Mac**. If you see **Intel**, use the smaller link below the button. Otherwise, press **Download for Mac**.
+2. Open the file in Downloads and double-click Talos. It walks you through the rest.
 
 Without an invite you then have the whole app on your Mac. Using it on your phone also needs a small Talos server on the internet: if
 someone who runs one sent you an invite link, paste it during setup. For your own, press **Use Talos on your phone…** in Settings, This Mac,

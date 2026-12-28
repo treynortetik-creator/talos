@@ -1,7 +1,6 @@
 # Org pages
 
-Status: phase 1 is built (store, publish, versions; a share is stored but opens the page for nobody else). Not built: org sign-in, so
-nobody but the owner can open a page.
+The owner can share a single version by link. Company sharing still waits for sign-in.
 
 **A "page" is an agent-made HTML file, kept on the relay past the 7-day buffer.** The numbers are in `PAGE_LIMITS`
 (`packages/protocol/src/org-pages.ts`), the routes in `packages/protocol/src/http-org-pages.ts`.
@@ -19,9 +18,22 @@ nobody but the owner can open a page.
   Everything has to be inline. **A page only knows its own contents.**
 - Past the relay's caps (`PAGES_MAX_MB`, `PAGES_MAX`) a publish is refused with 507. A page stays until the owner deletes it; at expiry only the share ends.
 
+## Share link
+
+On their own server, the owner can choose **Share link** on a page or an HTML attachment (owner decision, 2026-12-28).
+Anyone with the link can open that version without signing in. Later edits stay private. A link ends after 30 days unless
+the owner picks 1 day, 7 days or Never. Deleting the page or its thread ends its link. Making another link gives it a new address.
+**Settings → Share from other apps → Shared pages** lists active links.
+
+- `PUBLIC_PAGE_LINKS=0` hides the controls and makes every `/s/` address return 404 while off. The default is 1.
+- The relay advertises `page_links/1` to apps. The device signs `page.share` with scope `link`, the thread and the version hash.
+  For an attachment, its media ID takes the place of the page ID and the relay keeps a copy until its last share ends. App views are excluded.
+- The signed-in owner can recover links from `GET /api/page-links`. To end one, sign `page.unshare` with scope `link` and the page ID.
+  The relay keeps a hash for lookup and an encrypted copy of each random token. The public view uses the same sandbox as a private page.
+
 ## Rules for phase 3 (org sign-in)
 
-- **No secret links.** A page URL is only an address. Every open checks the viewer's sign-in and the share, so revoke is instant.
+- **No secret links for company sharing.** A company page URL is only an address. Every open checks the viewer's sign-in and the share, so revoke is instant.
 - **Viewer:** a session type of its own that can reach `/p/*` and nothing else; `/api`, `/ws` and `/media` refuse it. The owner side stays unchanged.
 - **Sign-in rules:** email must be verified, the domain must be on the allowed list, and the org claim must match.
 - **Every request** to `/p/:id/frame` re-checks: session live, share there, not expired, not revoked. Not shared and missing look the same.

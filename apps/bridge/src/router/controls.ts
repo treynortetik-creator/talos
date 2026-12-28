@@ -3,13 +3,15 @@
 // the desktop supervisor does the work. The result is recorded like a session.control result (same frame, same replay
 // rule), so a relay replay never runs it twice.
 import { setTimeout as wait } from 'node:timers/promises'
-import { type Frame, REWIND_WAKE_MS, STEP_JOB_ID_PREFIX, supervisorFresh } from '@talos-app/protocol'
+import { type Frame, REWIND_WAKE_MS, STEP_JOB_ID_PREFIX, sharedRewinds, supervisorFresh } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { readRewindResult } from '../sdk-thread/store.ts'
+import { changed, dispatchMainRewind, mainRewindResult } from '../session/sdk-main-rewind.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
 import { WorkersReader, writeControl } from '../worker/files.ts'
 import { controlThreadSession } from './session-control.ts'
+import { stableMessageId } from './unanswered-report.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 
@@ -20,11 +22,12 @@ export function onThreadSessionControl(
   ctx: BridgeContext,
   f: Of<'thread.session.control'>,
   finish: () => void,
+  raw: Record<string, unknown>,
   workers: WorkersReader = new WorkersReader(ctx.paths.home),
 ): void | Promise<void> {
   if (ctx.session.hasResult(f.control_id)) ctx.session.resend(f.control_id)
   else if (f.action === 'rewind') {
-    return rewindChat(ctx, f, workers).finally(finish)
+    return rewindChat(ctx, f, workers, raw).finally(finish)
   } else if (f.action === 'main_take') {
     // recorded at once (the take is accepted when it is stamped); Main's hand-overs go on in the background
     ctx.session.recordResult(f.control_id, signedBeforeReset(ctx.store, f.ts) ? RESET_REFUSAL : mainTake(ctx, f))
@@ -104,18 +107,34 @@ function mainTake(ctx: BridgeContext, f: Of<'thread.session.control'>): { ok: bo
   }
 }
 
-async function rewindChat(ctx: BridgeContext, f: Of<'thread.session.control'>, workers: WorkersReader) {
+async function rewindChat(
+  ctx: BridgeContext,
+  f: Of<'thread.session.control'>,
+  workers: WorkersReader,
+  raw: Record<string, unknown>,
+) {
   const fail = (text: string) => ctx.session.recordResult(f.control_id, { ok: false, text })
   try {
     if (signedBeforeReset(ctx.store, f.ts)) return ctx.session.recordResult(f.control_id, RESET_REFUSAL)
     const message = f.message_id && ctx.store.getMessage(f.message_id)
     if (!message || message.thread_id !== f.thread_id || message.author !== 'owner' || !message.seq)
       return fail('This message has no saved point to go back to.')
-    const file = workers.read()
-    const entry = file?.threads[f.thread_id]
-    if (!supervisorFresh(file, ctx.clock.now()) || entry?.runtime !== 'sdk')
-      return fail('This chat must have its own saved conversation to rewind.')
-    if (readRewindResult(ctx.paths.home, f.thread_id)?.id !== f.control_id) {
+    const main = f.main_rewind
+    if (main) {
+      if (message.seq !== main.after) return fail(changed)
+      if (!ctx.store.kvGet(`ctd:${f.control_id}`)) {
+        const refusal = dispatchMainRewind(ctx, f, raw)
+        if (refusal) return fail(refusal)
+      }
+    } else if (readRewindResult(ctx.paths.home, f.thread_id)?.id !== f.control_id) {
+      const file = workers.read()
+      const entry = file?.threads[f.thread_id]
+      if (
+        f.thread_id === ctx.config.config.default_thread ||
+        !supervisorFresh(file, ctx.clock.now()) ||
+        entry?.runtime !== 'sdk'
+      )
+        return fail('This chat must have its own saved conversation to rewind.')
       writeControl(ctx.paths.home, {
         v: 1,
         action: 'rewind',
@@ -130,18 +149,32 @@ async function rewindChat(ctx: BridgeContext, f: Of<'thread.session.control'>, w
 
     const deadline = performance.now() + REWIND_WAKE_MS + 5_000
     do {
-      const result = readRewindResult(ctx.paths.home, f.thread_id)
+      const result = main ? mainRewindResult(ctx, f.control_id) : readRewindResult(ctx.paths.home, f.thread_id)
       if (result?.id === f.control_id) {
         if (result.ok) {
-          const id = `m_${f.control_id}`
-          if (!ctx.store.getMessage(id))
-            await postSystemNotice(ctx, result.text, {
+          const after = message.seq
+          const notice = async (thread: string, id: string, text: string, through?: number) => {
+            if (ctx.store.getMessage(id)) return
+            await postSystemNotice(ctx, text, {
               id,
-              thread: threadRef(ctx, f.thread_id),
-              rewindAfterSeq: message.seq,
+              thread: threadRef(ctx, thread),
+              rewindAfterSeq: after,
+              ...(through ? { rewindThroughSeq: through } : {}),
               silent: true,
               throwIfUnsent: true,
             })
+          }
+          await Promise.all([
+            notice(f.thread_id, `m_${f.control_id}`, result.text, main?.through),
+            ...sharedRewinds(main?.shared ?? [], after).map((t) =>
+              notice(
+                t.thread_id,
+                stableMessageId('rewind', [f.control_id, t.thread_id]),
+                'The main chat was rewound. The agent no longer remembers the messages in gray.',
+                t.through,
+              ),
+            ),
+          ])
         }
         return ctx.session.recordResult(f.control_id, { ok: result.ok, text: result.text })
       }

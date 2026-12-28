@@ -943,6 +943,23 @@ export const WorkerStatusItem = z.object({
 })
 export type WorkerStatusItemT = z.infer<typeof WorkerStatusItem>
 
+/** The saved chat and shared threads shown together before the owner confirms a rewind. */
+export const MainRewind = z.strictObject({
+  epoch: z.uuid(),
+  thread_id: ThreadId,
+  through: z.number().int().positive(),
+  shared: z
+    .array(
+      z.strictObject({ thread_id: ThreadId, name: z.string().min(1).max(40), through: z.number().int().positive() }),
+    )
+    .max(40),
+})
+
+/** The same threads get a warning in the dialog and a gray interval in their chat. */
+export function sharedRewinds(shared: z.infer<typeof MainRewind>['shared'], after: number) {
+  return shared.filter((thread) => thread.through > after)
+}
+
 /** The thread-session picture for the app (`workers.status`, and `ready.workers_status`). */
 export const WorkersStatus = z.object({
   /** The bridge routes dedicated threads AND a supervisor that can host workers is running. The switch needs both. */
@@ -964,6 +981,7 @@ export const WorkersStatus = z.object({
    * refuses the action. Here and not in the bridge's hello, whose features list is full (FEATURES_MAX).
    */
   rewind: z.literal(true).optional().catch(undefined),
+  main_rewind: MainRewind.optional().catch(undefined),
   /** This bridge saves a key the owner pasted (`secret.keys` op `new`; SECRET_NEW_FEATURE is the relay's half). Here for the same reason. */
   save_key: z.literal(true).optional().catch(undefined),
   /** This Mac counts and copies a dropped folder (`files.folder`). Here for the same reason as `rewind`. */

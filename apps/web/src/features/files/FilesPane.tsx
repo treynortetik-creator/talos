@@ -18,6 +18,7 @@ import { IconBack, IconChevron, IconFile } from '../../ui/icons.tsx'
 import { searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { prefillComposer } from '../composer/composerStore.ts'
+import { DocumentSelection } from '../memory/AskAboutNote.tsx'
 import { DelimitedTable } from '../threads/DelimitedTable.tsx'
 import { Markdown } from '../threads/Markdown.tsx'
 import { seg } from '../threads/MarkdownFileCard.tsx'
@@ -313,6 +314,7 @@ function Tree({
 const AUTO_CHUNKS = Math.ceil(FILES_TEXT_MAX / FILES_TEXT_CHUNK) + 2
 
 function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
+  const viewer = useRef<HTMLDivElement>(null)
   const v = b.viewing
   const [source, setSource] = useState(false)
   // a cited line past what has been read: keep reading chunks until it is loaded. It stops when a read failed (Show more
@@ -339,7 +341,7 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
     }
   }, [needMore, ok === null, ok?.text.length])
   return (
-    <div data-testid="files-viewer" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+    <div ref={viewer} data-testid="files-viewer" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
       {v === null ? (
         <p className="m-0 text-text-2">{FILES_TEXT.pick}</p>
       ) : v.state === 'loading' ? (
@@ -357,6 +359,7 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
         </div>
       ) : (
         <>
+          <DocumentSelection key={v.path} threadId={b.threadId} listRef={viewer} />
           <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-text-3">
             <Breadcrumbs b={b} path={v.path} />
             <span>· {sizeText(v.file.size)}</span>
@@ -396,9 +399,9 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
                   </button>
                 </fieldset>
                 {source ? (
-                  <CodeView text={v.text} />
+                  <CodeView path={v.path} text={v.text} />
                 ) : (
-                  <div className="max-w-[72ch]">
+                  <div data-ask-document={v.path} data-ask-format="rendered" className="max-w-[72ch]">
                     <Markdown text={v.text} />
                   </div>
                 )}
@@ -411,7 +414,7 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
                 partial={v.file.nextOffset !== null || v.file.truncated}
               />
             ) : (
-              <CodeView text={v.text} line={line} />
+              <CodeView path={v.path} text={v.text} line={line} />
             )
           ) : v.file.kind === 'image' && v.file.media ? (
             <ImagePreview key={v.file.media.media_id} att={v.file.media} />
@@ -455,7 +458,7 @@ function DelimitedView({ path, text, partial }: { path: string; text: string; pa
     () => parseDelimited(text, delimiter(path) === '\t' ? '\t' : ',', partial),
     [text, path, partial],
   )
-  if (!rows) return <CodeView text={text} />
+  if (!rows) return <CodeView path={path} text={text} />
   return (
     <>
       <button
@@ -465,7 +468,7 @@ function DelimitedView({ path, text, partial }: { path: string; text: string; pa
       >
         {raw ? FILES_TEXT.showTable : FILES_TEXT.showRaw}
       </button>
-      {raw ? <CodeView text={text} /> : <DelimitedTable rows={rows} />}
+      {raw ? <CodeView path={path} text={text} /> : <DelimitedTable rows={rows} />}
       {partial && !raw && <p className="m-0 mt-2 text-xs text-text-3">{FILES_TEXT.partialData}</p>}
     </>
   )

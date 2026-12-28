@@ -12,11 +12,11 @@ Job: `talos-dream-cycle` (ships disabled, restricted, 02:30 daily). Scripts: `sc
 |---|---|
 | Reads | `wiki/**/*.md` notes and `memory/YYYY-MM-DD.md` daily logs that changed in the last day |
 | Never reads | any path with a `personal` folder in it, `.env` files, `wiki/examples/`, `_*.md` bookkeeping files, README/CLAUDE/index |
-| Writes to the wiki | only `- [[target]] - reason (dream YYYY-MM-DD)` bullets in the `## Related` section of an existing note (a `## Related` section is added if the note has none), above any `<!-- TIMELINE:APPEND-ONLY -->` separator, at most 15 a night, plus one row in `wiki/_changelog.md` |
+| Writes to the wiki | `- [[target]] - reason (dream YYYY-MM-DD)` bullets in the `## Related` section of an existing note (a `## Related` section is added if the note has none), above any `<!-- TIMELINE:APPEND-ONLY -->` separator, at most 15 a night, plus checked corrections when enabled and a record in `wiki/_changelog.md` |
 | Writes elsewhere | `memory/dream/` only: the run folders, `QUEUE.md`, and the ledger |
 | Sends | nothing. No message, mail or post. `notify` is `failure`, so you hear about it only when a run fails |
 
-Everything the model finds that is not a link (contradiction, supersession, flattened date, stale fact) goes into
+Findings that need review stay in
 `memory/dream/QUEUE.md` as an unchecked item with the two verbatim quotes, `file:line`, and a proposed action.
 Nothing reads that file to edit anything. It is a to-do list for you.
 
@@ -38,7 +38,7 @@ python3 scripts/dream/collect.py --days 7 --no-recall    # writes memory/dream/<
 ```
 
 Start in **queue-only mode** if you want to review before anything touches the wiki: `touch memory/dream/QUEUE-ONLY`.
-Links are then queued like everything else and nothing is applied. Delete the file to let links through.
+Links are then queued like everything else and nothing is applied. This also pauses corrections. Delete the file to resume changes.
 
 ## Corrections (off by default)
 
@@ -78,10 +78,14 @@ about it is held by the gate and rejected by the recheck. So never freeze the no
 A correction may also add at most `corrections.max_added` (default 400) characters, and any URL or `[[link]]` it adds, like any date or
 number it adds, has to be in the evidence quote; it may not add the timeline marker, a heading line or a `---` line.
 
-**The night job does not propose corrections yet.** Nothing in it writes `corrections.json`, so switching the corrections on changes
-nothing until a later update adds that step. To use the pipeline, put a list of corrections
-(`id`, `target_path`, `old`, `new`, `evidence_quote`, `evidence_path`, `evidence_date`, `confidence`, `reason`) in the run folder;
-`python3 scripts/dream/verify_corrections.py` shows which pass and why the others do not.
+The same night run can propose up to three fixes. It checks recent feedback, dated lessons and searches that came up short.
+If you start a message with “Correction:” or “Actually,” or “No,” and name a shared note, the app can flag that note
+even if it already showed it. It keeps only the latest matching note paths per thread and the time of the correction.
+The night run considers those hints for three days. It can check older notes even when nothing changed that day.
+
+A hint alone can never change a note. Each proposed fix in `corrections.json` must match both quotes in a verified finding
+accepted on the second pass. It keeps the original sentence and adds at most 200 characters. The usual switches and lower
+limits still apply. Uncertain findings stay in the local review file.
 
 **Undo** a night's corrections with the same command as links: `python3 scripts/dream/revert.py <date>`. A note unchanged since the
 edit is restored byte for byte; one you edited since only has the new text swapped back for the old. If neither is safe, or a record's
@@ -90,7 +94,7 @@ run it again with the problem fixed, or run it with `--leave-refused` to keep th
 
 ## Reviewing each morning
 
-1. `memory/dream/<date>/digest.txt` is one line, e.g. `Dream: 6 links added, 2 stale facts queued (...)`. Your morning brief can read it.
+1. When the morning brief runs after a change, it starts with one line, for example “I updated 2 notes overnight. Say ‘Undo note changes for 2026-12-28.’” Ask in your main chat to undo that night’s links and corrections together. The detailed summary stays in `memory/dream/<date>/digest.txt`.
 2. `memory/dream/QUEUE.md` holds the items for you. Handle one, tick `[x]`. Entries are never added twice.
 3. Links the script added are tagged `(dream YYYY-MM-DD)` in the note, so `grep -rn "(dream 2026-" wiki/` finds them all.
 
@@ -120,7 +124,7 @@ apply; the session only proposes and then judges. The steps are in the job's `pr
 - A proposal survives only if its quotes appear verbatim (whitespace and quote-style normalized) in a cited, allowed file. `hallucination_rate` in `verify-summary.json` tracks how often the model made one up.
 - `apply.py` accepts only the file `verify_quotes.py` wrote: it carries an HMAC seal whose key lives in the state folder (`~/.local/state/talos/<agent>/dream-seal.key`), outside what the restricted job may read or write. A model that adds or edits a proposal in `verified.json` gets "refusing" and nothing changes.
 - The script writes the wiki, not the model: the job's Edit/Write are limited to `memory/dream/`, and the only commands it can run are the five exact ones in its tool list.
-- Only `type: link` proposals are ever applied; max 15 a night; duplicates, links into `_*` files and into notes marked `superseded`/`archived` are skipped; everything is logged and reversible.
+- Up to 15 links and, if enabled, three checked corrections can be applied each night. For links, duplicates, links into `_*` files and into notes marked `superseded`/`archived` are skipped; everything is logged and reversible.
 - Names from your optional private vault (see below) are filtered out of daily-log text before the model sees it and out of every proposal.
 
 **Only instructed (the model can get these wrong):**
@@ -128,7 +132,7 @@ apply; the session only proposes and then judges. The steps are in the job's `pr
 - That the session reads only the shards. The job's Read rule covers the whole agent folder (a rule cannot say "everything except"), so staying out of other files is the prompt's job, not the permission system's.
 - That queue items are phrased fairly. Read the quotes, not the claim.
 
-The blast radius of a bad judgment is bounded: at most 15 one-line `## Related` bullets a night, each tagged and revertible. Contradictions and stale facts never change a file.
+The quote check cannot tell whether a newer fact really replaces the old one. You can undo a night’s changes together.
 
 ## Privacy
 
@@ -141,6 +145,8 @@ The filter is a net, not a wall: a private fact that names nobody in your list s
 
 ## Cost
 
+The new instructions add 86 words at night and 29 in the morning. A night can also read up to 72 words of new hints and 200 words of related excerpts, plus file names and labels. A night with only hints can now run the existing checks.
+
 One headless session a night. The shards are small (12 notes at most, about 5-6k characters each) so the estimate is
 roughly 50-150k tokens a run, hard-capped by `budget.py` at 300k estimated, and a night with nothing changed costs a few thousand.
 Counts toward your normal Claude Code usage like any job. The default model is Sonnet; set `"model": "opus"` for the job in the
@@ -148,7 +154,7 @@ Chronos UI for a stronger judge at a higher price.
 
 ## Limitations
 
-- It sees only the last day of changes (`collect.py --days N` for humans). A link between two old notes is found only when one of them changes.
-- It does not touch notes' prose, frontmatter, the timeline layer, or `status:`. Marking something superseded is on you.
+- It checks the last day of changes and a limited selection of older notes related to feedback and searches.
+- Corrections leave the note header, timeline and status alone.
 - On Linux the job is registered only with full access; the scripts themselves run anywhere Python 3.9 does.
 - A night already applied is not re-collected (`collect.py --force` overrides; run `revert.py` first).

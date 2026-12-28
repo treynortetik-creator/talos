@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { ThreadId } from '@talos-app/protocol'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
+import type { NextMessage } from './next-message.ts'
 import type { SdkMessage } from './port.ts'
 
 /** The tool whose input is the owner's message. */
@@ -28,6 +29,7 @@ export type LiveReplyFile = {
   started_at: number
   done: boolean
   pid?: number
+  suggestion?: string
 }
 
 const MAIN_FILE = 'main.reply-live.json'
@@ -62,7 +64,15 @@ export function readLiveReply(home: string, owner = ''): LiveReplyFile | undefin
     if (typeof v.key !== 'string' || typeof v.thread !== 'string' || typeof v.text !== 'string') return undefined
     if (typeof v.started_at !== 'number' || typeof v.done !== 'boolean') return undefined
     const pid = Number.isInteger(v.pid) && (v.pid as number) > 0 ? { pid: v.pid } : {}
-    return { key: v.key, thread: v.thread, text: v.text, started_at: v.started_at, done: v.done, ...pid }
+    return {
+      key: v.key,
+      thread: v.thread,
+      text: v.text,
+      started_at: v.started_at,
+      done: v.done,
+      ...pid,
+      ...(typeof v.suggestion === 'string' ? { suggestion: v.suggestion } : {}),
+    }
   } catch {
     return undefined
   }
@@ -237,12 +247,18 @@ export class LiveReply {
   private now = () => (this.d.now ?? Date.now)()
 
   /**
-   * Every message of the session: only the root stream events are read, and a turn's result ends it. A fault here is the live text's own:
-   * it is told once and never reaches Main's message loop.
+   * The live text ends at the result. A later suggestion uses the same file briefly, keyed by the sent reply. A fault here
+   * is reported once and never reaches the message loop.
    */
-  onMessage(msg: SdkMessage): void {
+  onMessage(msg: SdkMessage, next?: NextMessage): void {
     try {
       this.read(msg)
+      const suggestion = next?.read(msg)
+      if (suggestion) {
+        writeJsonAtomic(this.path, { ...suggestion, text: '', done: true, pid: process.pid, started_at: this.now() })
+        this.written = true
+        this.cancel = (this.d.later ?? timer)(() => this.end(), 5000)
+      }
     } catch (e) {
       if (!this.faulted) this.d.audit?.('live_reply_fault', { error: (e as Error).message })
       this.faulted = true
@@ -371,14 +387,14 @@ export class ThreadLiveReplies {
     for (const t of threadLiveReplyOwners(d.home)) removeFile(liveReplyPath(d.home, t))
   }
 
-  onMessage(thread: string, msg: SdkMessage): void {
+  onMessage(thread: string, msg: SdkMessage, next?: NextMessage): void {
     let live = this.of.get(thread)
     if (!live) {
       if (!ThreadId.safeParse(thread).success) return // never a file name made of anything else
       live = new LiveReply({ ...this.d, owner: thread })
       this.of.set(thread, live)
     }
-    live.onMessage(msg)
+    live.onMessage(msg, next)
   }
 
   asked(thread: string, id: string): void {

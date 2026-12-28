@@ -1,0 +1,15 @@
+apps/bridge/test
+apps/chronos/docs
+apps/chronos/tests
+apps/desktop/Resources/companion
+apps/desktop/Resources/onboarding
+apps/desktop/Sources
+apps/desktop/Tests
+apps/mobile/ios
+apps/nyx
+apps/relay/test
+apps/web/test
+assets
+evals
+ios-repro
+packages/protocol/test

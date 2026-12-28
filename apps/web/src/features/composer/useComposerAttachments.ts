@@ -16,7 +16,9 @@ import {
 import type { TalosClient } from '../../lib/client.ts'
 import { coarsePointer, hasKeyboardPlugin, isIosWeb, nativePicker } from '../../lib/native.ts'
 import { originalPhotos } from '../../lib/originalPhotos.ts'
+import { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
+import { fileKey } from '../../lib/waitingFiles.ts'
 import {
   type Chip,
   EMPTY_CHIPS,
@@ -140,11 +142,17 @@ export function useComposerAttachments(o: {
    */
   const removeFileChip = (c: Chip) => {
     removeChip(threadId, c.key)
+    if (c.local) void storage.del('drafts', fileKey(threadId, c.key)).catch(() => {})
     setError((e) => (e !== null && isFilesLine(e) ? null : e)) // a line about how many files fit is stale once one goes
     if (!c.kept || c.fromText === undefined || threadNow.current !== threadId) return
     const words = c.fromText
-    const merged = boxValue().trim() ? `${words}\n\n${boxValue()}` : words
-    setText((cur) => (cur.trim() ? `${words}\n\n${cur}` : words))
+    const restore = (cur: string) => {
+      const at = c.paste
+      if (at && cur === at.draft) return cur.slice(0, at.start) + words + cur.slice(at.end)
+      return cur.trim() ? `${words}\n\n${cur}` : words
+    }
+    const merged = restore(boxValue())
+    setText(restore)
     void saveDraft(storage, threadId, merged)
       .then(() => dropKept(storage, threadId, [c.key]))
       .catch(() => {})
@@ -159,6 +167,29 @@ export function useComposerAttachments(o: {
     void attach(takeDropped(threadId))
     if (focus) setTimeout(() => taRef.current?.focus(), 0) // a screenshot from the Mac app: ready for a line of text
   }, [dropped, takeDropped, threadId])
+  // Reserve the slot immediately. Keep the paste separately from the draft so typing can continue during the upload.
+  const attachPaste = async (file: File, words: string, paste: NonNullable<Chip['paste']>) => {
+    const key = newChipKey(file.name)
+    const chip: Chip = { key, name: file.name, state: 'uploading', fromText: words, kept: true, paste }
+    useComposerStore.getState().setChips(threadId, (cur) => [...cur, chip])
+    try {
+      await keepWords(storage, threadId, key, words)
+    } catch {
+      if (!chipsNow().some((c) => c.key === key)) return
+      if (threadNow.current === threadId && taRef.current) {
+        removeFileChip(chip)
+        setError(COULDNT_SAVE_WORDS)
+      } else {
+        useComposerStore
+          .getState()
+          .setChips(threadId, (cur) =>
+            cur.map((c) => (c.key === key ? { ...c, state: 'error', note: COULDNT_SAVE_WORDS } : c)),
+          )
+      }
+      return
+    }
+    if (chipsNow().some((c) => c.key === key)) await uploadChip(client, threadId, file, key, words)
+  }
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     let copied: File[] = [] // folders among them, by name only
     try {
@@ -182,7 +213,19 @@ export function useComposerAttachments(o: {
     }
     if (pasted === '' || (copied.length > 0 && onlyFileNames(pasted, copied))) return
     e.preventDefault()
-    if (!holdKey(pasted)) insert(e.currentTarget, pasted)
+    if (holdKey(pasted)) return
+    const ta = e.currentTarget
+    const { value: draft, selectionStart: start, selectionEnd: end } = ta
+    const words = pasted.replace(/\r\n?/g, '\n')
+    const next = draft.slice(0, start) + words + draft.slice(end)
+    if (next.trim().length > MAX_MESSAGE_CHARS && slotsTaken() < MAX_MESSAGE_ATTACHMENTS) {
+      const file = new File([pasted], nextTextName(chipsNow().map((c) => c.name)), { type: 'text/plain' })
+      if (file.size <= MAX_UPLOAD_BYTES) {
+        void attachPaste(file, words, { draft, start, end })
+        return
+      }
+    }
+    insert(ta, pasted)
   }
   const insert = (ta: HTMLTextAreaElement, words: string) => {
     // The editing command keeps the browser's undo stack, so one Undo restores what the paste replaced; a direct

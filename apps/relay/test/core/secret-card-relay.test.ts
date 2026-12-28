@@ -229,7 +229,7 @@ describe('the card itself', () => {
     expect(ofType(c.r, 'bridge', 'card.resolve', at).map((f) => f.id)).toEqual([kill.id])
   })
 
-  it('the notification says only that the agent needs something, and offers no button', () => {
+  it('the private notification carries only the fixed text', () => {
     const card = buildCard(
       {
         id: uid('c_'),

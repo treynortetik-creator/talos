@@ -1,7 +1,6 @@
 // Little Talos (spec 8.9), drawn as a tondo: the black-figure robot in a terracotta disc with a black ring, the medallion
 // at the bottom of a kylix cup. Each state plays one of the animated clips from assets/mascot/web (copied to
-// public/brand/mascot/): HEVC with alpha (.mov) on Apple WebKit, VP9 with alpha (.webm) everywhere else, and a
-// transparent PNG still (a frame of the same clip) as the poster and the fallback.
+// public/brand/mascot/): HEVC with alpha (.mov) in the Mac window and a transparent PNG still as the poster and fallback.
 //
 // Motion rules: `prefers-reduced-motion: reduce` always shows the still; only ONE mascot on the page plays at a time
 // (the largest visible one wins, ties go to the newest); a mascot that is offscreen or in a hidden tab shows its still.
@@ -33,20 +32,6 @@ const LABEL: Record<MascotState, string> = {
 
 const ONCE = new Set(['beaming', 'worried', 'lie_down', 'get_up'])
 const BASE = '/brand/mascot/talos'
-
-/** Apple WebKit (Safari, every iOS browser) plays HEVC with alpha but not VP9 alpha; everyone else the reverse. */
-function appleWebKit(): boolean {
-  try {
-    return typeof navigator !== 'undefined' && /Apple/.test(navigator.vendor ?? '')
-  } catch {
-    return false
-  }
-}
-function clipSource(clip: string, apple = appleWebKit()) {
-  return apple
-    ? { src: `${BASE}-${clip}.mov`, type: 'video/quicktime' }
-    : { src: `${BASE}-${clip}.webm`, type: 'video/webm' }
-}
 
 function prefersReducedMotion(): boolean {
   try {
@@ -189,7 +174,6 @@ export function Mascot({
   const a11y = decorative
     ? ({ 'aria-hidden': true } as const)
     : ({ role: 'img', 'aria-label': `${name} ${LABEL[state]}` } as const)
-  const source = clipSource(clip.asset)
   return (
     <span
       ref={root}
@@ -223,7 +207,7 @@ export function Mascot({
           disablePictureInPicture
           onError={() => setFailed(state)}
         >
-          <source src={source.src} type={source.type} onError={() => setFailed(state)} />
+          <source src={`${BASE}-${clip.asset}.mov`} type="video/quicktime" onError={() => setFailed(state)} />
         </video>
       ) : (
         <img src={poster} alt="" width={size} height={size} draggable={false} />

@@ -174,10 +174,10 @@ export function inboundResult(batch: ReadInboundResult & { note?: string; batch_
 const MESSAGE_WORDS =
   "`file_path*`: open it with Read. `notes`: the owner's own notes the message names; read one with `memory_note_read` unless its excerpt is enough. `memory_path`: a note they attached; read it. `kind=share`: something they shared from another app, already saved (`shared_file`). `kind=bug_report`: `talos-app errors show <id>` has the whole report. `kind=wake`: a timer you set; carry on with its note. `kind=schedule_run`: `schedule_run_start` first. Read a `‹` as `<`."
 
-/** The same words for a project, which has no pointers and opens an attached note with its lookup. */
+/** A project opens both a pointer and an attachment through its own lookup. */
 export const projectInboundWords = (words: string): string =>
   words
-    .replace(/ `notes`: .*? is enough\./, '')
+    .replace('`memory_note_read`', '`memory_lookup` (note: root/path)')
     .replace(
       '`memory_path`: a note they attached; read it.',
       '`memory_path`: a note they attached; open it with `memory_lookup`.',

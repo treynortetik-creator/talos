@@ -152,6 +152,10 @@ export function useAsideDrafts(o: {
       setNote({ kind: 'pending', text: `${PICK_WAIT} ${picking}. ${then}` })
       return null
     }
+    if (was.chips.some((c) => c.local)) {
+      setError('Send or remove the waiting file before saving this draft for later.')
+      return null
+    }
     if (was.chips.some((c) => c.state === 'uploading')) {
       setNote({ kind: 'pending', text: `Waiting for the upload to finish. ${then}` })
       return null

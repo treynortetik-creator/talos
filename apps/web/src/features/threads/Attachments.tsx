@@ -8,6 +8,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconFile, IconPause, IconPlay } from '../../ui/icons.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
 import { HtmlFrameCard } from '../pages/HtmlFrameCard.tsx'
+import { PageLinkButton } from '../pages/PageLinks.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { type AudioItem, audioPlayer, savedPosition, useAudio } from './audioPlayer.ts'
 import { rememberOpener } from './ImageViewer.tsx'
@@ -17,7 +18,6 @@ import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
 import { mediaHref, mediaPageUrl, mediaUrl, NearContext, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
 import { PdfPreview } from './PdfPreview.tsx'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
-import { safeFileName } from './shareAttachment.ts'
 import { formatSpeed, nextSpeed } from './speed.ts'
 import { TextFileCard } from './TextFileCard.tsx'
 import { useDelivery } from './useDelivery.ts'
@@ -488,7 +488,20 @@ function AttachmentBody({
     case 'audio':
       return <AudioPlayer att={att} messageId={`${message.id}:${att.media_id}`} variant="audio" />
     case 'html':
-      return <HtmlPageCard att={att} />
+      return (
+        <>
+          <HtmlPageCard att={att} />
+          <PageLinkButton
+            target={{
+              id: att.media_id,
+              title: att.name,
+              version: att.sha256,
+              thread: message.thread_id,
+              attachment: att,
+            }}
+          />
+        </>
+      )
     case 'video':
       return <VideoAttachment att={att} message={message} />
     default:

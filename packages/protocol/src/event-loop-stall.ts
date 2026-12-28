@@ -31,6 +31,28 @@ export type LoopGap = {
   cpuMs: number
   /** `stall`: the process was busy and answered nothing. `unexplained`: a call that blocked without using CPU, or the computer slept. */
   kind: 'stall' | 'unexplained'
+  longest?: { label: string; ms: number }
+}
+
+/** One watch, one interval. Only fixed labels and elapsed time survive a call, even if it throws. */
+export class LoopSteps<Label extends string> {
+  private longest: LoopGap['longest']
+
+  time<T>(label: Label, fn: () => T): T {
+    const start = performance.now()
+    try {
+      return fn()
+    } finally {
+      const ms = performance.now() - start
+      if (!this.longest || ms > this.longest.ms) this.longest = { label, ms }
+    }
+  }
+
+  take() {
+    const step = this.longest
+    this.longest = undefined
+    return step
+  }
 }
 
 /** Test seams. Production passes nothing. */
@@ -56,15 +78,21 @@ const unrefTimeout = (fn: () => void, ms: number): (() => void) => {
 }
 
 /** Calls `onGap` after each gap of STALL_LOG_MS or more, once the loop runs again. Returns the stop. */
-export function watchEventLoop(onGap: (gap: LoopGap) => void, seams: LoopWatchSeams = {}): () => void {
+export function watchEventLoop(
+  onGap: (gap: LoopGap) => void,
+  seams: LoopWatchSeams = {},
+  steps?: LoopSteps<string>,
+): () => void {
   const read = seams.read ?? readLoop
   const schedule = seams.schedule ?? unrefTimeout
+  steps?.take()
   let last = read()
   let stopped = false
   let cancel = () => {}
   const tick = () => {
     if (stopped) return
     const now = read()
+    const longest = steps?.take()
     const ms = now.now - last.now - STALL_TICK_MS
     const cpuMs = now.cpu - last.cpu
     const busy =
@@ -74,7 +102,12 @@ export function watchEventLoop(onGap: (gap: LoopGap) => void, seams: LoopWatchSe
     last = now
     cancel = schedule(tick, STALL_TICK_MS) // before the callback: one that throws must not end the watch
     if (ms >= STALL_LOG_MS)
-      onGap({ ms: Math.round(ms), cpuMs: Math.round(cpuMs), kind: busy ? 'stall' : 'unexplained' })
+      onGap({
+        ms: Math.round(ms),
+        cpuMs: Math.round(cpuMs),
+        kind: busy ? 'stall' : 'unexplained',
+        ...(longest && { longest }),
+      })
   }
   cancel = schedule(tick, STALL_TICK_MS)
   return () => {
@@ -100,8 +133,12 @@ export function reportLoopGap(
   // warn, never error: an error line is filed as a problem of its own
   o.log('warn', 'event loop stalled: nothing was answered meanwhile', fields)
   if (gap.ms < STALL_PROBLEM_MS) return
+  const detail =
+    gap.longest && gap.longest.ms >= gap.ms / 2
+      ? `The longest step was ${gap.longest.label} (${Math.round(gap.longest.ms)} ms).`
+      : `Look in the ${o.who} log just before this time for what it was doing.`
   o.problem({
     name: 'event loop stall',
-    message: `The ${o.who} froze for ${Math.round(gap.ms / 1000)} s and answered nothing, so a connection may have dropped. Look in the ${o.who} log just before this time for what it was doing.`,
+    message: `The ${o.who} froze for ${Math.round(gap.ms / 1000)} s and answered nothing, so a connection may have dropped. ${detail}`,
   })
 }

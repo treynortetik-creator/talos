@@ -1,0 +1,31 @@
+/* The canvas paints the letters. The text layer supplies selection and its highlight. */
+.pdf-words {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  transform-origin: top left;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+
+.pdf-words :is(span, br) {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  font-size: calc(var(--page-scale) * var(--font-height, 0px) * var(--min-font-size, 1));
+  transform-origin: top left;
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size, 1)));
+}
+
+.pdf-words ::selection {
+  color: transparent;
+  background: rgb(64 133 255 / 35%);
+}

@@ -19,7 +19,7 @@ function splitLines(text: string): string[] {
   return lines
 }
 
-export function CodeView({ text, line: cited }: { text: string; line?: number }) {
+export function CodeView({ text, line: cited, path }: { text: string; line?: number; path?: string }) {
   const lines = splitLines(text)
   // When Show more carries the same text over the threshold, the window opens at the lines the owner was reading, not at line 1.
   const before = useRef({ text: '', lines: 0 })
@@ -30,10 +30,14 @@ export function CodeView({ text, line: cited }: { text: string; line?: number })
   useEffect(() => {
     before.current = { text, lines: lines.length }
   })
-  return lines.length >= WINDOW_FROM ? (
-    <WindowedCode lines={lines} cited={cited} anchor={anchor} />
-  ) : (
-    <PlainCode lines={lines} cited={cited} />
+  return (
+    <div data-ask-document={path} data-ask-format="numbered">
+      {lines.length >= WINDOW_FROM ? (
+        <WindowedCode lines={lines} cited={cited} anchor={anchor} />
+      ) : (
+        <PlainCode lines={lines} cited={cited} />
+      )}
+    </div>
   )
 }
 
@@ -81,7 +85,9 @@ function WindowedCode({ lines, cited, anchor }: { lines: string[]; cited?: numbe
         >
           {i + 1}
         </span>
-        <span className="whitespace-pre px-3 text-text">{lines[i]}</span>
+        <span data-ask-line={i + 1} className="whitespace-pre px-3 text-text">
+          {lines[i]}
+        </span>
       </div>,
     )
   }
@@ -157,7 +163,10 @@ function PlainCode({ lines, cited }: { lines: string[]; cited?: number }) {
               >
                 {i + 1}
               </td>
-              <td className={`px-3 align-top text-text ${wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}>
+              <td
+                data-ask-line={i + 1}
+                className={`px-3 align-top text-text ${wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
+              >
                 {line}
               </td>
             </tr>

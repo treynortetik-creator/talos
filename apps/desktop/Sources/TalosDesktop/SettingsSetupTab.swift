@@ -4,10 +4,10 @@ import TalosDesktopCore
 
 // One Settings, Setup: how the agent is started and where it lives, the Talos server, the shortcuts, and the logs and files. Drawn by this
 // app, also inside the Talos page: these values are never told to the page. This is the only one of these tabs
-// where an engineer's words (relay, bridge, tmux, session, Terminal, launch command) may appear. Nothing here is needed to use Talos.
+// where an engineer's words (relay, bridge, tmux, session, Terminal, launch command) may appear.
 extension SettingsView {
   var setupTab: some View {
-    SettingsPage(title: MacSettingsSection.setup.title, subtitle: "For tinkering. Nothing here is needed to use Talos.") {
+    SettingsPage(title: MacSettingsSection.setup.title, subtitle: "Choose how your agent starts or join a Talos server.") {
       setupNow
       SettingsSection(title: "How my agent starts") {
         SettingsCard {
@@ -55,7 +55,8 @@ extension SettingsView {
       SettingsCard {
         VStack(alignment: .leading, spacing: 8) {
           Text(setupFace ?? model.statusLine).settingsFont(15).foregroundStyle(SP.ink).fixedSize(horizontal: false, vertical: true)
-          ForEach(Array((StatusMenuModel.noticeLines(card: nil, liveNotice: BlockedText.notice(model.liveNotice, whileBlocked: !blockers.isEmpty))
+          let hint = web.offersAnotherServer ? ServerHelp.next : nil
+          ForEach(Array((StatusMenuModel.noticeLines(card: hint, liveNotice: BlockedText.notice(setupNotice, whileBlocked: !blockers.isEmpty))
             + (model.threadNotice.isEmpty ? [] : [model.threadNotice]) + BlockedText.lines(blockers)).enumerated()), id: \.offset) { _, line in
             SettingsCaption(line, color: SP.orange)
           }
@@ -77,6 +78,11 @@ extension SettingsView {
         .accessibilityIdentifier("setup-now")
       }
     }
+  }
+
+  private var setupNotice: String {
+    if web.offersAnotherServer, case .relayUnreachable? = model.status.needsYou, model.notice == model.needsYouEventNotice { return "" }
+    return model.liveNotice
   }
 
   @ViewBuilder private func setupBlocked(_ blockers: [TakeoverCheck.Blocker]) -> some View {
@@ -288,7 +294,7 @@ extension SettingsView {
         if typed.drafts.pending(against: model.configNow).relay != nil { SettingsCaption(MacSettingsText.pressReturn, color: SP.orange, size: 12) }
       }
       SettingsDivider()
-      SettingsMacRow(.joinServer) {
+      SettingsMacRow(.joinServer, line: web.offersAnotherServer && !model.configured ? ServerHelp.next : nil) {
         Button(JoinCopy.settingsButton) { openJoin() }.buttonStyle(SettingsPillStyle()).accessibilityIdentifier("join-open")
       }
       SettingsDivider()

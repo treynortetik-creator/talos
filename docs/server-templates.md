@@ -78,6 +78,8 @@ At the first start, for whatever is not set: `DATA_KEY`, the push keys, `PUBLIC_
   it, when it has data but no key, and on Railway when it has no address. A **new, empty disk in a new container** looks like a
   first start; nothing on the server can tell the two apart.
 
+The server keeps its two latest backups on the same disk. If it skips a backup before an update, the log says why.
+
 ## Railway: what to fill in
 
 A template is made in Railway's dashboard (Workspace, Templates, New Template), not from a file. One service:

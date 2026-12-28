@@ -4,6 +4,7 @@ import {
   ALWAYS_ALLOW_FEATURE,
   MAC_SETTING_KEYS,
   MEMORY_ROOTS_FEATURE,
+  PAGE_LINKS_FEATURE,
   SETTINGS_LOCK_FEATURE,
   SHARE_FEATURE,
   VOICE_LOCAL_FEATURE,
@@ -32,7 +33,8 @@ export function useSettingsHere(): {
   const workers = useWorkersStatus()
   const dedicated = useTalos((s) => s.config?.dedicated?.enabled)
   const work = useTalos((s) => Boolean(s.config?.work))
-  const share = useFeature(SHARE_FEATURE) !== 'off'
+  const links = useTalos((s) => s.relayFeatures?.includes(PAGE_LINKS_FEATURE))
+  const share = useFeature(SHARE_FEATURE) !== 'off' || links
   const folders = useFeature(MEMORY_ROOTS_FEATURE) !== 'off'
   const voice = useFeature(VOICE_LOCAL_FEATURE) !== 'off'
   const mac = useTalos((s) => s.presence.features)

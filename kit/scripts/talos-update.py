@@ -592,6 +592,17 @@ def undo_failed_migration(agent, vendor, fd, new_rel, e):
                        "back." % (mid, rc), HALF)
 
 
+def refresh_jobs(agent, new_rel, fd):
+    script = os.path.join(new_rel, "scripts", "talos-jobs.py")
+    try:
+        if run_group([sys.executable, "-I", "-B", script, "register", "--refresh-only", "--agent-dir", agent],
+                     fd=fd, what="the overnight instructions") == 0:
+            return
+    except (OSError, Stop):
+        pass
+    warn("Could not update the overnight check and morning brief. Check Schedules.")
+
+
 def catch_up(agent, vendor, fd, cur, why, stops, restart=True):
     """This agent was left behind by another agent's update (`current` moved, this folder did not follow): apply the release `current`
     names to THIS folder: Talos files, hook list, migrations, marker, start check. `current` itself is not touched. A failure undoes
@@ -677,6 +688,7 @@ def catch_up(agent, vendor, fd, cur, why, stops, restart=True):
         warn("talos update: this agent folder is %s%s`current` (%s) was not changed." % (
             "as it was" if not earlier else "undone as far as it could be", but_for(left) + "\n" if left else "; ", cur))
         return 128 + stops.sig if stops.sig else 128 + e.sig if getattr(e, "sig", None) else FAILED
+    refresh_jobs(agent, new_rel, fd)
     for line in earlier_backups(agent, new_rel, cur, record):
         say("  %s" % line)
     if restart:
@@ -801,6 +813,7 @@ def forward(a, agent, vendor, fd, j, resumed=False):
                 signal.signal(s, h)
             except (ValueError, OSError):
                 pass
+    refresh_jobs(agent, new_rel, fd)
     say("updated %s -> %s" % (cur_ver, to))
     return OK
 

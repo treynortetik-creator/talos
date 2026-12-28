@@ -12,6 +12,7 @@ import {
   createDeviceKey,
   createPhoneKeys,
   type DeviceKey,
+  type MessageT,
   NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
   newUlid,
@@ -351,13 +352,14 @@ describe('Reply from a notification', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, duplicate: false })
     expect(outboxRows(w)).toBe(1)
+    expect(w.r.runtime.store.readByThread().general).toBeGreaterThanOrEqual(seen)
 
     // the owner opens the app (no live socket was open at the tap): the question is in catch-up
     const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey, lastSeq: seen })
-    const batch = (await app.expectFrame('catchup.batch')).frames as Array<Record<string, any>>
+    const batch = (await app.expectFrame('catchup.batch')).frames as { type: string; message?: MessageT }[]
     const stored = batch.find((f) => f.type === 'message.stored' && f.message?.text === 'on my way')
-    expect(stored?.message.author).toBe('owner')
-    expect(stored?.message.thread_id).toBe('general')
+    expect(stored?.message?.author).toBe('owner')
+    expect(stored?.message?.thread_id).toBe('general')
 
     // 15 minutes later the Mac wakes and gets the same signed bytes, stamped with the time of the tap
     w.clock.advance(15 * 60_000)
@@ -417,6 +419,7 @@ describe('Approve from a notification', () => {
     const frame = await tapBody(w, grant, approveBody(card))
     expect(await (await sendTap(w, frame)).json()).toEqual({ ok: true, duplicate: false })
     expect(w.r.runtime.store.getCard(card.id)?.state).toBe('resolved')
+    expect(eventRows(w, 'card.update')).toBe(1)
     await bridge.expectFrame('native.act', (f) => f.id === frame.id, { direction: 'in' })
   })
 

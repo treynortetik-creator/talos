@@ -80,18 +80,16 @@ export function noteThread(
  * approve (`actCertAppOnly`) gets its words and no id.
  */
 export function cardRich(card: CardT): RichPushInput {
-  // a private card (secret-card.ts): the notification says nothing of what is asked, and offers no button
+  // A private card carries no details or signing data. The foreground button opens the card.
   if (card.kind === 'secret') return { text: SECRET_WORDING.notificationTitle }
   const n = cardNotice(card)
   return {
     text: n.text,
-    ...(n.complete
-      ? { card: { id: card.id, risk: card.risk, payload_hash: card.payload_hash } }
-      : !actCertAppOnly(card)
-        ? { card: { id: card.id, payload_hash: card.payload_hash } }
-        : {}),
+    ...(!actCertAppOnly(card)
+      ? { card: { id: card.id, payload_hash: card.payload_hash, ...(n.complete ? { risk: card.risk } : {}) } }
+      : {}),
     // A permission card not shown whole (a note it has no room for, a long call, a repeated id) is delivered with Open.
-    // A phone with an act-device key adds Approve from the sealed id, except on a repeated id, which has none.
+    // An eligible permission can still get Approve from the sealed id on a certified phone.
     ...(card.kind === 'permission' && !n.complete ? { openOnly: true } : {}),
   }
 }

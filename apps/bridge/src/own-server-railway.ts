@@ -41,6 +41,7 @@ export const RAILWAY_SAYS = {
   noPlan: 'Railway has no paid plan for you yet. Pick the Hobby plan at Railway, then try again.',
   notUp:
     'Your server at Railway doesn’t answer yet. Wait a few minutes, then try again. Talos goes on with the same server.',
+  failed: 'Your server at Railway didn’t start. Try again in a few minutes. Talos goes on with the same server.',
   down: 'Railway doesn’t answer. Check your internet, then try again in a few minutes.',
   noUpdates:
     'Railway did not switch on automatic updates. In Railway: your server, Settings, Source, Configure Auto Updates.',
@@ -233,10 +234,27 @@ async function setUp(home: string, io: CliIO, d: RailwayDeps, code: string, want
 
   io.out(RAILWAY_SAYS.start)
   const from = io.now()
+  let nextCheck = from + 15_000
+  let retried = false
+  let failedId: string | undefined
   let slow = false
   while (!(await healthy(address, get))) {
-    if (io.now() - from > 10 * MINUTE) throw new Say(RAILWAY_SAYS.notUp)
-    if (!slow && io.now() - from > 3 * MINUTE) {
+    const now = io.now()
+    if (now - from > 10 * MINUTE) throw new Say(RAILWAY_SAYS.notUp)
+    if (now >= nextCheck) {
+      nextCheck = now + 15_000
+      const latest = latestDeployment(await tool(['deployment', 'list', '--service', id, '--json'], undefined, 15_000))
+      const failed = latest?.status === 'FAILED' || latest?.status === 'CRASHED'
+      if (retried) {
+        // The previous failure can still be first until the new start appears.
+        if (failed && (!failedId || latest.id !== failedId)) throw new Say(RAILWAY_SAYS.failed)
+      } else if (failed || (latest === null && now - from >= MINUTE)) {
+        retried = true
+        failedId = latest?.id
+        await tool(['redeploy', '--service', id, '--from-source', '--yes', '--json'])
+      }
+    }
+    if (!slow && now - from > 3 * MINUTE) {
       slow = true
       io.out(RAILWAY_SAYS.slow)
     }
@@ -248,6 +266,17 @@ async function setUp(home: string, io: CliIO, d: RailwayDeps, code: string, want
   await tool(['logout'])
   for (const n of ['.railway', 'bin', 'install.sh']) rmSync(join(home, n), { recursive: true, force: true })
   return address
+}
+
+/** An empty list means nothing started yet. An unreadable answer tells us nothing. */
+function latestDeployment(r: Ran): { id?: string; status?: string } | null | undefined {
+  if (r.code !== 0) return
+  try {
+    const list = JSON.parse(r.out)
+    if (Array.isArray(list)) return list.length ? (list[0] ?? undefined) : null
+  } catch {
+    return
+  }
 }
 
 const updatesOf = (config: Record<string, unknown>, id: string): string | undefined =>

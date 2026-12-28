@@ -569,6 +569,7 @@ export async function postSystemNotice(
     id?: string
     handoff?: MessageT['handoff']
     rewindAfterSeq?: number
+    rewindThroughSeq?: number
     /** Buttons the row offers (the quiet-agent notice's Open terminal): client-side only, no authority (protocol MessageAction). */
     actions?: MessageT['actions']
     /** The agent changed a setting that decides which alerts reach the owner: pushed through quiet hours (frames.ts). */
@@ -601,6 +602,7 @@ export async function postSystemNotice(
     created_at: new Date(now).toISOString(),
     ...(opts.handoff ? { handoff: opts.handoff } : {}),
     ...(opts.rewindAfterSeq !== undefined ? { rewind_after_seq: opts.rewindAfterSeq } : {}),
+    ...(opts.rewindThroughSeq !== undefined ? { rewind_through_seq: opts.rewindThroughSeq } : {}),
     ...(opts.actions ? { actions: opts.actions } : {}),
     ...(opts.waitingChange ? { waiting_change: opts.waitingChange } : {}),
   }

@@ -11,6 +11,7 @@ import { startOwnerClient } from './features/auth/startClient.ts'
 import { BugCornerButton } from './features/bugreport/BugButton.tsx'
 import { spendArm } from './features/cards/arm.tsx'
 import { CHECK_SERVER, ConnectionDiagnosis } from './features/health/ConnectionDiagnosis.tsx'
+import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from './features/health/serverHint.ts'
 import { HelpLoading } from './features/help/HelpLoading.tsx'
 import { HELP_PATH } from './features/help/path.ts'
 import { cardGoneState } from './features/home/CardGoneNotice.tsx'
@@ -88,13 +89,21 @@ const isSocket = (c: TalosClient): c is SocketClient => 'ensureDevice' in c
 
 /** Cold start with no network and nothing cached: say so, with a way to try again (never an endless splash). */
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
+  const hint = useServerHint(useSession((s) => s.serverHintAt))
+  useEffect(() => {
+    const reset = () => useSession.setState({ serverHintAt: undefined })
+    window.addEventListener('offline', reset)
+    return () => window.removeEventListener('offline', reset)
+  }, [])
   return (
     <main className="grid min-h-dvh place-items-center bg-bg p-6">
       <div className="flex w-full max-w-[420px] flex-col items-center gap-4 text-center">
         <Mascot state="worried" size={120} name="Talos" decorative />
-        <h1 className="m-0 font-display text-2xl font-semibold">You're offline</h1>
-        <p className="m-0 text-text-2">Talos can't reach your server yet. Your messages are safe on this device.</p>
-        <ConnectionDiagnosis connection="unreachable" step={CHECK_SERVER} onRetry={onRetry} />
+        <h1 className="m-0 font-display text-2xl font-semibold">{hint ? SERVER_DOWN : "You're offline"}</h1>
+        {!hint && (
+          <p className="m-0 text-text-2">Talos can't reach your server yet. Your messages are safe on this device.</p>
+        )}
+        <ConnectionDiagnosis connection="unreachable" step={hint ? MOVE_ON_MAC : CHECK_SERVER} onRetry={onRetry} />
       </div>
     </main>
   )

@@ -5,13 +5,6 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const shellState = vi.hoisted(() => ({ macApp: false }))
-vi.mock('../../src/lib/native/shell.ts', async (orig) => ({
-  ...(await orig<typeof import('../../src/lib/native/shell.ts')>()),
-  getShell: () => (shellState.macApp ? ({ kind: 'desktop' } as never) : null),
-  inShell: () => shellState.macApp,
-}))
-
 import { NotConnectedYet } from '../../src/features/health/NotConnectedYet.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -20,24 +13,16 @@ import { statusOf } from './status.ts'
 afterEach(() => {
   cleanup()
   localStorage.clear()
-  shellState.macApp = false
   vi.unstubAllGlobals()
 })
 
-function show(status: unknown, opts: { features?: string[] } = {}) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(JSON.stringify(status), { status: 200 })),
-  )
+function show(status: unknown) {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(status), { status: 200 }))
+  vi.stubGlobal('fetch', fetch)
   const client = createFakeClient()
   client.store.setState((s) => ({
     connection: 'online',
-    presence: {
-      ...s.presence,
-      bridge_online: false,
-      last_seen: null,
-      features: opts.features ?? [],
-    },
+    presence: { ...s.presence, bridge_online: false, last_seen: null, features: ['host/mac'] },
   }))
   render(
     <MemoryRouter>
@@ -52,7 +37,7 @@ const never = (extra = {}) => ({ online: false, last_seen: null, down_since: nul
 
 describe('NotConnectedYet', () => {
   it('a refused key: the key message, not Start Talos', async () => {
-    show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
+    show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }))
     await waitFor(() => expect(text()).toMatch(/server doesn't recognize it/))
     const details = screen.getByText('Details').closest('details')
     expect(details?.open).toBe(false)
@@ -64,7 +49,7 @@ describe('NotConnectedYet', () => {
     expect(text()).not.toMatch(/never connected/)
   })
   it('no refusal on file: the not-connected step', async () => {
-    show(statusOf({ bridge: never() }), { features: ['host/mac'] })
+    show(statusOf({ bridge: never() }))
     await waitFor(() => expect(text()).toContain('Start Talos'))
     expect(text()).not.toMatch(/never connected/)
     expect(text()).toContain('has not connected to your server')

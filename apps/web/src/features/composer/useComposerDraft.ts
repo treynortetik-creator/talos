@@ -209,9 +209,11 @@ export function useComposerDraft(o: {
     const onHidden = () => {
       if (document.visibilityState === 'hidden') flush()
     }
+    window.addEventListener('talos:save-drafts', flush)
     window.addEventListener('pagehide', flush)
     document.addEventListener('visibilitychange', onHidden)
     return () => {
+      window.removeEventListener('talos:save-drafts', flush)
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', onHidden)
     }

@@ -19,6 +19,7 @@ export function createSocketLifecycle(c: SocketCtx) {
    * network information this never runs.
    */
   function onNetworkChange() {
+    if (c.outbox.some((e) => e.files)) void c.flushOutbox()
     const key = netKey()
     if (key === c.netKey) return
     c.netKey = key
@@ -91,6 +92,8 @@ export function createSocketLifecycle(c: SocketCtx) {
    */
   function probeSocket(reason: 'online' | 'back' | 'send', awayFor = 0) {
     if (c.closed) return
+    if (reason === 'back' && awayFor >= RESUME_RACE_AFTER_MS) c.pendingUpload?.controller.abort()
+    if (reason !== 'send' && c.outbox.some((e) => e.files)) void c.flushOutbox()
     const sock = c.ws
     if (!sock) {
       // A session that was refused stays stopped: coming back must not start new refused attempts.

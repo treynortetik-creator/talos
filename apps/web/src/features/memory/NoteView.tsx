@@ -7,7 +7,7 @@ import { useHostWords } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
-import { AskAboutNote } from './AskAboutNote.tsx'
+import { AskAboutNote, DocumentSelection } from './AskAboutNote.tsx'
 import { errorWords, MEMORY_TEXT } from './memoryText.ts'
 import { changedLine, type Note, type Notes } from './notes.ts'
 import { linkPlan, renderNote, withoutHelpFiles } from './noteText.ts'
@@ -42,6 +42,7 @@ export function NoteView({
   const [changed, setChanged] = useState(false)
   const [every, setEvery] = useState(false)
   const gen = useRef(0)
+  const article = useRef<HTMLElement>(null)
   const sentinel = useRef<HTMLDivElement | null>(null)
 
   const load = useCallback(async () => {
@@ -126,7 +127,7 @@ export function NoteView({
     )
   const linked = (known?.links ?? []).map((i) => notes.all[i] as Note)
   return (
-    <article className="min-w-0 max-w-[44rem] p-4 text-base md:p-5" data-testid="memory-note">
+    <article ref={article} className="min-w-0 max-w-[44rem] p-4 text-base md:p-5" data-testid="memory-note">
       <h2 className="m-0 font-display text-2xl font-semibold [overflow-wrap:anywhere]">{name}</h2>
       {!note ? (
         <p role="status" className="m-0 mt-1 text-sm text-text-2">
@@ -135,6 +136,7 @@ export function NoteView({
       ) : (
         <>
           <p className="m-0 mt-1 text-sm text-text-2">{changedLine(Date.parse(note.mtime))}</p>
+          <DocumentSelection listRef={article} />
           <AskAboutNote name={name} memory={{ kind: 'memory', root_id: rootId, path, sha256: note.sha256 }} />
           {html !== null ? (
             // biome-ignore lint/a11y/noStaticElementInteractions: delegated handler; the links inside stay focusable and activatable
@@ -142,6 +144,8 @@ export function NoteView({
             <div
               className="prose-talos mt-3"
               data-testid="memory-body"
+              data-ask-document={path}
+              data-ask-format="rendered"
               onClick={onClick}
               // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized by DOMPurify in renderNote; the link slots are ours
               dangerouslySetInnerHTML={{ __html: html }}
@@ -151,6 +155,7 @@ export function NoteView({
             <pre
               className="m-0 mt-3 whitespace-pre-wrap font-[inherit] [overflow-wrap:anywhere]"
               data-testid="memory-body"
+              data-ask-document={path}
             >
               {note.text}
             </pre>

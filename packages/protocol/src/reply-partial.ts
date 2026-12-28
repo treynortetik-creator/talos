@@ -7,16 +7,21 @@
 import { z } from 'zod'
 import { frame } from './frame-base.ts'
 import { ThreadId } from './ids.ts'
+import { cleanChoice } from './message-choices.ts'
 
 export const REPLY_PARTIAL_FEATURE = 'reply-partial/1'
 
 /** The bridge stops updating past this many characters of text; the schema takes a little more. */
 export const REPLY_PARTIAL_CHARS_MAX = 32_000
 
+export const PromptSuggestion = z.string().refine((s) => cleanChoice(s) === s && !s.startsWith('/') && !s.includes('@'))
+
 export const ReplyPartialFrame = frame('reply.partial', {
   thread_id: ThreadId,
   /** One reply being written: the same value on every frame of it. A new key is a new reply. */
   key: z.string().min(1).max(80),
   text: z.string().max(REPLY_PARTIAL_CHARS_MAX + 1000),
+  /** After delivery, a gone frame keyed by the sent message id may offer an editable draft. */
+  suggestion: PromptSuggestion.optional(),
   state: z.enum(['writing', 'gone']),
 })

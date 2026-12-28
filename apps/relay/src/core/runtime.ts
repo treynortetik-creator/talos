@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import type { WorkersStatusT } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { RelayEnv } from '../env.ts'
+import { wrongSavedKey } from '../own-setup.ts'
 import type { Clock, CryptoService, Logger, PushTransport, RelayServices } from '../services.ts'
 import { freeSpareSnapshots, type SnapshotLog, snapshotBytes } from '../snapshot.ts'
-import { VERSION } from '../version.ts'
+import { RELEASE, VERSION } from '../version.ts'
 import { createNtfySink } from './alerts-ntfy.ts'
 import { AttestRouter } from './attest.ts'
 import { backfillOwnReports, bugReportBytes, sweepBugReports } from './bug-reports.ts'
@@ -27,7 +28,7 @@ import { type ApnsSender, apnsCollapseKey, apnsConfigFromEnv, createApnsSender }
 import { QuietSummary } from './quiet-summary.ts'
 import { ensureRelayId } from './relay-descriptor.ts'
 import { SessionWait } from './session-wait.ts'
-import { Store } from './store.ts'
+import { type RelayStep, Store } from './store.ts'
 import { type DiskSpace, readDiskSpace, storageProblem } from './volume.ts'
 
 export const systemClock: Clock = {
@@ -108,7 +109,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const store = new Store(db, crypto, clock, log)
   store.deleted.atStart(log)
   try {
-    checkDataKey(store, crypto)
+    checkDataKey(store, crypto, !!env.OWN_FILE)
   } catch (e) {
     if (!opts.db) rollbackFailedStart(db, 'data key check failed') // closes it, and restores the pre-migration snapshot if this boot took one
     throw e
@@ -244,39 +245,36 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   }
   let lastCapWarn = 0
   // Each step on its own: one that fails (the database on a full volume) must not skip the others, nor the storage warning (#2327).
-  const step = (name: string, fn: () => void) => {
+  const step = <T>(name: RelayStep, fn: () => T) => {
     try {
-      fn()
+      return store.steps.time(name, fn)
     } catch (e) {
       log.error({ err: e instanceof Error ? e.name : 'error' }, `${name} failed`)
     }
   }
   const runSweep = () => {
-    step('retention sweep', () => hub.sweep())
-    step('bug report retention sweep', () => {
+    step('clearing old messages', () => hub.sweep())
+    step('clearing old reports', () => {
       const removed = sweepBugReports({ db, crypto, clock, dataDir: env.DATA_DIR })
       if (removed > 0) log.info({ reports: removed }, 'bug report retention sweep')
     })
     // org pages: shares past their end, and files no row names
-    step('org page sweep', () => {
+    step('clearing old pages', () => {
       const swept = sweepPages({ db, clock, dataDir: env.DATA_DIR })
       if (swept.sharesEnded + swept.orphans > 0) log.info(swept, 'org page sweep')
     })
-    step('parked media sweep', () => media.sweepParked())
-    step('storage check', warnStorage)
-  }
-  const warnStorage = () => {
-    let space = disk()
-    let why = storageProblem(env, space, volumeBytes)
-    if (!why || clock.now() - lastCapWarn <= 86_400_000) return
-    if (why === 'free_low') {
-      // The sweeps above took all that has expired. Old database copies are the last thing that may go without asking: only if
-      // that is not enough is the owner told.
-      step('old database snapshots', () => freeSpareSnapshots(db, env.DATA_DIR, VERSION, snapshotLog))
-      space = disk()
-      why = storageProblem(env, space, volumeBytes)
-      if (!why) return
+    step('clearing old files', () => media.sweepParked())
+    if (step('checking free space', warnStorage) === 'free_low') {
+      step('clearing old backups', () => freeSpareSnapshots(db, env.DATA_DIR, RELEASE ?? VERSION, snapshotLog))
+      step('checking free space', () => warnStorage(true))
     }
+  }
+  const warnStorage = (afterCleanup = false) => {
+    const space = disk()
+    const why = storageProblem(env, space, volumeBytes)
+    if (!why || clock.now() - lastCapWarn <= 86_400_000) return
+    // Give old backups a chance to free enough space before warning the owner.
+    if (why === 'free_low' && !afterCleanup) return why
     lastCapWarn = clock.now()
     if (why === 'cap') log.warn({ mb: toMb(volumeBytes()), cap_mb: env.VOLUME_SOFT_CAP_MB }, 'volume soft cap exceeded')
     else log.warn({ free_mb: toMb(space?.free ?? 0), total_mb: toMb(space?.total ?? 0) }, 'volume nearly full')
@@ -351,7 +349,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
  * then fail on every read. The first boot stores a known string encrypted under the key; later boots must decrypt it.
  */
 const KEY_CHECK = 'talos-data-key-check'
-function checkDataKey(store: Store, crypto: CryptoService): void {
+function checkDataKey(store: Store, crypto: CryptoService, saved: boolean): void {
   const aad = 'core_state:data_key_check'
   const stored = store.getState('data_key_check')
   if (stored === null) {
@@ -367,6 +365,7 @@ function checkDataKey(store: Store, crypto: CryptoService): void {
   } catch {
     ok = false
   }
+  if (!ok && saved) throw wrongSavedKey()
   if (!ok) throw new Error('DATA_KEY does not match the key this volume was created with')
 }
 

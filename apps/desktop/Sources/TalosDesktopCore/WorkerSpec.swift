@@ -323,6 +323,8 @@ public struct WorkerSpec: Equatable, Sendable {
     env["TALOS_SESSION_ROLE"] = "worker"
     // the kit's session-start and compaction-guard leave Main's state to Main only for a session whose own state hook is registered
     // (`addingThreadState` below): a worker without it (an app built without the hook) keeps today's behaviour exactly
+    env.removeValue(forKey: "TALOS_PROJECT_POINTERS")
+    if i.project != nil && i.memory && env["TALOS_MEMORY_REFLEX_OFF"] != "1" { env["TALOS_PROJECT_POINTERS"] = i.threadId }
     if !i.memory || i.project != nil { env["TALOS_MEMORY_REFLEX_OFF"] = "1" }
     if i.permissionHook.stateBytes != nil { env[WorkerHook.threadStateEnv] = "1" }
     env["TALOS_APP_HOME"] = i.talosHome

@@ -29,9 +29,8 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   // A cached card still pending here but not open now was decided or expired while this device was away. It is kept,
   // not dropped: the catch-up `card.update` that follows only changes a card that is held (the create is at or below
   // `last_seq` and is not replayed), so dropping it left the card missing from the timeline for good. It is shown as
-  // expired only once its own time has passed. Absence from `open_cards` alone does not mean expired: the relay moves
-  // a card to resolved when it stores a decision (this device's or another's) and sends no `card.update` then, so
-  // the card stays as it was until the Mac's update lands, and a second tap gets `card_not_pending` from the relay.
+  // expired only once its own time has passed. Absence from `open_cards` alone does not mean expired. A queued
+  // decision may be in catch-up, or on an older relay the Mac may still owe its first update.
   const cards = [
     ...s.cards.map((c) =>
       c.state === 'pending' && !openIds.has(c.id) && cardExpiryMs(c) <= relayNow ? guessExpired(c) : c,
@@ -42,6 +41,7 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     return o ? withCardSeq(o, cardSeqOf(c)) : c // the relay's copy names no seq: keep the one noted here
   })
   set((st) => ({
+    nextMessages: {},
     presence: frame.presence,
     relayFeatures: frame.features ?? [],
     readySeq: (st.readySeq ?? 0) + 1,

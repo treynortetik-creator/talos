@@ -21,6 +21,7 @@ import {
   type SendResult,
   type TalosClientError,
   type UploadMeta,
+  type WaitingFiles,
 } from './client.ts'
 import { type ConnectionMeta, createMetaStore } from './connectionMeta.ts'
 import { createHttp } from './http.ts'
@@ -154,6 +155,7 @@ export type SocketCtx = {
   /** When anything last arrived on the live socket (any frame, not only a pong): a probe that began before it finds the link alive. */
   lastRxAt: number
   /** Uploads running now (HTTP, beside the socket). A slow one holds the pong back behind it, so a probe does not replace the socket for it. */
+  pendingUpload?: { id: string; controller: AbortController }
   uploads: number
   /** When the latest probe began (local clock): a frame counts as proof of life only if the relay sent it after this. */
   probeBeganAt: number
@@ -341,6 +343,7 @@ export type SocketCtx = {
     threadId: string,
     clientMsgId: string,
     fields: Record<string, unknown>,
+    files?: WaitingFiles,
   ) => Promise<SendResult>
   // socket-connection.ts
   canSend: () => boolean

@@ -10,6 +10,7 @@ import {
   effectiveSessionOpts,
   isInheritedName,
   leadThreadFor,
+  otherAgent,
   THREAD_TOPIC_MAX,
   ThreadId,
   threadSessionMode,
@@ -204,7 +205,7 @@ function saveStartingNotes(ctx: Ctx, id: string, notes: string, scope?: string):
     if (found && scope !== undefined && (!parent || !folderWithin(found, parent))) return false
     fence = found
   }
-  const home = stateHome(folder, roots.agentDir, id, true, fence)
+  const home = stateHome(folder, roots.agentDir, id, true, fence, otherAgent(t) !== undefined)
   if (home.kind === 'lead' || home.kind === 'board' || (fence && home.kind !== 'shared')) return false
   const result =
     home.kind === 'shared'

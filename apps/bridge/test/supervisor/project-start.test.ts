@@ -36,15 +36,7 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true })
 })
 const at = (p: string) => join(home, p)
-for (const d of [
-  'agent/threads',
-  'agent/site',
-  'Documents/agent',
-  'Documents/Garden',
-  'agent-site',
-  '.talos',
-  '.claude',
-])
+for (const d of 'agent/threads agent/site Documents/agent Documents/Garden agent-site .talos .claude'.split(' '))
   mkdirSync(at(d), { recursive: true })
 symlinkSync(at('agent'), at('link-to-agent'))
 writeFileSync(at('agent/.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
@@ -54,8 +46,8 @@ for (const [f, t] of [
 ] as const)
   writeFileSync(at(f), t)
 
-const planned = (opts: object) => {
-  const raw = { id: 'site', name: 'Site', kind: 'fixed', session: 'dedicated', session_opts: opts }
+const planned = (opts: object, agent?: string) => {
+  const raw = { agent, id: 'site', name: 'Site', kind: 'fixed', session: 'dedicated', session_opts: opts }
   const thread = dedicatedThreads(
     { default_thread: 'general', dedicated: { enabled: !('project' in opts) }, threads: [raw] }, // a project starts with that off too
     at('agent'),
@@ -89,6 +81,12 @@ const planned = (opts: object) => {
 
 test('a project starts from its own folder, with the agent’s folder, memory and conversations closed until the owner opens them', () => {
   const cwd = at('Documents/Garden')
+  for (const agent of ['chatgpt', 'gemini', 'grok']) {
+    const folder = at('agent-site')
+    const state = join(folder, '.talos-threads/site.state.md')
+    expect(planned({ cwd: folder }, agent).prompt).toContain(state)
+    expect(existsSync(state)).toBe(true)
+  }
   const closed = planned({ cwd, project: true })
   const saved = at(`.claude/projects/${at('agent').replace(/[^A-Za-z0-9]/g, '-')}`)
   for (const f of [at('agent'), saved])

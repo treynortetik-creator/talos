@@ -34,7 +34,7 @@ const TOO_SMALL = 'Make the window bigger to see these settings.'
 const UNDER_MENU = 'Close the menu to see these settings.'
 
 const whole = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(n)))
-type Open = Extract<WebToNativeT, { type: 'mac_settings_open' }>
+type Open = Extract<WebToNativeT, { type: 'mac_settings_open'; sheet?: undefined }>
 
 /** `row` is the search result that led here, and `visit` tells one arrival from the next. Without a `height` it takes the room there is. */
 export function NativeSpace({

@@ -227,7 +227,7 @@ def _read_small(path):
         return ""
 
 
-def feedback_memories(days):
+def feedback_memories(days, allow=None):
     """((day, mtime, text) list, number of in-window memories left unlooked-at by the file cap) for this project's recent `type: feedback`
     auto memories, newest first. Any problem means nothing for that file (or at all); the text is defused like a note's text, and a memory
     cannot be carried without the defuse helper."""
@@ -235,7 +235,7 @@ def feedback_memories(days):
     try:
         import _talos_defuse as D
         folder = memory_dir()
-        if not folder or not os.path.isdir(folder):
+        if not folder or (allow and not allow(folder)) or not os.path.isdir(folder):
             return out, 0
         files = []
         for name in os.listdir(folder):
@@ -252,7 +252,7 @@ def feedback_memories(days):
         for mtime, name, path in files[:MEMORY_FILES_MAX]:
             try:
                 day = time.strftime("%Y-%m-%d", time.localtime(mtime))
-                if day not in days:
+                if day not in days or (allow and not allow(path)):
                     continue
                 text = _read_small(path)
                 m = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(?:\n(.*))?\Z", text, re.S)
@@ -276,7 +276,7 @@ def feedback_memories(days):
     return out, cut
 
 
-def corrections():
+def corrections(allow=None):
     today = datetime.date.fromtimestamp(time.time())     # calendar days, not 24 h steps: a DST day is 23 or 25 hours long
     # -1 is tomorrow: an entry written after midnight carries that date once the Mac has moved west to the day before (#2204)
     days = {(today - datetime.timedelta(days=i)).isoformat() for i in range(-1, CORR_DAYS)}
@@ -284,6 +284,8 @@ def corrections():
     pos = 0
     for rel in LEARNINGS:
         path = os.path.join(C.ROOT, rel)
+        if allow and not allow(path):
+            continue
         text = C.read_contained(path)
         if text:
             try:
@@ -297,7 +299,7 @@ def corrections():
             for d, t in secs + buls:
                 pos += 1
                 items.append((d, mtime, pos, t))
-    mem, cut = feedback_memories(days)
+    mem, cut = feedback_memories(days, allow)
     for d, mtime, t in mem:
         pos += 1
         items.append((d, mtime, pos, t))

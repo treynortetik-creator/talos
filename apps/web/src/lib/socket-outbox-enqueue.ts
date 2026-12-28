@@ -1,7 +1,7 @@
 // Putting a new owner frame in the queue: signing it, saving it before it can be sent, and sending it when the
 // socket is up.
 import { type AttachmentRefT, type DeviceKey, newUlid, OwnerAttachmentRef, signOwnerFrame } from '@talos-app/protocol'
-import { type SendResult, TalosClientError } from './client.ts'
+import { type SendResult, TalosClientError, type WaitingFiles } from './client.ts'
 import { ensureDeviceKey } from './deviceKey.ts'
 import { holdReload } from './reloadHold.ts'
 import { overFrameLimit } from './socket-constants.ts'
@@ -29,6 +29,7 @@ export function createOutboxEnqueue(c: SocketCtx) {
       thread_id: threadId,
       client_msg_id: clientMsgId,
       ...fields,
+      ...(send.files ? { pending_media: Object.keys(send.files) } : {}),
       device_id: k.deviceId,
     }
     const signed = await signOwnerFrame(frame, k.privateKey)
@@ -38,6 +39,7 @@ export function createOutboxEnqueue(c: SocketCtx) {
     // (an expiry) lets the row be saved: it is sent after the next sign-in.
     if (c.epoch !== began && !queueKeptAt.get(began)) throw new TalosClientError('internal', 'Signed out')
     const entry: OutboxEntry = { id: signed.id, order, kind, clientMsgId, threadId, bytes, writtenAt: null }
+    if (send.files) entry.files = send.files
     // Written before it joins the in-memory queue: a frame that is not saved must not be sent later by a flush, or the
     // owner (told "couldn't send") would retry and the agent would get it twice.
     try {
@@ -120,6 +122,7 @@ export function createOutboxEnqueue(c: SocketCtx) {
     threadId: string,
     clientMsgId: string,
     fields: Record<string, unknown>,
+    files?: WaitingFiles,
   ): Promise<SendResult> {
     const began = c.epoch
     // From the click until the row is in the queue (signing and saving can take seconds on a busy machine) no reload may
@@ -129,12 +132,29 @@ export function createOutboxEnqueue(c: SocketCtx) {
     const turn = takeTurn(order)
     // Known before its row can be seen, so whichever flush pass writes it reports to this send.
     const send: NewSend = { queued: false, written: false, retried: false }
+    if (files) send.files = files
     c.newSends.set(clientMsgId, send)
     try {
       await signAndStore(kind, threadId, clientMsgId, fields, order, send)
       // Saves can finish in any order; the sends go out in the order they were pressed.
       if (turn.earlier.length) await Promise.all(turn.earlier)
       const state = sendState()
+      // The draft can be released as soon as the queue holds the files, even on a slow upload.
+      if (
+        state === 'sent' &&
+        c.epoch === began &&
+        c.outbox.some(
+          (e) =>
+            e.files &&
+            e.threadId === threadId &&
+            e.order <= order &&
+            c.meta.getState().failed[e.clientMsgId] !== 'final',
+        )
+      ) {
+        turn.done()
+        void c.flushOutbox()
+        return { clientMsgId, state: 'queued' }
+      }
       const untried = !send.written && !send.retried // a pass may have had it already
       const flushed = untried && state === 'sent' && c.epoch === began ? c.flushNewSend(send) : undefined
       turn.done() // only after asking for the flush: a later send must not reach it first

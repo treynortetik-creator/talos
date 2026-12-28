@@ -67,6 +67,7 @@ export function actCardSigningInput(f: {
 export const APP_SIGNED_PAYLOADS = [
   'permission_mode',
   'update_resend',
+  'thread_offer',
   'session_error',
   'peer_address',
   'screen_allow',
@@ -83,7 +84,8 @@ export const APP_SIGNED_PAYLOADS = [
  * when none of its words are taken out.
  */
 export function actCertAppOnly(card: Omit<PermissionAllowView, 'state'>): boolean {
-  if (card.kind === 'dialog' || card.fields.some((f) => f.key === CLI_FIELD_KEY)) return true
+  if (card.kind === 'dialog' || card.kind === 'secret' || card.kind === 'undo') return true
+  if (card.fields.some((f) => f.key === CLI_FIELD_KEY)) return true
   // a card the Mac's ledger holds is pending, so it is judged as such (the Mac's copy carries no state)
   if (card.kind === 'permission' && !permissionCardAllowsPrimary({ ...card, state: 'pending' })) return true
   if (permissionOpensOf(card) !== null) return true // the sentence about it stands on the card's face alone

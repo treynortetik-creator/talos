@@ -20,7 +20,7 @@ const MAX_NOTICE_FAILURES = 5
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
 /** A message id (`m_` + 26 Crockford characters, as the relay requires) that is the same for the same claims. */
-function stableMessageId(what: string, ids: readonly string[]): string {
+export function stableMessageId(what: string, ids: readonly string[]): string {
   const h = createHash('sha256')
     .update(`${what}\n${ids.join('\n')}`)
     .digest()

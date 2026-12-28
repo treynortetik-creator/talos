@@ -415,17 +415,24 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func clearDelivered(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
         let tags = (call.getArray("tags") ?? []).compactMap { $0 as? String }
+        let pending = call.getArray("pendingCards") as? [String]
+        let before = Date()
         let keyId = TalosPluginGate.keyId(bridge)
         let pairings = TalosPushCenter.shared.paired().pairings
         removeDelivered(
             pick: { delivered in
                 PushCore.identifiersToClear(
                     delivered: delivered.filter {
-                        PushCore.concerns(
+                        // Only a named tag may match an unmarked notification with several Macs paired.
+                        if pending != nil {
+                            return $0.date <= before && PushCore.isFrom(
+                                page: keyId, userInfo: $0.request.content.userInfo, paired: pairings)
+                        }
+                        return PushCore.concerns(
                             page: keyId, tag: $0.request.content.threadIdentifier, userInfo: $0.request.content.userInfo,
                             paired: pairings)
                     }.map { (identifier: $0.request.identifier, threadIdentifier: $0.request.content.threadIdentifier) },
-                    tags: tags)
+                    tags: tags, pendingCards: pending)
             },
             then: { call.resolve() })
     }

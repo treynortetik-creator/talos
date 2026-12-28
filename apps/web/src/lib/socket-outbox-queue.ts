@@ -170,7 +170,7 @@ export function createOutboxQueue(c: SocketCtx) {
         } as MessageT)
       } catch {}
     }
-    for (const e of entries) if (e.held) c.markFailed(e.clientMsgId, 'retry') // still waiting for the owner's tap
+    for (const e of entries) if (e.held) c.markFailed(e.clientMsgId, e.held === 'final' ? 'final' : 'retry')
     c.refreshQueued()
   }
   async function dropFromOutbox(frameId: string) {

@@ -1,6 +1,6 @@
 // Pure helpers shared by the service worker and the tests. The payload is a fixed template, or for a reply the thread name
 // and a short preview the relay put in the same title and body fields (spec 3.7); the worker shows whichever it gets.
-import { CARD_PUSH_ACTIONS, MsgId, PushPayload, type PushPayloadT, ThreadId } from '@talos-app/protocol'
+import { CARD_PUSH_ACTIONS, CardId, MsgId, PushPayload, type PushPayloadT, ThreadId } from '@talos-app/protocol'
 
 export type ShownNotification = {
   title: string
@@ -23,16 +23,20 @@ export function parsePush(raw: unknown): PushPayloadT | null {
 
 export function notificationFromPayload(p: PushPayloadT): ShownNotification {
   const n = p.notification
+  const actions = p.talos.kind === 'reply' && p.talos.thread_id ? [CARD_PUSH_ACTIONS.reply] : p.talos.actions
+  const review = p.talos.kind === 'card' && p.talos.card_id && !actions?.includes(CARD_PUSH_ACTIONS.approve)
   return {
     title: n.title,
     options: {
       body: n.body,
-      ...(p.talos.actions && {
-        actions: p.talos.actions.map((action) => ({
-          action,
-          title: action === CARD_PUSH_ACTIONS.approve ? 'Approve' : 'Reply',
-        })),
-      }),
+      ...(review
+        ? { actions: [{ action: 'TALOS_ACT_OPEN', title: 'Open' }] }
+        : actions && {
+            actions: actions.map((action) => ({
+              action,
+              title: action === CARD_PUSH_ACTIONS.approve ? 'Approve' : 'Reply',
+            })),
+          }),
       ...(n.tag ? { tag: n.tag } : {}),
       ...(n.tag && n.renotify ? { renotify: true } : {}),
       icon: '/brand/talos/talos-icon-192.png',
@@ -73,8 +77,11 @@ export function notificationClickTarget(
   data: ShownNotification['options']['data'] | null,
   origin: string,
 ): string {
-  if (action === CARD_PUSH_ACTIONS.reply && data?.kind === 'card' && ThreadId.safeParse(data.thread_id).success)
-    return `/t/${data.thread_id}`
+  const reply = action === CARD_PUSH_ACTIONS.reply
+  if (data?.kind === 'card' && CardId.safeParse(data.card_id).success)
+    return `/card/${data.card_id}${reply ? '?reply=1' : ''}`
+  if (reply && data?.kind === 'reply' && ThreadId.safeParse(data.thread_id).success)
+    return `/t/${data.thread_id}?reply=1`
   return safeNavigateTarget(data?.navigate, origin)
 }
 

@@ -6,8 +6,7 @@ import { useId, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconLock } from '../../ui/icons.tsx'
-import { Button } from '../../ui/index.ts'
-import { expiredReasonLine, isAltered, isExpiredNow } from './logic.ts'
+import { awaitingConfirmation, expiredReasonLine, isAltered, isExpiredNow, WAITING_FOR_MAC } from './logic.ts'
 import { SecretField } from './SecretField.tsx'
 import { usePutBack } from './usePutBack.ts'
 import { formatClock, revealHidden, useRelayNow } from './util.ts'
@@ -120,7 +119,7 @@ export function SecretCard({
   if (card.state === 'resolved' || sent)
     return shell(
       <p role="status" className="mt-2 text-sm text-text-2">
-        Saving…
+        {!sent && awaitingConfirmation(card) ? WAITING_FOR_MAC : 'Saving…'}
       </p>,
     )
   const replaces = payload.replaces ? dayWords(payload.replaces) : ''

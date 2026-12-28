@@ -25,7 +25,7 @@
 #  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
 #  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
 #     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
-#     main are unmoved, the downloaded zip and disk image (Talos.dmg too, the name README's button opens) are the built ones and Gatekeeper accepts them, and the
+#     main are unmoved, the downloaded zip and both images (including both fixed names) match the builds, Gatekeeper accepts them, and the
 #     unpacked app starts and passes its own --selftest. That writes the verify marker.
 #  5. promote: only with the verify marker for this sha: the release is made the latest and its title loses "(release candidate)", the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
@@ -415,12 +415,14 @@ if mhas 4; then say "done before (marker), skipped"; else
   [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED from ${PUBMAIN0:0:7}"
   VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease,assets </dev/null 2>/dev/null)" || refuse "could not read the release $TAG"
   BAD="$(node_json 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); const n = (r.assets || []).map((a) => a.name)
-    const need = ["latest.json", "latest.json.sig", "Talos.dmg"]
-    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"]).concat(n.some((x) => x.endsWith(".dmg") && x !== "Talos.dmg") ? [] : ["the disk image"])
-    process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' <<<"$VIEW")"
+    const base = "Talos-" + process.argv[1]
+    const need = ["latest.json", "latest.json.sig", "Talos.dmg", "Talos-Intel.dmg", base+"-universal.zip",
+      base+"-universal.dmg", base+"-universal.dmg.sha256", base+"-arm64.dmg", base+"-arm64.dmg.sha256"]
+    const miss = need.filter((x) => !n.includes(x))
+    process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' "$VER" <<<"$VIEW")" || refuse "could not read the release assets"
   [ -z "$BAD" ] || refuse "the release $TAG is wrong: $BAD"
-  ZIP="$(ls "$OUT"/*.zip 2>/dev/null | head -1)"
-  [ -n "$ZIP" ] || refuse "no built zip in $OUT"
+  ZIP="$OUT/Talos-$VER-universal.zip"
+  [ -f "$ZIP" ] || refuse "no built zip in $OUT"
   curl -fsSL -o "$SCR/t.zip" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$ZIP")" 2>/dev/null || refuse "could not download the release zip"
   cmp -s "$SCR/t.zip" "$ZIP" || refuse "the downloaded zip is not the zip that was built"
   ditto -x -k "$SCR/t.zip" "$SCR/x" >/dev/null 2>&1 || refuse "could not unpack the downloaded zip"
@@ -430,14 +432,18 @@ if mhas 4; then say "done before (marker), skipped"; else
   HOME="$SCR/home" TALOS_APP_HOME="$SCR/home/talos" TALOS_AGENT_DIR="$SCR/home/agent" CLAUDE_CONFIG_DIR="$SCR/home/claude" \
     perl -e 'alarm shift; exec @ARGV or exit 127' 60 "$SCR/x/Talos.app/Contents/MacOS/Talos" --selftest </dev/null >"$SCR/start.log" 2>&1 \
     || refuse "the downloaded app does not start or fails its own check: $(tail -1 "$SCR/start.log")"
-  DMG="${ZIP%.zip}.dmg"
-  [ -f "$DMG" ] || refuse "no built disk image in $OUT"
-  curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$DMG")" 2>/dev/null || refuse "could not download the release disk image"
-  cmp -s "$SCR/t.dmg" "$DMG" || refuse "the downloaded disk image is not the disk image that was built"
-  curl -fsSL -o "$SCR/stable.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/Talos.dmg" 2>/dev/null || refuse "could not download Talos.dmg, the file the download link opens"
-  cmp -s "$SCR/stable.dmg" "$DMG" || refuse "the downloaded Talos.dmg is not the disk image that was built"
-  spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the disk image: $(head -1 "$SCR/spctl.log")"
+  check_image() {
+    local name="Talos-$VER-$1.dmg" stable="$2"
+    [ -f "$OUT/$name" ] || refuse "no built $name in $OUT"
+    curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$name" 2>/dev/null || refuse "could not download $name"
+    cmp -s "$SCR/t.dmg" "$OUT/$name" || refuse "the downloaded disk image is not the disk image that was built ($name)"
+    curl -fsSL -o "$SCR/stable.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$stable" 2>/dev/null || refuse "could not download $stable"
+    cmp -s "$SCR/stable.dmg" "$OUT/$name" || refuse "the downloaded $stable is not the disk image that was built ($name)"
+    spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept $name: $(head -1 "$SCR/spctl.log")"
+  }
+  check_image universal Talos-Intel.dmg
+  check_image arm64 Talos.dmg
   mwrite 4
-  say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and disk image, Gatekeeper accepts them, the downloaded app starts"
+  say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and both disk images, Gatekeeper accepts them, the downloaded app starts"
 fi
 echo "release-cut: cut done for $VER at ${SHA:0:7}. Zip: $(ls "$OUT"/*.zip 2>/dev/null | head -1). After the verify: scripts/release-cut.sh promote $VER"

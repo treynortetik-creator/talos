@@ -1,7 +1,7 @@
 // Settings -> Share from other apps. Share links are device-bound tokens for an iOS Shortcut
 // (iPhone cannot add web apps to the share sheet, as of October 2026). What a token sends arrives in Inbox as something to
 // look at, not as an instruction. A relay feature: works with the Mac offline.
-import { SHARE_FEATURE, type ShareScopeT, type ShareTokenT } from '@talos-app/protocol'
+import { PAGE_LINKS_FEATURE, SHARE_FEATURE, type ShareScopeT, type ShareTokenT } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { ago } from '../../lib/format.ts'
@@ -10,6 +10,7 @@ import { clearShareToken, setShareToken, shareSheetAvailable } from '../../lib/n
 import { getPlatform } from '../../lib/platform.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Switch } from '../../ui/index.ts'
+import { SharedPages } from '../pages/PageLinks.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 
 const defaultHttp = createHttp()
@@ -373,12 +374,18 @@ export function ShareTokensPanel({
 export function ShareSettingsSection(_props: { readOnly: boolean }) {
   const state = useFeature(SHARE_FEATURE)
   const deviceId = useTalos((s) => s.deviceId)
+  const links = useTalos((s) => s.relayFeatures?.includes(PAGE_LINKS_FEATURE))
   if (state === 'off')
     return (
       <section className="flex flex-col gap-2">
         <h2 className="m-0 font-display text-xl font-semibold">Share from other apps</h2>
-        <p className="m-0 text-text-2">Sharing isn't turned on for your Talos server.</p>
+        {links ? <SharedPages /> : <p className="m-0 text-text-2">Sharing isn't turned on for your Talos server.</p>}
       </section>
     )
-  return <ShareTokensPanel currentDeviceId={deviceId} />
+  return (
+    <>
+      <ShareTokensPanel currentDeviceId={deviceId} />
+      {links && <SharedPages />}
+    </>
+  )
 }

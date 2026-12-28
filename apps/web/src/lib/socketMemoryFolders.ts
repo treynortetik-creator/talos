@@ -9,6 +9,7 @@ import {
   MEMORY_ROOTS_WORDING,
   MemoryIndexInfo,
   newUlid,
+  OvernightNotes,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { MemoryFolders, MemoryFoldersClient } from './v2Client.ts'
@@ -45,10 +46,12 @@ export function toMemoryFolders(f: Record<string, unknown>, sent?: readonly stri
   }
   // only a hint beside the folders: one that makes no sense is left out
   const index = MemoryIndexInfo.safeParse(f.index)
+  const overnight = OvernightNotes.safeParse(f.overnight)
   return {
     folders: list,
     chosen: once,
     enabled: f.enabled === true,
+    ...(overnight.success ? { overnight: overnight.data } : {}),
     ...(index.success ? { index: index.data } : {}),
     saved: f.saved === true,
     ...(error ? { error } : {}),
@@ -59,6 +62,19 @@ export function createSocketMemoryFolders(d: SocketMemoryFoldersDeps): MemoryFol
   return {
     async list() {
       return toMemoryFolders(await d.ask({ type: 'memory.folders', request_id: newUlid() }))
+    },
+    async setOvernight(enabled, base_etag) {
+      const f = await d.ask({ type: 'memory.roots_set', request_id: newUlid(), overnight: { enabled, base_etag } })
+      const status = OvernightNotes.safeParse(f.overnight)
+      if (
+        !status.success ||
+        status.data.enabled !== enabled ||
+        status.data.job_enabled !== enabled ||
+        f.saved !== true ||
+        f.error
+      )
+        return refuse()
+      return status.data
     },
     async set(names) {
       const list = [...new Set(names)]

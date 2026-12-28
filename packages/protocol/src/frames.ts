@@ -133,7 +133,7 @@ import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
 import { ShareContent } from './share.ts'
 import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS } from './speak.ts'
 import { WAITING_HASH_MAX } from './status-waiting.ts'
-import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
+import { MAX_THREAD_SESSION_STATES, MainRewind, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
 import { ThreadSleepFrame, ThreadUse } from './thread-use.ts'
 import { TurnPushFrame } from './turn-push.ts'
 import { WidgetRequestFrame, WidgetResultFrame, WidgetStateFrame, WidgetTicksFrame } from './widgets.ts'
@@ -829,6 +829,7 @@ export const SessionSpawnFrame = ownerFrame('session.spawn', {
  * either refuses the whole frame, so an app offers it only with both.
  */
 export const REWIND_FEATURE = 'chat-rewind/1'
+export const MAIN_REWIND_FEATURE = 'main-rewind/1'
 /**
  * `main_take` is the owner's tap on a thread's "N messages waiting · Have Main take it" line: it hands the messages parked for that thread to
  * Main (never automatic). It names the list the owner saw by `ids_hash`; the bridge refuses it when the list changed since. An older relay's
@@ -844,8 +845,14 @@ export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   action: ThreadSessionAction,
   wake_id: z.string().max(64).optional(), // cancel_wake only; the bridge checks the id and that the wake is that lane's
   message_id: MsgId.optional(),
+  main_rewind: MainRewind.extend({ after: z.number().int().positive() }).optional(),
   ids_hash: z.string().min(1).max(WAITING_HASH_MAX).optional(), // main_take only: the hash of the waiting list the owner saw
 })
+  .refine(
+    (f) =>
+      !f.main_rewind ||
+      (f.action === 'rewind' && f.thread_id === f.main_rewind.thread_id && f.main_rewind.after < f.main_rewind.through),
+  )
   .refine((f) => (f.action === 'rewind') === (f.message_id !== undefined), {
     path: ['message_id'],
     message: 'only rewind names a message',

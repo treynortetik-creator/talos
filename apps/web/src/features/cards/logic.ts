@@ -257,6 +257,7 @@ const EXPIRED_REASON_WORDS = new Map<string, string>([
   ['session_ended', 'Talos restarted on your Mac, so this prompt can no longer be answered here.'],
   ['relay_off', 'Talos stopped relaying permission prompts, so this card was closed.'],
   ['permission_repeat', 'You cleared this card. Nothing was sent: the prompt is still open at your Mac.'],
+  ['card_not_pending', 'This card was already closed on your Mac.'],
   ['permission_closed', 'That prompt can no longer be answered from here, so this card was closed.'],
   ['hook_gone', 'Talos lost touch with the prompt, so this card was closed.'],
   ['owner_stopped', 'You stopped your agent, so this card was closed.'],
@@ -294,6 +295,10 @@ export function expiredDialogReasonLine(card: Pick<CardT, 'state' | 'reason'>, h
   return `${line} ${placeWords('If your agent is still waiting, answer it at your Mac.', host)}`
 }
 
+// The relay has the tap. Only the Mac can say which answer it accepted.
+export const awaitingConfirmation = (card: CardT): boolean => card.state === 'resolved' && !card.resolution
+export const WAITING_FOR_MAC = 'Waiting for your Mac to confirm'
+
 /**
  * The one-line summary shown after a decision (8.4 / 8.7). Null for a live pending card.
  */
@@ -304,6 +309,7 @@ export function collapseLine(card: CardT, o: { agent: string; nowMs: number; hos
 }
 
 function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): string | null {
+  if (awaitingConfirmation(card)) return WAITING_FOR_MAC
   if (card.kind === 'dialog') return dialogLine(card, isExpiredNow(card, o.nowMs))
   const at = (iso: string | undefined) => (iso ? ` ${formatClock(iso)}` : '')
   // Only that it expired: a card the relay left out of `ready`, or one past its time, may still have been decided here or

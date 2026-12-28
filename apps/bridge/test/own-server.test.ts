@@ -46,16 +46,11 @@ function mac(broken = false) {
   const said: string[] = []
   const saved: string[] = []
   let clock = 0
+  const say = (line: string) => said.push(line)
   const sleep = async (ms: number) => {
     clock += ms
   }
-  const io: CliIO = {
-    out: (l) => said.push(l),
-    err: (l) => said.push(l),
-    prompt: async () => '',
-    sleep,
-    now: () => clock,
-  }
+  const io: CliIO = { out: say, err: say, prompt: async () => '', sleep, now: () => clock }
   const dirs = { unitDir: join(root, 'agents'), logDir: join(root, 'logs'), userHome: root }
   const init = async (url: string) => void saved.push(url)
   const deps = {
@@ -86,6 +81,9 @@ function knowsTheWindow(data: string, devices = 1) {
   db.run('CREATE TABLE _migrations (id)')
   db.close()
 }
+
+const id = `d_${'a'.repeat(20)}`
+const device = { id, name: 'Mac app', pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } } as const
 
 describe('the Talos server inside the Mac app', () => {
   it('is set up once, with keys only this person can read, and starts again only for a new version (flag:TALOS_APP_OWN_SERVER)', async () => {
@@ -124,8 +122,7 @@ describe('the Talos server inside the Mac app', () => {
     mkdirSync(m.p.data, { recursive: true })
     writeFileSync(join(m.p.data, 'relay.sqlite'), 'x')
     const devices = new DeviceStore(join(m.home, 'devices.json'))
-    const id = `d_${'a'.repeat(20)}`
-    devices.pin({ id, name: 'Mac app', pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } }, 'now')
+    devices.pin(device, 'now')
     expect(await m.run('on')).toBe(0)
     const aside = readdirSync(m.p.dir).find((n) => n.startsWith('damaged-')) as string
     expect(readFileSync(join(m.p.dir, aside, 'data/relay.sqlite'), 'utf8')).toBe('x')
@@ -167,12 +164,7 @@ describe('the Talos server inside the Mac app', () => {
     m.stop()
     const other = Bun.listen({ hostname: '127.0.0.1', port, socket: { data() {}, open: (s) => void s.end() } })
     undo.push(() => other.stop(true))
-    const removed = {
-      id: `d_${'a'.repeat(20)}`,
-      name: 'Mac app',
-      pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
-    }
-    const list = [{ ...removed, pinned_at: 'x', revoked_at: 'x' }]
+    const list = [{ ...device, pinned_at: 'x', revoked_at: 'x' }]
     writeFileSync(join(m.home, 'devices.json'), JSON.stringify({ version: 1, devices: list }))
     expect(await m.run('on')).toBe(0)
     expect(existsSync(m.p.moved)).toBe(false) // no signature brings a removed window back without a word
@@ -187,20 +179,14 @@ describe('the Talos server inside the Mac app', () => {
     const own = m.saved[0] as string
     const devices = new DeviceStore(join(m.home, 'devices.json'))
     const names = () => devices.list().map((d) => d.name)
-    devices.pin(
-      { id: `d_${'a'.repeat(20)}`, name: 'Mac app', pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } },
-      '',
-    )
+    devices.pin(device, '')
     await m.joined('https://talos.example.com', true, devices.list())
     expect(names()).toEqual([]) // so the window can connect to the new server
     expect([m.calls.at(-1), ownServerLeft(m.home), existsSync(m.p.env)]).toEqual(['bootout', 0, true])
     await m.joined(own, false)
     expect(names()).toEqual(['Mac app'])
-    expect([m.calls.at(-1), ownServerLeft(m.home), m.said.at(-1)?.includes('could not')]).toEqual([
-      'bootstrap',
-      undefined,
-      false,
-    ])
+    expect([m.calls.at(-1), ownServerLeft(m.home)]).toEqual(['bootstrap', undefined])
+    expect(m.said.at(-1)?.includes('could not')).toBe(false)
 
     await m.joined('https://talos.example.com', true)
     const there = { home: m.home, relayUrl: 'https://talos.example.com' } as BridgeEnv
@@ -217,9 +203,17 @@ describe('the Talos server inside the Mac app', () => {
   it('at Railway is made once and only after the yes, and its code is never in the arguments', async () => {
     const m = mac()
     const made: string[] = []
+    const polls: number[] = []
+    const retries: string[][] = []
     let plan = 'TRIAL'
     const run = async ([, what = '', ...rest]: string[]) => {
       expect(rest.join()).not.toContain('SECRET')
+      if (what === 'deployment') {
+        expect(rest).toEqual(['list', '--service', 'x', '--json'])
+        polls.push(m.io.now())
+        return { code: 0, out: JSON.stringify([{ status: polls.length === 2 ? 'CRASHED' : 'FAILED' }]), err: '' }
+      }
+      if (what === 'redeploy') retries.push(rest)
       if (what === 'service')
         return { code: 0, out: made.includes('add') ? '[{"id":"x","name":"talos"}]' : '[]', err: '' }
       if (what === 'init' || what === 'add') made.push(what)
@@ -227,13 +221,18 @@ describe('the Talos server inside the Mac app', () => {
       const out = JSON.stringify({ id: 'x', domain: 'https://t.example.com', data: { me: { workspaces } } })
       return what === 'add' ? { code: null, out: '', err: '' } : { code: 0, out, err: '' } // `add` works, its answer is lost
     }
-    const fetch = (async () => Response.json({ ok: true })) as never
+    const fetch = (async () => Response.json({ ok: retries.length === 2 })) as never
     const go = (...args: string[]) => cmdOwnServerRailway(m.p.dir, args, m.io, { run, fetch }, () => 'SECRET')
     mkdirSync(join(m.p.dir, 'railway/bin/railway'), { recursive: true })
     expect([await m.run('railway', { CLAUDECODE: '1' }), await go(), made]).toEqual([1, 1, []])
     expect([await go('--agreed'), m.said.at(-1), made]).toEqual([1, RAILWAY_SAYS.noPlan, []])
     plan = 'HOBBY'
     expect([await go('--agreed'), m.said.at(-1)]).toEqual([1, RAILWAY_SAYS.down])
+    const from = m.io.now()
+    expect([await go('--agreed'), m.said.at(-1), retries.length]).toEqual([1, RAILWAY_SAYS.failed, 1])
     expect([await go('--agreed'), made]).toEqual([0, ['init', 'add']])
+    expect(polls.map((t) => t - from)).toEqual([15000, 30000, 45000])
+    const retry = ['--service', 'x', '--from-source', '--yes', '--json']
+    expect(retries).toEqual([retry, retry])
   })
 })

@@ -15,7 +15,7 @@ export const CUT_MARK = '\n…(cut)'
 
 export type TerminalQuote = {
   id: string
-  /** "<session name> · <n> lines" */
+  document?: true
   label: string
   text: string
   /** Part of the selection was cut at the cap (the text ends with a mark that says how much). */
@@ -44,20 +44,32 @@ export function normalizeQuoteText(text: string): string {
 }
 
 /** A label is one line and has no backticks (a thread name is the owner's, and goes outside the fence). */
-const cleanName = (name: string): string => name.replace(/[\r\n`]+/g, ' ').trim() || 'Terminal'
+const cleanName = (name: string): string =>
+  name
+    .replace(CONTROLS, '')
+    .replace(/[\r\n\u2028\u2029`]+/g, ' ')
+    .trim()
 
-export function makeQuote(sessionName: string, selection: string): TerminalQuote | null {
+export function makeQuote(sessionName: string, selection: string, location?: string): TerminalQuote | null {
   const whole = normalizeQuoteText(selection)
   if (whole.trim().length === 0) return null
   const lines = whole.split('\n').length
-  const label = `${cleanName(sessionName)} · ${lines} ${lines === 1 ? 'line' : 'lines'}`
+  const name = cleanName(sessionName) || (location ? 'Document' : 'Terminal')
+  const label = `${name} · ${location ?? `${lines} ${lines === 1 ? 'line' : 'lines'}`}`
   const truncated = whole.length > TERMINAL_QUOTE_MAX_CHARS
   const text = truncated ? `${whole.slice(0, TERMINAL_QUOTE_MAX_CHARS)}${CUT_MARK}` : whole
-  return { id: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label, text, truncated }
+  return {
+    id: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    label,
+    text,
+    truncated,
+    ...(location ? { document: true } : {}),
+  }
 }
 
 /** Two quotes of the same words under the same label are one (T3's dedupe key, minus the line range). */
-export const quoteKey = (q: Pick<TerminalQuote, 'label' | 'text'>): string => `${q.label}\u0000${q.text}`
+export const quoteKey = (q: Pick<TerminalQuote, 'label' | 'text' | 'document'>): string =>
+  `${q.document ? 'doc' : 'terminal'}\u0000${q.label}\u0000${q.text}`
 
 /** Longer than any run of backticks in `text`, and at least three: the text cannot end the block early. */
 export function quoteFence(text: string): string {
@@ -73,7 +85,7 @@ export function quoteHome(target: string, lastBox: string | null): string | null
 
 export function quoteBlock(q: TerminalQuote): string {
   const fence = quoteFence(q.text)
-  return `Terminal output, ${q.label}:\n${fence}\n${q.text}\n${fence}`
+  return `${q.document ? 'Document' : 'Terminal output'}, ${q.label}:\n${fence}\n${q.text}\n${fence}`
 }
 
 export type Composed = { ok: true; text: string } | { ok: false; message: string }
@@ -84,7 +96,7 @@ export function composeWithQuotes(typed: string, quotes: readonly TerminalQuote[
   if (text.length > MAX_MESSAGE_CHARS) {
     return {
       ok: false,
-      message: `This message is too long with the quoted terminal output (${text.length} of ${MAX_MESSAGE_CHARS} characters). Remove a quote or shorten your words.`,
+      message: `This message is too long with the quotes (${text.length} of ${MAX_MESSAGE_CHARS} characters). Remove a quote or shorten your words.`,
     }
   }
   return { ok: true, text }
