@@ -81,7 +81,7 @@ jobs:
         name: Which pinned tools does the runner have?
         run: bash scripts/ci-runner.sh tools --path-only | tee -a "$GITHUB_OUTPUT"
       - if: steps.tools.outputs.need_node == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Install the newest Claude Code into this run's folder
