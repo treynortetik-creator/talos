@@ -262,11 +262,15 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
 
   // MARK: viewer
 
+  func privacyChanged() {
+    if isVisible { tick() }
+  }
+
   /// Starts the tmux viewer when there is a session to look at and none running; says why when there isn't.
   private func tick() {
     guard let model, let holder else { return }
-    refreshThreadsTab(model)
     refreshSwitcher(model)
+    refreshThreadsTab(model)
     if selectedId != SessionSwitcher.mainId, let entry = entries.first(where: { $0.id == selectedId }) {
       tickThread(entry, model)
       return
@@ -366,7 +370,9 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
   func refreshSwitcher(_ model: SupervisorController) {
     let src = switcherSource(model)
     workersFile = src.workers()
-    entries = SessionSwitcher.entries(main: mainFacts(model), workers: workersFile, names: src.names(), needsYou: src.needsYou())
+    entries = SessionSwitcher.entries(
+      main: mainFacts(model), workers: workersFile, names: src.names(), needsYou: src.needsYou(),
+      hideNames: WebController.shared.hidePrivateDetails)
     if !entries.contains(where: { $0.id == selectedId }) { setSelected(SessionSwitcher.mainId) }
     sidebar.update(entries: entries, selected: selectedId)
   }
@@ -545,6 +551,8 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
       threadsPane = pane
     }
     threadsPane?.source = ThreadSessionsPane.Source.live(model)
+    threadsPane?.labels = WebController.shared.hidePrivateDetails
+      ? Dictionary(uniqueKeysWithValues: entries.dropFirst().map { ($0.id, $0.title) }) : nil
     threadsPane?.refresh()
   }
 
@@ -616,7 +624,7 @@ final class ThreadSessionsPane: NSObject, LocalProcessTerminalViewDelegate {
   private let holder = NSView()
   private let empty = NSTextField(wrappingLabelWithString: MacWords.threadAgentsEmpty)
   private var rows: [ThreadSessionRow] = []
-  private var signature = ""
+  var labels: [String: String]?
   private var terminal: LocalProcessTerminalView?
 
   /// Where the pane gets its rows and the commands it runs. `live` reads the worker manager; tests hand in their own.
@@ -695,15 +703,14 @@ final class ThreadSessionsPane: NSObject, LocalProcessTerminalViewDelegate {
 
   func refresh() {
     let next = source?.rows() ?? []
-    let key = next.map { "\($0.threadId)|\($0.stateText)|\($0.detail)|\($0.dialogLabel ?? "")" }.joined(separator: "\n")
+    let titles = next.map { "\(labels?[$0.threadId, default: "Thread"] ?? $0.threadId): \($0.stateText)" }
     let keep = selectedRow?.threadId
-    rows = next
-    if key != signature {
-      signature = key
+    if titles != picker.itemTitles || next.map(\.threadId) != rows.map(\.threadId) {
       picker.removeAllItems()
-      picker.addItems(withTitles: next.map { "\($0.threadId): \($0.stateText)" })
+      picker.addItems(withTitles: titles)
       if let keep, let i = next.firstIndex(where: { $0.threadId == keep }) { picker.selectItem(at: i) }
     }
+    rows = next
     empty.isHidden = !next.isEmpty
     for v in [picker, status, attachButton, openButton] as [NSView] { v.isHidden = next.isEmpty }
     guard let row = selectedRow else { stopTerminal(); return }

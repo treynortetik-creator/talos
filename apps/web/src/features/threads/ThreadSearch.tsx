@@ -231,6 +231,7 @@ export function ThreadSearchResults({
               <li key={h.message_id}>
                 <button
                   type="button"
+                  data-mask
                   data-testid="hit-row"
                   onClick={() => {
                     onHit?.()

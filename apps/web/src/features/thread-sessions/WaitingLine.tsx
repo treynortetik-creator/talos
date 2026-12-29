@@ -77,7 +77,7 @@ export function StuckLine({ threadId, name }: { threadId: string; name: string }
   return (
     <RestartLine threadId={threadId} name={name} testId="stuck-line">
       <p className="m-0 min-w-0 flex-1 break-words text-sm text-text-2">
-        {name} is stuck and can't read your messages.
+        <span data-mask>{name}</span> is stuck and can't read your messages.
       </p>
     </RestartLine>
   )
@@ -96,7 +96,7 @@ export function NotStartedLine({ threadId, name }: { threadId: string; name: str
     <RestartLine key={worker.error_at} threadId={threadId} name={name} testId="not-started-line">
       <div className="min-w-0 flex-1 text-sm text-text-2">
         <p className="m-0 break-words">
-          {workerLine(worker, host, name).replace(/\.?$/, '.')}
+          <span data-mask>{workerLine(worker, host, name).replace(/\.?$/, '.')}</span>
           {waits > 0 && ` Your waiting ${waits === 1 ? 'message goes' : 'messages go'} out then.`}
         </p>
         {detail && (
@@ -131,7 +131,7 @@ function RestartLine(p: { threadId: string; name: string; testId: string; childr
         disabled={busy || blocked !== null || outcome?.ok === true}
         onClick={() => void restart()}
       >
-        Restart {p.name}
+        Restart <span data-mask>{p.name}</span>
       </Button>
       {outcome && (
         <p

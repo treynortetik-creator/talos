@@ -75,8 +75,12 @@ export function ThreadBanner() {
         onClick={() => nav(`/t/${banner.threadId}`)}
         className="min-h-11 min-w-0 flex-1 rounded-button px-2 py-1 text-left"
       >
-        <ToastTitle className="block truncate">{banner.name}</ToastTitle>
-        <ToastDescription className="block truncate">{banner.snippet}</ToastDescription>
+        <ToastTitle data-mask className="block truncate">
+          {banner.name}
+        </ToastTitle>
+        <ToastDescription data-mask className="block truncate">
+          {banner.snippet}
+        </ToastDescription>
       </ToastAction>
       <ToastClose
         aria-label="Dismiss"

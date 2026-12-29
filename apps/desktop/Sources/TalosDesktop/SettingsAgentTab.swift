@@ -66,7 +66,9 @@ extension SettingsView {
               save { $0.notifyThread = pick }
             })
         ) {
-          ForEach(ThreadChoices.options(threads, current: cfg.notifyThread)) { o in Text(o.label).tag(o.value ?? "") }
+          ForEach(ThreadChoices.options(threads, current: cfg.notifyThread)) { o in
+            Text(web.hidePrivateDetails && o.value != nil ? "Thread" : o.label).accessibilityLabel(o.label).tag(o.value ?? "")
+          }
         }
         .labelsHidden()
         .pickerStyle(.menu)

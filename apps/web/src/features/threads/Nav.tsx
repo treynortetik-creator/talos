@@ -6,6 +6,7 @@ import { useLocation } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { chordLabel, isMacPlatform } from '../../lib/keymap.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
 import { freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
@@ -39,6 +40,7 @@ import { splitProjectGroups } from './splitProjects.ts'
 import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from './subThreads.ts'
 import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
+import { ThreadName } from './ThreadName.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { UtilityMenu } from './UtilityMenu.tsx'
 import { hasRow, useAgentName, useVisibleThreads } from './useThreads.ts'
@@ -203,6 +205,7 @@ export function Sidebar() {
       {n > 99 ? '99+' : n}
     </span>
   )
+  const hidden = usePrivateDetailsHidden()
   const tip = (label: string) => (collapsed ? { title: label } : {})
   // Folding by any route (button, chord, another tab) ends manage mode, so unfolding does not bring it back.
   const closeSearch = search.close
@@ -322,18 +325,21 @@ export function Sidebar() {
                       sub && 'ml-8',
                     )
                   }
-                  {...tip(busy ? `${t.name}, working` : t.name)}
+                  {...(!hidden && tip(busy ? `${t.name}, working` : t.name))}
                 >
                   <WorkingIcon working={busy}>
                     <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={sub ? 20 : 28} framed />
                   </WorkingIcon>
                   {/* a long name is cut with an ellipsis; the full name shows on hover (the folded rail's link already has it) */}
-                  <span className={collapsed ? 'sr-only' : 'min-w-0 truncate'} title={collapsed ? undefined : t.name}>
+                  <span
+                    className={collapsed ? 'sr-only' : 'min-w-0 truncate'}
+                    title={collapsed || hidden ? undefined : t.name}
+                  >
                     {collapsed ? (
                       t.name
                     ) : (
                       <>
-                        <span className="block truncate">{t.name}</span>
+                        <ThreadName thread={t} className="block truncate" />
                         <AgentMark thread={t} className="font-normal text-on-chrome-2" />
                       </>
                     )}

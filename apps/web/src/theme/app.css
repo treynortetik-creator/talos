@@ -826,6 +826,11 @@ html[data-kb] :is(input, textarea, select, [contenteditable]):not(.composer-box)
   }
 }
 
+/* Keep the actual words selectable and available to search and screen readers. */
+html[data-hide-private] :is([data-mask="true"], [data-private], input[type="email"]) {
+  filter: blur(0.45rem);
+}
+
 /* The app's own picture of the screen for a bug report (features/bugreport/store.ts): text that must not be in it is not drawn. The
    space stays, so nothing moves while the picture is taken. */
 html.talos-shot [data-private] {

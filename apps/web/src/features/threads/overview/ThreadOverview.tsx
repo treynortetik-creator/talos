@@ -1,6 +1,7 @@
 // A thread's Overview page (`/t/:thread/overview`, owner's layout B): a header with the thread's icon, name and one summary
 // line, then tabs. It is also where an existing thread's settings live (the Settings tab; the "..." menu and the thread
 // rows open it). Everything shown comes from data the app already holds.
+
 import { projectOf, type ThreadT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
@@ -16,6 +17,7 @@ import { AgentMark } from '../../thread-sessions/AgentMark.tsx'
 import { useInstructionsDraft } from '../../thread-sessions/Instructions.tsx'
 import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { useThreadForm } from '../manage/useThreadForm.ts'
+import { ThreadName } from '../ThreadName.tsx'
 import { ActivityTab, InstructionsTab, MemoryTab, SchedulesTab, ToolsTab } from './OtherTabs.tsx'
 import { OverviewTab } from './OverviewTab.tsx'
 import { SettingsTab } from './SettingsTab.tsx'
@@ -113,7 +115,9 @@ export function ThreadOverviewPage({
           <header className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
             <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={56} framed />
             <div className="min-w-0 flex-1 basis-48">
-              <h1 className="m-0 truncate font-display text-2xl font-semibold sm:text-3xl">{thread.name}</h1>
+              <h1 className="m-0 truncate font-display text-2xl font-semibold sm:text-3xl">
+                <ThreadName thread={thread} />
+              </h1>
               <AgentMark thread={thread} className="pt-1 text-sm" />
               <p className="m-0 pt-1 text-sm text-text-2" data-testid="overview-summary">
                 {summary.join(' · ')}

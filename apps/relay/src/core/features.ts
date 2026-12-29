@@ -10,8 +10,10 @@ import {
   bridgeHasFeature,
   FEATURES_MAX,
   FEATURES_MAX_V1,
+  MAX_MESSAGE_ATTACHMENTS,
   MainState,
   type MainStateT,
+  MESSAGE_FILES_FEATURE,
   PEER_FEATURE,
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
@@ -25,6 +27,10 @@ import type { Store } from './store.ts'
  * (`peer.message`) waits the same way for `peer/1`: an older Mac drops a frame type it does not know and says nothing.
  */
 export function problemHeld(frame: { type: string }, bridgeHas: (feature: string) => boolean): boolean {
+  if (frame.type === 'message') {
+    const files = (frame as { attachments?: unknown }).attachments
+    return Array.isArray(files) && files.length > MAX_MESSAGE_ATTACHMENTS && !bridgeHas(MESSAGE_FILES_FEATURE)
+  }
   if (frame.type === 'peer.message') return !bridgeHas(PEER_FEATURE)
   if (frame.type !== 'problem.item') return false
   if (!bridgeHas(PROBLEMS_FEATURE)) return true

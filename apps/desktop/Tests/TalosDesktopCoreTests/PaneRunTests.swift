@@ -57,38 +57,26 @@ struct PaneRunTests {
     #expect(PaneRun.scriptProblem("echo a\u{9b}201~\ntouch pwned\n") != nil)
   }
 
-  // MARK: the Run's budget and the bridge's patience
-
   // MARK: the click window
-
   @Test func aClickCountsInsideTwoSecondsAndNotAfter() {
     var h = HumanActivation()
-    let never = h.isFresh(now: 100)
-    h.record(at: 100)
+    let never = h.isFresh(now: 100); h.record(at: 100)
     let a = h.isFresh(now: 101.9), b = h.isFresh(now: 102.0), c = h.isFresh(now: 102.1), d = h.isFresh(now: 99)
-    #expect(!never)
-    #expect(a)
-    #expect(b)
-    #expect(!c)
+    #expect(!never); #expect(a); #expect(b); #expect(!c)
     #expect(!d, "a clock reading from before the click is nothing")
   }
 
   @Test func oneClickVouchesForOneThing() {
-    var h = HumanActivation()
-    h.record(at: 100)
-    let first = h.take(now: 100.5)
-    let second = h.take(now: 100.6)
-    h.record(at: 200)
-    let old = h.take(now: 202.1)
+    var h = HumanActivation(); h.record(at: 100)
+    let first = h.take(now: 100.5), second = h.take(now: 100.6)
+    h.record(at: 200); let old = h.take(now: 202.1)
     #expect(first)
     #expect(!second, "the stamp is spent by the first witness after it")
     #expect(!old, "and a click that is too old is not spent into a witness")
   }
 
   @Test func theWindowIsTheSameTwoSecondsAsTheProtocolSays() throws {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<5 { url.deleteLastPathComponent() }
-    let ts = try String(contentsOf: url.appending(path: "packages/protocol/src/run.ts"), encoding: .utf8)
+    let ts = try ShellPaneReachTests.read("packages/protocol/src/run.ts")
     let m = try #require(ts.range(of: #"RUN_PANE_CLICK_MS = (\d+)"#, options: .regularExpression))
     let ms = try #require(Double(ts[m].split(separator: " ").last ?? ""))
     #expect(ms / 1000 == PaneRun.clickSeconds, "RUN_PANE_CLICK_MS and PaneRun.clickSeconds drifted")

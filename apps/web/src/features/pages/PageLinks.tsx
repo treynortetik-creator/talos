@@ -184,7 +184,7 @@ export function SharedPages() {
   const { enabled, links, failed, refresh, turnOff } = usePageLinks()
   if (!enabled) return null
   return (
-    <section className="flex flex-col gap-3 py-4">
+    <section id="shared-pages" className="flex flex-col gap-3 py-4">
       <h3 className="m-0 text-base font-medium">Shared pages</h3>
       {failed ? (
         <Button variant="outline" onClick={() => void refresh()}>

@@ -1,6 +1,7 @@
 // The Files sheet's body: the files sent in Talos, by the owner or an agent, across every thread (files.sent). A phone gets
 // rows under day headings; a desktop gets a table whose Thread column jumps to the message, with audio playable in the row.
 // A file the Mac removed stays listed, greyed, name and date only. The list is asked for each time this mounts.
+
 import type { PageInfoT, SentFileT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
@@ -9,6 +10,7 @@ import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { usePageLinks } from '../pages/pageLinks.ts'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { Marked } from '../search/Marked.tsx'
@@ -96,7 +98,7 @@ export function SentFiles({
             <option value={here}>This thread</option>
             <option value="">{SENT_TEXT.allThreads}</option>
             {s.filters.threadId && s.filters.threadId !== here && (
-              <option value="other">{threadName(s.filters.threadId)}</option>
+              <ThreadOption value="other">{threadName(s.filters.threadId)}</ThreadOption>
             )}
           </select>
         </div>
@@ -420,9 +422,9 @@ function Filters({
         >
           <option value="">{SENT_TEXT.allThreads}</option>
           {threads.map((t) => (
-            <option key={t.id} value={t.id}>
+            <ThreadOption key={t.id} value={t.id}>
               {t.name}
-            </option>
+            </ThreadOption>
           ))}
         </select>
         {on && (
@@ -511,7 +513,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                       <PageTile />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate font-medium">{named(r.page.title)}</span>
-                        <span className="truncate text-xs text-text-2">
+                        <span data-mask={!hideThread || undefined} className="truncate text-xs text-text-2">
                           {`${SENT_TEXT.page}${thread(r.page.thread_id)} · ${links.find(r.page.id) ? 'Shared by link' : pageShareLabel(r.page.share, now)}`}
                         </span>
                       </span>
@@ -522,7 +524,13 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
               const f = r.f
               const words = stateWords(o.states[rowKey(f)])
               return (
-                <li key={r.key} data-testid="sent-file" data-kind="file" data-removed={f.removed || undefined}>
+                <li
+                  key={r.key}
+                  className="flex items-center [&>:first-child]:min-w-0"
+                  data-testid="sent-file"
+                  data-kind="file"
+                  data-removed={f.removed || undefined}
+                >
                   <Opener f={f} o={o} className={cn(row, f.removed ? 'opacity-50' : 'hover:bg-surface-2')}>
                     <Tile f={f} />
                     <span className="flex min-w-0 flex-1 flex-col">
@@ -531,6 +539,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                         <RowWords
                           f={f}
                           words={words ?? `From ${from(f)}${thread(f.thread_id)} · ${sizeLabel(f.file)}`}
+                          mask={!hideThread && !words}
                           className="truncate text-xs text-text-2"
                         />
                       )}
@@ -594,7 +603,7 @@ function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
                   </span>
                 </td>
                 <td className="px-2 py-1.5 align-middle">
-                  <Link to={`/t/${r.page.thread_id}`} className="text-accent hover:underline">
+                  <Link data-mask to={`/t/${r.page.thread_id}`} className="text-accent hover:underline">
                     {threadName(r.page.thread_id)}
                   </Link>
                 </td>
@@ -620,20 +629,22 @@ function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
                 <Tile f={f} />
               </td>
               <td className={cn(td, 'w-full max-w-0')}>
-                <Opener
-                  f={f}
-                  o={o}
-                  className="flex min-h-11 max-w-full items-center gap-2 truncate text-left font-medium hover:underline"
-                >
-                  {isAudio(f) && !f.removed && <span aria-hidden="true">▶</span>}
-                  <span className="truncate">{f.file.name}</span>
-                </Opener>
+                <div className="flex items-center justify-between">
+                  <Opener
+                    f={f}
+                    o={o}
+                    className="flex min-h-11 max-w-full items-center gap-2 truncate text-left font-medium hover:underline"
+                  >
+                    {isAudio(f) && !f.removed && <span aria-hidden="true">▶</span>}
+                    <span className="truncate">{f.file.name}</span>
+                  </Opener>
+                </div>
                 <RowWords f={f} words={words} className="block text-xs text-text-2" />
                 {!f.removed && isAudio(f) && <Progress f={f} />}
               </td>
               <td className={td}>
                 {f.removed ? null : (
-                  <Link to={`/t/${f.thread_id}?m=${f.message_id}`} className="text-accent hover:underline">
+                  <Link data-mask to={`/t/${f.thread_id}?m=${f.message_id}`} className="text-accent hover:underline">
                     {threadName(f.thread_id)}
                   </Link>
                 )}
@@ -651,11 +662,21 @@ function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
 }
 
 /** A row's second line: what the player says about this audio row (refused, waiting for data) takes the place of `words`. */
-function RowWords({ f, words, className }: { f: SentFileT; words: string | null; className: string }) {
+function RowWords({
+  f,
+  words,
+  className,
+  mask,
+}: {
+  f: SentFileT
+  words: string | null
+  className: string
+  mask?: boolean
+}) {
   const line = useAudioLine(`${f.message_id}:${f.file.media_id}`)
   const text = line ? audioLineText(line) : words
   return text ? (
-    <span className={className} data-testid={line ? `audio-${line}` : undefined}>
+    <span data-mask={mask && !line} className={className} data-testid={line ? `audio-${line}` : undefined}>
       {text}
     </span>
   ) : null

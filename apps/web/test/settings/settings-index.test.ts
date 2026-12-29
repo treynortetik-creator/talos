@@ -74,15 +74,14 @@ it('every setting on a Settings page has an entry, every entry is on a page, and
     'agent-tools',
     ...MAC_SETTINGS_ROWS.map((r) => `mac-${r.id}`), // drawn from the same list
   ])
-  expect(
-    [...SETTING_ANCHORS].filter((a) => !drawn.has(a)),
-    'entries that open nothing',
-  ).toEqual([])
+  const missingAnchors = [...SETTING_ANCHORS].filter((a) => !drawn.has(a))
+  expect(missingAnchors, 'entries that open nothing').toEqual([])
 
   const finds = (q: string) =>
     searchSettings(SETTINGS_INDEX, q)
       .slice(0, 3)
       .map((e) => e.label)
+  expect(finds('screen sharing')).toContain('Hide private details')
   expect(finds('sound')).toContain('Chat sounds')
   expect(finds('dark')).toContain('Theme')
   expect(finds('colour')).toContain('Color theme')

@@ -7,33 +7,33 @@ import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
+const TAB_KEY = 'talos.composer.tab'
+const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
+const ui = (t: string, client: ReturnType<typeof setup>, storage: Storage) => (
+  <StorageProvider storage={storage}>
+    <ClientProvider client={client}>
+      <Composer threadId={t} placeholder="Message" />
+    </ClientProvider>
+  </StorageProvider>
+)
+const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
+const flush = () => act(async () => {})
+beforeEach(() => {
+  reset()
+  sessionStorage.setItem(TAB_KEY, 'tab-a')
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  sessionStorage.removeItem(TAB_KEY)
+})
+
 // The words of "Send as a text file", kept aside as a LIST of entries (one per file, each with the chip it belongs to and the tab
 // that made it) until the file's send is accepted or the owner removes the file. Review round: second file, send in flight,
 // remove then leave, a save that fails, text typed during the save, and a second tab.
 describe('text file words kept', () => {
-  const TAB_KEY = 'talos.composer.tab'
   const L1 = 'a'.repeat(32_001)
   const L2 = 'b'.repeat(32_002)
-  const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
-  beforeEach(() => {
-    reset()
-    sessionStorage.setItem(TAB_KEY, 'tab-a')
-  })
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-    sessionStorage.removeItem(TAB_KEY)
-  })
-
-  const ui = (t: string, client: ReturnType<typeof setup>, storage: Storage) => (
-    <StorageProvider storage={storage}>
-      <ClientProvider client={client}>
-        <Composer threadId={t} placeholder="Message" />
-      </ClientProvider>
-    </StorageProvider>
-  )
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
-  const flush = () => act(async () => {})
   const chipNames = () => screen.queryAllByTestId('chip').map((c) => c.querySelector('span')?.textContent)
   /** Paste the words, press "Send as a text file", and wait until that file is ready and the box is empty. */
   async function asFile(words: string, name: string) {
@@ -45,16 +45,18 @@ describe('text file words kept', () => {
       expect(screen.getAllByTestId('chip').every((c) => c.getAttribute('data-state') === 'ready')).toBe(true),
     )
   }
+  async function openDraft(st: Storage = createMemoryStorage(), c = setup()) {
+    const v = render(ui('general', c, st))
+    await flush()
+    return { st, c, v }
+  }
   const reload = () => reset() // the page's memory goes; the device's storage and this window's id stay
   const entries = async (st: Storage) => ((await st.get('drafts', 'file:general')) ?? []) as { text: string }[]
   const remove = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }))
 
   describe('S2: more than one file', () => {
     it('a second press keeps the first file and adds message-2.txt; a reload brings both back, in order', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const v = render(ui('general', c, st))
-      await flush()
+      const { st, c, v } = await openDraft()
       await asFile(L1, 'message.txt')
       await asFile(L2, 'message-2.txt')
       expect(chipNames()).toEqual(['message.txt', 'message-2.txt'])
@@ -66,10 +68,7 @@ describe('text file words kept', () => {
     })
 
     it('Remove brings back its own file only; the other keeps its entry', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const v = render(ui('general', c, st))
-      await flush()
+      const { st, c, v } = await openDraft()
       await asFile(L1, 'message.txt')
       await asFile(L2, 'message-2.txt')
       remove('message.txt')
@@ -85,13 +84,8 @@ describe('text file words kept', () => {
     it('an accepted send drops the entries of the chips it sent; a later file keeps its own', async () => {
       const st = createMemoryStorage()
       const c = setup({})
-      let accept: (v: unknown) => void = () => {}
-      vi.spyOn(c, 'sendMessage').mockImplementation(
-        () =>
-          new Promise((r) => {
-            accept = r
-          }) as never,
-      )
+      const { promise, resolve: accept } = Promise.withResolvers<Awaited<ReturnType<typeof c.sendMessage>>>()
+      vi.spyOn(c, 'sendMessage').mockReturnValue(promise)
       const v = render(ui('general', c, st))
       await flush()
       await asFile(L1, 'message.txt')
@@ -110,13 +104,8 @@ describe('text file words kept', () => {
     it('leaving and coming back meanwhile does not put the words back; once accepted nothing is left', async () => {
       const st = createMemoryStorage()
       const c = setup({})
-      let accept: (v: unknown) => void = () => {}
-      vi.spyOn(c, 'sendMessage').mockImplementation(
-        () =>
-          new Promise((r) => {
-            accept = r
-          }) as never,
-      )
+      const { promise, resolve: accept } = Promise.withResolvers<Awaited<ReturnType<typeof c.sendMessage>>>()
+      vi.spyOn(c, 'sendMessage').mockReturnValue(promise)
       const v = render(ui('general', c, st))
       await flush()
       await asFile(L1, 'message.txt')
@@ -154,10 +143,7 @@ describe('text file words kept', () => {
 
   describe('S4: Remove, then leaving', () => {
     it('the words go to the thread that is open, never the other; the entry goes only once the draft holds them', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const v = render(ui('general', c, st))
-      await flush()
+      const { st, c, v } = await openDraft()
       await asFile(L1, 'message.txt')
       remove('message.txt')
       v.rerender(ui('errands', c, st))
@@ -178,9 +164,7 @@ describe('text file words kept', () => {
           return inner.put(s, k, v)
         },
       }
-      const c = setup({})
-      const v = render(ui('general', c, st))
-      await flush()
+      const { c, v } = await openDraft(st)
       await asFile(L1, 'message.txt')
       failing = true
       remove('message.txt')
@@ -204,9 +188,7 @@ describe('text file words kept', () => {
           return inner.put(s, k, v)
         },
       }
-      const c = setup({})
-      render(ui('general', c, st))
-      await flush()
+      await openDraft(st)
       fireEvent.change(box(), { target: { value: L1 } })
       fireEvent.click(screen.getByTestId('send-as-file'))
       await waitFor(() =>
@@ -228,9 +210,7 @@ describe('text file words kept', () => {
           return inner.get(s, k)
         },
       }
-      const c = setup({})
-      render(ui('general', c, st))
-      await flush()
+      await openDraft(st)
       await asFile(L1, 'message.txt')
       broken = true
       remove('message.txt')
@@ -238,10 +218,7 @@ describe('text file words kept', () => {
     })
 
     it('another tab opening the thread does not take this tab’s file words', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const a = render(ui('general', c, st))
-      await flush()
+      const { st, c, v: a } = await openDraft()
       await asFile(L1, 'message.txt')
       const chipsOfA = useComposerStore.getState().chips
       a.unmount()
@@ -274,9 +251,7 @@ describe('text file words kept', () => {
               })
             : inner.put(s, k, v),
       }
-      const c = setup({})
-      const v = render(ui('general', c, st))
-      await flush()
+      const { v } = await openDraft(st)
       fireEvent.change(box(), { target: { value: L1 } })
       fireEvent.click(screen.getByTestId('send-as-file'))
       await waitFor(() => expect(chipNames()).toContain('message.txt'))
@@ -320,10 +295,8 @@ describe('text file words kept', () => {
 // its page; `navigator.locks.query()` shows which tabs are still there. Where the API is missing an entry older than 24 hours may
 // be taken. Tests use a fake locks object (a test DOM has none).
 describe('text file words tabs', () => {
-  const TAB_KEY = 'talos.composer.tab'
   const WORDS = 'the words of a long message'
   const DAY = 24 * 60 * 60 * 1000
-  const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
 
   type Entry = { chip: string; text: string; tab: string; at?: number }
   const put = (st: Storage, thread: string, list: Entry[]) => st.put('drafts', `file:${thread}`, list)
@@ -351,32 +324,13 @@ describe('text file words tabs', () => {
   }
   const setLocks = (v: unknown) => Object.defineProperty(navigator, 'locks', { value: v, configurable: true })
 
-  beforeEach(() => {
-    reset()
-    sessionStorage.setItem(TAB_KEY, 'tab-a')
-  })
   afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-    sessionStorage.removeItem(TAB_KEY)
     Reflect.deleteProperty(navigator, 'locks')
   })
 
-  const ui = (t: string, client: ReturnType<typeof setup>, storage: Storage) => (
-    <StorageProvider storage={storage}>
-      <ClientProvider client={client}>
-        <Composer threadId={t} placeholder="Message" />
-      </ClientProvider>
-    </StorageProvider>
-  )
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
-  const flush = () => act(async () => {})
   /** A store whose draft read waits until `release()`, as the tab-lock, locks.query and iOS visibility waits can make it. */
   function slowDraft(inner: Storage) {
-    let release: () => void = () => {}
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>()
     const st: Storage = {
       ...inner,
       get: async (s, k) => {

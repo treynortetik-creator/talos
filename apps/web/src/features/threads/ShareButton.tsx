@@ -1,8 +1,9 @@
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
-import { isNativeShell } from '../../lib/native.ts'
+import { isIosWeb, isNativeShell } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconShare } from '../../ui/icons.tsx'
+import { CopyFile } from './CopyFile.tsx'
 import { failedText, relayFullText, unopenedText } from './MediaStatus.tsx'
 import { mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { type DeliveryNote, useDelivery } from './useDelivery.ts'
@@ -79,13 +80,17 @@ export function ShareButton({
   const gate = useMediaGate(att, mediaUrl(att.media_id), undefined, false)
   const [ref, inView] = useInView()
   const d = useDelivery(att, gate.state, inView)
-  if (shareOnly && d.verb !== 'Share') return null
+  const copy = gate.state === 'ready' ? <CopyFile att={att} /> : null
+  if (shareOnly && d.verb !== 'Share') return copy
   const testId = floating ? 'viewer-save' : 'attachment-share'
+  const phone = floating && (isNativeShell() || isIosWeb())
   const look = cn(
     'inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60',
-    floating
+    phone
       ? 'absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/60 px-5 font-semibold text-white'
-      : 'self-start rounded-pill px-2 text-text-2 hover:text-text',
+      : floating
+        ? 'rounded-pill px-3 font-semibold text-white'
+        : 'self-start rounded-pill px-2 text-text-2 hover:text-text',
   )
   const icon = d.verb === 'Share' ? <IconShare width={18} height={18} /> : <IconArrowDown width={18} height={18} />
   let control: React.ReactNode
@@ -141,7 +146,20 @@ export function ShareButton({
   return (
     <>
       {/* The row stays while the button turns into a link: without it the thread was a row shorter for an instant, on every open. */}
-      {floating ? control : <div className="flex min-h-11 flex-wrap items-center gap-x-2 self-start">{control}</div>}
+      {phone ? (
+        control
+      ) : (
+        <div
+          className={
+            floating
+              ? 'absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-10 flex w-max -translate-x-1/2 items-center rounded-pill bg-black/60 px-2 text-white'
+              : 'flex min-h-11 flex-wrap items-center gap-x-2 self-start'
+          }
+        >
+          {control}
+          {copy}
+        </div>
+      )}
       <DeliveryNoteView note={d.note} att={att} floating={floating} />
     </>
   )

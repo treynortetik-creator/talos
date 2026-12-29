@@ -83,6 +83,7 @@ export function NewProjectScreen() {
             Name
           </label>
           <Input
+            data-mask
             id={nameId}
             value={name}
             maxLength={40}

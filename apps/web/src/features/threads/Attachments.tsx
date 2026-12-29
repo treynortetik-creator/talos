@@ -1,8 +1,19 @@
 // Attachments in the timeline: images (with a viewer), inline video, audio and voice notes (speed + transcript), sandboxed
 // HTML pages and file chips. `/media/*` responses carry their own sandbox CSP (5.4); HTML pages only ever load in an opaque-origin
 // iframe: sandbox="allow-scripts" and never allow-same-origin.
+
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { formatBytes, formatDuration } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconFile, IconPause, IconPlay } from '../../ui/icons.tsx'
@@ -11,6 +22,7 @@ import { HtmlFrameCard } from '../pages/HtmlFrameCard.tsx'
 import { PageLinkButton } from '../pages/PageLinks.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { type AudioItem, audioPlayer, savedPosition, useAudio } from './audioPlayer.ts'
+import { CopyFile } from './CopyFile.tsx'
 import { rememberOpener } from './ImageViewer.tsx'
 import { MarkdownFileCard } from './MarkdownFileCard.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
@@ -33,8 +45,10 @@ export type VoiceOrder = { ids: string[]; players: Map<string, Player>; items?: 
 export const VoiceOrderContext = createContext<VoiceOrder>({ ids: [], players: new Map(), items: new Map() })
 
 const SNIPPET = 60
+type AudioFile = Pick<AttachmentRefT, 'name' | 'media_id' | 'mime' | 'size' | 'duration_ms' | 'waveform'>
+
 /** The lock-screen title: a voice note reads as its first words once transcribed, a file as its name. */
-function titleFor(att: AttachmentRefT, variant: 'voice_note' | 'audio', transcript?: MessageT['transcript']): string {
+function titleFor(att: AudioFile, variant: 'voice_note' | 'audio', transcript?: MessageT['transcript']): string {
   if (variant === 'audio') return att.name
   const text = transcript?.status === 'failed' ? '' : (transcript?.text ?? '').trim().replace(/\s+/g, ' ')
   if (!text) return 'Voice note'
@@ -137,7 +151,7 @@ function fitBars(all: number[]): number[] {
  * While some other clip is loaded the row shows its own saved spot. Chrome's MediaRecorder WebM has no duration, so the
  * attachment's `duration_ms` stands in until the player knows the real one.
  */
-export function useAudioPlayer(att: AttachmentRefT, key: string, probeS = 0) {
+export function useAudioPlayer(att: AudioFile, key: string, probeS = 0) {
   const mine = useAudio((s) => s.item?.key === key)
   const playing = useAudio((s) => s.item?.key === key && s.playing)
   const cur = useAudio((s) => (s.item?.key === key ? s.cur : savedPosition(att.media_id)))
@@ -231,7 +245,43 @@ export function AudioPlayer({
   variant: 'voice_note' | 'audio'
   transcript?: MessageT['transcript']
 }) {
-  const { src, onError, state: mediaState, relayFull, retry: retryMedia } = useMediaSrc(att)
+  const media = useMediaSrc(att)
+  return <AudioRow att={att} messageId={messageId} variant={variant} transcript={transcript} media={media} />
+}
+
+export function DraftAudio({ file, src, onError }: { file: File; src: string; onError: () => void }) {
+  const key = useId()
+  useEffect(
+    () => () => {
+      if (audioPlayer.state().item?.key === key) audioPlayer.stop()
+      audioPlayer.seekSaved(key, 0)
+    },
+    [key],
+  )
+  return (
+    <AudioRow
+      att={{ name: file.name, size: file.size, mime: file.type, media_id: key }}
+      messageId={key}
+      variant="audio"
+      media={{ src, onError, state: 'ok', relayFull: false, retry: onError }}
+    />
+  )
+}
+
+function AudioRow({
+  att,
+  messageId,
+  variant,
+  transcript,
+  media,
+}: {
+  att: AudioFile
+  messageId: string
+  variant: 'voice_note' | 'audio'
+  transcript?: MessageT['transcript']
+  media: Pick<ReturnType<typeof useMediaSrc>, 'src' | 'onError' | 'state' | 'relayFull' | 'retry'>
+}) {
+  const { src, onError, state: mediaState, relayFull, retry: retryMedia } = media
   const order = useContext(VoiceOrderContext)
   const { seen } = useContext(NearContext)
   // Agent audio has no `duration_ms` (the bridge never sends one): the probe element's own metadata supplies the length.
@@ -388,6 +438,7 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
   return (
     <HtmlFrameCard
       name={att.name}
+      action={<CopyFile att={att} />}
       pin={fileTarget(att)}
       frameSrc={url}
       // top-level safe, as in the overlay: the relay serves the page with `sandbox allow-scripts`, an opaque origin
@@ -466,6 +517,7 @@ export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url
       </a>
       {/* a card with its own preview (the PDF's) already has the button */}
       {!preview && <PinButton target={fileTarget(att)} />}
+      <CopyFile att={att} />
       <DeliveryNoteView note={d.note} att={att} />
     </>
   )

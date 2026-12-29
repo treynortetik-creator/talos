@@ -204,7 +204,9 @@ export function DriveScreen(_props: DriveScreenProps) {
               aria-label={`Driving · ${threadName}. Tap to switch thread`}
               className={`${PILL} self-start`}
             >
-              <span aria-hidden="true">● Driving · {threadName} ▾</span>
+              <span aria-hidden="true">
+                ● Driving · <span data-mask>{threadName}</span> ▾
+              </span>
             </button>
             <p data-testid="drive-status" role="status" className="m-0 text-center">
               {statusText}

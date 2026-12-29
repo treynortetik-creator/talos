@@ -23,6 +23,7 @@ import {
   type JobFilter,
   type JobStatus,
   jobRunnerText,
+  MAIN_GROUP,
   nextJob,
   ONEOFF_GROUP,
   type OrgGroup,
@@ -151,6 +152,7 @@ function Row({
           </span>
           <span
             data-testid="row-runner"
+            data-mask={who.own}
             data-runner={who.own ? runner : 'main'}
             className={differs ? 'block truncate text-xs text-text-2' : 'sr-only'}
           >
@@ -339,6 +341,7 @@ export function GroupSection({
             id={`sg-${tk}`}
             className={upkeep ? 'text-sm text-text-2' : cn(CAPS, 'text-text-2')}
             data-testid="group-name"
+            data-mask={g.runner !== null && g.key !== MAIN_GROUP}
           >
             {upkeep ? `${g.name} (${g.count})` : g.name}
           </span>

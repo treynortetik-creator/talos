@@ -33,6 +33,7 @@ import { HttpError } from '../../lib/http.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
 import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { claimNativeApprove } from '../../lib/nativePush.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert, IconClip } from '../../ui/icons.tsx'
@@ -279,6 +280,7 @@ function CardView({
   const reasonLine = expiredReasonLine(card, host)
   // Keep the sender's own words until the Mac confirms or the relay puts the card back.
   const [pressed, setPressed] = useState<'primary' | 'kill' | 'revise' | null>(null)
+  const hidden = usePrivateDetailsHidden()
   const decided = pressed !== null
   const live = card.state === 'pending' && !altered && !expired
   const sending = decided && (live || awaitingConfirmation(card))
@@ -583,11 +585,13 @@ function CardView({
   }
 
   const label = kindLabel(card)
+  const showThread = !ownThread || (hidden && live)
   const header = (
     <div className="flex items-center gap-2 text-sm text-text-2">
       <KindIcon card={card} />
       <span className="text-xs font-semibold uppercase tracking-[var(--tracking-caps)]">
-        {ownThread ? label : `${label} · ${threadName}`}
+        {label}
+        {showThread && <span data-mask={live ? undefined : true}> · {threadName}</span>}
       </span>
       <span className="ml-auto flex items-center gap-1">
         {live && !decided ? (

@@ -19,7 +19,15 @@ import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
 import { ErrorLine, NoteLine, PastedFileBar, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
-import { type Chip, EMPTY_ASIDES, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import {
+  type Chip,
+  EMPTY_ASIDES,
+  EMPTY_CHIPS,
+  EMPTY_PICKS,
+  EMPTY_QUOTES,
+  takesSlot,
+  useComposerStore,
+} from './composerStore.ts'
 import { FolderCard } from './FolderCard.tsx'
 import { PastedKeyLine } from './PastedKeyLine.tsx'
 import { ThreadMentionPicker, useThreadMentionPicker } from './ThreadMentionPicker.tsx'
@@ -55,6 +63,7 @@ export function Composer({
   const [text, setText] = useState('')
   // Chips live in the store, per thread: switching threads and coming back keeps them, and an upload goes on meanwhile.
   const chips = useComposerStore((s) => ownValue(s.chips, threadId)) ?? EMPTY_CHIPS
+  const files = chips.filter(takesSlot)
   const pastedFile = chips.findLast((c) => c.paste)
   const storeSetChips = useComposerStore((s) => s.setChips)
   const setChips = useCallback(
@@ -167,7 +176,8 @@ export function Composer({
     return true
   }
   useEffect(() => setHeldKey((h) => (h?.threadId === threadId ? h : null)), [threadId])
-  const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError, holdKey })
+  const att = useComposerAttachments({ client, storage, threadId, text, quotes, taRef, setText, setError, holdKey })
+  const restorablePaste = pastedFile && att.canRestore(pastedFile) ? pastedFile : undefined
 
   // A line sent to this thread's composer from outside (see handleCaptureDrop): shown once above the box.
   const notice = useComposerStore((s) => ownValue(s.notices, threadId))
@@ -270,8 +280,16 @@ export function Composer({
         {note && <NoteLine note={note} />}
         {picking && <PickingBar what={picking} onStop={att.stopWaiting} />}
         {error && <ErrorLine error={error} />}
+        {uploading && files.length > 1 && (
+          <p role="status" className="m-0 mb-2 text-sm text-text-2">
+            Uploading file {files.filter((c) => c.state !== 'uploading').length + 1} of {files.length}
+          </p>
+        )}
         {pastedFile && (
-          <PastedFileBar failed={pastedFile.state === 'error'} onUndo={() => att.removeFileChip(pastedFile)} />
+          <PastedFileBar
+            failed={pastedFile.state === 'error'}
+            onUndo={restorablePaste ? () => att.removeFileChip(restorablePaste) : undefined}
+          />
         )}
         {tooLong && (
           <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />
@@ -285,7 +303,7 @@ export function Composer({
             client={client}
             threadId={threadId}
             keepAndClear={att.keepAndClear}
-            removeFileChip={att.removeFileChip}
+            removeFileChip={(chip) => att.removeFileChip(chip, true)}
           />
         )}
 

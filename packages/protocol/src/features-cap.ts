@@ -8,10 +8,16 @@
 import { NATIVE_ACT_DEVICE_FEATURE } from './act-device.ts'
 import { ATTEST_FEATURE } from './bridge-attest.ts'
 import { ACCOUNT_SWITCH_FEATURE, ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
-import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
+import { BROWSER_CLICK_MODS_FEATURE, BROWSER_POINT_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
 import { CARD_CODE_FEATURE } from './frames-cards.ts'
 import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
-import { FEATURES_MAX, FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from './models.ts'
+import {
+  FEATURES_MAX,
+  FEATURES_MAX_V1,
+  MESSAGE_FILES_FEATURE,
+  READY_WIDE_FEATURE,
+  WIDE_FEATURES_FEATURE,
+} from './models.ts'
 import { CARD_OPENS_FEATURE } from './permission-opens.ts'
 import { PLUGIN_ADD_TARGET_FEATURE } from './plugin-add.ts'
 import { PROBLEMS_FEATURE } from './problems.ts'
@@ -48,10 +54,15 @@ export const IMPLIED_2_BRIDGE_FEATURES: readonly string[] = [
 ]
 
 /**
- * What makes room, in this order, when a relay without FEATURES_IMPLIED_2_FEATURE would get too long a list: the one nothing reads yet
+ * What makes room, in this order, when a relay without FEATURES_IMPLIED_2_FEATURE would get too long a list: larger messages, the one nothing reads yet
  * (a plugin for one thread only), the themes such a relay's own app does not know, and then its offer of iris and harbor.
  */
-const SPARE_BRIDGE_FEATURES: readonly string[] = [PLUGIN_ADD_TARGET_FEATURE, THEMES_V3_FEATURE, THEMES_V2_FEATURE]
+const SPARE_BRIDGE_FEATURES: readonly string[] = [
+  MESSAGE_FILES_FEATURE,
+  PLUGIN_ADD_TARGET_FEATURE,
+  THEMES_V3_FEATURE,
+  THEMES_V2_FEATURE,
+]
 
 /**
  * `all` is everything this bridge implements, most important first (what an older relay or app sees is the first 20).
@@ -59,7 +70,8 @@ const SPARE_BRIDGE_FEATURES: readonly string[] = [PLUGIN_ADD_TARGET_FEATURE, THE
  * takes. READY_WIDE_FEATURE is never cut from a wide list: without it the relay keeps back all it has past the V1 twenty.
  */
 export function helloFeatures(all: readonly string[], relay: readonly string[] | null): string[] {
-  let list = [...all]
+  // Only a relay that routes point requests needs a slot for them in the hello.
+  let list = all.filter((f) => f !== BROWSER_POINT_FEATURE || relay?.includes(f))
   if (relay?.includes(FEATURES_IMPLIED_FEATURE))
     list = [FEATURES_IMPLIED_FEATURE, ...list.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
   if (relay?.includes(FEATURES_IMPLIED_2_FEATURE))
@@ -116,7 +128,7 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
     gate: SESSION_THREAD_COMMANDS_FEATURE,
     features: [SESSION_THREAD_COMMANDS_FEATURE, SESSION_SUPPORTED_MODELS_FEATURE, CARD_OPENS_FEATURE, WIDGETS_FEATURE],
   },
-  { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
+  { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE, BROWSER_POINT_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },
   { gate: CARD_CODE_FEATURE, features: [CARD_CODE_FEATURE] },
   // the paged trace read (`before_seq`, `live`): this relay's strict request schema takes them

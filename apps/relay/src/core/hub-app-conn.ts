@@ -8,6 +8,7 @@ import {
   type FrameOf,
   MAX_FRAME_BYTES,
   MAX_FRAME_BYTES_UNAUTH,
+  MESSAGE_FILES_FEATURE,
   newUlid,
   parseFrameText,
   QUIET_LINES_FEATURE,
@@ -103,6 +104,7 @@ export const appConnFrames = {
       threadCommands: false,
       replyPartial: false,
       secretCard: false,
+      messageFiles: false,
       catchupSnapshot: false,
     }
     this.apps.set(a.id, a)
@@ -245,6 +247,7 @@ export const appConnFrames = {
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
     a.replyPartial = frame.client.features?.includes(REPLY_PARTIAL_FEATURE) === true
     a.secretCard = frame.client.features?.includes(SECRET_CARD_FEATURE) === true
+    a.messageFiles = frame.client.features?.includes(MESSAGE_FILES_FEATURE) === true
     a.catchupSnapshot = frame.client.features?.includes(CATCHUP_SNAPSHOT_FEATURE) === true
     this.sendApp(a, this.ready(!a.limited, appReader(a), a.pingMs))
     // the lists the Mac already sent, for an app that listed the feature (never to one that did not, nor to an unpaired socket)

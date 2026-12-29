@@ -1,8 +1,49 @@
+import AppKit
 import Foundation
 import TalosDesktopCore
 import WebKit
 
 extension WebController {
+  /// The old server lists only active links. Keep the links themselves in the page.
+  private func hasSharedPages() async -> Bool {
+    guard signedIn, let view = webView, let relay, let url = view.url, relay.contains(url) else { return false }
+    let js = """
+      if (location.origin !== origin) return false
+      const reply = await fetch('/api/page-links', { mode: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(2500) })
+      if (!reply.ok) return false
+      const pages = await reply.json()
+      return Array.isArray(pages) && pages.some(page => typeof page?.url === 'string')
+      """
+    let shared: Bool? = await withinLimit {
+      let answer = try? await view.callAsyncJavaScript(js, arguments: ["origin": relay.originText], contentWorld: .defaultClient)
+      return answer as? Bool
+    }
+    return shared == true && view === webView && self.relay == relay && signedIn
+  }
+
+  func confirmServerMove(to target: RelayOrigin?, checkDrafts: Bool = false) async -> Bool {
+    guard let source = relay, source != target else { return true }
+    var notes: [String] = []
+    if checkDrafts {
+      let snapshot = await readDrafts("")
+      if let note = snapshot == nil ? JoinServerModel.mayLose : snapshot?.note { notes.append(note) }
+    }
+    let shared = await hasSharedPages()
+    guard relay == source else { return false }
+    if shared { notes.append("Pages you shared stay public on the old server. Turn them off there first.") }
+    guard !notes.isEmpty else { return true }
+    let buttons = [JoinCopy.switchButton, "Cancel"] + (shared ? ["Shared pages"] : [])
+    let alert = RemoveTalos.alert("Switch servers?", notes.joined(separator: "\n\n"), buttons)
+    let answer: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
+      onMainLoop { continuation.resume(returning: alert.runModal()) }
+    }
+    guard relay == source else { return false }
+    if answer == .alertThirdButtonReturn {
+      sendWhenReady(.navigate(path: "/settings/privacy-sharing?section=share#shared-pages"))
+    }
+    return answer == .alertFirstButtonReturn
+  }
+
   /// One limit for the whole operation, including storage. A late answer cannot start another step.
   private func withinLimit<T: Sendable>(seconds: Int = 3, _ work: @escaping @MainActor () async -> T?) async -> T? {
     await withCheckedContinuation { continuation in

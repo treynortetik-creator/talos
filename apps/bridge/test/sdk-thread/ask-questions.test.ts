@@ -22,14 +22,8 @@ test('keeps option labels and free text through the question cards', () => {
       { question: 'Any other concern?', options: [{ label: 'None' }, { label: 'Later' }] },
     ],
   })
-  const ask = SdkPermissionAsk.parse({
-    requestId: 'request-1',
-    thread: 'general',
-    kind: 'user_input',
-    tool: 'AskUserQuestion',
-    questions,
-    input: {},
-  })
+  const request = { requestId: 'request-1', thread: 'general', kind: 'user_input', tool: 'AskUserQuestion' }
+  const ask = SdkPermissionAsk.parse({ ...request, questions, input: {} })
   const cards = questionCardFromAsk(ask)
   expect(cards[0]).toEqual({ question: 'Which approach?', options: ['Simple', 'Safe'] })
   expect(cards.slice(1, 4).map((card) => card.options)).toEqual(Array.from({ length: 3 }, () => ['Include', 'Skip']))

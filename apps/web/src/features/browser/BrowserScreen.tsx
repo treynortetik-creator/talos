@@ -6,7 +6,7 @@
 //
 // The screen shows the latest frame (nothing is stored: features/browser/session.ts), a tab strip, back, forward, reload and an
 // address bar. The owner's pointer and keys go through session.act into input.ts (at most once, a Not sent line when one does not).
-import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
+import { BROWSER_CLICK_MODS_FEATURE, BROWSER_POINT_FEATURE, BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/button.tsx'
@@ -18,6 +18,7 @@ import { canvasSink } from './canvasSink.ts'
 import type { BrowserInputState } from './input.ts'
 import { PhoneTyping } from './PhoneTyping.tsx'
 import { BrowserSession, type BrowserViewState } from './session.ts'
+import { usePoint } from './usePoint.ts'
 import { BROWSER_WORDS, notSentWords } from './words.ts'
 
 /** A touch device (a phone or tablet): it types with its own keyboard through a hidden input. */
@@ -138,9 +139,17 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   }, [session])
 
   const act = useCallback((ev: Parameters<BrowserSession['act']>[0]) => void session.act(ev), [session])
+  const canPoint = useTalos(
+    (s) =>
+      s.presence.features?.includes(BROWSER_POINT_FEATURE) === true && s.relayFeatures.includes(BROWSER_POINT_FEATURE),
+  )
+  const url = view.phase === 'watching' ? view.url : ''
+  const title = view.phase === 'watching' ? view.title : ''
   const lost = notSentWords(input.notSent)
   const w = view.phase === 'watching' ? view.w : 0
   const h = view.phase === 'watching' ? view.h : 0
+  const enabled = canPoint && w > 0 && /^https?:\/\//.test(session.picture.url)
+  const picker = usePoint(session, canvasRef, enabled)
 
   return (
     <div
@@ -152,11 +161,24 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     >
       {live ? (
         <BrowserBar
-          title={view.phase === 'watching' ? view.title : ''}
-          status={view.phase === 'opening' ? BROWSER_WORDS.opening : view.phase === 'watching' ? view.title : ''}
-          url={view.phase === 'watching' ? view.url : ''}
+          title={picker.frozen?.title ?? title}
+          status={view.phase === 'opening' ? BROWSER_WORDS.opening : (picker.frozen?.title ?? title)}
+          url={picker.frozen?.url ?? url}
+          pointing={picker.active}
+          onPoint={
+            enabled
+              ? () => {
+                  setKeyboard(false)
+                  session.releaseKeys()
+                  picker.toggle()
+                }
+              : undefined
+          }
           tabs={view.phase === 'watching' ? view.tabs : []}
-          act={act}
+          act={(ev) => {
+            picker.stop()
+            act(ev)
+          }}
           embedded={embedded}
           onClose={() => session.close()}
         />
@@ -179,13 +201,19 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
           onInstall={() => open(true)}
         />
       )}
+      {picker.active && (
+        <p role="status" className="bg-surface px-3 py-1.5 text-sm text-text">
+          {picker.hint || (touch ? BROWSER_WORDS.tapPart : BROWSER_WORDS.clickPart)}
+        </p>
+      )}
       <BrowserStage
         canvasRef={canvasRef}
-        w={w}
-        h={h}
+        w={picker.frozen?.w ?? w}
+        h={picker.frozen?.h ?? h}
         shown={live}
         touch={touch}
         clickMods={clickMods}
+        picker={picker.active ? picker : undefined}
         act={act}
         onBlur={() => session.releaseKeys()}
       />
@@ -198,7 +226,9 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
           {lost}
         </p>
       )}
-      {touch && live && <PhoneTyping inputRef={phoneInput} keyboard={kb} onKeyboard={setKeyboard} act={act} />}
+      {touch && live && !picker.active && (
+        <PhoneTyping inputRef={phoneInput} keyboard={kb} onKeyboard={setKeyboard} act={act} />
+      )}
     </div>
   )
 }

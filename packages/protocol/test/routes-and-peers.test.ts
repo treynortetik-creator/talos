@@ -6,6 +6,7 @@ import {
   AGENT_CONFIG_REFUSED,
   AGENT_SETTING_PATHS,
   BROWSER_CLICK_MODS_FEATURE,
+  BROWSER_POINT_FEATURE,
   BROWSER_VIEW_FEATURE,
   BugInboxDelivery,
   BugReportBody,
@@ -107,18 +108,11 @@ describe('http', () => {
         if (bearer[r.path]) expect(r.auth, r.path).toBe(bearer[r.path])
         else expect(r.auth, r.path).toMatch(/^session/)
       }
-      expect(ROUTE_LIST.filter((r) => r.auth === 'share-token').map((r) => `${r.method} ${r.path}`)).toEqual([
-        'POST /api/share',
-      ])
-      expect(ROUTE_LIST.filter((r) => r.auth === 'native-act').map((r) => `${r.method} ${r.path}`)).toEqual([
-        'POST /api/native/act',
-      ])
-      expect(ROUTE_LIST.filter((r) => r.auth === 'join-code').map((r) => `${r.method} ${r.path}`)).toEqual([
-        'POST /bridge/join',
-      ])
-      expect(ROUTE_LIST.filter((r) => r.auth === 'bug-inbox').map((r) => `${r.method} ${r.path}`)).toEqual([
-        'POST /api/bug-inbox',
-      ])
+      const paths = (auth: string) => ROUTE_LIST.filter((r) => r.auth === auth).map((r) => `${r.method} ${r.path}`)
+      expect(paths('share-token')).toEqual(['POST /api/share'])
+      expect(paths('native-act')).toEqual(['POST /api/native/act'])
+      expect(paths('join-code')).toEqual(['POST /bridge/join'])
+      expect(paths('bug-inbox')).toEqual(['POST /api/bug-inbox'])
     })
     it('enrollSession takes only { code_auth } and is a code_auth route (WP-N0)', () => {
       expect(routes.enrollSession).toMatchObject({
@@ -153,42 +147,34 @@ describe('http', () => {
 })
 
 describe('frame table', () => {
-  // The frame table (frame-table.ts) is the one place that says what each frame type may do. These tests hold it to the
-  // schemas and to itself: a frame with no row, a signature the table does not know about, or a rule that contradicts another
-  // rule is a failure here, before any relay or bridge reads it.
+  // Check frame directions and signatures against the schemas.
   const rows = Object.entries(FRAME_TABLE) as Array<[FrameType, FrameRow]>
 
-  describe('frame table', () => {
-    it('marks as signed exactly the frames whose schema carries a signature key', () => {
-      expect([...SIGNED_FRAME_TYPES].sort()).toEqual([...signedTypesInSchemas()].sort())
-    })
+  it('marks as signed exactly the frames whose schema carries a signature key', () => {
+    expect([...SIGNED_FRAME_TYPES].sort()).toEqual([...signedTypesInSchemas()].sort())
+  })
 
-    it('an owner frame comes from an app and reaches the Mac', () => {
-      for (const t of OWNER_FRAME_TYPES) {
-        expect(DIRECTION_TYPES.app_to_relay, t).toContain(t)
-        expect(DIRECTION_TYPES.relay_to_bridge, t).toContain(t)
-      }
-    })
+  it('an owner frame comes from an app and reaches the Mac', () => {
+    for (const t of OWNER_FRAME_TYPES) {
+      expect(DIRECTION_TYPES.app_to_relay, t).toContain(t)
+      expect(DIRECTION_TYPES.relay_to_bridge, t).toContain(t)
+    }
+  })
 
-    it('what is consumable is also stored, and goes to the Mac', () => {
-      for (const [t, r] of rows) {
-        if (r.consume === 'none') continue
-        expect(r.durable, t).toBe(true)
-        expect(r.dirs, t).toContain('relay_to_bridge')
-      }
-    })
+  it('what is consumable is also stored, and goes to the Mac', () => {
+    for (const [t, r] of rows) {
+      if (r.consume === 'none') continue
+      expect(r.durable, t).toBe(true)
+      expect(r.dirs, t).toContain('relay_to_bridge')
+    }
+  })
 
-    it('a frame that is not live is left out of every set the relay and the Mac read', () => {
-      expect([...FRAME_SETS.notLive]).toEqual(['session.spawn'])
-      for (const set of [
-        FRAME_SETS.consumable,
-        FRAME_SETS.bridgeDurable,
-        FRAME_SETS.ownerStored,
-        FRAME_SETS.deviceChecked,
-      ])
-        expect(set.has('session.spawn')).toBe(false)
-      expect(DURABLE_FRAME_TYPES).not.toContain('session.spawn')
-    })
+  it('a frame that is not live is left out of every set the relay and the Mac read', () => {
+    expect([...FRAME_SETS.notLive]).toEqual(['session.spawn'])
+    const { consumable, bridgeDurable, ownerStored, deviceChecked } = FRAME_SETS
+    for (const set of [consumable, bridgeDurable, ownerStored, deviceChecked])
+      expect(set.has('session.spawn')).toBe(false)
+    expect(DURABLE_FRAME_TYPES).not.toContain('session.spawn')
   })
 })
 
@@ -263,7 +249,7 @@ describe('features cap', () => {
     })
   })
 
-  const BROWSER_EXTRAS_FOR_APP = [BROWSER_VIEW_FEATURE, BROWSER_CLICK_MODS_FEATURE, THREAD_TRACE_PAGE_FEATURE]
+  const extras = [BROWSER_VIEW_FEATURE, BROWSER_POINT_FEATURE, BROWSER_CLICK_MODS_FEATURE, THREAD_TRACE_PAGE_FEATURE]
   const V1_TWENTY = (
     'schedules/1 schedules/2 heartbeat/1 config-propose/1 custom-themes/1 needs-you/1 quiet-lines/1 bridge-standby/1 features-64/1 ' +
     'features-implied/1 health/1 problems/1 share/1 term-view/1 term-type/1 term-shell/1 agents/1 thread-sessions/1 usage-as-of/1 undo/1'
@@ -278,13 +264,10 @@ describe('features cap', () => {
     })
     it('an app that lists features-64/1 gets the same; one that does not gets the V1 ones only', () => {
       const relay = ['new/1', ...V1_TWENTY]
-      expect(readyFeaturesFor(relay, [WIDE_FEATURES_FEATURE], true)).toEqual([
-        ...V1_TWENTY,
-        'new/1',
-        ...BROWSER_EXTRAS_FOR_APP,
-      ])
-      expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
-      expect(readyFeaturesFor(relay, [], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
+      const wide = [...V1_TWENTY, 'new/1', ...extras]
+      expect(readyFeaturesFor(relay, [WIDE_FEATURES_FEATURE], true)).toEqual(wide)
+      expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE], true)).toEqual(V1_TWENTY.concat(extras))
+      expect(readyFeaturesFor(relay, [], true)).toEqual(V1_TWENTY.concat(extras))
     })
   })
 })

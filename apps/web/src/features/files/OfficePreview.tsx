@@ -50,7 +50,7 @@ const button =
 
 type Failure = { message: string; retry: boolean }
 
-export function OfficePreview({ url, name, size }: { url: string; name: string; size: number }) {
+export function OfficePreview({ url, name, size }: { url: string | File; name: string; size: number }) {
   const [agreed, setAgreed] = useState(size <= AUTO_REHYDRATE_MAX_BYTES)
   const [attempt, setAttempt] = useState(0)
   const [doc, setDoc] = useState<OfficeDocument>()
@@ -69,16 +69,21 @@ export function OfficePreview({ url, name, size }: { url: string; name: string; 
       let bytes: Uint8Array<ArrayBuffer>
       try {
         ;[read, zip] = await Promise.all([import('./office/readOffice.ts'), import('./office/zip.ts')])
-        const res = await fetch(url, { credentials: 'same-origin', signal: ac.signal })
+        if (left) return
+        const res =
+          typeof url === 'string'
+            ? await fetch(url, { credentials: 'same-origin', signal: ac.signal })
+            : new Response(url)
         if (!res.ok || !res.body) throw new Error('not loaded')
         bytes = (await zip.readAll(res.body, FILES_OFFICE_MAX)).bytes
       } catch {
-        if (!left) setFailure({ message: T.fetchFailed, retry: true })
+        if (!left) setFailure({ message: typeof url === 'string' ? T.fetchFailed : T.unread, retry: true })
         return
       } finally {
         clearTimeout(timer)
       }
       try {
+        if (left) return
         const opened = await read.openOffice(bytes)
         if (!left) setDoc(opened)
       } catch (e) {

@@ -99,7 +99,9 @@ function ThreadFolderList() {
                 data-testid={`thread-folder-${x.id}`}
               >
                 <ThreadIcon id={x.id} icon={x.icon} color={x.color} size={20} />
-                <span className="min-w-0 flex-1 truncate">{THREAD_FILES_TEXT.folder(x.name)}</span>
+                <span data-mask className="min-w-0 flex-1 truncate">
+                  {THREAD_FILES_TEXT.folder(x.name)}
+                </span>
               </Link>
             </li>
           ))}
@@ -174,7 +176,7 @@ function ThreadFolder({
   return (
     <div className="flex min-h-[24rem] flex-1 flex-col gap-2 p-2" data-testid="thread-folder">
       {/* the folder's name is its heading, and takes focus when it opens: the row that was pressed is gone */}
-      <h2 ref={heading} tabIndex={-1} className="m-0 px-2 text-base font-medium outline-none">
+      <h2 data-mask ref={heading} tabIndex={-1} className="m-0 px-2 text-base font-medium outline-none">
         {THREAD_FILES_TEXT.folder(name)}
       </h2>
       <p className="m-0 px-2 text-sm text-text-2">

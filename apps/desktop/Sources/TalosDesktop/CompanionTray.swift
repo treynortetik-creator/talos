@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import TalosDesktopCore
 
 /// The status list under his hover controls, and the reply card a click on a "New reply" bubble opens (DESKTOP-COMPANION-SPEC
@@ -9,13 +10,13 @@ import TalosDesktopCore
 final class CompanionTrayRowView: NSView {
   let row: CompanionTray.Row
   var onClick: ((CompanionTray.Row) -> Void)?
+  private var privacy: AnyCancellable?
   private let title = NSTextField(labelWithString: "")
   private let word = NSTextField(labelWithString: "")
 
   init(row: CompanionTray.Row, width: CGFloat, dimmed: Bool) {
     self.row = row
     super.init(frame: NSRect(x: 0, y: 0, width: width, height: CompanionTrayView.rowHeight))
-    title.stringValue = row.title
     title.font = .systemFont(ofSize: 12, weight: .medium)
     title.textColor = CompanionColors.cream
     title.lineBreakMode = .byTruncatingTail
@@ -30,7 +31,10 @@ final class CompanionTrayRowView: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel("\(row.title), \(row.word.lowercased())")
-    toolTip = "\(row.title), \(row.word.lowercased())"
+    privacy = WebController.shared.$hidePrivateDetails.sink { [weak self] hidden in
+      self?.title.stringValue = hidden ? "Thread" : row.title
+      self?.toolTip = hidden ? nil : "\(row.title), \(row.word.lowercased())"
+    }
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -211,6 +215,7 @@ final class CompanionReplyCardView: NSView {
   var onOpenTalos: (() -> Void)?
   private let body = NSTextField(wrappingLabelWithString: "")
   private let open: CompanionLinkView
+  private var privacy: AnyCancellable?
   private(set) var shownText: String?
   private(set) var bodyIsCapped = false
 
@@ -238,7 +243,9 @@ final class CompanionReplyCardView: NSView {
   @discardableResult
   func show(_ text: String, isReply: Bool) -> CGFloat {
     shownText = isReply ? text : nil
-    body.stringValue = text
+    privacy = WebController.shared.$hidePrivateDetails.sink { [weak self] hidden in
+      self?.body.stringValue = hidden && isReply ? "New reply" : text
+    }
     let w = CompanionPlacement.replyCardWidth
     let textW = w - 24
     // Measured by the field's own cell at the width it will wrap at: `boundingRect` at the full width undercounts a line now
@@ -254,6 +261,7 @@ final class CompanionReplyCardView: NSView {
   }
 
   func clear() {
+    privacy = nil
     shownText = nil
     body.stringValue = ""
     body.setAccessibilityLabel(nil)  // the reply text must not outlive the card in the accessibility tree either

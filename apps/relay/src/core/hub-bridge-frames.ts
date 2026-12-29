@@ -9,6 +9,7 @@ import {
   goneThreadNotes,
   isShellOpenedText,
   isSpokenFollowUp,
+  legacyMessage,
   linkWords,
   MAX_FRAME_BYTES,
   type MessageT,
@@ -223,7 +224,8 @@ export const bridgeFrames = {
         const rows = Array.isArray(raw.messages) ? (raw.messages as Array<Record<string, unknown>>) : []
         const messages = rows.map((m) => {
           const receipt = typeof m.id === 'string' ? this.d.store.getMeta(m.id).receipt : undefined
-          return receipt ? { ...m, receipt } : m
+          const row = a?.messageFiles ? m : legacyMessage(m)
+          return receipt ? { ...row, receipt } : row
         })
         const page: Record<string, unknown> = { ...raw, messages }
         // The receipts can push a page the Mac cut to the cap over it, and the relay refuses an oversize frame: rows go from the

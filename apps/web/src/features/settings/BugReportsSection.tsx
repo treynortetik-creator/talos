@@ -133,10 +133,15 @@ export function BugReportsSection({ readOnly }: SectionProps) {
         <span id={hint} className="block text-xs text-text-2">
           {BUG_SETTINGS_TEXT.webhookHint}
         </span>
-        <p className="m-0 text-sm" data-testid="bug-webhook-state">
+        <p
+          className="m-0 text-sm"
+          data-mask={!!host || (typeof dest === 'object' && dest.to === 'webhook')}
+          data-testid="bug-webhook-state"
+        >
           {stateText(dest, host)}
         </p>
         <input
+          data-mask
           id="bug-webhook"
           type="url"
           inputMode="url"

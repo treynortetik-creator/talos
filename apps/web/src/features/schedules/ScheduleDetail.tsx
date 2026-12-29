@@ -401,7 +401,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             ) : null}
             {permissionWords(s)}
           </p>
-          <p className="m-0 text-sm text-text-2">
+          <p data-mask={thread ? true : undefined} className="m-0 text-sm text-text-2">
             {[s.model ? `Model: ${modelLabel(s.model)}` : null, `Posts to ${thread ?? 'the default thread'}`]
               .filter(Boolean)
               .join(' · ')}

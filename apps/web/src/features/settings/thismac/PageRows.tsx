@@ -1,5 +1,6 @@
 // General and Agent: drawn by the page from the shared list, with the values the Mac app sent. Before its first answer every
 // row shows without a value; after it, a row the app did not send is not shown.
+
 import {
   MAC_CHARACTER_SIZES,
   MAC_QUIT_SHORTCUTS,
@@ -10,6 +11,7 @@ import {
 import { useEffect } from 'react'
 import { useTalos } from '../../../lib/client.ts'
 import { Button, Switch } from '../../../ui/index.ts'
+import { ThreadOption } from '../../../ui/ThreadOption.tsx'
 import { onShellReady } from '../../native/shellReady.ts'
 import { macAnchor } from '../settingsIndex.ts'
 import { pressMark } from './pressMark.ts'
@@ -51,11 +53,11 @@ function ThreadPick({ row, value, disabled }: { row: PageRow; value: unknown; di
     >
       <option value="">{value === undefined ? '' : 'Default thread'}</option>
       {threads.map((t) => (
-        <option key={t.id} value={t.id}>
+        <ThreadOption key={t.id} value={t.id}>
           {t.name}
-        </option>
+        </ThreadOption>
       ))}
-      {other && <option value={picked}>{otherName}</option>}
+      {other && <ThreadOption value={picked}>{otherName}</ThreadOption>}
     </select>
   )
 }

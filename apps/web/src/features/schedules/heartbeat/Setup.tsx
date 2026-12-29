@@ -1,6 +1,7 @@
 // Heartbeat setup (docs/HEARTBEAT.md "In the app"): a form that builds a talos.heartbeat config and the job around it. Nothing is
 // saved by it. [Test run] opens the test sheet; [Turn on] is enabled only by a passing test of exactly this config, and then
 // goes through the ordinary schedule card (`schedule.patch` -> approval card), never a direct write.
+
 import { HEARTBEAT_FEATURE, heartbeatConfigHashOf, ScheduleChange } from '@talos-app/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -9,6 +10,7 @@ import { IconBack } from '../../../ui/icons.tsx'
 import { Button, Input } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
 import { ScrollRegion } from '../../../ui/ScrollRegion.tsx'
+import { ThreadOption } from '../../../ui/ThreadOption.tsx'
 import { NewThread } from '../../threads/ThreadSettings.tsx'
 import { slug } from '../logic.ts'
 import { ProposalSheet } from '../Proposal.tsx'
@@ -208,9 +210,9 @@ export function HeartbeatSetupScreen() {
               >
                 <option value="">Pick a thread</option>
                 {threads.map((t) => (
-                  <option key={t.id} value={t.id}>
+                  <ThreadOption key={t.id} value={t.id}>
                     {t.name}
-                  </option>
+                  </ThreadOption>
                 ))}
               </select>
             )}

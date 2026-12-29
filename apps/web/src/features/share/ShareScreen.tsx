@@ -3,6 +3,7 @@
 // "Shared content" box; the owner types a note ("What should {agent} do?") and picks a thread. [Send] signs a `message`
 // whose `text` is the note ONLY and whose `share_content` is the material, so the shared words can never pass as the
 // owner's instruction.
+
 import { newId, SHARE_FEATURE, type ShareContentT } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -13,6 +14,7 @@ import { getPlatform } from '../../lib/platform.ts'
 import { uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Textarea } from '../../ui/index.ts'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { uploadFailureNote } from '../composer/uploadError.ts'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
 import { buildShareFrame, materialFromParams, normalizeMaterial, type SharedMaterial } from './material.ts'
@@ -195,9 +197,9 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
                   className="min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text"
                 >
                   {threads.map((t) => (
-                    <option key={t.id} value={t.id}>
+                    <ThreadOption key={t.id} value={t.id}>
                       {t.name}
-                    </option>
+                    </ThreadOption>
                   ))}
                 </select>
               </label>

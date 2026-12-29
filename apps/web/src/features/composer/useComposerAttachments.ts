@@ -1,7 +1,7 @@
 // Attachments: the + menu and its file inputs, files dropped on the chat, pasted files, and the over-the-cap text sent as
 // a .txt file.
 
-import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
+import { messageFilesFit, ownValue } from '@talos-app/protocol'
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -18,7 +18,7 @@ import { coarsePointer, hasKeyboardPlugin, isIosWeb, nativePicker } from '../../
 import { originalPhotos } from '../../lib/originalPhotos.ts'
 import { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
-import { fileKey } from '../../lib/waitingFiles.ts'
+import { fileKey, messageFileLimit } from '../../lib/waitingFiles.ts'
 import {
   type Chip,
   EMPTY_CHIPS,
@@ -31,15 +31,19 @@ import {
   useComposerStore,
 } from './composerStore.ts'
 import { dropKept, keepWords } from './fileWords.ts'
+import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import {
   COULDNT_SAVE_WORDS,
   droppedFiles,
+  FILE_BUDGET,
   FOLDER_PASTE_WORDS,
   FOLDER_WORDS,
+  fileBudgetNote,
   isFilesLine,
   notAddedWords,
   onlyFileNames,
   pastedFolderNote,
+  tooBigNote,
 } from './uploadError.ts'
 import { useNativePick } from './useNativePick.ts'
 
@@ -49,18 +53,29 @@ function nextTextName(taken: string[]): string {
   for (let n = 2; ; n++) if (!taken.includes(`message-${n}.txt`)) return `message-${n}.txt`
 }
 
+const LONG_PASTE = 8_000
+const fileInfo = (file: File) => ({ size: file.size, mime: file.type, kind: 'file' })
+
+function restoredText(c: Chip, cur: string) {
+  const words = c.fromText ?? ''
+  const at = c.paste
+  if (at && cur === at.draft) return cur.slice(0, at.start) + words + cur.slice(at.start)
+  return cur ? [words, cur].join('\n\n') : words
+}
+
 export function useComposerAttachments(o: {
   client: TalosClient
   storage: AppStorage
   threadId: string
   text: string
+  quotes?: TerminalQuote[]
   taRef: RefObject<HTMLTextAreaElement | null>
   setText: Dispatch<SetStateAction<string>>
   setError: Dispatch<SetStateAction<string | null>>
   /** Takes a paste that holds a well-known key, which then does not go into the box (PastedKeyLine.tsx). */
   holdKey: (pasted: string) => boolean
 }) {
-  const { client, storage, threadId, text, taRef, setText, setError, holdKey } = o
+  const { client, storage, threadId, text, quotes = [], taRef, setText, setError, holdKey } = o
   // The + menu. Its three file inputs live OUTSIDE the popover (always mounted): the menu closes the moment a choice is
   // made, and an input unmounted with it would never deliver the picked files (iOS returns from the picker later).
   const [menuOpen, setMenuOpen] = useState(false)
@@ -75,8 +90,14 @@ export function useComposerAttachments(o: {
   const threadNow = useRef(threadId)
   threadNow.current = threadId
   const chipsNow = () => ownValue(useComposerStore.getState().chips, threadId) ?? EMPTY_CHIPS
-  // A failed chip takes a slot too: it can be retried and come back ready. A lost file can not, and takes none.
+  const limit = () => messageFileLimit(client.store.getState())
+  // A failed chip takes a slot too. A lost file cannot be retried and takes none.
   const slotsTaken = () => chipsNow().filter(takesSlot).length
+  const reserved = () =>
+    chipsNow()
+      .filter(takesSlot)
+      .flatMap((c) => c.ref ?? c.local?.ref ?? (c.file ? fileInfo(c.file) : []))
+  const fits = (file: File) => messageFilesFit([...reserved(), fileInfo(file)])
   // `photos`: picked with the camera or from the photo library, so made smaller first unless the owner turned that off.
   const attach = async (files: FileList | File[] | null, photos = false) => {
     if (!files) return
@@ -86,29 +107,51 @@ export function useComposerAttachments(o: {
     if (list.length > 0) setError((e) => (e === FOLDER_WORDS || e === FOLDER_PASTE_WORDS ? null : e))
     // Only what fits is uploaded; the rest is said, in numbers, before anything goes up. The count and the chips are made with
     // no await between them, so another attach can not take the same slots.
-    const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - slotsTaken())
-    const leftOut = Math.max(0, list.length - room)
-    // Told in this thread's box: a pick the phone was slow to answer can land while another thread is open.
-    if (leftOut > 0) useComposerStore.getState().setNotice(threadId, notAddedWords(leftOut))
-    await uploadChips(client, threadId, list.slice(0, room), shrink)
+    const max = limit()
+    const room = Math.max(0, max - slotsTaken())
+    const picked: File[] = []
+    const filesHere = reserved()
+    let overBudget: string | undefined
+    for (const file of list) {
+      if (picked.length >= room) break
+      if (file.size <= MAX_UPLOAD_BYTES) {
+        const info = fileInfo(file)
+        const reason = fileBudgetNote([...filesHere, info])
+        if (reason) {
+          overBudget ??= reason
+          continue
+        }
+        filesHere.push(info)
+      }
+      picked.push(file)
+    }
+    const leftOut = list.length - picked.length
+    if (leftOut > 0) {
+      const note = overBudget
+        ? `${overBudget} ${leftOut}${leftOut === 1 ? ' file was left out.' : ' files were left out.'}`
+        : notAddedWords(leftOut, max)
+      useComposerStore.getState().setNotice(threadId, note)
+    }
+    await uploadChips(client, threadId, picked, shrink)
   }
   // The line about a folder or how many files fit is about this thread's files: it does not go along to the next thread.
   // biome-ignore lint/correctness/useExhaustiveDependencies: threadId is the trigger; setError is a state setter
   useEffect(() => () => setError((e) => (e !== null && isFilesLine(e) ? null : e)), [threadId])
   const boxValue = () => taRef.current?.value ?? ''
-  // A paste over the cap: the text goes up as a .txt attachment, the box keeps it until that has arrived and its words are kept.
+  // Only an explicit request can turn the entire draft into a file.
   const sendAsFile = async () => {
     const body = taRef.current?.value ?? text
     // A text file left over from an earlier try (failed, or its words never left the box) is replaced, not added to: two
     // copies of the paste is never wanted. A file whose words HAVE left the box is the only copy of them and stays.
     for (const c of chipsNow().filter((x) => x.fromText !== undefined && !x.kept)) removeChip(threadId, c.key)
-    if (slotsTaken() >= MAX_MESSAGE_ATTACHMENTS) {
-      setError(notAddedWords(1)) // nothing uploads; the words stay in the box
+    if (slotsTaken() >= limit()) {
+      setError(notAddedWords(1, limit())) // nothing uploads; the words stay in the box
       return
     }
     const name = nextTextName(chipsNow().map((c) => c.name))
     const key = newChipKey(name)
     const file = new File([body], name, { type: 'text/plain' })
+    if (file.size <= MAX_UPLOAD_BYTES && !fits(file)) return setError(FILE_BUDGET)
     if (await uploadChip(client, threadId, file, undefined, body, key)) await keepAndClear(key, body)
   }
   /**
@@ -136,21 +179,19 @@ export function useComposerAttachments(o: {
     void saveDraft(storage, threadId, '')
   }
   /**
-   * Remove on a chip. A file whose words had left the box gives them back, from the chip's own copy, in front of what the
-   * box holds, only while this thread's box is the one open. The draft is saved with them before the entry is dropped; if
-   * the thread was left, or the save fails, the entry stays and the thread's next open puts the words back.
+   * Remove discards a pasted attachment. Undo and recovery put the words back before dropping the saved copy.
+   * Removing a file made from the whole draft still restores that draft.
    */
-  const removeFileChip = (c: Chip) => {
+  const removeFileChip = (c: Chip, discardPaste = false) => {
     removeChip(threadId, c.key)
     if (c.local) void storage.del('drafts', fileKey(threadId, c.key)).catch(() => {})
     setError((e) => (e !== null && isFilesLine(e) ? null : e)) // a line about how many files fit is stale once one goes
     if (!c.kept || c.fromText === undefined || threadNow.current !== threadId) return
-    const words = c.fromText
-    const restore = (cur: string) => {
-      const at = c.paste
-      if (at && cur === at.draft) return cur.slice(0, at.start) + words + cur.slice(at.end)
-      return cur.trim() ? `${words}\n\n${cur}` : words
+    if (discardPaste && c.paste) {
+      void dropKept(storage, threadId, [c.key]).catch(() => {})
+      return
     }
+    const restore = (cur: string) => restoredText(c, cur)
     const merged = restore(boxValue())
     setText(restore)
     void saveDraft(storage, threadId, merged)
@@ -170,7 +211,7 @@ export function useComposerAttachments(o: {
   // Reserve the slot immediately. Keep the paste separately from the draft so typing can continue during the upload.
   const attachPaste = async (file: File, words: string, paste: NonNullable<Chip['paste']>) => {
     const key = newChipKey(file.name)
-    const chip: Chip = { key, name: file.name, state: 'uploading', fromText: words, kept: true, paste }
+    const chip: Chip = { key, file, name: file.name, state: 'uploading', fromText: words, kept: true, paste }
     useComposerStore.getState().setChips(threadId, (cur) => [...cur, chip])
     try {
       await keepWords(storage, threadId, key, words)
@@ -183,7 +224,7 @@ export function useComposerAttachments(o: {
         useComposerStore
           .getState()
           .setChips(threadId, (cur) =>
-            cur.map((c) => (c.key === key ? { ...c, state: 'error', note: COULDNT_SAVE_WORDS } : c)),
+            cur.map((c) => (c.key === key ? { ...c, file: undefined, state: 'error', note: COULDNT_SAVE_WORDS } : c)),
           )
       }
       return
@@ -218,10 +259,13 @@ export function useComposerAttachments(o: {
     const { value: draft, selectionStart: start, selectionEnd: end } = ta
     const words = pasted.replace(/\r\n?/g, '\n')
     const next = draft.slice(0, start) + words + draft.slice(end)
-    if (next.trim().length > MAX_MESSAGE_CHARS && slotsTaken() < MAX_MESSAGE_ATTACHMENTS) {
+    if (words.length > LONG_PASTE || !composeWithQuotes(next, quotes).ok) {
       const file = new File([pasted], nextTextName(chipsNow().map((c) => c.name)), { type: 'text/plain' })
-      if (file.size <= MAX_UPLOAD_BYTES) {
-        void attachPaste(file, words, { draft, start, end })
+      if (slotsTaken() >= limit()) setError(notAddedWords(1, limit()))
+      else if (file.size > MAX_UPLOAD_BYTES) setError(tooBigNote())
+      else if (!fits(file)) setError(FILE_BUDGET)
+      else {
+        void attachPaste(file, words, { draft, start })
         return
       }
     }
@@ -284,6 +328,8 @@ export function useComposerAttachments(o: {
     sendAsFile,
     keepAndClear,
     removeFileChip,
+    canRestore: (chip: Chip) =>
+      (chip.fromText?.length ?? 0) <= MAX_MESSAGE_CHARS && composeWithQuotes(restoredText(chip, text), quotes).ok,
     onPaste,
     pasteHeld,
     onPick,

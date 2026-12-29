@@ -23,7 +23,7 @@ import { ProjectScreen } from './ProjectScreen.tsx'
 const line = 'border-b border-line/60'
 
 /** One row that opens what is under it. */
-function OpenRow({ label, value, children }: { label: string; value: string; children: ReactNode }) {
+function OpenRow({ label, value, children }: { label: string; value: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   return (
@@ -99,6 +99,7 @@ export function ProjectSettings({ thread }: { thread: ThreadT }) {
   const save = (change: Partial<NonNullable<ThreadT['session_opts']>>) => void saveSessionOpts(apply, thread.id, change)
   return (
     <ProjectScreen
+      privateTitle
       title={thread.name}
       testId="project-settings"
       onBack={() => nav(`/t/${encodeURIComponent(thread.id)}`)}
@@ -106,7 +107,9 @@ export function ProjectSettings({ thread }: { thread: ThreadT }) {
       <div className="-mt-2 flex items-center gap-3 pb-3">
         <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={44} />
         <div className="min-w-0">
-          <div className="truncate text-base font-semibold">{thread.name}</div>
+          <div data-mask className="truncate text-base font-semibold">
+            {thread.name}
+          </div>
           <div className="text-sm text-text-2">Project thread</div>
         </div>
       </div>
@@ -114,8 +117,12 @@ export function ProjectSettings({ thread }: { thread: ThreadT }) {
         <span>Who answers</span>
         <span className="text-text-2">{answers}</span>
       </div>
-      <OpenRow label="Folder" value={cwd ? folderName(cwd) : 'None yet'}>
-        {cwd && <p className="m-0 break-words text-sm">{tildePath(cwd, home ?? '')}</p>}
+      <OpenRow label="Folder" value={cwd ? <span data-mask>{folderName(cwd)}</span> : 'None yet'}>
+        {cwd && (
+          <p data-mask className="m-0 break-words text-sm">
+            {tildePath(cwd, home ?? '')}
+          </p>
+        )}
         <p className="m-0 pt-1 text-sm text-text-2">
           In another folder {answers} starts fresh. Your messages stay, and the files stay where they are.
         </p>

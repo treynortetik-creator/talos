@@ -1,11 +1,13 @@
 // The "Connect an app" wizard (spec 7.7): five screens, driven entirely by the catalog's SetupSpec.
 //   1 Pick   2 What should reach you?   3 Connect (spec steps)   4 Test   5 Connected
+
 import { setupScriptProblems } from '@talos-app/integrations/catalog'
 import { CLAUDE_ACCOUNT_CONNECTORS_URL, type RouteRes } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { Button, Input } from '../../ui/index.ts'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { copyText, useNow } from '../cards/util.ts'
 import type { IntegrationWizardProps } from '../contracts.ts'
 import { useWriteBlock } from '../settings/offline.ts'
@@ -393,9 +395,9 @@ function WizardBody({
             onChange={(e) => setThread(e.target.value)}
           >
             {targets.map((t) => (
-              <option key={t.id} value={t.id}>
+              <ThreadOption key={t.id} value={t.id}>
                 {t.id === 'inbox' ? 'Inbox' : t.name}
-              </option>
+              </ThreadOption>
             ))}
           </select>
           {bot ? <span className="text-text-2">{slackBot.threadNote}</span> : null}

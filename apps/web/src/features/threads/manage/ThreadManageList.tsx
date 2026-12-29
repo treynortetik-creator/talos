@@ -1,5 +1,6 @@
 // Edit mode for the thread list (sidebar and the phone Threads tab): drag or move to reorder, a gear per thread for its
 // Overview page (settings tab), and the archived threads with Restore. Reorders save as one owner-signed config.patch on drop.
+
 import { SUBTHREADS_FEATURE } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
@@ -13,6 +14,7 @@ import { withArchiveToggled } from '../archiveTree.ts'
 import { overviewPath } from '../overview/paths.ts'
 import { PROJECTS_WORD, ThreadKinds } from '../projectGroups.tsx'
 import { splitProjects } from '../splitProjects.ts'
+import { ThreadName } from '../ThreadName.tsx'
 import { ReorderList } from './ReorderList.tsx'
 import { underBlocked, underChoices } from './UnderPicker.tsx'
 import { reorderThreads, sortThreads, useThreadPatch } from './useThreadPatch.ts'
@@ -82,7 +84,7 @@ export function ThreadManageList({
             renderRow={({ t }) => (
               <>
                 <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={28} framed />
-                <span className={cn(nameClass, chrome ? 'text-on-chrome' : 'text-text')}>{t.name}</span>
+                <ThreadName thread={t} className={cn(nameClass, chrome ? 'text-on-chrome' : 'text-text')} />
               </>
             )}
             renderEnd={({ t }) => (
@@ -128,7 +130,7 @@ export function ThreadManageList({
             {archived.map((t) => (
               <li key={t.id} className="flex min-h-11 items-center gap-2 pl-2">
                 <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed className="opacity-70" />
-                <span className={cn(nameClass, chrome ? 'text-on-chrome-2' : 'text-text-2')}>{t.name}</span>
+                <ThreadName thread={t} className={cn(nameClass, chrome ? 'text-on-chrome-2' : 'text-text-2')} />
                 <button
                   type="button"
                   disabled={!macOnline || busy}

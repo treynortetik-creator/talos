@@ -43,7 +43,7 @@ export default defineConfig({
       injectRegister: false,
       manifest: false,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,mjs,css,html,png,svg,ico,woff2,webmanifest,pfb,ttf,bcmap}'],
         globIgnores: ['**/talos-icon-1024.png'],
         // Everything built is precached except the deny-list (vite.shell.ts); those files are cached when first used (sw.ts, runtimeAssets.ts).
         manifestTransforms: [precache.transform],

@@ -6,6 +6,7 @@ import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
+import { setPrivateDetailsHidden, usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { cn } from '../../ui/cn.ts'
 import {
   Dialog,
@@ -91,6 +92,7 @@ export function Palette({
   const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ownSession
   const sdkHost = useStore(ctl.store, (s) => (onThread !== null ? ctl.sdkHost(onThread) : isSdkMain(s.state)))
   const { settings } = useSettingsHere()
+  const privateHidden = usePrivateDetailsHidden()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
@@ -149,6 +151,7 @@ export function Palette({
             hasSession,
             hasSidebar,
             settings,
+            privateHidden,
             page: view.page,
             look,
           })
@@ -161,6 +164,7 @@ export function Palette({
       mac,
       phone,
       settings,
+      privateHidden,
       listed,
       cards,
       onThread,
@@ -228,6 +232,7 @@ export function Palette({
     // what was typed to find this thread puts it first the next time
     if (it.thread && query.trim()) recordOpen(it.thread.id, threads, query)
     close() // the box goes first, so a toggled panel or a sidebar fold does not happen under it
+    if (r.type === 'privacy') return setPrivateDetailsHidden(!privateHidden)
     runAction(r.act, {
       nav,
       threads,

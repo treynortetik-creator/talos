@@ -52,6 +52,35 @@ const titleOf = (url: string) => {
     return 'New tab'
   }
 }
+// A sample page with a real label to point at. The test DOM without canvas support keeps the plain JPEG.
+const plans = { x: 182, y: 220, w: 276, h: 60, words: 'Compare plans', role: 'button' }
+function plansPage() {
+  if (typeof document === 'undefined') return
+  const canvas = document.createElement('canvas')
+  canvas.width = 640
+  canvas.height = 384
+  const ctx = canvas.getContext('2d')
+  if (!ctx?.fillText) return
+  ctx.fillStyle = '#f7f5ee'
+  ctx.fillRect(0, 0, 640, 384)
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#184c45'
+  ctx.font = 'bold 38px Georgia'
+  ctx.fillText('Garden club', 320, 126)
+  ctx.font = '21px sans-serif'
+  ctx.fillText('Choose a membership for the season.', 320, 172)
+  ctx.fillRect(plans.x, plans.y, plans.w, plans.h)
+  ctx.fillStyle = 'white'
+  ctx.font = 'bold 23px sans-serif'
+  ctx.fillText(plans.words, 320, 258)
+  return canvas
+    .toDataURL('image/jpeg', 0.95)
+    .split(',')[1]
+    ?.replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '')
+}
+
 const hash = (s: string) => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7)
 
 export function createFakeBrowser(d: {
@@ -96,6 +125,7 @@ export function createFakeBrowser(d: {
     if (hold || !open) return
     const t = current()
     const url = urlOf(t)
+    const sample = url === 'https://example.com/plans' && plansPage()
     const base = 40 + (hash(url) % 120)
     const bars = (seq % 5) + 1
     const jpeg = makeJpeg(FAKE_FRAME.w, FAKE_FRAME.h, (bx, by) => (by < bars ? 230 : (base + bx * 3) % 200))
@@ -104,9 +134,9 @@ export function createFakeBrowser(d: {
       view_id: open,
       seq: ++seq,
       tab_id: t.id,
-      w: FAKE_FRAME.w,
-      h: FAKE_FRAME.h,
-      jpeg: b64urlEncode(jpeg),
+      w: sample ? 640 : FAKE_FRAME.w,
+      h: sample ? 384 : FAKE_FRAME.h,
+      jpeg: sample || b64urlEncode(jpeg),
       url,
       title: t.title,
     })
@@ -114,6 +144,18 @@ export function createFakeBrowser(d: {
   const apply = (ev: BrowserEv) => {
     const t = current()
     switch (ev.type) {
+      case 'point': {
+        const part =
+          urlOf(t) === 'https://example.com/plans' ? plans : { x: 0, y: 16, w: 160, h: 80, words: '', role: 'image' }
+        const inside =
+          ev.seq === seq && ev.x >= part.x && ev.x < part.x + part.w && ev.y >= part.y && ev.y < part.y + part.h
+        d.emit('browser.tabs', {
+          view_id: open,
+          tabs: [],
+          point: { request: ev.request, ...(inside ? { part: ev.take ? part : { ...part, words: '' } } : {}) },
+        })
+        return
+      }
       case 'nav':
         t.history = [...t.history.slice(0, t.at + 1), ev.url]
         t.at = t.history.length - 1

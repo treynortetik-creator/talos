@@ -21,7 +21,6 @@ export type BuiltFile = {
  */
 const HEAVY_MODULES = [
   /\/src\/features\/look\/engine\.ts$/,
-  /\/src\/features\/threads\/pdfDocument\.ts$/,
   /\/node_modules\/@xterm\/xterm\//,
   /\/node_modules\/temml\//,
 ]

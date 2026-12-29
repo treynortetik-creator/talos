@@ -1,5 +1,6 @@
 // "Ask about this note" on an open note: the owner picks a thread, and the note waits in that thread's message box as an
 // attachment. Nothing is sent from here. The Mac checks the note again before the agent may open it.
+
 import type { MessageRefT, ThreadT } from '@talos-app/protocol'
 import { type RefObject, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
@@ -16,6 +17,7 @@ import { QuoteSelection } from '../threads/QuoteSelection.tsx'
 import { threadUsedMs } from '../threads/quietThreads.ts'
 import { splitProjectGroups } from '../threads/splitProjects.ts'
 import { groupSubThreads, type ThreadGroup } from '../threads/subThreads.ts'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { hasRow } from '../threads/useThreads.ts'
 import { MEMORY_TEXT } from './memoryText.ts'
 import { rememberTitle } from './noteTitle.ts'
@@ -133,9 +135,11 @@ function Threads({ onPick }: { onPick: (id: string) => void }) {
                 onClick={() => onPick(t.id)}
               >
                 <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={32} />
-                <span className="min-w-0 truncate">{t.name}</span>
+                <ThreadName thread={t} className="min-w-0 truncate" />
                 {parent && (
-                  <span className="ml-auto max-w-[45%] shrink-0 truncate text-xs text-text-2">In {parent}</span>
+                  <span data-mask className="ml-auto max-w-[45%] shrink-0 truncate text-xs text-text-2">
+                    In {parent}
+                  </span>
                 )}
               </button>
             </li>

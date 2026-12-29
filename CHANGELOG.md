@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.82
+
+- **Point at something** in Talos's browser: click or tap a part of a page, and a cut-out of it goes into your message, so you can ask about it. What you typed into the page's fields stays out.
+- **Copy file** on your Mac puts the file itself on the clipboard: paste it into Slack, Mail or Finder. In a browser it works for pictures.
+
+## 0.1.81
+- Tap a file to see it before you send it. Tap the magnifying glass in a PDF to find words.
+- A clock marks photos waiting for a connection. Before you switch servers, Talos warns you that unsent photos stay behind and shared pages stay public.
+- After **Rewind chat**, your agent no longer answers the old message again. If macOS stops Talos the first time it opens, Talos reopens sooner.
+
+## 0.1.80
+
+- **Hide private details** (**Settings**, **Appearance**, or Cmd K): for when you share your screen. Names, previews, account details and notifications are covered on this device; the open conversation stays readable.
+- A paste of more than 8,000 characters becomes a text file by itself; what you typed stays, and one press puts the words back if they fit.
+- Send up to 30 files in one message, before it was 10. A server takes up to 300 files an hour now; the limit of 200 MB a day stays.
+
 ## 0.1.79
 
 - If macOS stops Talos at its very first start, it opens again by itself.

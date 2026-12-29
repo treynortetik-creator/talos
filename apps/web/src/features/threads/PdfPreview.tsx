@@ -10,6 +10,10 @@ import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { PinButton } from '../files/pins.tsx'
 import { DocumentSelection } from '../memory/AskAboutNote.tsx'
+import { useFreeArea } from '../terminal/remote/viewport.ts'
+import { CopyFile } from './CopyFile.tsx'
+import { markPdf } from './pdfFind.ts'
+import { iconControl, usePdfFind } from './usePdfFind.tsx'
 import './pdfText.css'
 import { FilePasswordPrompt } from './FilePasswordPrompt.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
@@ -17,8 +21,6 @@ import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useM
 import { useInView } from './ShareButton.tsx'
 
 const control = 'min-h-11 rounded-pill px-3 text-sm text-text hover:bg-surface-2 disabled:opacity-50'
-const iconControl =
-  'grid size-11 shrink-0 place-items-center rounded-pill text-text hover:bg-surface-2 disabled:opacity-50'
 const status = 'block p-3 text-sm text-text-2'
 
 function PdfPage({
@@ -29,6 +31,8 @@ function PdfPage({
   full,
   fill,
   timeoutMs,
+  query,
+  active,
 }: {
   pdf: PDFDocumentProxy
   page: number
@@ -37,8 +41,20 @@ function PdfPage({
   full: boolean
   fill: boolean
   timeoutMs: number
+  query: string
+  active: number
 }) {
   const words = useRef<HTMLDivElement>(null)
+  const [selectable, setSelectable] = useState(false)
+  const [marks, setMarks] = useState<ReturnType<typeof markPdf>>()
+  useEffect(() => {
+    const next = selectable && query && words.current ? markPdf(words.current, query) : undefined
+    setMarks(next)
+    return next?.clear
+  }, [selectable, query])
+  useEffect(() => {
+    marks?.select(active)
+  }, [marks, active])
   const canvas = useRef<HTMLCanvasElement>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
 
@@ -48,10 +64,12 @@ function PdfPage({
     let disposed = false
     let stopText: (() => void) | undefined
     let task: RenderTask | undefined
+    let release: (() => void) | undefined
     const cancel = () => {
       disposed = true
       task?.cancel()
       stopText?.()
+      release?.()
     }
     const timer = setTimeout(() => {
       setState('failed')
@@ -62,6 +80,7 @@ function PdfPage({
       const reader = await import('./pdfDocument.ts')
       const next = await pdf.getPage(page)
       if (disposed) return
+      release = () => next.cleanup?.()
       const { width, height } = next.getViewport({ scale: 1 })
       const viewport = next.getViewport({ scale: Math.min(1200 / width, 1600 / height) })
       target.width = Math.ceil(viewport.width)
@@ -73,7 +92,7 @@ function PdfPage({
       // Text is optional. A scan or a damaged text layer still has a readable page.
       if (full && words.current) {
         try {
-          stopText = reader.selectPageText(next, words.current, target)
+          stopText = reader.selectPageText(next, words.current, target, () => !disposed && setSelectable(true))
         } catch {}
       }
     })()
@@ -122,7 +141,7 @@ export function PdfPreview({
   size = 0,
   fill = false,
 }: {
-  url: string
+  url: string | File
   name: string
   id?: string
   size?: number
@@ -167,7 +186,9 @@ export function PdfPreview({
     void import('./pdfDocument.ts')
       .then(async ({ openPdf }) => {
         if (disposed) return
-        task = openPdf(url, (wrong, unlock) => {
+        const source = typeof url === 'string' ? url : new Uint8Array(await url.arrayBuffer())
+        if (disposed) return
+        task = openPdf(source, (wrong, unlock) => {
           if (disposed) return
           clearTimeout(timer) // no time limit while the password is typed
           setLocked({
@@ -196,6 +217,8 @@ export function PdfPreview({
   }, [load, timeoutMs, url])
 
   const full = standalone || expanded
+  const find = usePdfFind(full && pdf !== 'failed' ? pdf : undefined, setPage)
+  const area = useFreeArea(expanded && !!find.bar)
   const pageNumber = full ? page : 1
   const preview =
     pdf && pdf !== 'failed' ? (
@@ -208,6 +231,8 @@ export function PdfPreview({
         full={full}
         fill={fill}
         timeoutMs={timeoutMs}
+        query={full ? find.query : ''}
+        active={find.page === page ? find.active : -1}
       />
     ) : locked ? (
       <FilePasswordPrompt
@@ -239,7 +264,7 @@ export function PdfPreview({
   const viewer = (
     <>
       {pdf && pdf !== 'failed' && (
-        <div className="flex items-center justify-center gap-1 border-b border-line">
+        <div className="flex shrink-0 items-center justify-center border-b border-line text-sm tabular-nums">
           <button
             type="button"
             aria-label="Previous page"
@@ -283,8 +308,10 @@ export function PdfPreview({
           >
             <IconPlus />
           </button>
+          {find.toggle}
         </div>
       )}
+      {find.bar}
       <ScrollRegion ref={pages} label={name} className="min-h-0 flex-1 overflow-auto p-2">
         <div className="mx-auto max-w-3xl">{preview}</div>
       </ScrollRegion>
@@ -294,7 +321,7 @@ export function PdfPreview({
   if (standalone) {
     return (
       <section aria-label={name} className="flex min-h-0 flex-1 flex-col" onKeyDown={onPageKey}>
-        <DocumentSelection listRef={pages} key={page} />
+        {typeof url === 'string' && <DocumentSelection listRef={pages} key={page} />}
         {viewer}
       </section>
     )
@@ -333,7 +360,9 @@ export function PdfPreview({
       </div>
       {expanded && (
         <FrameOverlay
+          action={<CopyFile att={{ media_id: id, name, mime: 'application/pdf' }} />}
           title={name}
+          style={area ?? undefined}
           onClose={() => {
             setExpanded(false)
             requestAnimationFrame(() => opener.current?.focus())
@@ -350,7 +379,7 @@ export function PdfPreview({
 }
 
 /** The bar of the full page viewer. `url` is the file to download, once it is there. */
-function PdfBar({ name, url }: { name: string; url?: string }) {
+function PdfBar({ name, url, id }: { name: string; url?: string; id?: string }) {
   return (
     <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-3 py-1">
       <Link to="/" className={`${control} inline-flex shrink-0 items-center`}>
@@ -359,6 +388,7 @@ function PdfBar({ name, url }: { name: string; url?: string }) {
       <h1 title={name} className="min-w-0 flex-1 basis-32 truncate text-center">
         {name}
       </h1>
+      {url && id && <CopyFile att={{ media_id: id, name, mime: 'application/pdf' }} />}
       {url && (
         <a href={url} download className={`${control} inline-flex shrink-0 items-center`}>
           Download
@@ -369,6 +399,7 @@ function PdfBar({ name, url }: { name: string; url?: string }) {
 }
 
 function PdfViewerPage({ id }: { id: string }) {
+  const area = useFreeArea(true)
   // The size from the link (the thread or Library knew it), else what an earlier probe of this file learned.
   const linked = Number(useSearchParams()[0].get('size'))
   const [learned, setLearned] = useState(0)
@@ -386,8 +417,11 @@ function PdfViewerPage({ id }: { id: string }) {
     if (bytes) setLearned(bytes)
   }, [bytes])
   return (
-    <main className="flex h-dvh flex-col bg-surface">
-      <PdfBar name={name} url={state === 'ready' ? url : undefined} />
+    <main
+      style={area ? { position: 'fixed', width: '100%', ...area } : undefined}
+      className="flex h-dvh flex-col bg-surface"
+    >
+      <PdfBar id={id} name={name} url={state === 'ready' ? url : undefined} />
       {state === 'ready' ? (
         <PdfPreview url={url} name={name} size={bytes} />
       ) : state === 'checking' ? (

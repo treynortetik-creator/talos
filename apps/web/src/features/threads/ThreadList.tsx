@@ -31,6 +31,7 @@ import { splitProjectGroups } from './splitProjects.ts'
 import { groupSubThreads, type ThreadGroup } from './subThreads.ts'
 import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
+import { ThreadName } from './ThreadName.tsx'
 import { ThreadRowMenu } from './ThreadRowMenu.tsx'
 import { NewThread } from './ThreadSettings.tsx'
 import { NOTIFY_SHORT, useExplainerDismissed } from './threadMeta.ts'
@@ -45,7 +46,9 @@ function SessionOrPreview({ threadId, preview }: { threadId: string; preview: st
   return rowShowsSession(session) ? (
     <SessionLine words={session} />
   ) : (
-    <span className="block truncate text-sm text-text-2">{preview}</span>
+    <span data-mask className="block truncate text-sm text-text-2">
+      {preview}
+    </span>
   )
 }
 
@@ -82,9 +85,10 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
           <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={sub ? 36 : 44} />
           <span className="min-w-0 flex-1">
             <span className={cn('flex items-center gap-x-2', bigText && 'flex-wrap')}>
-              <span className={cn('truncate text-[1.0625rem]', unread > 0 ? 'font-semibold' : 'font-medium')}>
-                {t.name}
-              </span>
+              <ThreadName
+                thread={t}
+                className={cn('truncate text-[1.0625rem]', unread > 0 ? 'font-semibold' : 'font-medium')}
+              />
               {by && <span className="shrink-0 text-xs text-text-2">by {by}</span>}
               {attention && (
                 <span className="inline-flex text-warn" role="img" aria-label="Needs you">
@@ -97,7 +101,9 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
             {t.session === 'dedicated' ? (
               <SessionOrPreview threadId={t.id} preview={lastLine(last)} />
             ) : (
-              <span className="block truncate text-sm text-text-2">{lastLine(last)}</span>
+              <span data-mask className="block truncate text-sm text-text-2">
+                {lastLine(last)}
+              </span>
             )}
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1">

@@ -47,6 +47,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       }
     }
   }
+  /// Remembered here too: the page says it only once it is ready, and a notification can come before that.
+  @Published private(set) var hidePrivateDetails = UserDefaults.standard.bool(forKey: "hidePrivateDetails") {
+    didSet {
+      UserDefaults.standard.set(hidePrivateDetails, forKey: "hidePrivateDetails")
+      if hidePrivateDetails != oldValue { TerminalWindowController.shared.privacyChanged() }
+    }
+  }
   @Published private(set) var threads: [WebToNative.Thread] = []
   /// What the page said it can do at `ready` (`companion/1` and the rest). Empty until the page is ready.
   private(set) var pageFeatures: [String] = []
@@ -328,6 +335,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     self.bridge = bridge
     cfg.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "talos")
     SyntheticInputGuard.install(in: cfg)
+    FileCopy.install(in: cfg, gate: bridge) { [weak self] view, _ in
+      self?.signedIn == true && self?.isCurrentView(view) == true
+    }
 
     config = cfg
     let wv = makeWebView()
@@ -594,6 +604,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     switch m {
     case .ready(let signedIn, let features):
       pageFeatures = features
+      hidePrivateDetails = features.contains("hide-private-details/1")
       if pageReady, self.signedIn == signedIn {
         offerServerDrafts()
         break

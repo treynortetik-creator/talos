@@ -1,5 +1,6 @@
 // `/search`: a debounced box, filters, hits with a match badge, "Building the index" notice,
 // and, with the Mac offline, a substring search over the messages cached on this device.
+
 import type { SearchFiltersT, SearchHitT } from '@talos-app/protocol'
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
 import { type ReactNode, type SelectHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -11,6 +12,7 @@ import { useFeature } from '../../lib/v2Client.ts'
 import { IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 import { HitRow } from './HitRow.tsx'
 import {
@@ -251,9 +253,9 @@ function SearchEntry() {
           >
             <option value="">All threads</option>
             {threads.map((t) => (
-              <option key={t.id} value={t.id}>
+              <ThreadOption key={t.id} value={t.id}>
                 {t.name}
-              </option>
+              </ThreadOption>
             ))}
           </FilterSelect>
           <FilterSelect
@@ -376,6 +378,7 @@ function SearchEntry() {
               {hits.map((h) => (
                 <li key={`${h.message_id}`}>
                   <HitRow
+                    threadTitle
                     title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${hitAuthor(h, agent)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
                     {...plainHit(h)}
                     badge={

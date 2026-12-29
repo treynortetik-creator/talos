@@ -7,6 +7,7 @@ import {
   AgentConfig,
   checkControlFresh,
   leadThreadFor,
+  MsgId,
   REWIND_WAKE_MS,
   ThreadSessionControlFrame,
   verifyOwnerFrame,
@@ -46,15 +47,16 @@ function recordResult(db: Database, control_id: string, failure?: string) {
 
 /** A reminder on the fork, without starting a turn or replaying the selected request. */
 export function noteMainRewind(home: string, id: string, options: Options) {
-  const saved = readJsonFile<{ session: string; control_id?: string }>(note(home))
+  const saved = readJsonFile<{ session: string; control_id?: string; message_id?: string }>(note(home))
   if (saved?.session !== id) return
+  const message_id = MsgId.safeParse(saved.message_id).data
   // The session can reach disk before the transaction commits. Only finish a still-pending request.
   if (saved.control_id) {
     let db: Database | undefined
     try {
       db = openHistory(home)
       recordResult(db, saved.control_id)
-      writeJsonAtomic(note(home), { session: id }, 0o600, { durable: true })
+      writeJsonAtomic(note(home), { session: id, message_id }, 0o600, { durable: true })
     } catch {
       // Keep the request for the next start. The agent still needs the reminder.
     } finally {
@@ -63,9 +65,17 @@ export function noteMainRewind(home: string, id: string, options: Options) {
   }
   const prompt = options.systemPrompt
   if (prompt && typeof prompt === 'object' && 'preset' in prompt) {
+    // The fork ends with the inbox batch, including its original instruction to answer.
+    const boundary = message_id
+      ? `Everything through message_id ${message_id} is history. Do not answer or act on that batch again, even if it says "Answer it", unless a later message asks for it. Always answer later messages.`
+      : ''
     const line =
       'The chat was rewound. Notes, files and completed actions remain. Check what was already done before acting again.'
-    options.systemPrompt = { ...prompt, append: [prompt.append, line].filter(Boolean).join('\n'), snapshot: false }
+    options.systemPrompt = {
+      ...prompt,
+      append: [prompt.append, line, boundary].filter(Boolean).join('\n'),
+      snapshot: false,
+    }
   }
 }
 
@@ -170,7 +180,8 @@ export async function takeMainRewind(home: string, d: MainDeps, seat: Seat) {
       // An arrival during shutdown stays in the inbox. The next launch picks it up on the original conversation.
       db.transaction(() => {
         if (blocked() || !db.query("SELECT 1 FROM kv WHERE key=? AND value='running'").get(id)) return finish(changed)
-        writeJsonAtomic(note(home), { session: fork, control_id: f.control_id }, 0o600, { durable: true })
+        const saved = { session: fork, control_id: f.control_id, message_id: f.message_id }
+        writeJsonAtomic(note(home), saved, 0o600, { durable: true })
         saving = fork
         d.saveSessionId(fork)
         if (!savedFork(fork)) return finish(changed)

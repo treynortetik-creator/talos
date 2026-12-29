@@ -29,3 +29,13 @@
   color: transparent;
   background: rgb(64 133 255 / 35%);
 }
+
+.pdf-words mark {
+  color: transparent;
+  background: rgb(255 222 0 / 45%);
+}
+
+.pdf-words mark[aria-current] {
+  background: rgb(255 135 0 / 55%);
+  outline: 1px solid #bd5400;
+}

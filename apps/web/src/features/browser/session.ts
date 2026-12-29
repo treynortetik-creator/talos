@@ -95,6 +95,7 @@ export class BrowserSession {
   private sawUnusable = false
   /** The tab of the picture last drawn, and the tab strip as the Mac last said it. */
   private drawnTab: string | null = null
+  private drawnPage = { url: '', title: '' }
   private strip: BrowserTab[] = []
   /** An open the page sent by itself is unanswered: the screen still shows why the last view ended. */
   private quiet = false
@@ -102,6 +103,14 @@ export class BrowserSession {
   private asked = 0
 
   constructor(private d: BrowserSessionDeps) {}
+
+  get picture() {
+    return { seq: this.lastDrawnSeq, tab: this.drawnTab, ...this.drawnPage }
+  }
+
+  get receivedSeq(): number {
+    return this.lastSeq
+  }
 
   get id(): string | null {
     return this.viewId
@@ -164,7 +173,7 @@ export class BrowserSession {
     const client = this.d.client
     this.offs = [
       client.onFrame('browser.frame', (f) => f.view_id === viewId && this.onFrame(f)),
-      client.onFrame('browser.tabs', (f) => f.view_id === viewId && this.onTabs(f.tabs)),
+      client.onFrame('browser.tabs', (f) => f.view_id === viewId && !f.point && this.onTabs(f.tabs)),
       client.onFrame('browser.install', (f) => f.view_id === viewId && this.onInstall(f.pct, f.installable_mb)),
       client.onFrame('browser.closed', (f) => f.view_id === viewId && this.onClosed(f.why, f.reason, this.offerMb)),
     ]
@@ -390,6 +399,7 @@ export class BrowserSession {
           this.lastDrawnSeq = f.seq
           this.sawUnusable = false
           this.drawnTab = f.tab_id
+          this.drawnPage = { url: f.url, title: f.title }
           const v = this.view as Extract<BrowserViewState, { phase: 'watching' }>
           this.set({ ...v, url: f.url, title: f.title, w: f.w, h: f.h, tabs: this.marked() })
           // the credit: this frame (and any older one that was skipped or not drawn) is done with
@@ -517,6 +527,7 @@ export class BrowserSession {
     this.lastDrawnSeq = 0
     this.sawUnusable = false
     this.drawnTab = null
+    this.drawnPage = { url: '', title: '' }
     this.strip = []
     this.held.clear()
   }

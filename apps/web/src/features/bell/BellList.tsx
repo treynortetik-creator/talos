@@ -168,9 +168,12 @@ export function BellList() {
           onClick={() => go(line)}
           className="min-h-11 min-w-0 flex-1 px-3 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
         >
-          <span className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{line.title}</span>
+          <span data-mask className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">
+            {line.title}
+          </span>
           {line.fact ? (
             <span
+              data-mask
               className={cn(
                 'text-sm [overflow-wrap:anywhere]',
                 line.whole ? 'block' : 'line-clamp-2',
@@ -180,7 +183,7 @@ export function BellList() {
               {line.fact}
             </span>
           ) : null}
-          <span className="block truncate text-xs text-text-2">
+          <span data-mask className="block truncate text-xs text-text-2">
             {g
               ? g.kind === 'done'
                 ? 'Marked done'
@@ -259,10 +262,12 @@ export function BellList() {
                     className="min-h-11 w-full px-3 py-2 text-left hover:bg-surface-2"
                   >
                     <span className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{revealHidden(n.name)}</span>
+                      <span data-mask className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {revealHidden(n.name)}
+                      </span>
                       <span className="shrink-0 text-xs text-text-2">{shortAge(n.at, now)}</span>
                     </span>
-                    <span className="line-clamp-2 text-sm text-text-2 [overflow-wrap:anywhere]">
+                    <span data-mask className="line-clamp-2 text-sm text-text-2 [overflow-wrap:anywhere]">
                       {revealHidden(n.text)}
                     </span>
                   </button>

@@ -124,7 +124,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     }
     switch c.phase {
     case .idle, .starting:
-      stack.addArrangedSubview(label(c.purpose == .phone ? OnboardingCopy.pairMaking : "Starting the sign-in\u{2026}", secondary: true))
+      stack.addArrangedSubview(label(c.purpose == .phone ? OnboardingCopy.pairMaking : "Starting\u{2026}", secondary: true))
       stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped))]))
     case .waiting where c.purpose == .phone:
       stack.addArrangedSubview(label(OnboardingCopy.pairHint(link: c.link ?? "") + ", or open the link on your phone.", size: 14, weight: .semibold))

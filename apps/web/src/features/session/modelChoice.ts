@@ -15,6 +15,7 @@ import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { saveSessionOpts } from '../thread-sessions/OwnSession.tsx'
 import { useThreadSessionView } from '../thread-sessions/store.ts'
@@ -161,6 +162,7 @@ const chosen = (model: string | undefined) => (model && model !== 'inherit' ? mo
 function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
   const config = useTalos((s) => s.config)
   const offered = useTalos((s) => s.config?.session_models ?? NO_MODELS)
+  const hidden = usePrivateDetailsHidden()
   const view = useThreadSessionView(lead)
   const { store } = useSessionController()
   const running = useStore(store, (s) => s.threadStates[lead])
@@ -173,7 +175,7 @@ function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
   const parent = parentThread(config, lead)
   const model = thread.session_opts?.model ?? 'inherit'
   const effort = thread.session_opts?.effort ?? ''
-  const like = parent ? `Same as ${parent.name}` : 'Same as main'
+  const like = parent ? `Same as ${hidden ? 'the parent thread' : parent.name}` : 'Same as main'
   const values = offered.filter((m) => m !== 'inherit')
   if (model !== 'inherit' && !values.includes(model)) values.push(model)
   const levels: string[] = [...DOCUMENTED_EFFORTS]
@@ -197,7 +199,7 @@ function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
     blocked: off,
     busy,
     notes: [
-      `This restarts ${lead === threadId ? 'this chat’s' : `${thread.name}’s`} agent after its current reply.`,
+      `This restarts ${lead === threadId ? 'this chat’s' : hidden ? 'the parent thread’s' : `${thread.name}’s`} agent after its current reply.`,
       REREAD_NOTE,
     ],
     error: err ?? undefined,

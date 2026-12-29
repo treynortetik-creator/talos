@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import TalosDesktopCore
 
 /// The reply bubble: what he says when a thread has a new reply. A header ("WORK · new reply"), the first line, and Open and
@@ -17,6 +18,7 @@ final class CompanionReplyBubbleView: NSView {
   var onClick: (() -> Void)?
   var onHoverChanged: ((Bool) -> Void)?
   private var tracking: NSTrackingArea?
+  private var privacy: AnyCancellable?
 
   override init(frame: NSRect) {
     openButton = CompanionLinkView(text: "Open", width: frame.width / 2, height: Self.buttonHeight)
@@ -53,8 +55,11 @@ final class CompanionReplyBubbleView: NSView {
   func show(_ c: ReplyBubbleContent) -> CGFloat {
     let w = CompanionPlacement.replyBubbleWidth
     let textW = w - 2 * Self.pad
-    headerField.stringValue = c.header
-    bodyField.stringValue = c.body
+    let header = c.header, body = c.body
+    privacy = WebController.shared.$hidePrivateDetails.sink { [weak self] hidden in
+      self?.headerField.stringValue = hidden ? "Thread" : header
+      self?.bodyField.stringValue = hidden ? "New reply" : body
+    }
     setAccessibilityLabel(c.spoken)
     let lineH = ceil(bodyField.font.map { $0.ascender - $0.descender + $0.leading } ?? 15)
     let measured = ceil(bodyField.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textW, height: 100_000)).height ?? lineH)
@@ -70,6 +75,7 @@ final class CompanionReplyBubbleView: NSView {
 
   /// The text must not outlive the bubble, in the view or in the accessibility tree.
   func clear() {
+    privacy = nil
     headerField.stringValue = ""
     bodyField.stringValue = ""
     setAccessibilityLabel(nil)

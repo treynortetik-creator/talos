@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { chordLabel, isMacPlatform } from '../../lib/keymap.ts'
 import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { composerRequiresModifier, useSendShortcut } from '../../lib/sendShortcut.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBug, IconCamera, IconClock, IconFile, IconImage, IconPlus, IconSend, IconStop } from '../../ui/icons.tsx'
@@ -63,6 +64,7 @@ export function ComposerToolbar(p: {
   onSend: () => void
 }) {
   const { text, picker, mentions } = p
+  const hidden = usePrivateDetailsHidden()
   const suggestionId = useId()
   const mentioned = mentions.items[mentions.active]
   // Said on Send only when Enter alone does not send
@@ -147,7 +149,7 @@ export function ComposerToolbar(p: {
           if (!p.suggestion?.onKey(e)) p.onKeyDown(e)
         }}
         onPaste={p.onPaste}
-        placeholder={p.suggestion ? '' : (p.placeholder ?? 'Message')}
+        placeholder={p.suggestion ? '' : hidden ? 'Message' : (p.placeholder ?? 'Message')}
         style={p.suggestion ? { gridRow: 1 } : undefined}
         data-private-placeholder // the Mac's name may be in it: a bug picture leaves it out
         aria-label="Message"

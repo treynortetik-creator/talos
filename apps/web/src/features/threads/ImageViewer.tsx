@@ -79,6 +79,57 @@ export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onCl
 
 function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void }) {
   const { src, onError, state, relayFull, retry } = useMediaSrc(att)
+  // The notices sit beside the stage, not inside it: the stage captures the pointer, which would swallow a tap on Retry.
+  return (
+    <>
+      <ZoomImage att={att} src={src} onError={onError} onClose={onClose} />
+      {state === 'ok' && <ShareButton att={att} floating />}
+      {state === 'fetching' && (
+        <p
+          role="status"
+          data-testid="viewer-fetching"
+          className="pointer-events-none absolute inset-0 grid place-items-center text-sm"
+        >
+          Getting this image from your Mac…
+        </p>
+      )}
+      {(state === 'failed' || state === 'unopened') && (
+        <div
+          role="alert"
+          data-testid={`viewer-${state}`}
+          className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm"
+        >
+          <p>
+            {state === 'unopened'
+              ? "Couldn't open this image here. Try again, or open it on another device."
+              : relayFull
+                ? `Couldn't load this image. ${RELAY_STORAGE_LOW.message}`
+                : "Couldn't load this image. Your Mac may be asleep, or the file is no longer there."}
+          </p>
+          <button
+            type="button"
+            onClick={retry}
+            className="pointer-events-auto min-h-11 rounded-pill bg-white/15 px-5 font-semibold text-white focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+export function ZoomImage({
+  att,
+  src,
+  onError,
+  onClose,
+}: {
+  att: Pick<AttachmentRefT, 'name' | 'width' | 'height'>
+  src: string
+  onError: () => void
+  onClose: () => void
+}) {
   const stageRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const tf = useRef<Transform>(FIT)
@@ -289,52 +340,17 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
     }
   }, [att.width, att.height])
 
-  // The notices sit beside the stage, not inside it: the stage captures the pointer, which would swallow a tap on Retry.
   return (
-    <>
-      <div ref={stageRef} data-testid="image-stage" className="absolute inset-0 touch-none select-none overscroll-none">
-        <img
-          ref={imgRef}
-          src={src}
-          alt={att.name}
-          onError={onError}
-          draggable={false}
-          style={{ visibility: 'hidden' }}
-          className="absolute left-1/2 top-1/2 max-w-none will-change-transform"
-        />
-      </div>
-      {state === 'ok' && <ShareButton att={att} floating />}
-      {state === 'fetching' && (
-        <p
-          role="status"
-          data-testid="viewer-fetching"
-          className="pointer-events-none absolute inset-0 grid place-items-center text-sm"
-        >
-          Getting this image from your Mac…
-        </p>
-      )}
-      {(state === 'failed' || state === 'unopened') && (
-        <div
-          role="alert"
-          data-testid={`viewer-${state}`}
-          className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm"
-        >
-          <p>
-            {state === 'unopened'
-              ? "Couldn't open this image here. Try again, or open it on another device."
-              : relayFull
-                ? `Couldn't load this image. ${RELAY_STORAGE_LOW.message}`
-                : "Couldn't load this image. Your Mac may be asleep, or the file is no longer there."}
-          </p>
-          <button
-            type="button"
-            onClick={retry}
-            className="pointer-events-auto min-h-11 rounded-pill bg-white/15 px-5 font-semibold text-white focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-    </>
+    <div ref={stageRef} data-testid="image-stage" className="absolute inset-0 touch-none select-none overscroll-none">
+      <img
+        ref={imgRef}
+        src={src}
+        alt={att.name}
+        onError={onError}
+        draggable={false}
+        style={{ visibility: 'hidden' }}
+        className="absolute left-1/2 top-1/2 max-w-none will-change-transform"
+      />
+    </div>
   )
 }

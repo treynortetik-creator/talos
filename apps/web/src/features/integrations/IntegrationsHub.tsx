@@ -1,5 +1,6 @@
 // The Integrations list: connected apps, the "Connect an app" tiles (Personal and the work group with its lock), and the
 // views a tap opens (wizard, connection page). Self-contained so it works under any route WP6 mounts it on.
+
 import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
@@ -7,6 +8,7 @@ import { macWords } from '../../lib/hostWords.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Badge, Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { relativeTime, useNow } from '../cards/util.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
 import { AGENT_TOOLS_LINK } from '../settings/settingsIndex.ts'
@@ -89,7 +91,9 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
                 onClick={() => setView({ kind: 'conn', id: c.id })}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium text-text">{c.name}</span>
+                  <span data-mask className="block truncate font-medium text-text">
+                    {c.name}
+                  </span>
                   {identityOf(c) ? (
                     <span className="block text-sm text-text-2" data-testid="conn-identity">
                       {IDENTITY_LINE[identityOf(c) ?? 'owner']}
@@ -179,9 +183,9 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
         {threads
           .filter((t) => !t.archived && (t.kind !== 'system' || t.id === 'inbox') && t.id !== 'inbox')
           .map((t) => (
-            <option key={t.id} value={t.id}>
+            <ThreadOption key={t.id} value={t.id}>
               {t.name}
-            </option>
+            </ThreadOption>
           ))}
       </select>
       <p className="m-0 text-xs text-text-2">

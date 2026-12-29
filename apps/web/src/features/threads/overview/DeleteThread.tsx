@@ -71,7 +71,7 @@ export function DeleteThread({
       className="m-0 flex min-w-0 flex-col gap-2 rounded-card border border-danger p-3"
       onKeyDown={(e) => e.key === 'Escape' && setAsked(false)}
     >
-      <legend id={`${id}-q`} className="px-1 text-sm font-semibold">
+      <legend id={`${id}-q`} className="break-words px-1 text-sm font-semibold">
         Delete “{thread.name}”?
       </legend>
       <p className="m-0 text-sm">

@@ -33,10 +33,13 @@ GlobalWorkerOptions.workerSrc = workerUrl
 const worker = PDFWorker.create({})
 
 /** `onLocked` is called when the PDF needs a password, and again after a wrong one. The password goes to the PDF worker on this device only. */
-export function openPdf(url: string, onLocked: (wrong: boolean, unlock: (password: string) => void) => void) {
+export function openPdf(
+  source: string | Uint8Array,
+  onLocked: (wrong: boolean, unlock: (password: string) => void) => void,
+) {
   // A caller-owned worker survives the destruction of any individual document.
   const task = getDocument({
-    url,
+    ...(typeof source === 'string' ? { url: source } : { data: source }),
     worker,
     cMapUrl,
     standardFontDataUrl,
@@ -50,7 +53,12 @@ export function openPdf(url: string, onLocked: (wrong: boolean, unlock: (passwor
 }
 
 /** Keep the selectable words aligned with the bitmap as the page zooms or the window changes size. */
-export function selectPageText(page: PDFPageProxy, container: HTMLElement, canvas: HTMLCanvasElement) {
+export function selectPageText(
+  page: PDFPageProxy,
+  container: HTMLElement,
+  canvas: HTMLCanvasElement,
+  ready: () => void,
+) {
   const viewport = page.getViewport({ scale: 1 })
   const layer = new TextLayer({ container, viewport, textContentSource: page.streamTextContent() })
   const { rotation, userUnit } = viewport
@@ -65,7 +73,10 @@ export function selectPageText(page: PDFPageProxy, container: HTMLElement, canva
   const resize = new ResizeObserver(fit)
   resize.observe(canvas)
   fit()
-  void layer.render().catch(() => container.replaceChildren())
+  void layer
+    .render()
+    .then(ready)
+    .catch(() => container.replaceChildren())
   return () => {
     resize.disconnect()
     layer.cancel()

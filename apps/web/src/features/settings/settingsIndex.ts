@@ -107,6 +107,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   ],
   appearance: [
     'look design style font color colour',
+    ['hide-private-details', 'Hide private details', 'privacy blur screen sharing hide show private details'],
     ['theme', 'Theme', 'dark light mode colour color night black white system'],
     [
       'colour-theme',

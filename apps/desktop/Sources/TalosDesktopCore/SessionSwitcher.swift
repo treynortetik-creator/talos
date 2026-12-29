@@ -25,7 +25,7 @@ public struct SwitcherEntry: Equatable, Sendable, Identifiable {
 
   public let id: String
   public let kind: Kind
-  public let title: String
+  public fileprivate(set) var title: String
   public let badge: Badge
   /// The tmux session behind this entry (`agent` for Main, `t-<thread>` for a thread).
   public let tmuxSession: String
@@ -81,7 +81,7 @@ public enum SessionSwitcher {
   /// target) is left out; it never costs the list. `names` is thread id → display name; an unknown id shows as itself.
   /// `needsYou` is thread id → what its pane is waiting on.
   public static func entries(
-    main: MainFacts, workers: WorkersFile?, names: [String: String] = [:], needsYou: [String: String] = [:]
+    main: MainFacts, workers: WorkersFile?, names: [String: String] = [:], needsYou: [String: String] = [:], hideNames: Bool = false
   ) -> [SwitcherEntry] {
     var out = [mainEntry(main)]
     guard let workers else { return out }
@@ -97,6 +97,10 @@ public enum SessionSwitcher {
         detail: threadDetail(e, waiting: waiting), canAttach: !WorkersFile.restingStates.contains(e.state))
     }
     out += threads.sorted { ($0.title.lowercased(), $0.id) < ($1.title.lowercased(), $1.id) }
+    // Number after sorting so the shortcuts still pick the same sessions. Main is at zero.
+    if hideNames {
+      for i in out.indices.dropFirst() { out[i].title = "Thread \(i)" }
+    }
     return out
   }
 

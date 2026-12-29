@@ -1,5 +1,6 @@
 // Settings → Agent (spec 8.5 #3). Edits are a draft; Save sends one signed `config.patch` that touches only the
 // allowlisted fields that changed. Read-only while the Mac is offline.
+
 import type { AgentConfigT } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -9,6 +10,7 @@ import { macPlace } from '../../lib/macPlace.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { ReadOnlyLine } from '../settings/ReadOnlyLine.tsx'
 import { connectionRefusal, patchFailure } from '../threads/manage/useThreadPatch.ts'
@@ -134,6 +136,7 @@ export function AgentSettingsSection({
               <Input
                 id={id}
                 disabled={locked}
+                data-mask
                 value={draft.ownerName}
                 maxLength={40}
                 onChange={(e) => set({ ownerName: e.target.value })}
@@ -308,9 +311,9 @@ function Select({
       onChange={(e) => onChange(e.target.value)}
     >
       {options.map(([v, label]) => (
-        <option key={v} value={v}>
+        <ThreadOption key={v} value={v}>
           {label}
-        </option>
+        </ThreadOption>
       ))}
     </select>
   )

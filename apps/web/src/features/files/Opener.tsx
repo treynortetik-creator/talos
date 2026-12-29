@@ -2,6 +2,7 @@
 import type { SentFileT } from '@talos-app/protocol'
 import { isNativeShell } from '../../lib/native.ts'
 import { audioPlayer, useAudio } from '../threads/audioPlayer.ts'
+import { CopyFile } from '../threads/CopyFile.tsx'
 import { pdfViewerUrl } from '../threads/media.ts'
 import { rowKey } from './sentLogic.ts'
 import { isAudio, urlFor, type useOpenSent } from './useOpenSent.ts'
@@ -31,12 +32,16 @@ export function Opener({
         {children}
       </button>
     )
+  const copy = !st && <CopyFile att={f.file} />
   if (isAudio(f))
     return (
-      <button type="button" className={className} onClick={() => (playing ? audioPlayer.pause() : void o.play(f))}>
-        <span className="sr-only">{playing ? 'Pause ' : 'Play '}</span>
-        {children}
-      </button>
+      <>
+        <button type="button" className={className} onClick={() => (playing ? audioPlayer.pause() : void o.play(f))}>
+          <span className="sr-only">{playing ? 'Pause ' : 'Play '}</span>
+          {children}
+        </button>
+        {copy}
+      </>
     )
   if (st === 'gone' || st === 'failed' || st === 'full')
     return (
@@ -46,13 +51,16 @@ export function Opener({
     )
   const pdf = f.file.mime === 'application/pdf'
   return (
-    <a
-      href={pdf ? pdfViewerUrl(f.file.media_id, f.file.size) : urlFor(f)}
-      target={pdf && isNativeShell() ? '_self' : '_blank'}
-      rel="noopener"
-      className={className}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        href={pdf ? pdfViewerUrl(f.file.media_id, f.file.size) : urlFor(f)}
+        target={pdf && isNativeShell() ? '_self' : '_blank'}
+        rel="noopener"
+        className={className}
+      >
+        {children}
+      </a>
+      {copy}
+    </>
   )
 }

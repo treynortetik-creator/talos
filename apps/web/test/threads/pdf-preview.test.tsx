@@ -24,13 +24,10 @@ vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
     })),
   }),
 }))
-
 afterEach(cleanup)
-
 it.each(['expanded', 'standalone'])('turns pages with the keyboard in the %s PDF viewer', async (view) => {
   const user = userEvent.setup()
   const inline = view === 'expanded'
-  // the inline card has a Pin in Library button, which needs the client that keeps the pins
   render(
     <ClientProvider client={createFakeClient()}>
       <PdfPreview url="/notes.pdf" name="notes.pdf" id={inline ? 'notes' : undefined} />
@@ -38,26 +35,20 @@ it.each(['expanded', 'standalone'])('turns pages with the keyboard in the %s PDF
   )
   if (inline) await user.click(screen.getByRole('button', { name: 'Expand notes.pdf' }))
   const counter = await screen.findByText('1 / 3')
-
-  await user.keyboard('{ArrowRight}')
-  expect(counter.textContent).toBe('2 / 3')
+  const turn = async (key: string, page: number) => {
+    await user.keyboard(`{${key}}`)
+    expect(counter.textContent).toBe(`${page} / 3`)
+  }
+  await turn('ArrowRight', 2)
   await user.click(await screen.findByRole('img', { name: 'notes.pdf, page 2' }))
-  await user.keyboard('{ArrowDown}')
-  expect(counter.textContent).toBe('3 / 3')
-  await user.keyboard('{PageDown}')
-  expect(counter.textContent).toBe('3 / 3')
-  await user.keyboard('{ArrowLeft}')
-  expect(counter.textContent).toBe('2 / 3')
-  await user.keyboard('{ArrowUp}')
-  expect(counter.textContent).toBe('1 / 3')
-  await user.keyboard('{PageUp}')
-  expect(counter.textContent).toBe('1 / 3')
-  await user.keyboard('{PageDown}')
-  expect(counter.textContent).toBe('2 / 3')
-  await user.keyboard('{PageUp}')
-  expect(counter.textContent).toBe('1 / 3')
+  await turn('ArrowDown', 3)
+  await turn('PageDown', 3)
+  await turn('ArrowLeft', 2)
+  await turn('ArrowUp', 1)
+  await turn('PageUp', 1)
+  await turn('PageDown', 2)
+  await turn('PageUp', 1)
 })
-
 it('a link to a PDF that cannot be one still has a way back', () => {
   render(
     <MemoryRouter initialEntries={['/pdf/not-a-file']}>
@@ -69,14 +60,12 @@ it('a link to a PDF that cannot be one still has a way back', () => {
   expect(screen.getByRole('status').textContent).toBe('PDF unavailable')
   expect(screen.getByRole('link', { name: 'Back to Talos' }).getAttribute('href')).toBe('/')
 })
-
 it('asks for the password of a locked PDF and never stores, sends or logs it', async () => {
   const user = userEvent.setup()
   const fetched = vi.spyOn(globalThis, 'fetch')
   const stored = vi.spyOn(Storage.prototype, 'setItem')
   const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m))
   render(<PdfPreview url="/locked.pdf" name="locked.pdf" />)
-
   await user.type(await screen.findByLabelText('File password'), 'wrong-one{Enter}')
   expect((await screen.findByRole('alert')).textContent).toBe('Incorrect password. Try again.')
   const field = screen.getByLabelText<HTMLInputElement>('File password')
@@ -85,7 +74,6 @@ it('asks for the password of a locked PDF and never stores, sends or logs it', a
   await user.type(field, 'open-sesame')
   await user.click(screen.getByRole('button', { name: 'Unlock' }))
   await screen.findByText('1 / 3')
-
   const seen = JSON.stringify([fetched, stored, ...logs].map((spy) => spy.mock.calls))
   for (const text of [seen, document.documentElement.outerHTML, location.href]) {
     expect(text).not.toMatch(/wrong-one|open-sesame/)

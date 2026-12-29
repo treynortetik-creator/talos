@@ -17,6 +17,8 @@ export function BrowserBar({
   tabs,
   act,
   embedded = false,
+  pointing,
+  onPoint,
   onClose,
 }: {
   title: string
@@ -26,6 +28,8 @@ export function BrowserBar({
   act(ev: BrowserEv): void
   /** In the pane column: the pane's title bar has the name and the Close. */
   embedded?: boolean
+  pointing: boolean
+  onPoint?(): void
   onClose(): void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -47,6 +51,16 @@ export function BrowserBar({
             {status || title}
           </p>
         </div>
+        {onPoint && (
+          <Button
+            variant={pointing ? 'primary' : 'outline'}
+            className="shrink-0 px-2"
+            aria-pressed={pointing}
+            onClick={onPoint}
+          >
+            {pointing ? BROWSER_WORDS.cancelPoint : BROWSER_WORDS.point}
+          </Button>
+        )}
         {!embedded && (
           <Button variant="outline" data-testid="browser-close" onClick={onClose}>
             {BROWSER_WORDS.close}

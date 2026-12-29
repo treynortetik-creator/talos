@@ -37,6 +37,7 @@ import type { Logger } from '../log.ts'
 import type { Cdp, CdpEvent } from './cdp.ts'
 import { applyInput, type Geometry, type Pointer, releaseButtons } from './input.ts'
 import { InstallError, NOT_INSTALLED_ON_MAC } from './install.ts'
+import { pointAt } from './point.ts'
 
 export const QUALITY = 60
 const QUALITY_STEP = 15
@@ -95,6 +96,7 @@ export type BrowserDeps = {
 }
 
 type Tab = { url: string; title: string }
+type DrawnGeometry = Geometry & { url: string; seq: number }
 /** The newest picture waiting, as Chrome sent it. `cast` is which start of the screencast it came from. */
 type Held = { picture: Picture; bytes: number; cast: number; tabId: string }
 type View = {
@@ -134,7 +136,8 @@ type View = {
   closing: boolean
   closeWait: unknown
   held: Held | null
-  inflight: Array<{ seq: number; bytes: number; geometry: Geometry }>
+  afterPicture?: (() => void) | undefined
+  inflight: Array<{ seq: number; bytes: number; geometry: DrawnGeometry }>
   seq: number
   sentAt: number
   pace: unknown
@@ -142,7 +145,7 @@ type View = {
   /** The limit on the first word to the page; null once it has been said or the view has ended. */
   answer: unknown
   /** The newest picture the page has said it drew: what its input is aimed at. */
-  geometry: Geometry | null
+  geometry: DrawnGeometry | null
   /** The tab shown is no longer the one in front, and the view has not moved yet. */
   behind: boolean
   lastN: number
@@ -355,6 +358,46 @@ export class BrowserService {
           behind: afterTab ? v.behind : saw.behind,
           pointer: v.pointer,
           isPage: (id: string) => this.tabs.has(id),
+        }
+        if (frame.ev.type === 'point') {
+          const { request, seq, x, y } = frame.ev
+          const g = saw.geometry
+          const url = g?.url
+          const samePage = (other: DrawnGeometry | null) =>
+            g &&
+            other &&
+            other.tabId === g.tabId &&
+            other.url === url &&
+            other.w === g.w &&
+            other.h === g.h &&
+            other.deviceWidth === g.deviceWidth &&
+            other.deviceHeight === g.deviceHeight &&
+            other.offsetTop === g.offsetTop
+          const current = () =>
+            !v.closed &&
+            !v.closing &&
+            !v.behind &&
+            v.session === target.sessionId &&
+            v.tabId === target.tabId &&
+            samePage(v.geometry) &&
+            v.inflight.every((f) => samePage(f.geometry)) &&
+            this.tabs.get(target.tabId)?.url === url
+          const part =
+            g && g.seq === seq && g.tabId === target.tabId && !saw.behind && !afterTab && url && current()
+              ? await pointAt(cdp, target.sessionId, g, url, x, y, frame.ev.take === true).catch(() => undefined)
+              : undefined
+          // Send any picture already waiting before the answer. The app compares the selected pixels
+          // with its still picture, so changes elsewhere do not invalidate the pick.
+          const ready = part && current() && (!v.held || (await this.waitForPicture(v)))
+          if (!v.closed)
+            this.d.send({
+              ...env(this.d.clock),
+              type: 'browser.tabs',
+              view_id: v.viewId,
+              tabs: [],
+              point: { request, ...(ready && current() ? { part } : {}) },
+            })
+          return
         }
         const { show } = await applyInput(cdp, target, frame.ev)
         if (show) await this.follow(v, show)
@@ -908,14 +951,35 @@ export class BrowserService {
     )
   }
 
+  private async waitForPicture(v: View): Promise<boolean> {
+    const before = v.seq
+    await new Promise<void>((resolve) => {
+      const timeout = this.d.clock.setTimeout(resolve, 1000)
+      v.afterPicture = () => {
+        this.d.clock.clearTimeout(timeout)
+        resolve()
+      }
+    })
+    v.afterPicture = undefined
+    return v.seq > before
+  }
+
   private sendPicture(v: View, held: Held): void {
     v.held = null
     const raw = Buffer.from(held.picture.data, 'base64')
     const size = jpegSize(raw)
     if (!size) return void this.answerChrome(v, held)
     const { deviceWidth, deviceHeight, offsetTop } = held.picture.metadata
-    const geometry: Geometry = { tabId: held.tabId, ...size, deviceWidth, deviceHeight, offsetTop }
     const tab = this.tabs.get(held.tabId)
+    const geometry: DrawnGeometry = {
+      seq: v.seq + 1,
+      tabId: held.tabId,
+      ...size,
+      deviceWidth,
+      deviceHeight,
+      offsetTop,
+      url: clip(tab?.url ?? '', BROWSER_SHOWN_URL_MAX),
+    }
     const frame: Frame = {
       ...env(this.d.clock),
       type: 'browser.frame',
@@ -924,7 +988,7 @@ export class BrowserService {
       tab_id: held.tabId,
       ...size,
       jpeg: raw.toString('base64url'),
-      url: clip(tab?.url ?? '', BROWSER_SHOWN_URL_MAX),
+      url: geometry.url,
       title: clip(tab?.title ?? '', BROWSER_TITLE_MAX),
     }
     const sent = this.d.send(frame)
@@ -934,6 +998,7 @@ export class BrowserService {
     v.seq++
     v.sentAt = this.d.clock.now()
     v.inflight.push({ seq: v.seq, bytes: held.bytes, geometry })
+    v.afterPicture?.()
     this.watchStall(v, false)
   }
 
@@ -974,6 +1039,7 @@ export class BrowserService {
   private closeView(v: View, why: BrowserClosedWhy, tell: boolean, reason?: string, installableMb?: number): void {
     if (v.closed) return
     v.closed = true
+    v.afterPicture?.()
     this.answered(v)
     this.d.clock.clearTimeout(v.pace)
     this.d.clock.clearTimeout(v.stall)

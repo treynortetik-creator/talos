@@ -220,18 +220,22 @@ export function useFrameOverlay({
  * A full-viewport preview. An optional link opens the preview in its top-level viewer.
  */
 export function FrameOverlay({
+  action,
   title,
   onClose,
   link,
   linkTarget = '_blank',
   includePage = false,
+  style,
   children,
 }: {
   title: string
   onClose: () => void
   link?: string
+  action?: React.ReactNode
   linkTarget?: '_self' | '_blank'
   includePage?: boolean
+  style?: React.CSSProperties
   children: React.ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
@@ -262,6 +266,7 @@ export function FrameOverlay({
       aria-modal="true"
       aria-label={title}
       onKeyDown={onKeyDown}
+      style={style}
       className={OVERLAY_BOX_CLASS}
     >
       <div
@@ -269,6 +274,7 @@ export function FrameOverlay({
         className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2"
       >
         <span className="min-w-0 flex-1 truncate">{title}</span>
+        {action}
         {link && (
           <a
             href={link}

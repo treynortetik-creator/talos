@@ -3,6 +3,7 @@
 import {
   CARD_CODE_FEATURE,
   CATCHUP_SNAPSHOT_FEATURE,
+  MESSAGE_FILES_FEATURE,
   newUlid,
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
@@ -91,6 +92,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
       client: {
         ...c.info,
         features: [
+          MESSAGE_FILES_FEATURE,
           WIDE_FEATURES_FEATURE,
           QUIET_LINES_FEATURE,
           THREAD_SLEEP_FEATURE,

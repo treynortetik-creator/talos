@@ -334,7 +334,9 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       <Sheet open={menu !== null} onOpenChange={(o) => !o && setMenu(null)}>
         {menu && menuFor ? (
           <SheetContent aria-describedby={undefined} className="space-y-1">
-            <SheetTitle className="truncate text-sm text-text-2">Actions for {rowTitle(menuFor)}</SheetTitle>
+            <SheetTitle data-mask className="truncate text-sm text-text-2">
+              Actions for {rowTitle(menuFor)}
+            </SheetTitle>
             {menuFor.kind === 'snoozed' || backAt(menuFor) !== undefined ? (
               <Button
                 variant="outline"
@@ -438,8 +440,11 @@ function HomeRowView({
       >
         <RowIcon row={row} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-text">{rowTitle(row)}</span>
+          <span data-mask className="block truncate font-medium text-text">
+            {rowTitle(row)}
+          </span>
           <span
+            data-mask
             className={cn(
               'block text-sm text-text-2',
               // a wait's cause ("... · sign in") comes last in the thread screen's words: two lines keep it on a phone

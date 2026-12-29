@@ -14,6 +14,7 @@ import {
   applyMergePatch,
   askAgainMessageId,
   BROWSER_CLICK_MODS_FEATURE,
+  BROWSER_POINT_FEATURE,
   BROWSER_VIEW_FEATURE,
   BUG_WEBHOOK_URL_RULE,
   type BugReportBodyT,
@@ -217,6 +218,7 @@ export function seedState(): ClientState {
         TERM_TYPE_FEATURE, // and takes keys into it
         TERM_SHELL_FEATURE, // and opens a shell on the Mac app
         BROWSER_VIEW_FEATURE, // and shows its browser (lib/fakeBrowser.ts)
+        BROWSER_POINT_FEATURE,
         BROWSER_CLICK_MODS_FEATURE, // and takes a click's modifiers
       ],
       features_at: '2026-10-28T15:00:00.000Z',
@@ -235,6 +237,7 @@ export function seedState(): ClientState {
       'share/1',
       BROWSER_VIEW_FEATURE,
       BROWSER_CLICK_MODS_FEATURE,
+      BROWSER_POINT_FEATURE,
       TERM_VIEW_FEATURE,
       TERM_TYPE_FEATURE,
       TERM_SHELL_FEATURE,
@@ -328,6 +331,7 @@ export type FakeClient = TalosClient & {
 export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   let lastWorkers: unknown
   const now = opts.now ?? Date.now
+  const previews = new Map<string, string>()
   const state = seedState()
   if (opts.ready) state.readySeq = 1
   if (opts.noVoiceLocal)
@@ -736,6 +740,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       attachments = [],
       refs,
       replyTo,
+      shareContent,
       intent,
       runBlock,
       runWhere,
@@ -756,6 +761,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         attachments,
         ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(shareContent ? { share_content: shareContent } : {}),
         ...(intent ? { intent } : {}),
         ...(runBlock ? { run_block: runBlock } : {}),
         ...(runWhere ? { run_where: runWhere } : {}),
@@ -771,6 +777,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         attachments,
         ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(shareContent ? { share_content: shareContent } : {}),
         via: 'app',
         created_at: iso(),
         ...(state === 'sent' ? { receipt: 'sent' as const } : {}),
@@ -988,11 +995,15 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         ...(store.getState().presence.bridge_online ? {} : { unavailable: 'mac_offline' as const }),
       }
     },
+    previewUrl: (id) => previews.get(id),
     async uploadMedia(blob, meta): Promise<AttachmentRefT> {
       const bytes = new Uint8Array(await blob.arrayBuffer())
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+      const media_id = newId('md')
+      if (blob.type === 'image/png' && meta.name.startsWith('Part of ') && typeof URL.createObjectURL === 'function')
+        previews.set(media_id, URL.createObjectURL(blob))
       return {
-        media_id: newId('md'),
+        media_id,
         kind: blob.type.startsWith('audio/') ? 'voice_note' : blob.type.startsWith('image/') ? 'image' : 'file',
         role: 'attachment',
         mime: blob.type || textTypeOfFile(meta.name, '') || 'application/octet-stream',
@@ -1009,6 +1020,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     },
     reconnect() {},
     close() {
+      for (const url of previews.values()) URL.revokeObjectURL(url)
+      previews.clear()
       session.dispose()
     },
   }

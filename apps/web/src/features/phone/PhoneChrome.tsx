@@ -6,6 +6,7 @@ import { Archive } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -46,6 +47,7 @@ import { splitProjectGroups } from '../threads/splitProjects.ts'
 import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from '../threads/subThreads.ts'
 import { ThreadFileDrop } from '../threads/ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from '../threads/ThreadMoreButton.tsx'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { ThreadRowMenu } from '../threads/ThreadRowMenu.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from '../threads/ThreadSearch.tsx'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
@@ -225,6 +227,7 @@ function MenuBody({
 }) {
   const termViewListed = useTermViewListed()
   const browserListed = useBrowserViewListed()
+  const hidden = usePrivateDetailsHidden()
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const unread = useTalos((s) => s.unread)
@@ -346,8 +349,8 @@ function MenuBody({
                       <WorkingIcon working={busy}>
                         <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
                       </WorkingIcon>
-                      <span className="min-w-0" title={t.name}>
-                        <span className="block truncate">{t.name}</span>
+                      <span className="min-w-0" title={hidden ? undefined : t.name}>
+                        <ThreadName thread={t} className="block truncate" />
                         <AgentMark thread={t} className="font-normal text-on-chrome-2" />
                       </span>
                       {shown > 0 && count(shown, `${shown} unread`)}

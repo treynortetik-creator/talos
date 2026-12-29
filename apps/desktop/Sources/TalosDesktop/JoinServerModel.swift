@@ -50,7 +50,7 @@ final class JoinServerModel: ObservableObject {
   @Published private(set) var checkingDrafts = false
   @Published private(set) var draftNote: String?
   private var draftCheck: Task<Void, Never>?
-  private static let mayLose = "Messages you haven't sent may be lost."
+  static let mayLose = "Messages you haven't sent may be lost."
   static let draftsNotMoved = "Messages you haven't sent couldn't be moved."
   @Published private(set) var copied = false
   /// What "Copy details" gives for the last run: redacted when it was made.
@@ -138,11 +138,20 @@ final class JoinServerModel: ObservableObject {
     copied = true
   }
 
-  private func serverMove(_ run: @escaping @MainActor () async -> Void) {
+  private func serverMove(to target: RelayOrigin?, checkPages: Bool = true, checkDrafts: Bool = false, _ run: @escaping @MainActor () async -> Void) {
     let move = KeepAwake.Work.serverMove(UUID())
     KeepAwake.shared.work(move, running: true)
     Task {
       defer { KeepAwake.shared.work(move, running: false) }
+      if checkPages, let window = deps.draftWindow, await !window.confirmServerMove(to: target, checkDrafts: checkDrafts) {
+        var entry = JoinScreen()
+        entry.apply(.edit(screen.text))
+        screen = entry
+        secrets = []
+        moveStarted = nil
+        bridgeWillConnect = false
+        return
+      }
       await run()
     }
   }
@@ -159,9 +168,13 @@ final class JoinServerModel: ObservableObject {
         secrets = plan.secrets
         deps.log("join: started \(plan.host)\(replace ? " (switching)" : "")")
         let run = deps.join
-        serverMove { [weak self] in
+        // Leaving this Mac's server does not require a second press to replace it.
+        let target = RelayOrigin(plan.input)
+        let own = deps.draftWindow?.onOwnServer == true
+        let checkDrafts = !replace && own && deps.draftWindow?.signedIn == true
+        serverMove(to: target, checkPages: replace || own || currentHost == nil, checkDrafts: checkDrafts) { [weak self] in
           let r = await run(plan, replace)
-          await self?.finishSwitch(r, kind: .join, host: plan.host, target: RelayOrigin(plan.input))
+          await self?.finishSwitch(r, kind: .join, host: plan.host, target: target)
         }
       case .runUndo(let host):
         moveStarted = Date()
@@ -169,14 +182,15 @@ final class JoinServerModel: ObservableObject {
         deps.log("join: going back started")
         let run = deps.undo
         let earlier = deps.bridgeEnv().flatMap { RelayConfig.envValue("TALOS_APP_RELAY_URL_PREV", in: $0) }
-        serverMove { [weak self] in
+        let target = earlier.flatMap { RelayOrigin($0) }
+        serverMove(to: target) { [weak self] in
           let r = await run()
-          await self?.finishSwitch(r, kind: .undo, host: host, target: earlier.flatMap { RelayOrigin($0) })
+          await self?.finishSwitch(r, kind: .undo, host: host, target: target)
         }
       case .runDiscard:
         deps.log("join: clearing an unfinished change started")
         let run = deps.discard
-        serverMove { [weak self] in
+        serverMove(to: nil, checkPages: false) { [weak self] in
           let r = await run()
           self?.finished(r, kind: .discard)
         }

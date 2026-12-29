@@ -54,6 +54,10 @@ enum SignInAction {
     // read here, on the main actor: the state itself is also asked for off it
     let onSdk = model.mainOnSdk || model.mainOnSdkNow
     let statusFile = model.workersHome + "/" + SdkMainStop.statusFile
+    // The pane stays idle while the background agent starts.
+    PairingController.shared.sdkStarting = {
+      onSdk && sup.status.phase == .idle && !SdkMainStop.helperNotRunning(FileManager.default.contents(atPath: statusFile))
+    }
     PairingController.shared.agentState = {
       let status = sup.status
       var signedOut = onSdk && SdkMainStop.signInNeeded(FileManager.default.contents(atPath: statusFile))
@@ -116,6 +120,7 @@ struct SignInPanel: View {
       Text("Or run it yourself in Terminal:").settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
       HStack(alignment: .firstTextBaseline) {
         Text(command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+          .blur(radius: web.hidePrivateDetails ? 7 : 0)
           .fixedSize(horizontal: false, vertical: true)
         Spacer()
         Button(copied ? "Copied" : "Copy") {

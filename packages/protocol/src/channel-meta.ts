@@ -110,7 +110,7 @@ export const ChannelMeta = z
     fleet_job: FleetJobId.optional(),
     fleet_type: PeerLabel.optional(),
   })
-  .catchall(z.string()) // file_path_2 ... file_path_10
+  .catchall(z.string()) // file_path_2 ... file_path_30
   .superRefine((meta, ctx) => {
     for (const k of Object.keys(meta)) {
       if (!META_KEY.test(k))

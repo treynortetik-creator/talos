@@ -43,7 +43,9 @@ export function PaletteRows({
             onKeyDown={() => {}}
             className="flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-sm aria-selected:bg-surface-2"
           >
-            <span className="min-w-0 flex-1 truncate">{it.label}</span>
+            <span data-mask={it.thread ? true : undefined} className="min-w-0 flex-1 truncate">
+              {it.label}
+            </span>
             {it.hint && <span className="shrink-0 text-xs text-text-2">{it.hint}</span>}
             {it.shortcut && (
               <kbd className="shrink-0 rounded-button border border-line px-1.5 font-mono text-xs text-text-2">

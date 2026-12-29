@@ -1,7 +1,17 @@
 // The app shell: sidebar + center + optional detail panel on tablet/desktop, content + bottom bar on phones.
 
 import { projectOf } from '@talos-app/protocol'
-import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router'
 import { BugReporter } from './features/bugreport/BugReporter.tsx'
 import { openBugReport } from './features/bugreport/store.ts'
@@ -43,6 +53,7 @@ import type { KeyEntry } from './lib/keymap.ts'
 import { detectShell } from './lib/native/detect.ts'
 import { watchModalView } from './lib/native/modalView.ts'
 import { watchNativeViewing } from './lib/nativePush.ts'
+import { setPrivateDetailsHidden, usePrivateDetailsHidden } from './lib/privateDetails.ts'
 import { useGlobalKeys } from './lib/useKeyboard.ts'
 import { cn } from './ui/cn.ts'
 import { IconClose } from './ui/icons.tsx'
@@ -65,6 +76,13 @@ export function Shell() {
   const terminalOver = useTerminalOver() !== null && !desktop
   const approving = useApprovalOpen() // the approval sheet owns the screen: no toast viewport over it
   const folded = useSidebarCollapsed()
+  const hidden = usePrivateDetailsHidden()
+  useLayoutEffect(() => {
+    // Menus, sheets and notifications also render outside the app root.
+    const root = document.documentElement
+    root.toggleAttribute('data-hide-private', hidden)
+    return () => root.removeAttribute('data-hide-private')
+  }, [hidden])
   const onThread = useMatch('/t/:thread')
   const onCard = useMatch('/card/:id')
   const onTerminal = useMatch('/terminal') !== null
@@ -210,9 +228,25 @@ export function Shell() {
           <PhoneChrome />
           <BellArrival />
           <div className="@container relative flex min-w-0 flex-1 flex-col">
+            {hidden && (
+              <div className="safe-top flex shrink-0 items-center justify-center gap-3 border-b border-line bg-surface px-3 text-xs text-text-2">
+                <span role="status">Private details are hidden</span>
+                <button
+                  type="button"
+                  className="min-h-8 font-medium text-accent-text underline pointer-coarse:min-h-11"
+                  onClick={() => setPrivateDetailsHidden(false)}
+                >
+                  Show
+                </button>
+              </div>
+            )}
             {/* the usage chip sits in this column's top-right corner: the window's corner while the panel is closed. It steps aside
                 while a details panel is open (the dock is not drawn then, so the chip would toggle something nobody can see). */}
-            {sessionThread && !phone && !detail && <SessionTrigger threadId={sessionThread} />}
+            {sessionThread && !phone && !detail && (
+              <div className="relative">
+                <SessionTrigger threadId={sessionThread} />
+              </div>
+            )}
             <main
               className={cn(
                 'mx-auto min-h-0 w-full flex-1 overscroll-contain',
@@ -277,8 +311,9 @@ export function Shell() {
             </SheetContent>
           </Sheet>
         </div>
-        <LookTransition />
-        <IdleAmphora />
+        {/* Both effects draw copies of titles and lists outside the page. */}
+        {!hidden && <LookTransition />}
+        {!hidden && <IdleAmphora />}
         <ThreadBanner />
         <DriveOffNotice />
         <NewMacAsk />

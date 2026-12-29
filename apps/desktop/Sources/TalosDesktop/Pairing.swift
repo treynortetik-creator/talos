@@ -84,6 +84,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   var canStartAgent: Bool { startAgent != nil }
   /// The supervisor's own word on whether the agent runs (its phase). nil: cannot tell, which never blocks.
   var agentState: (@Sendable () -> PairingBlock.AgentState)?
+  var sdkStarting: () -> Bool = { false }
   /// How long Start Talos waits for the agent to run before it says why not. Tests shorten it.
   var startBound: TimeInterval = 30
   var startPoll: TimeInterval = 0.5
@@ -113,7 +114,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     // Connect this Mac is running: no other pairing starts beside it.
     guard !OwnWindowGate.active else { return }
     // A sign-in is already open: bring its window forward, never a second enroll.
-    guard !starting, !isRunning, !renewing else { frontPanel(); return }
+    guard !isBusy else { frontPanel(); return }
     phoneWindow = purpose == .phone && ownWindow
     // the purpose first: whoever listens for this run's phases reads it, so a failure said below is never taken for another run's
     self.purpose = purpose
@@ -128,6 +129,21 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     self.web = web
     // The supervisor says no agent is running: nothing is made or shown, only the one plain sentence and its button.
     let decision = PairingBlock.decide(agentState?())
+    if purpose == .thisMac, let agentState, decision == .starting || (decision == .notRunning(reason: nil) && sdkStarting()) {
+      confirmedExit = nil
+      confirmEnabled = false
+      phase = .starting
+      let poll = startPoll
+      restarting = Task { [weak self] in
+        let last = await Task.detached { PairingBlock.waitForRunning(poll: agentState, bound: 20, interval: poll) }.value
+        guard let self, !Task.isCancelled else { return }
+        self.restarting = nil
+        guard web.relay == relay, !web.signedIn, !OwnWindowGate.active else { return self.cancel() }
+        if last == .running { self.newCode() } else { self.phase = .blocked(PairingBlock.decide(last)) }
+      }
+      frontPanel()
+      return
+    }
     if decision != .proceed {
       confirmedExit = nil
       confirmEnabled = false
@@ -512,7 +528,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   /// Close, and the title-bar X: before the owner confirmed it cancels (ends the child, no answer); after, it only hides the window.
   func closeWindow() {
-    if renewing { return cancel() }  // the old program may be gone already, and the new code must not appear after a close
+    if renewing || restartPending { return cancel() }  // a pending code must not appear after a close
     if isRunning, session?.answered != true { return cancel() }
     if isRunning { panel?.orderOut(nil); return }
     panel?.close()

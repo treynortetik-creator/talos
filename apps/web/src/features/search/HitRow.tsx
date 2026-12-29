@@ -13,12 +13,15 @@ export type HitRowFullProps = HitRowProps & {
   file?: string
   /** The phone's one list: the message's words first, who and when under them. */
   under?: boolean
+  threadTitle?: boolean
 }
 
-export function HitRow({ title, snippet, onOpen, marks = [], badge, file, under }: HitRowFullProps) {
+export function HitRow({ title, snippet, onOpen, marks = [], badge, file, under, threadTitle }: HitRowFullProps) {
   const about = (
     <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs text-text-2">
-      <span className="min-w-0 max-w-full font-semibold [overflow-wrap:anywhere]">{revealHidden(title)}</span>
+      <span data-mask={threadTitle} className="min-w-0 max-w-full font-semibold [overflow-wrap:anywhere]">
+        {revealHidden(title)}
+      </span>
       {(file || badge) && (
         <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
           {file ? <span aria-hidden="true">📎 </span> : null}

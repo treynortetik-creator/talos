@@ -105,6 +105,7 @@ export type WaitingFiles = Record<string, File>
 export type ClientState = {
   /** Local previews by message and media id. Never part of the render cache. */
   waitingFiles?: Record<string, WaitingFiles>
+  fileProgress?: { id: string; current: number; total: number }
   connection: ConnectionState
   /** True once the device key has been pinned on the Mac; owner frames are held locally until then. */
   devicePinned: boolean
@@ -250,6 +251,7 @@ export interface TalosClient {
     waitingFiles?: WaitingFiles
     /** Notes from Memory; the Mac checks each again before the agent may open it. */
     refs?: MessageRefT[]
+    shareContent?: MessageT['share_content']
     replyTo?: string
     intent?: 'what_did_i_miss' | 'run'
     /** With `intent: 'run'`: the block the tap is for (protocol `RunBlockRef`). The Mac runs each tap once (by its message id). */
@@ -309,6 +311,8 @@ export interface TalosClient {
   ): Promise<{ hasMore: boolean; unavailable?: 'mac_offline'; stale?: true }>
   /** The thread is on screen until the returned function is called. Once nothing shows it, its older rows go. */
   showThread?(threadId: string): () => void
+  /** A preview held in memory when there is no media server. */
+  previewUrl?(id: string): string | undefined
   /** Uploads bytes to POST /api/media. `sha256` is the lowercase hex digest the bridge will verify. */
   uploadMedia(blob: Blob, meta: UploadMeta): Promise<AttachmentRefT>
   /** Signs a RAW object with the device key (adds device_id and osig). Pass every field, empty arrays included. */

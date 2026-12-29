@@ -1,11 +1,13 @@
 // A common text file (.txt .log .csv .json ...) in a reply, drawn like a Markdown file: a card with the first 200 lines inline, Copy all,
 // Download and an Expand that takes the whole viewport (isTextAtt, markdownDoc.ts, decides). The text is only ever drawn as text nodes.
 // A .csv or .tsv that reads plainly is a small table; anything else is monospace.
+
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconArrowDown, IconClose, IconCopy, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
+import { CopyFile } from './CopyFile.tsx'
 import { DelimitedTable } from './DelimitedTable.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { mediaHref, mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
@@ -103,6 +105,7 @@ function TextFullscreen({
     >
       <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2">
         <span className="min-w-0 flex-1 truncate">{att.name}</span>
+        <CopyFile att={att} />
         <button
           ref={closeBtn}
           data-document-close=""

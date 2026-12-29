@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { lstatSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk'
 import { AgentConfig } from '@talos-app/protocol'
@@ -7,6 +8,21 @@ import { readJsonFile, writeFileAtomic } from '../fsutil.ts'
 import { serverRules } from '../instructions.ts'
 import { readSmallFile } from '../small-file.ts'
 import { isSessionId } from '../supervisor/session-id.ts'
+
+function pruneRules(dir: string) {
+  if (!lstatSync(dir).isDirectory()) return
+  const before = Date.now() - 90 * 24 * 3600_000
+  for (const name of readdirSync(dir)) {
+    if (!isSessionId(name)) continue
+    try {
+      const path = join(dir, name)
+      const stat = lstatSync(path)
+      if (stat.isFile() && stat.mtimeMs < before) unlinkSync(path)
+    } catch {
+      // Another session may have removed it.
+    }
+  }
+}
 
 // Only today's tool-server text can supply words. The saved comparison contains no paths or instructions.
 export function ruleUpdate(
@@ -23,24 +39,28 @@ export function ruleUpdate(
     if (!isSessionId(input.session_id) || input.source === 'poll_event' || /^\/compact(?:\s|$)/.test(input.prompt))
       return {}
     submitted = true
-    const file = join(home, 'session-rules', input.session_id)
+    const dir = join(home, 'session-rules')
+    const file = join(dir, input.session_id)
     const saved = readSmallFile(file, 32 * 1024)
     if (saved.kind === 'data' && saved.text === current) return {}
     const old =
       saved.kind === 'data' && /^(?:[a-f0-9]{64}\n)*[a-f0-9]{64}$/.test(saved.text)
         ? new Set(saved.text.split('\n'))
         : null
-    const changes = old ? sentences.filter((_, i) => !old.has(hashes[i]!)).join(' ') : cards
+    const removed = old && [...old].some((hash) => !hashes.includes(hash))
+    const changes = old ? sentences.filter((s, i) => !old.has(hashes[i]!) && !(removed && cards.includes(s))) : []
+    if (!old || removed) changes.push(cards)
     try {
       writeFileAtomic(file, current)
+      pruneRules(dir)
     } catch {
       // An unwritable record can repeat the reminder on restart. Never hold up the turn.
     }
-    if (!resume || !changes) return {}
+    if (!resume || !changes.length) return {}
     return {
       hookSpecificOutput: {
         hookEventName: 'UserPromptSubmit',
-        additionalContext: `From Talos (updated rules): ${changes}`,
+        additionalContext: `From Talos (updated rules): ${changes.join(' ')}`,
       },
     }
   }

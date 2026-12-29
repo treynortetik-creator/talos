@@ -1,6 +1,7 @@
 // The Files pane: a look at the thread's folder on the Mac, with uploads and document editing. A tree (folders open in place; a filter keeps the matches,
 // also from folders not opened yet) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, a ZIP's files listed, a Word, Excel or PowerPoint file read as text and tables, and
 // anything else named for what it is. In the pane column the two sit side by side; in the phone's sheet one shows at a time.
+
 import { type AttachmentRefT, FILES_TEXT_CHUNK, FILES_TEXT_MAX, FILES_WORDING } from '@talos-app/protocol'
 import {
   type Dispatch,
@@ -13,12 +14,14 @@ import {
   useState,
 } from 'react'
 import { useInRouterContext } from 'react-router'
+import { shellFeatures } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack, IconChevron, IconFile } from '../../ui/icons.tsx'
 import { searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { prefillComposer } from '../composer/composerStore.ts'
 import { DocumentSelection } from '../memory/AskAboutNote.tsx'
+import { CopyFile } from '../threads/CopyFile.tsx'
 import { DelimitedTable } from '../threads/DelimitedTable.tsx'
 import { Markdown } from '../threads/Markdown.tsx'
 import { seg } from '../threads/MarkdownFileCard.tsx'
@@ -364,6 +367,17 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
           <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-text-3">
             <Breadcrumbs b={b} path={v.path} />
             <span>· {sizeText(v.file.size)}</span>
+            {v.file.media ? (
+              <CopyFile key={v.path} att={v.file.media} />
+            ) : (
+              v.file.kind === 'text' &&
+              !v.file.truncated &&
+              v.file.nextOffset === null &&
+              shellFeatures().includes('copy-file') &&
+              new Blob([v.text]).size === v.file.size && (
+                <CopyFile key={v.path} att={{ media_id: '', name: v.path, mime: 'text/plain', text: v.text }} />
+              )
+            )}
             {v.file.kind === 'text' && !v.file.truncated && (
               <EditDocument
                 key={v.path}

@@ -162,6 +162,8 @@ struct MacAgentNotices {
   var dismiss: (@MainActor () -> Void)?
   /// What the company's IT team is to be asked, when the line says so.
   var forIT: String?
+  /// It names a thread: covered while private details are hidden.
+  var named = false
 
   /// The reason it is not running and Talos's own notice first, then what a thread waits for, then the background helper.
   @MainActor static func now(_ model: SupervisorController, _ helper: SuperviseAgentHost) -> [MacAgentNotices] {
@@ -179,7 +181,7 @@ struct MacAgentNotices {
       return MacAgentNotices(text: line, dismiss: { model.dismissNotice() }, forIT: ask)
     }
     if !model.threadNotice.isEmpty {
-      var waiting = MacAgentNotices(text: model.threadNotice)
+      var waiting = MacAgentNotices(text: model.threadNotice, named: true)
       if model.canDismissThreadNotice { waiting.dismiss = { model.dismissThreadNotice() } }
       out.append(waiting)
     }
@@ -192,9 +194,10 @@ struct MacAgentNotices {
 
 struct MacAgentNotice: View {
   let notice: MacAgentNotices
+  @ObservedObject private var web = WebController.shared
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      SettingsCaption(notice.text)
+      SettingsCaption(notice.text).blur(radius: notice.named && web.hidePrivateDetails ? 7 : 0)
       if let ask = notice.forIT { CopyForIT(ask: ask).buttonStyle(SettingsLinkStyle(size: 12)) }
       if let dismiss = notice.dismiss { Button(OnboardingCopy.dismissNotice) { dismiss() }.buttonStyle(SettingsLinkStyle(size: 12)) }
     }

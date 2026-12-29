@@ -58,7 +58,7 @@ extension SettingsView {
           let hint = web.offersAnotherServer ? ServerHelp.next : nil
           ForEach(Array((StatusMenuModel.noticeLines(card: hint, liveNotice: BlockedText.notice(setupNotice, whileBlocked: !blockers.isEmpty))
             + (model.threadNotice.isEmpty ? [] : [model.threadNotice]) + BlockedText.lines(blockers)).enumerated()), id: \.offset) { _, line in
-            SettingsCaption(line, color: SP.orange)
+            SettingsCaption(line, color: SP.orange).blur(radius: web.hidePrivateDetails && line == model.threadNotice ? 7 : 0)
           }
           setupBlocked(blockers)
           if !helper.quitStopping { setupButtons(blocked: !blockers.isEmpty) }
@@ -254,6 +254,7 @@ extension SettingsView {
       Text(typed.drafts.dir).font(.system(size: 12, design: .monospaced)).foregroundStyle(SP.ink).lineLimit(1).truncationMode(.middle)
         .textSelection(.enabled)
         .accessibilityLabel("Agent folder")
+        .blur(radius: web.hidePrivateDetails ? 7 : 0)
       Button(OnboardingCopy.menuUseFolder) { openScene("advanced-setup") }.buttonStyle(SettingsLinkStyle())
     }
   }
@@ -293,6 +294,7 @@ extension SettingsView {
           .accessibilityLabel(MacSettingsNativeRow.serverAddress.title)
         if typed.drafts.pending(against: model.configNow).relay != nil { SettingsCaption(MacSettingsText.pressReturn, color: SP.orange, size: 12) }
       }
+      .blur(radius: web.hidePrivateDetails ? 7 : 0)
       SettingsDivider()
       SettingsMacRow(.joinServer, line: web.offersAnotherServer && !model.configured ? ServerHelp.next : nil) {
         Button(JoinCopy.settingsButton) { openJoin() }.buttonStyle(SettingsPillStyle()).accessibilityIdentifier("join-open")
@@ -307,6 +309,7 @@ extension SettingsView {
         TextField("auto (PATH, then the agent folder's .mcp.json)", text: $typed.drafts.cli).settingsField()
           .onSubmit { commitDrafts() }
           .accessibilityLabel(MacSettingsNativeRow.talosAppCommand.title)
+          .blur(radius: web.hidePrivateDetails ? 7 : 0)
         if typed.drafts.pending(against: model.configNow).cli != nil { SettingsCaption(MacSettingsText.pressReturn, color: SP.orange, size: 12) }
       }
       SettingsDivider()

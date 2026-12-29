@@ -1,11 +1,13 @@
 // The Settings tab: the fields the thread sheet used to hold for an existing thread (name, color, icon, notifications, parent,
 // its own agent, archive), the same components and the same save path (useThreadForm -> useThreadPatch -> config.patch).
+
 import { LINKED_THREADS_FEATURE, otherAgent, projectOf, type ThreadT } from '@talos-app/protocol'
 import { useId } from 'react'
 import { useNavigate } from 'react-router'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { IconFolder, IconOtherAgent, IconSearch } from '../../../ui/icons.tsx'
 import { Button } from '../../../ui/index.ts'
+import { ThreadOption } from '../../../ui/ThreadOption.tsx'
 import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
 import { THREAD_FILES_TITLE, threadFilesPath, useThreadFilesOn } from '../../files/threadFilesLink.ts'
 import { useCanBecomeProject } from '../../projects/handover.ts'
@@ -166,9 +168,9 @@ function LinkedThreadPicker({ thread, form }: { thread: ThreadT; form: ThreadFor
           </option>
         )}
         {choices.map((t) => (
-          <option key={t.id} value={t.id}>
+          <ThreadOption key={t.id} value={t.id}>
             {t.name}
-          </option>
+          </ThreadOption>
         ))}
       </select>
       <p id={`${id}-hint`} className="m-0 text-xs text-text-2">

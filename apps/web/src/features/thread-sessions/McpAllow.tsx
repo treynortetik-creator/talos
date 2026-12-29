@@ -98,14 +98,15 @@ export function McpAllow({
       </div>
       {!on && inherited && (
         <span data-testid="mcp-allow-inherited">
-          Uses {inherited.from}’s list: Talos{inherited.list.map((n) => `, ${n}`).join('')}. Turn this on to set its
-          own, starting from that list.
+          Uses <span data-mask>{inherited.from}</span>’s list: Talos{inherited.list.map((n) => `, ${n}`).join('')}. Turn
+          this on to set its own, starting from that list.
         </span>
       )}
       {!on && !inherited && <span>Off: this thread’s agent gets the tools it normally has.</span>}
       {on && inherited?.dropped && inherited.dropped.length > 0 && (
         <span role="status">
-          Not given, because {inherited.from}’s list leaves them out: {inherited.dropped.join(', ')}.
+          Not given, because <span data-mask>{inherited.from}</span>’s list leaves them out:{' '}
+          {inherited.dropped.join(', ')}.
         </span>
       )}
       {on && (

@@ -14,6 +14,8 @@ export const BROWSER_VIEW_FEATURE = 'browser-view/1'
 /** The bridge's hello lists this when it takes `mods` on a `click` (the schema is strict, so an older bridge refuses a click that has them). */
 export const BROWSER_CLICK_MODS_FEATURE = 'browser-click-mods/1'
 
+export const BROWSER_POINT_FEATURE = 'browser-point/1'
+
 /** The largest side, in pixels, of a frame the Mac sends and of the area an open asks for. */
 export const BROWSER_SIZE_MAX = 4096
 /** A `browser.frame` carries at most this many raw JPEG bytes. Under the spec's 192 KiB because the relay's frame cap is 256 KiB
@@ -101,6 +103,14 @@ export const BrowserEvent = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('down'), x: COORD, y: COORD, button: z.enum(BROWSER_BUTTONS) }),
   z.strictObject({ type: z.literal('up'), x: COORD, y: COORD, button: z.enum(BROWSER_BUTTONS) }),
+  z.strictObject({
+    type: z.literal('point'),
+    x: COORD,
+    y: COORD,
+    seq: INPUT_N,
+    request: INPUT_N,
+    take: z.literal(true).optional(),
+  }),
   z.strictObject({ type: z.literal('move'), x: COORD, y: COORD }),
   z.strictObject({
     type: z.literal('wheel'),
@@ -174,8 +184,19 @@ export const BrowserFrameFrame = strictFrame('browser.frame', {
   url: SHOWN_URL,
   title: TITLE,
 })
+// A point answer travels on the same private view as the tab strip. No match leaves the part out.
+export const BrowserPart = z.strictObject({
+  x: COORD,
+  y: COORD,
+  w: SIZE,
+  h: SIZE,
+  role: z.enum(['button', 'link', 'heading', 'image', 'text']),
+  words: z.string().max(400),
+})
+export type BrowserPartT = z.infer<typeof BrowserPart>
 export const BrowserTabsFrame = strictFrame('browser.tabs', {
   view_id: BrowserViewId,
+  point: z.strictObject({ request: INPUT_N, part: BrowserPart.optional() }).optional(),
   tabs: z.array(BrowserTab).max(BROWSER_TABS_MAX),
 })
 /** The most megabytes the Mac may say a browser install takes. */

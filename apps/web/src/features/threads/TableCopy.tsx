@@ -137,7 +137,7 @@ function useCells(table: HTMLTableElement, host: HTMLElement) {
       setCells(undefined)
     }
     const copy = (e: ClipboardEvent) => {
-      if (!selected.length || !e.clipboardData) return
+      if (!selected.length || !e.clipboardData || window.getSelection()?.toString()) return
       const { plain, html } = cellClipboard(selected)
       e.preventDefault()
       e.clipboardData.setData('text/plain', plain)

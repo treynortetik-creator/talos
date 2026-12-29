@@ -10,6 +10,7 @@ import { PALETTE_TEXT } from './text.ts'
 
 export type PaletteRun =
   | { type: 'act'; act: ActionSpec }
+  | { type: 'privacy' }
   | { type: 'search'; q: string }
   | { type: 'slash'; cmd: InventoryCommandT }
   | { type: 'page'; page: Exclude<PalettePage, 'root'> }
@@ -77,6 +78,7 @@ export type ItemInput = {
   hasSidebar: boolean
   /** The settings this device has (useSettingsHere). */
   settings: readonly SettingEntry[]
+  privateHidden?: boolean
   /** The page on screen (default: the root list) and what the looks are set to now. */
   page?: PalettePage
   look?: AppearanceNow
@@ -169,14 +171,17 @@ export function buildItems(i: ItemInput): PaletteItem[] {
   const settings: PaletteItem[] = q
     ? i.settings.map((e) => ({
         id: `setting-${settingKey(e)}`,
-        label: e.label,
+        label: e.anchor === 'hide-private-details' && i.privateHidden ? 'Show private details' : e.label,
         hint: `Settings · ${e.where}`,
         // not "Settings", which every one of them says
         shown: e.where,
         terms: [e.terms],
         shortcut: '',
         group: PALETTE_TEXT.settingsGroup,
-        run: { type: 'act', act: { kind: 'nav', to: settingsLink(e) } },
+        run:
+          e.anchor === 'hide-private-details'
+            ? { type: 'privacy' }
+            : { type: 'act', act: { kind: 'nav', to: settingsLink(e) } },
       }))
     : []
   // Search messages stays last: it is what you get when nothing else matches.

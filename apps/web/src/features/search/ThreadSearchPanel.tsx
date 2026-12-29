@@ -261,7 +261,7 @@ function NamedThreads({
           className="flex min-h-14 items-center gap-3"
         >
           <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={44} />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span data-mask className="min-w-0 [overflow-wrap:anywhere]">
             <Marked text={t.name} word={word} />
           </span>
         </Link>
@@ -443,7 +443,9 @@ export function ThreadSearchPanel({
         <>
           {all && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line/60 px-4 text-sm text-text-2">
-              <span className="min-w-0 truncate">{all ? 'In all threads' : `In ${threadName}`}</span>
+              <span data-mask={!all || undefined} className="min-w-0 truncate">
+                {all ? 'In all threads' : `In ${threadName}`}
+              </span>
               <button
                 type="button"
                 onClick={() => setAll((v) => !v)}
@@ -492,6 +494,7 @@ export function ThreadSearchPanel({
                 {(all || shownAll === q ? state.hits : state.hits.slice(0, 3)).map((h) => (
                   <li key={h.message_id}>
                     <HitRow
+                      threadTitle={all}
                       under
                       title={`${all ? `# ${nameOf(h.thread_id)} · ` : ''}${who(h)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
                       {...plainHit(h)}

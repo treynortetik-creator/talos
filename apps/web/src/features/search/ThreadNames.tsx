@@ -62,7 +62,7 @@ export function ThreadNames({
           )}
         >
           <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={28} framed={chrome} />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span data-mask className="min-w-0 [overflow-wrap:anywhere]">
             {chrome ? t.name : <Marked text={t.name} word={word} />}
           </span>
         </Link>

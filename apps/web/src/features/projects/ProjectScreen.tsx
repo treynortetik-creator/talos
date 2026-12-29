@@ -10,11 +10,13 @@ import { Banners } from '../threads/Banners.tsx'
 
 export function ProjectScreen({
   title,
+  privateTitle,
   onBack,
   testId,
   children,
 }: {
   title: string
+  privateTitle?: boolean
   onBack: () => void
   testId: string
   children: ReactNode
@@ -43,6 +45,7 @@ export function ProjectScreen({
           <IconBack />
         </button>
         <h1
+          data-mask={privateTitle}
           className={cn(
             'm-0 min-w-0 truncate font-display font-semibold leading-tight',
             phone ? 'pl-0.5 text-base' : 'text-xl',

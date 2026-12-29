@@ -50,7 +50,7 @@ enum SyntheticInputGuard {
     let w = world
     cfg.userContentController.addUserScript(
       WKUserScript(source: ProtectedInputScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: w))
-    cfg.userContentController.add(DropCounter(flight: flight), contentWorld: w, name: ProtectedInputScript.handlerName)
+    cfg.userContentController.addScriptMessageHandler(DropCounter(flight: flight), contentWorld: w, name: ProtectedInputScript.handlerName)
   }
 
   /// Tells the page who sent the next event, before the event is delivered. The message and the event go to the web process in this
@@ -154,19 +154,26 @@ enum SyntheticInputGuard {
 }
 
 /// What the page script tells the app: an answer for a token, an event it cancelled (with the token of the stamp it held), or a person's
-/// press on a marked row of one Settings, which goes to the window the page is in (a page that was replaced is in none).
-final class DropCounter: NSObject, WKScriptMessageHandler {
+/// press on a marked control, which goes to the window the page is in (a page that was replaced is in none).
+final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
   private let flight: SyntheticInput.Flight
   init(flight: SyntheticInput.Flight) { self.flight = flight }
-  func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+  func userContentController(
+    _ c: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
+  ) {
+    var request: String?
+    defer { replyHandler(request, nil) }
     guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
+    let window = message.webView?.window as? WebNSWindow
     if let key = body["setting"] as? String {
-      let window = message.webView?.window as? WebNSWindow
       if let k = MacSettingKey(rawValue: key), k.needsPress { window?.settingPressed(k) }
       if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
+    } else if let id = body["copy"] as? String {
+      request = window?.copyPressed(id)
     } else if body["aimed"] != nil {
-      (message.webView?.window as? WebNSWindow)?.settingAimedAt()
+      window?.settingAimedAt()
     } else if body["ack"] != nil { flight.handled(int("ack")) } else if body["dropped"] != nil { flight.drop(int("token")) }
   }
 }
@@ -226,12 +233,16 @@ final class WebNSWindow: NSWindow {
 
   /// Spends the stamp: true when a person's click or Return/Space reached this window no more than `PaneRun.clickSeconds` ago and no
   /// earlier call has used it.
-  func takeHumanActivation() -> Bool { activation.take(now: activationClock()) }
+  func takeHumanActivation() -> Bool {
+    guard activation.take(now: activationClock()) else { return false }
+    settingsPress.began()
+    return true
+  }
 
   /// The press on a row of one Settings: a stamp of its own (`SettingsPress`), so neither it nor a Run's can stand in for the other.
   private var settingsPress = SettingsPress()
 
-  /// From the page script only: a person's release or key is on a marked row. It is a settings press now, and vouches for no Run.
+  /// A release or key on a marked control vouches for no Run.
   func settingAimedAt() { activation = HumanActivation() }
 
   /// From the page script only: a person's press began and ended on the row of `key`.
@@ -254,6 +265,15 @@ final class WebNSWindow: NSWindow {
   }
   func takeJoinPress() -> Bool {
     let pressed = settingsPress.take(.joinServer as MacSettingsNativeRow, now: activationClock())
+    return pressed && isKeyForActivation()
+  }
+
+  func copyPressed(_ id: String) -> String? {
+    settingAimedAt()
+    return settingsPress.pressed(copy: id)
+  }
+  func takeCopyPress(_ id: String, request: String) -> Bool {
+    let pressed = settingsPress.take(copy: id, request: request, now: activationClock())
     return pressed && isKeyForActivation()
   }
 

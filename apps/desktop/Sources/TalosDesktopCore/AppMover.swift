@@ -477,7 +477,7 @@ public enum AppRelaunch {
   public static func arguments(
     pid: Int32, app: String, opener: String = "/usr/bin/open", settle: String = "1", image: String? = nil, ejector: String = "/usr/bin/hdiutil",
     marker: String? = nil, ps: String = "/bin/ps", dialog: String = "/usr/bin/osascript",
-    poll: String = "1", grace: Int = 15, limit: Int = 180, retry: String = "2"
+    poll: String = "1", grace: Int = 5, limit: Int = 180, retry: String = "2"
   ) -> [String] {
     ["-c", script, "talos-move-relaunch", String(pid), app, opener, settle, image ?? "", ejector,
       marker ?? "", ps, dialog, poll, String(grace), String(limit), retry]

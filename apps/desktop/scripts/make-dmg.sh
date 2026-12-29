@@ -58,6 +58,11 @@ hdiutil create -quiet -srcfolder "$STAGE" -volname "$VOLUME" -fs HFS+ -format UD
 MOUNTED="$(hdiutil attach "$WORK/rw.dmg" -readwrite -noverify -noautoopen | awk -F'\t' '/\/Volumes\// { print $NF }')" || die "hdiutil could not open the image"
 [ -n "$MOUNTED" ] || die "hdiutil could not open the image"
 [ "$(basename "$MOUNTED")" = "$VOLUME" ] || die "another \"$VOLUME\" is open; eject it in Finder and try again"
+# Finder can need a moment before it knows the new disk (12/28: a finished release stopped here).
+for _ in $(seq 30); do
+  [ "$(osascript -e 'on run a' -e 'tell application "Finder" to exists disk (item 1 of a)' -e 'end run' "$VOLUME" 2>/dev/null)" = true ] && break
+  sleep 1
+done
 osascript - "$VOLUME" >/dev/null <<'APPLESCRIPT' || die "Finder could not lay out the window"
 on run argv
   with timeout of 120 seconds

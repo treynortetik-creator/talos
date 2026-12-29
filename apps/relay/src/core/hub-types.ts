@@ -123,6 +123,8 @@ export type AppConn = {
   replyPartial: boolean
   /** The hello listed CATCHUP_SNAPSHOT_FEATURE: a long absence is answered with one `catchup.snapshot`, not every missed frame. */
   catchupSnapshot: boolean
+  /** Reads messages with more than ten files. */
+  messageFiles: boolean
 }
 export type BridgeConn = {
   id: string

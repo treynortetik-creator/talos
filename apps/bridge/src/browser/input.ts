@@ -124,6 +124,8 @@ export async function applyInput(cdp: Cdp, at: InputTarget, ev: BrowserEventT): 
   const mouse = (type: string, x: number, y: number, more: Record<string, unknown>) =>
     page('Input.dispatchMouseEvent', { type, ...toCss(seen as Geometry, x, y), ...more })
   switch (ev.type) {
+    case 'point':
+      return {} // handled by the view without dispatching input
     case 'click': {
       if (!seen) return {}
       // the modifiers held (Cmd-click, Shift-click) go on the press and the release; none held, no field

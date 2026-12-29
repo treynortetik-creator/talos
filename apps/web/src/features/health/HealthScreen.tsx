@@ -53,8 +53,12 @@ function Row({ row }: { row: HealthRow }) {
       <span className={cn('flex w-5 justify-center', COLOR[row.tone])}>
         <StatusDot shape={DOT[row.tone]} size={12} />
       </span>
-      <span className="w-28 shrink-0 text-sm font-semibold">{row.label}</span>
-      <span className="min-w-0 flex-1 text-sm text-text-2">{row.detail}</span>
+      <span data-mask={row.id.startsWith('typing:') || undefined} className="w-28 shrink-0 text-sm font-semibold">
+        {row.label}
+      </span>
+      <span data-mask={row.id === 'account' || undefined} className="min-w-0 flex-1 text-sm text-text-2">
+        {row.detail}
+      </span>
       <span className="sr-only">{WORD[row.tone]}</span>
     </li>
   )

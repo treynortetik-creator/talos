@@ -345,7 +345,7 @@ final class OnboardingCoordinator: ObservableObject {
     guard flow.invitePending, !flow.loading else { return }
     switch screen.phase {
     case .joined: send(.joinDone)
-    case .entering, .joining, .undoing, .discarding: break
+    case .joining, .undoing, .discarding: break
     default: send(.joinNeedsYou)
     }
   }

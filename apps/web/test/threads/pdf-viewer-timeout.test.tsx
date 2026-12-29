@@ -11,19 +11,13 @@ vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
   AnnotationMode: { DISABLE: 0 },
   openPdf: () => ({
     destroy: async () => {},
-    promise: new Promise((resolve) =>
-      setTimeout(
-        () =>
-          resolve({
-            numPages: 3,
-            getPage: async () => ({
-              getViewport: () => ({ width: 600, height: 800 }),
-              render: () => ({ promise: Promise.resolve(), cancel() {} }),
-            }),
-          }),
-        LOAD_MS,
-      ),
-    ),
+    promise: new Promise((resolve) => setTimeout(resolve, LOAD_MS)).then(() => ({
+      numPages: 3,
+      getPage: async () => ({
+        getViewport: () => ({ width: 600, height: 800 }),
+        render: () => ({ promise: Promise.resolve(), cancel() {} }),
+      }),
+    })),
   }),
 }))
 
@@ -52,9 +46,7 @@ it('the /pdf/:id viewer waits for a big PDF as long as the inline preview would'
     </ClientProvider>,
   )
   for (let t = 0; t < LOAD_MS + 2_000; t += 500) {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500)
-    })
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)))
   }
   expect(screen.queryByText('Preview unavailable')).toBeNull()
   expect(screen.getByText('1 / 3')).toBeTruthy()

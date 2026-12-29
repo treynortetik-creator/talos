@@ -84,6 +84,7 @@ export function createClientSend(
       waitingFiles,
       refs,
       replyTo,
+      shareContent,
       intent,
       runBlock,
       runWhere,
@@ -113,11 +114,13 @@ export function createClientSend(
         attachments,
         ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(shareContent ? { share_content: shareContent } : {}),
         via: 'app',
         created_at: new Date(now()).toISOString(),
       })
       const fields: Record<string, unknown> = { text, attachments: owned }
       if (refs) fields.refs = refs
+      if (shareContent) fields.share_content = shareContent
       if (replyTo) fields.reply_to = replyTo
       if (intent) fields.intent = intent
       if (runBlock) fields.run_block = runBlock

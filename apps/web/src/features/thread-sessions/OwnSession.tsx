@@ -198,11 +198,11 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
     <div className="mt-2 flex flex-col gap-2" data-testid="own-session-options">
       {cwdFrom && eff?.cwd && (
         <div>
-          <p className="m-0 text-xs text-text-2">
+          <p data-mask className="m-0 text-xs text-text-2">
             Using the "{folderName(eff.cwd)}" folder, same as {cwdFrom}, until you choose one.
           </p>
           <ShowDetails>
-            <code>{eff.cwd}</code>
+            <code data-mask>{eff.cwd}</code>
           </ShowDetails>
         </div>
       )}

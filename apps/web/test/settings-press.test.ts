@@ -5,16 +5,20 @@ import { expect, it } from 'vitest'
 
 type Stamp = (origin: string, type: string, token: number, keyCode: number) => void
 
-it("only a person's press that begins and ends on a marked row is told to the Mac app", () => {
+it("only a person's press that begins and ends on a marked control is told to the Mac app", async () => {
   const swift = readFileSync('apps/desktop/Sources/TalosDesktopCore/ProtectedInputScript.swift', 'utf8')
   // jsdom's events are never trusted; what WebKit calls trusted is asked in the real window (SyntheticInputGuiTests)
   const script = swift.split('#"""')[1]?.split('"""#')[0]?.replace('REQUIRE_TRUSTED = true', 'REQUIRE_TRUSTED = false')
   const told: unknown[] = []
-  Object.assign(window, { webkit: { messageHandlers: { talosGuard: { postMessage: (m: unknown) => told.push(m) } } } })
+  const copies: unknown[] = []
+  const reply = Promise.withResolvers<string>()
+  const talosGuard = { postMessage: (m: unknown) => told.push(m) && reply.promise }
+  const talosCopy = { postMessage: (m: unknown) => copies.push(m) }
+  Object.assign(window, { webkit: { messageHandlers: { talosGuard, talosCopy } } })
   new Function(script ?? '')()
   const stamp = (window as unknown as { __talosGuardStamp: Stamp }).__talosGuardStamp
   document.body.innerHTML = `<button id="row" data-talos-setting="auto_update"></button><button id="other"></button>
-    <label id="tied" for="box"></label><label id="wrap"><input type="checkbox" id="box" data-talos-setting="auto_update"></label><div id="host"></div>`
+    <button id="file" data-talos-copy="a" data-name="notes.txt" data-talos-protected></button><label id="tied" for="box"></label><label id="wrap"><input type="checkbox" id="box" data-talos-setting="auto_update"></label><div id="host"></div>`
   const el = (id: string) => document.getElementById(id) as HTMLElement
   const inner = el('host').attachShadow({ mode: 'open' })
   inner.innerHTML = '<label><input type="checkbox" data-talos-setting="auto_update"></label>'
@@ -32,9 +36,7 @@ it("only a person's press that begins and ends on a marked row is told to the Ma
     return told.filter((m) => (m as { setting?: string }).setting === 'auto_update').length
   }
   const click = (id: string, who?: string) => {
-    mouse(id, 'mousedown', who)
-    mouse(id, 'mouseup', who)
-    mouse(id, 'click', who)
+    for (const type of ['mousedown', 'mouseup', 'click']) mouse(id, type, who)
   }
   const scriptedClicks = () => {
     for (const id of ['row', 'tied', 'wrap', 'box']) el(id).click()
@@ -45,6 +47,18 @@ it("only a person's press that begins and ends on a marked row is told to the Ma
       for (const t of ['keydown', 'keyup']) el('row').dispatchEvent(new KeyboardEvent(t, { bubbles: true, key: k }))
     el('row').click()
   }
+  el('file').click()
+  click('file', 'synthetic')
+  mouse('file', 'mousedown')
+  el('file').dataset.talosCopy = 'b'
+  mouse('file', 'click')
+  expect(copies).toEqual([])
+  expect(presses(() => click('file'))).toBe(0)
+  expect(told).toEqual([{ aimed: true }, { copy: 'b' }])
+  expect(copies).toEqual([])
+  reply.resolve('one')
+  await reply.promise
+  expect(copies).toEqual([{ id: 'b', name: 'notes.txt', text: null, request: 'one' }])
   expect(presses(() => click('row'))).toBe(1)
   expect(told[0]).toEqual({ aimed: true }) // before the click: the press vouches for no Run
   const space = (id: string, who?: string) => [() => key(id, 'keydown', who), () => key(id, 'keyup', who)] as const

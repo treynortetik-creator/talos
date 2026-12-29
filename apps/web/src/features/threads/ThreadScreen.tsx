@@ -44,6 +44,7 @@ import { SearchTurns, useThreadSearch } from './phoneThreadSearch.tsx'
 import { StatusWord, saysNothingNew, useStatusMark } from './StatusPill.tsx'
 import { StoppedStrip } from './StoppedStrip.tsx'
 import { ThreadFooter } from './ThreadFooter.tsx'
+import { ThreadName } from './ThreadName.tsx'
 import { ThreadSettings } from './ThreadSettings.tsx'
 import { Timeline } from './Timeline.tsx'
 import { TimelineScrollProvider } from './timelineScroll.tsx'
@@ -224,7 +225,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                   )}
                 >
                   <h1 data-look-title className="m-0 truncate font-display text-xl font-semibold leading-tight">
-                    {unnamed ? UNNAMED : thread.name}
+                    {unnamed ? UNNAMED : <ThreadName thread={thread} />}
                   </h1>
                   <AgentMark thread={thread} className="font-sans" />
                 </div>

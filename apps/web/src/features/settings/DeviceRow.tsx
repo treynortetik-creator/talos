@@ -49,7 +49,9 @@ export function DeviceRow({
       className="flex min-h-11 items-center justify-between gap-3 border-b border-line py-2"
     >
       <div className="min-w-0 flex-1">
-        <div className="break-words font-medium">{d.name}</div>
+        <div data-mask className="break-words font-medium">
+          {d.name}
+        </div>
         {(isThisDevice || d.revoked || unconfirmed || keyUnverified) && (
           <div className="my-1 flex flex-wrap gap-1">
             {isThisDevice && (
@@ -78,7 +80,9 @@ export function DeviceRow({
         <div data-testid="device-when" className="break-words text-sm text-text-2">
           {[addedText(d.created_at), lastUsedText(d.last_used_at)].filter(Boolean).join(' · ')}
         </div>
-        <div className="break-words font-mono text-xs text-text-2">{wordsOf(d.id)}</div>
+        <div data-mask className="break-words font-mono text-xs text-text-2">
+          {wordsOf(d.id)}
+        </div>
       </div>
       {!d.revoked && (
         <Button variant="danger" className="shrink-0" onClick={onRevoke} aria-label={`Remove ${d.name}`}>

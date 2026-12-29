@@ -280,7 +280,9 @@ export function ShareTokensPanel({
             className="flex items-center justify-between gap-3 border-b border-line py-2"
           >
             <div className="min-w-0">
-              <p className="m-0 font-medium">{t.label}</p>
+              <p data-mask className="m-0 font-medium">
+                {t.label}
+              </p>
               <p className="m-0 text-sm text-text-2">
                 {t.device_id === currentDeviceId ? 'This device' : 'Another device'} · {scopesLabel(t.scopes)} ·{' '}
                 {t.last_used_at
@@ -331,7 +333,7 @@ export function ShareTokensPanel({
         >
           <p className="m-0 font-semibold">Copy this now. It is shown once.</p>
           <div className="flex items-center gap-2">
-            <code data-testid="share-secret" className="min-w-0 flex-1 break-all font-mono text-xs">
+            <code data-mask data-testid="share-secret" className="min-w-0 flex-1 break-all font-mono text-xs">
               {created.secret}
             </code>
             <CopyButton text={created.secret} label="secret" />
@@ -339,15 +341,17 @@ export function ShareTokensPanel({
           <p className="m-0">Build this Shortcut in the Shortcuts app:</p>
           <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">
             {shortcutRecipe(origin, agent, created.files).map((s) => (
-              <li key={s}>{s}</li>
+              <li key={s} data-mask={s.includes(origin)}>
+                {s}
+              </li>
             ))}
           </ol>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-xs">{`${origin}/api/share`}</code>
+            <code data-mask className="min-w-0 flex-1 break-all font-mono text-xs">{`${origin}/api/share`}</code>
             <CopyButton text={`${origin}/api/share`} label="URL" />
           </div>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-xs">{`Bearer ${created.secret}`}</code>
+            <code data-mask className="min-w-0 flex-1 break-all font-mono text-xs">{`Bearer ${created.secret}`}</code>
             <CopyButton text={`Bearer ${created.secret}`} label="header value" />
           </div>
           <p className="m-0 text-text-2">
@@ -362,7 +366,9 @@ export function ShareTokensPanel({
           On any browser: save this as a bookmark. Tapping it sends the current page to the share page here.
         </p>
         <div className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 break-all font-mono text-xs">{bookmarklet(origin)}</code>
+          <code data-mask className="min-w-0 flex-1 break-all font-mono text-xs">
+            {bookmarklet(origin)}
+          </code>
           <CopyButton text={bookmarklet(origin)} label="bookmarklet" />
         </div>
       </div>

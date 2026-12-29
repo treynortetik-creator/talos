@@ -145,8 +145,14 @@ final class PhoneServerModel: ObservableObject {
     problem = nil
     needsClearing = false
     stage = .moving
+    let plan = JoinInvite.Plan.ownServer(address)
+    let target = InviteInput.normalize(address).flatMap { RelayOrigin($0) }
     Task {
-      let run = await deps.join(.ownServer(address))
+      if let window = deps.draftWindow, await !window.confirmServerMove(to: target, checkDrafts: true) {
+        stage = .steps(choice)
+        return
+      }
+      let run = await deps.join(plan)
       guard case .joined(let host, _) = run.outcome else {
         (problem, needsClearing) = Self.words(run.outcome)
         stage = .steps(choice)

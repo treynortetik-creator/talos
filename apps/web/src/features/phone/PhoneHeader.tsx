@@ -24,6 +24,7 @@ import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionW
 import { headerOpener } from '../threads/headerFold.ts'
 import { overviewPath } from '../threads/overview/paths.ts'
 import { saysNothingNew, useStatusMark } from '../threads/StatusPill.tsx'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { hasRow } from '../threads/useThreads.ts'
 import { usePhonePanel } from './phoneStore.ts'
 
@@ -217,7 +218,7 @@ export function PhoneHeader({
       <div className="flex min-w-0 flex-1 items-center gap-1 pl-0.5">
         <div className="flex min-w-0 flex-col">
           <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
-            {thread.name}
+            <ThreadName thread={thread} />
           </h1>
           <AgentMark thread={thread} className="text-on-chrome-2" />
           <MacNameButton name={macName} />

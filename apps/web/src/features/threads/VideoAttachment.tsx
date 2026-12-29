@@ -34,7 +34,7 @@ const shownElsewhere = (v: HTMLVideoElement): boolean =>
 /** How the owner left a video: the place in seconds, the sound and the speed. */
 type Left = { at: number; muted: boolean; volume: number; rate: number }
 
-function VideoPlayer({
+export function VideoPlayer({
   att,
   src,
   left,
@@ -42,13 +42,13 @@ function VideoPlayer({
   onShape,
   onFail,
 }: {
-  att: AttachmentRefT
+  att: Pick<AttachmentRefT, 'name'>
   src: string
   /** Kept while the element is away, and given to the next one. */
   left: { current: Left }
   /** It plays, so it stays loaded wherever the thread is scrolled to. */
-  onHeld: (held: boolean) => void
-  onShape: (shape: number) => void
+  onHeld?: (held: boolean) => void
+  onShape?: (shape: number) => void
   onFail: (code: number | undefined) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
@@ -88,7 +88,7 @@ function VideoPlayer({
       data-testid="inline-video"
       onLoadedMetadata={(e) => {
         const { videoWidth, videoHeight } = e.currentTarget
-        if (videoWidth > 0 && videoHeight > 0) onShape(videoWidth / videoHeight)
+        if (videoWidth > 0 && videoHeight > 0) onShape?.(videoWidth / videoHeight)
       }}
       onTimeUpdate={(e) => {
         left.current.at = e.currentTarget.currentTime
@@ -105,11 +105,11 @@ function VideoPlayer({
         if (playingVideo && playingVideo !== me && !playingVideo.paused) playingVideo.pause()
         playingVideo = me
         if (audioPlayer.active()) audioPlayer.pause()
-        onHeld(true)
+        onHeld?.(true)
       }}
       onPause={(e) => {
         if (playingVideo === e.currentTarget) playingVideo = null
-        onHeld(shownElsewhere(e.currentTarget))
+        onHeld?.(shownElsewhere(e.currentTarget))
       }}
       onError={(e) => onFail(e.currentTarget.error?.code)}
       className="block size-full rounded-[inherit]"

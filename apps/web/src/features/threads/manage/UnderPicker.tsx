@@ -2,9 +2,11 @@
 // It saves at once through the thread patch, like the alerts row. The Mac judges every rule again (packages/protocol
 // sub-threads.ts: folders, MCP lists, Mac app support), so a refusal shows here in the Mac's own words and the choice goes back
 // to what is saved. Shown only when the bridge says this Mac takes sub-threads (`subthreads/1`).
+
 import { SUBTHREADS_FEATURE, subThreadWarnings, type ThreadT } from '@talos-app/protocol'
 import { useId } from 'react'
 import { useFeature } from '../../../lib/v2Client.ts'
+import { ThreadOption } from '../../../ui/ThreadOption.tsx'
 
 /** The threads `thread` may go under: top-level, not archived, not the inbox, not itself. */
 export function underChoices(threads: readonly ThreadT[], thread: ThreadT): ThreadT[] {
@@ -69,14 +71,14 @@ export function UnderPicker({
         >
           <option value="">No thread (top level)</option>
           {stale && (
-            <option value={stale.id} disabled>
+            <ThreadOption value={stale.id} disabled>
               {stale.name}
-            </option>
+            </ThreadOption>
           )}
           {choices.map((t) => (
-            <option key={t.id} value={t.id}>
+            <ThreadOption key={t.id} value={t.id}>
               {t.name}
-            </option>
+            </ThreadOption>
           ))}
         </select>
       )}

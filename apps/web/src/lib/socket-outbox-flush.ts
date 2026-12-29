@@ -1,6 +1,7 @@
 // The flush: queued frames go out in order within each thread. One pass at a time writes a queued
 // frame, and it reads the queue as it is at each step: a new message, a tap on Retry and a reconnect all only ask for a pass.
 
+import { uploadFailureNote } from '../features/composer/uploadError.ts'
 import { HttpError } from './http.ts'
 import { overFrameLimit } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -77,6 +78,8 @@ export function createOutboxFlush(c: SocketCtx) {
         if (!live()) return // not a failure of the message: the pass for the next socket sends it
         if (e.files) {
           if (err instanceof HttpError && [400, 413, 415, 429, 507].includes(err.status)) {
+            const note = err.status === 429 && uploadFailureNote(err)
+            if (note) c.addSystemRow(note, `upload_limit_${e.clientMsgId}`, e.threadId)
             c.markFailed(e.clientMsgId, 'final')
             continue
           }

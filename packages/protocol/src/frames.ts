@@ -88,8 +88,9 @@ import {
   FeatureList,
   InboxItem,
   JwkP256,
-  MAX_MESSAGE_ATTACHMENTS,
+  MAX_MESSAGE_ATTACHMENTS_V2,
   Message,
+  messageFilesFit,
   NormalizedEvent,
   OwnerAttachmentRef,
   Presence,
@@ -339,7 +340,7 @@ export const MessageFrame = ownerFrame('message', {
   client_msg_id: MsgId,
   text: z.string().max(32_000),
   reply_to: MsgId.optional(),
-  attachments: z.array(OwnerAttachmentRef).max(MAX_MESSAGE_ATTACHMENTS),
+  attachments: z.array(OwnerAttachmentRef).max(MAX_MESSAGE_ATTACHMENTS_V2).refine(messageFilesFit),
   /** `run` is the owner's tap on a Run button (see `run.ts`); only a Mac that lists `run/1` accepts it. */
   intent: z.enum(['what_did_i_miss', 'run']).optional(),
   /** The block a Run is for (`run.ts`); the Mac refuses a Run without it. */

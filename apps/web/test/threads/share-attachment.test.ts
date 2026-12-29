@@ -16,14 +16,8 @@ const utf8 = (s: string) => new TextEncoder().encode(s).length
 
 describe('safeFileName text extensions', () => {
   it('still forces the type extension where the own one could run or render', () => {
-    expect(safeFileName('x.html', 'text/plain')).toBe('x.txt')
-    expect(safeFileName('run.sh', 'text/plain')).toBe('run.txt')
-    expect(safeFileName('a.js', 'text/plain')).toBe('a.txt')
-    expect(safeFileName('a.svg', 'text/plain')).toBe('a.txt')
-    expect(safeFileName('feed.xml', 'text/plain')).toBe('feed.txt')
-    expect(safeFileName('tool.py', 'text/plain')).toBe('tool.txt')
-    expect(safeFileName('panel.jsx', 'text/plain')).toBe('panel.txt')
-    expect(safeFileName('notes', 'text/plain')).toBe('notes.txt')
+    for (const name of ['x.html', 'a.js', 'a.svg', 'run.sh', 'feed.xml', 'tool.py', 'panel.jsx', 'notes'])
+      expect(safeFileName(name, 'text/plain')).toBe(`${name.split('.')[0]}.txt`)
     expect(safeFileName('x.log', 'text/html')).toBe('x.html')
     expect(safeFileName('photo.log', 'image/png')).toBe('photo.png')
   })
@@ -32,13 +26,9 @@ describe('safeFileName text extensions', () => {
 describe('safeFileName', () => {
   it('trims whitespace before stripping leading dots, so " .." cannot come out as ".."', () => {
     for (const n of [' ..', ' .', '. .', ' . . ', '\t..\n', '.. ', '\u00a0..']) {
-      const out = safeFileName(n, 'application/pdf')
-      expect(out).toBe('file.pdf')
+      expect(safeFileName(n, 'application/pdf')).toBe('file.pdf')
     }
-    for (const n of [' ..', ' .', '..', '']) {
-      const out = safeFileName(n, 'application/x-unknown')
-      expect(out).toBe('file')
-    }
+    for (const n of [' ..', ' .', '..', '']) expect(safeFileName(n, 'application/x-unknown')).toBe('file')
     expect(safeFileName('  ..hidden.pdf ', 'application/pdf')).toBe('hidden.pdf')
   })
   it('drops path parts and C0/C1 controls', () => {

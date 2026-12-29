@@ -101,7 +101,7 @@ function EditorBody({
           <SheetTitle className="m-0 truncate font-display text-xl font-semibold">
             {parent ? 'New side chat' : 'New thread'}
           </SheetTitle>
-          <SheetDescription className="m-0 truncate text-sm text-text-2" data-testid="thread-preview-name">
+          <SheetDescription data-mask className="m-0 truncate text-sm text-text-2" data-testid="thread-preview-name">
             {parent ? `Under ${parent.name}` : trimmed || 'Untitled'}
           </SheetDescription>
         </div>

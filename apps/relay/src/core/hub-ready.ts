@@ -9,6 +9,7 @@ import {
   FEATURES_IMPLIED_FEATURE,
   HEARTBEAT_FEATURE,
   MAX_FRAME_BYTES,
+  MESSAGE_FILES_FEATURE,
   NEEDS_YOU_FEATURE,
   newUlid,
   PAGE_LINKS_FEATURE,
@@ -69,6 +70,7 @@ export function uncappedReadyFeatures(): string[] {
       WIDE_FEATURES_FEATURE, // takes a bridge hello with up to FEATURES_MAX features
       FEATURES_IMPLIED_FEATURE, // reads a bridge's features-implied/1 as its retired features
       FEATURES_IMPLIED_2_FEATURE, // and features-implied/2 as the later ones: room in a bridge's full list
+      MESSAGE_FILES_FEATURE,
       WAITING_FEATURE, // keeps the receipt `waiting` of a message whose device is not paired yet
       ...relayFeatureList(),
     ]),

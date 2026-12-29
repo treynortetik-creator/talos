@@ -7,7 +7,7 @@
 // after what the box holds, and a file still uploading or failed is never set aside half. Ours: a draft belongs to its thread;
 // every change is made to the list as stored, under the lock the thread's draft read holds, so two windows cannot undo each
 // other; and a draft leaves the list only once the box's own stored draft holds its words.
-import { AttachmentRef, type AttachmentRefT, ownValue } from '@talos-app/protocol'
+import { AttachmentRef, type AttachmentRefT, ownValue, ShareContent } from '@talos-app/protocol'
 import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction, useEffect, useRef } from 'react'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
@@ -36,7 +36,7 @@ export type AsideDraft = {
   at: number
   text: string
   /** `at`: when the file was uploaded, so that putting it back never makes an old file look new. */
-  files: { ref: AttachmentRefT; at: number }[]
+  files: { ref: AttachmentRefT; at: number; page?: Chip['page'] }[]
   /** Notes from Memory. */
   notes?: Chip[]
   quotes: TerminalQuote[]
@@ -50,7 +50,9 @@ function readAside(v: unknown): AsideDraft[] {
   if (!isObject(v) || typeof v.id !== 'string' || typeof v.text !== 'string') return []
   const files = (Array.isArray(v.files) ? v.files : []).flatMap((f): AsideDraft['files'] => {
     const ref = AttachmentRef.safeParse(isObject(f) ? f.ref : undefined)
-    return ref.success ? [{ ref: ref.data, at: typeof f.at === 'number' ? f.at : Date.now() }] : []
+    return ref.success
+      ? [{ ref: ref.data, page: ShareContent.safeParse(f.page).data, at: typeof f.at === 'number' ? f.at : Date.now() }]
+      : []
   })
   const quotes = (Array.isArray(v.quotes) ? v.quotes : []).filter(
     (q): q is TerminalQuote =>
@@ -180,7 +182,7 @@ export function useAsideDrafts(o: {
         text: [...words, ...(was.text.trim() || words.length === 0 ? [was.text] : [])].join('\n\n'),
         files: was.chips.flatMap((c) =>
           c.ref && c.fromText === undefined
-            ? [{ ref: c.ref, at: c.at ?? ownValue(times, c.ref.media_id) ?? Date.now() }]
+            ? [{ ref: c.ref, page: c.page, at: c.at ?? ownValue(times, c.ref.media_id) ?? Date.now() }]
             : [],
         ),
         quotes: was.quotes,
@@ -274,6 +276,7 @@ export function useAsideDrafts(o: {
               name: f.ref.name,
               state: 'ready' as const,
               ref: f.ref,
+              page: f.page,
               at: f.at,
               progress: 1,
             }))

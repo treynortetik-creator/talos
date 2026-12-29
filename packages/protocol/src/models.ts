@@ -94,11 +94,27 @@ export const Thread = z.object({
   ),
 })
 
-/**
- * Most files one message can carry. The relay refuses a `message` frame over it (and a stored `Message`), so an app stops at
- * this many before anything uploads: use this, never the number.
- */
+/** The original limit still applies to card answers and peers without message-files/2. */
 export const MAX_MESSAGE_ATTACHMENTS = 10
+export const MESSAGE_FILES_FEATURE = 'message-files/2'
+export const MAX_MESSAGE_ATTACHMENTS_V2 = 30
+export const MAX_MESSAGE_FILE_BYTES = MAX_MESSAGE_ATTACHMENTS * 50 * 1024 * 1024
+
+/** Larger batches keep the original total size and picture count. */
+export function messageFilesFit(files: readonly { size: number; kind: string; mime: string }[]): boolean {
+  return (
+    files.reduce((sum, f) => sum + Math.max(0, f.size), 0) <= MAX_MESSAGE_FILE_BYTES &&
+    files.filter((f) => f.kind === 'image' || f.mime.toLowerCase().startsWith('image/')).length <=
+      MAX_MESSAGE_ATTACHMENTS
+  )
+}
+
+/** Only for display. The stored message and the signed frame retain all their files. */
+export function legacyMessage<T extends Record<string, unknown>>(row: T): T {
+  const files = row.attachments
+  if (!Array.isArray(files) || files.length <= MAX_MESSAGE_ATTACHMENTS) return row
+  return { ...row, attachments: files.slice(0, MAX_MESSAGE_ATTACHMENTS) }
+}
 
 export const AttachmentRef = z.object({
   media_id: MediaId,
@@ -202,7 +218,7 @@ export const Message = z
       .object({ message_id: MsgId, text: z.string().min(1).max(32_000).optional() })
       .optional()
       .catch(undefined),
-    attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS).default([]),
+    attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS_V2).refine(messageFilesFit).default([]),
     transcript: z
       .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
       .optional(),
@@ -269,6 +285,7 @@ export const Message = z
     /** Short answers an agent text message offers when it ends in a question (message-choices.ts). Any other row, or an unreadable value, reads as absent. */
     choices: MessageChoices.optional().catch(undefined),
   })
+  .refine((m) => m.attachments.length <= MAX_MESSAGE_ATTACHMENTS || (m.author === 'owner' && m.via === 'app'))
   .overwrite((m) =>
     m.choices !== undefined && (m.author !== 'agent' || m.kind !== 'text') ? { ...m, choices: undefined } : m,
   )

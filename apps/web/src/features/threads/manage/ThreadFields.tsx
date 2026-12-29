@@ -31,6 +31,7 @@ export function NameField({
         Name
       </label>
       <Input
+        data-mask
         id="thread-name"
         ref={form.nameEl}
         value={form.name}

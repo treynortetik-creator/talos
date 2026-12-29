@@ -37,7 +37,7 @@ export function useFocusAnchor(hash: string, visit: string) {
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1))
     // Only the known anchors: other links (the Mac app's #devices) keep their own scrolling and focus.
-    if (!SETTING_ANCHORS.has(id)) return
+    if (!SETTING_ANCHORS.has(id) && id !== 'shared-pages') return
     let tries = 0
     let stop = () => {}
     const find = () => {

@@ -213,7 +213,15 @@ export function useMediaSrc(
     reloaded.current = false
     load()
   }, [load])
-  return { src: bust(mediaUrl(att.media_id), gen), onError, onLoad, failed: state !== 'ok', state, relayFull, retry }
+  return {
+    src: client.previewUrl?.(att.media_id) ?? bust(mediaUrl(att.media_id), gen),
+    onError,
+    onLoad,
+    failed: state !== 'ok',
+    state,
+    relayFull,
+    retry,
+  }
 }
 
 /** The file's name in a `Content-Disposition` header, as the relay writes it: the encoded name, else the plain one. */

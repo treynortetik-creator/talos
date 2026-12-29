@@ -315,7 +315,7 @@ export function CurtainSheet({
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
           <div className="min-w-0">
             <SheetTitle className="m-0 font-display text-xl font-semibold">{CURTAIN_TITLE}</SheetTitle>
-            <SheetDescription id="curtain-note" className="m-0 text-sm text-text-2">
+            <SheetDescription data-mask={parent !== undefined} id="curtain-note" className="m-0 text-sm text-text-2">
               {threadId === MAIN_TRACE_ID
                 ? `What ${agent} did, step by step, in every thread it answers.`
                 : parent !== undefined

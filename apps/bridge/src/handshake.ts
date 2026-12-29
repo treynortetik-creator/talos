@@ -8,6 +8,7 @@ import {
   ASK_TABS_FEATURE,
   ATTEST_FEATURE,
   BROWSER_CLICK_MODS_FEATURE,
+  BROWSER_POINT_FEATURE,
   BROWSER_VIEW_FEATURE,
   CARD_CODE_FEATURE,
   DRIVING_FEATURE,
@@ -33,6 +34,7 @@ import {
   MEMORY_FEATURE,
   MEMORY_GRAPH_FEATURE,
   MEMORY_ROOTS_FEATURE,
+  MESSAGE_FILES_FEATURE,
   NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
   NYX_AGENTS_FEATURE,
@@ -224,6 +226,8 @@ export function bridgeFeatures(svc: {
     ...(svc.files?.available ? [FILES_EDIT_FEATURE] : []),
     // edits and withdraws messages nobody has read; before attest/1, which a test pins last
     ...(svc.waiting ? [WAITING_EDIT_FEATURE] : []),
+    // takes up to 30 files on one message; before attest/1, which a test pins last
+    MESSAGE_FILES_FEATURE,
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected
@@ -240,7 +244,7 @@ export function bridgeFeatures(svc: {
     ...(svc.browser ? [BROWSER_VIEW_FEATURE] : []),
     // a click's `mods` (Cmd-click opens a link in a new tab): a page sends them only to a bridge that lists this, since an older
     // bridge's strict schema refuses a click that has them. Near the end, so an older page goes without it first
-    ...(svc.browser ? [BROWSER_CLICK_MODS_FEATURE] : []),
+    ...(svc.browser ? [BROWSER_CLICK_MODS_FEATURE, BROWSER_POINT_FEATURE] : []),
     // Settings > Voice shows its download, picker and sample only to a bridge that lists this (an older one would refuse the frame)
     ...(svc.voiceLocal?.available ? [VOICE_LOCAL_FEATURE] : []),
     // an SDK thread's trace ("Behind the curtain"): newest, so an older page goes without it first

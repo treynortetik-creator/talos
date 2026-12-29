@@ -347,7 +347,7 @@ const realOrSame = (path: string): string => {
 
 /**
  * The same notification with every file path replaced by its copy in the thread's inbox. `file_path`, `file_path_2` ... are
- * read from meta (an owner message carries at most ten files); a line that names more files by their media path is replaced
+ * read from meta; a line that names more files by their media path is replaced
  * by one that says they were left out. Throws `InboxError` when any file cannot be placed, so the caller can hand the whole
  * message to the main session instead of giving the thread a path it cannot read. Also when the files do not fit beside those of
  * messages still waiting (`refuseWhenFull`).

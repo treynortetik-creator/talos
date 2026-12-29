@@ -34,7 +34,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   func resetRateLimitForTest() { limiter = NotificationPolicy.RateLimiter(window: 60) }
 
   /// `asks: false`: where macOS was never asked whether Talos may notify, nothing is shown and nothing is asked.
-  func show(_ n: NativeNotice, asks: Bool = true) {
+  func show(_ notice: NativeNotice, asks: Bool = true) {
+    let n = Self.visible(notice)
     guard limiter.allow(n.tag, now: Date()) else { return }
     observer?(n)
     guard let center else { return }
@@ -42,17 +43,27 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
       switch s.authorizationStatus {
       case .notDetermined where asks:
         center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
-          if ok { Self.post(center, n) }
+          if ok { Task { @MainActor in Self.post(center, n) } }
           // The answer changes what Settings should say.
           Task { @MainActor in WebController.shared.pushNotifyPermission() }
         }
-      case .authorized, .provisional, .ephemeral: Self.post(center, n)
+      case .authorized, .provisional, .ephemeral: Task { @MainActor in Self.post(center, n) }
       default: break
       }
     }
   }
 
-  nonisolated private static func post(_ center: UNUserNotificationCenter, _ n: NativeNotice) {
+  private static func visible(_ notice: NativeNotice) -> NativeNotice {
+    guard WebController.shared.hidePrivateDetails else { return notice }
+    var n = notice
+    n.title = "New activity"
+    n.body = ""
+    return n
+  }
+
+  private static func post(_ center: UNUserNotificationCenter, _ notice: NativeNotice) {
+    // The switch can change while macOS asks for permission.
+    let n = visible(notice)
     let c = UNMutableNotificationContent()
     c.title = n.title
     c.body = n.body

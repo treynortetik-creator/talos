@@ -1,8 +1,21 @@
 // A draft keeps its own file until a single outbox write holds both the message and the bytes.
-import { type AttachmentRefT, newId } from '@talos-app/protocol'
+import {
+  type AttachmentRefT,
+  MAX_MESSAGE_ATTACHMENTS,
+  MAX_MESSAGE_ATTACHMENTS_V2,
+  MESSAGE_FILES_FEATURE,
+  newId,
+} from '@talos-app/protocol'
+import type { ClientState } from './client.ts'
 import { HttpError } from './http.ts'
 import type { Storage } from './storage.ts'
 import { UploadStalledError } from './uploadStall.ts'
+
+export function messageFileLimit({ relayFeatures, presence }: ClientState): number {
+  return relayFeatures.includes(MESSAGE_FILES_FEATURE) && presence.features?.includes(MESSAGE_FILES_FEATURE)
+    ? MAX_MESSAGE_ATTACHMENTS_V2
+    : MAX_MESSAGE_ATTACHMENTS
+}
 
 export const fileKey = (thread: string, chip: string) => `upload:${chip}:${thread}`
 export type LocalFile = { file: File; ref: AttachmentRefT }

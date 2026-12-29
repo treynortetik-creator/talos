@@ -491,7 +491,7 @@ final class LivePhonePairing: PhonePairing {
     }.store(in: &bag)
     controller.$phase.sink { [weak self] p in self?.phaseChanged(p) }.store(in: &bag)  // every set, so a second failure is told again
     controller.$confirmedExit.compactMap { $0 }.sink { [weak self] code in
-      guard let self else { return }
+      guard let self, self.controller.purpose == .phone else { return }
       let connected: OnboardingFlow.Event = self.controller.signedInAgain ? .pairSignedInAgain : .pairConnected
       self.onEvent?(code == 0 ? connected : .pairFailed(OnboardingCopy.pairFailed))
     }.store(in: &bag)
@@ -519,7 +519,7 @@ final class LivePhonePairing: PhonePairing {
       onEvent?(.pairFailed(OnboardingCopy.pairFailed))
       return
     }
-    // the old run's program ends a moment after a "no"; a new code waits for it, ends it by force after `endWait`, and never spins
+    // Wait for either sign-in to finish. Only a previous phone run can be stopped here.
     starting = Task { [weak self] in
       guard let self else { return }
       var waited: TimeInterval = 0
@@ -528,13 +528,15 @@ final class LivePhonePairing: PhonePairing {
         waited += 0.1
       }
       guard !Task.isCancelled else { return }
-      if self.controller.isRunning {
+      if self.controller.purpose == .phone, self.controller.isRunning {
         self.controller.killChild()
         for _ in 0..<20 where self.controller.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
-        if self.controller.isRunning {
-          self.onEvent?(.pairFailed(OnboardingCopy.pairFailed))
-          return
-        }
+        guard !Task.isCancelled else { return }
+      }
+      // A Mac sign-in may still be waiting for startup. Give setup its retry without disturbing that run.
+      guard !OwnWindowGate.active, !self.controller.isBusy else {
+        self.onEvent?(.pairFailed(OnboardingCopy.pairFailed))
+        return
       }
       self.controller.start(config: self.config(), web: self.web, purpose: .phone)
     }
@@ -544,7 +546,7 @@ final class LivePhonePairing: PhonePairing {
   func decline() { controller.mismatch() }
   func cancel() {
     starting?.cancel()
-    controller.cancel()
+    if controller.purpose == .phone { controller.cancel() }
   }
 }
 

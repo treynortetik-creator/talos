@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import TalosDesktopCore
 
 /// Every companion window is this: a borderless, non-activating panel that is never key and never main, on every Space, over
@@ -79,10 +80,13 @@ final class CompanionBubbleView: NSView {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
+  private var privacy: AnyCancellable?
   var text: String {
     get { label.stringValue }
     set {
-      label.stringValue = newValue
+      privacy = WebController.shared.$hidePrivateDetails.sink { [weak self] hidden in
+        self?.label.stringValue = hidden ? "Notification" : newValue
+      }
       setAccessibilityLabel(newValue)
     }
   }

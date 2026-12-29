@@ -100,7 +100,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
                 const t = threads.find((x) => x.id === w.thread_id)
                 return (
                   <li key={w.thread_id} className="flex min-h-11 items-center justify-between gap-2 text-sm">
-                    <Link to={`/t/${w.thread_id}`} className="font-medium">
+                    <Link data-mask to={`/t/${w.thread_id}`} className="font-medium">
                       {t?.name ?? w.thread_id}
                     </Link>
                     <span className="text-text-2">{workerLine(w, host, agent)}</span>

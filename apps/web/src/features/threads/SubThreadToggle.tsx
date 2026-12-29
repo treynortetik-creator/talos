@@ -2,7 +2,9 @@
 // the right end of the row (ThreadRowWithSettings `controls`), so rows without sub-threads keep their place. The "..." is
 // beside it: on touch at its right, on a mouse at its left, so the chevron stays put when the "..." comes on hover. The touch
 // is 44 x 44 px everywhere; the parent's link leaves room for it on the right (SUB_TOGGLE_PAD).
+
 import type { ThreadT } from '@talos-app/protocol'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { setSubThreadsOpen } from './subThreads.ts'
@@ -22,6 +24,7 @@ export function SubThreadToggle({
   open: boolean
   tone?: 'chrome' | 'surface'
 }) {
+  const hidden = usePrivateDetailsHidden()
   const label = `${open ? 'Hide' : 'Show'} ${subs.length} sub-thread${subs.length === 1 ? '' : 's'} of ${parent.name}`
   return (
     <button
@@ -30,7 +33,7 @@ export function SubThreadToggle({
       aria-expanded={open}
       aria-controls={`subthreads-${parent.id}`}
       aria-label={label}
-      title={label}
+      title={hidden ? undefined : label}
       onClick={() => setSubThreadsOpen(parent.id, !open)}
       className={cn(
         // on touch it is left of the "...", which is 44 px wide from 4 px off the right edge

@@ -23,7 +23,7 @@ import Foundation
 /// the page makes (`click()`, a tied or wrapping label, an Enter or Space it sends itself) has no such beginning, also when it comes in the
 /// middle of a person's press somewhere else. Nor has a click with no event behind it (VoiceOver, another Accessibility press), or one from
 /// another program: those use the Mac's own settings window. Nothing is cancelled here. The window hears "aimed" as soon as a person's
-/// release or key reaches a marked row, before any handler of the page, so that press never vouches for a Run (`SettingsPress`).
+/// release or key reaches a marked row or Copy file button, before any handler of the page, so that press never vouches for a Run (`SettingsPress`).
 ///
 /// The text between the `begin` and `end` markers is what the window injects, and what apps/web/test/protected-input.test.tsx runs.
 public enum ProtectedInputScript {
@@ -39,6 +39,22 @@ public enum ProtectedInputScript {
       const FRESH_MS = 700;
       const PROTECTED = '[data-talos-protected]';
       const SETTING = '[data-talos-setting]';
+      const COPY = 'button[data-talos-copy][data-talos-protected]';
+      // Only this isolated world has the handler. Snapshot the requested file when the press begins.
+      const copyRequest = (row) => row && row.matches(COPY) ? JSON.stringify({
+        id: row.getAttribute('data-talos-copy'), name: row.getAttribute('data-name'), text: row.getAttribute('data-text')
+      }) : null;
+      const copyFile = async (row, snapshot) => {
+        let ok = false;
+        try {
+          const file = JSON.parse(snapshot);
+          const handlers = window.webkit.messageHandlers;
+          // The Mac returns the request id only after recording the press in this window.
+          const request = await handlers.talosGuard.postMessage({ copy: file.id });
+          if (typeof request === 'string') ok = await handlers.talosCopy.postMessage({ ...file, request });
+        } catch (_) {}
+        row.dispatchEvent(new Event(ok ? 'talos-copied' : 'talos-copy-failed'));
+      };
       const TEXT_BOX = 'textarea, input[type="text"], input:not([type])';
       const DOWN = ['leftMouseDown', 'rightMouseDown', 'otherMouseDown'];
       const UP = ['leftMouseUp', 'rightMouseUp', 'otherMouseUp'];
@@ -68,19 +84,21 @@ public enum ProtectedInputScript {
       };
       let began = null;
       const settingPress = (e) => {
-        const row = e.target && e.target.closest ? e.target.closest(SETTING) : null;
+        const row = e.target && e.target.closest ? e.target.closest(SETTING + ',' + COPY) : null;
         const s = REQUIRE_TRUSTED && !e.isTrusted ? null : human();
         const key = e.type === 'keydown' && (keyName(e) === 'Enter' || keyName(e) === ' ');
         if (e.type === 'pointerdown' || e.type === 'mousedown') {
-          began = row && s && s.type === 'leftMouseDown' ? { row, by: 'mouse' } : null;
+          began = row && s && s.type === 'leftMouseDown' ? { row, by: 'mouse', copy: copyRequest(row) } : null;
         } else if (key && !e.repeat) {
-          began = row && s && s.type === 'keyDown' && KEY_NAME[s.keyCode] === keyName(e) ? { row, by: 'key' } : null;
+          began = row && s && s.type === 'keyDown' && KEY_NAME[s.keyCode] === keyName(e) ? { row, by: 'key', copy: copyRequest(row) } : null;
         } else if (e.type === 'click') {
           const by = s && s.type === 'leftMouseUp' && e.detail > 0 ? 'mouse' : s && isKeyStamp(s) && s.keySeen && e.detail === 0 ? 'key' : '';
           const b = began;
           if (b && b.row === row && b.by === by) {
             began = null;
-            tell({ setting: String(row.getAttribute('data-talos-setting')) });
+            if (b.copy) {
+              if (b.copy === copyRequest(row)) void copyFile(row, b.copy);
+            } else if (!copyRequest(row)) tell({ setting: String(row.getAttribute('data-talos-setting')) });
           }
         }
         if (row && s && (key || e.type === 'pointerup' || e.type === 'mouseup')) tell({ aimed: true });

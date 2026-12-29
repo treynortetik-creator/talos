@@ -3,11 +3,12 @@
 // `wheel`, a right click is `click{right}`. Touch: a tap is a click, and ONE-FINGER DRAG IS THE WHEEL (it scrolls the page); there
 // is no long-press menu. Keys: on a computer the view takes the keyboard when it is focused (Shift+Escape or a click outside leaves it; every other key, Escape too, goes to the page); a
 // phone types through its own hidden input (PhoneTyping.tsx). Nothing typed is kept here.
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { type Box, frameCoords, frameCoordsClamped, frameDistance } from './geometry.ts'
 import { keyEvent, modsOf, textEvents } from './keys.ts'
 import type { BrowserEv } from './types.ts'
+import type { usePoint } from './usePoint.ts'
 import { BROWSER_WORDS } from './words.ts'
 
 const DRAG_PX = 6
@@ -27,6 +28,7 @@ export function BrowserStage({
   shown,
   touch,
   clickMods,
+  picker,
   act,
   onBlur,
 }: {
@@ -39,13 +41,14 @@ export function BrowserStage({
   touch: boolean
   /** The bridge takes `mods` on a click (browser-click-mods/1): an older one's strict schema refuses a click that has them. */
   clickMods: boolean
+  picker?: Pick<ReturnType<typeof usePoint>, 'point' | 'still' | 'part'>
   act(ev: BrowserEv): void
   /** The stage lost the keyboard (Shift+Escape, a click elsewhere): the keys still down must come up. */
   onBlur(): void
 }) {
   const wrap = useRef<HTMLDivElement>(null)
-  const live = useRef({ w, h, act })
-  live.current = { w, h, act }
+  const live = useRef({ w, h, act, picker })
+  live.current = { w, h, act, picker }
   const gesture = useRef<{
     x: number
     y: number
@@ -56,6 +59,20 @@ export function BrowserStage({
     button: number
   } | null>(null)
   const suppressClick = useRef(false)
+  // A pick can finish between the two presses of a double-click. Clicks need a fresh press after the pause.
+  const resumeAt = useRef(0)
+  const held = useRef(new Set<number>())
+  const firstClick = useRef(false)
+  const pointing = !!picker
+  useLayoutEffect(() => {
+    if (!pointing) return
+    gesture.current = null
+    firstClick.current = true
+    resumeAt.current = Infinity
+    return () => {
+      resumeAt.current = performance.now() + 500
+    }
+  }, [pointing])
 
   const box = (): Box | null => {
     const r = canvasRef.current?.getBoundingClientRect()
@@ -75,6 +92,7 @@ export function BrowserStage({
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      if (live.current.picker || performance.now() < resumeAt.current) return
       const b = box()
       const { w: fw, h: fh } = live.current
       const p = at(e.clientX, e.clientY)
@@ -93,6 +111,12 @@ export function BrowserStage({
   }, [])
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (picker || held.current.size || performance.now() < resumeAt.current) {
+      held.current.add(e.pointerId)
+      capture(wrap.current, e.pointerId, true)
+      return
+    }
+    resumeAt.current = 0
     suppressClick.current = false
     if (e.pointerType !== 'touch') wrap.current?.focus()
     gesture.current = {
@@ -107,6 +131,11 @@ export function BrowserStage({
     capture(wrap.current, e.pointerId, true)
   }
   const onPointerMove = (e: React.PointerEvent) => {
+    if (picker) {
+      if (e.pointerType !== 'touch') picker.point(at(e.clientX, e.clientY), false)
+      return
+    }
+    if (performance.now() < resumeAt.current) return
     const g = gesture.current
     if (!g) {
       // no button held: the pointer is hovering. A mouse's moves go on (the queue folds a run of them into one frame), so menus
@@ -146,6 +175,11 @@ export function BrowserStage({
     if (p) act({ type: 'move', x: p.x, y: p.y })
   }
   const onPointerUp = (e: React.PointerEvent) => {
+    if (held.current.delete(e.pointerId) || picker || resumeAt.current) {
+      resumeAt.current = performance.now() + 500
+      capture(wrap.current, e.pointerId, false)
+      return
+    }
     const g = gesture.current
     gesture.current = null
     if (g?.dragging) {
@@ -160,6 +194,8 @@ export function BrowserStage({
     return mods.length ? { mods } : {}
   }
   const onClick = (e: React.MouseEvent) => {
+    if (resumeAt.current || (firstClick.current && e.detail > 1)) return
+    firstClick.current = false
     if (suppressClick.current) {
       suppressClick.current = false
       return
@@ -178,6 +214,7 @@ export function BrowserStage({
   /** A right click (the page's own menu is not ours to show) or a middle click. */
   const onOther = (button: 'middle' | 'right') => (e: React.MouseEvent) => {
     e.preventDefault()
+    if (picker || resumeAt.current) return
     if (button === 'middle' && e.button !== 1) return
     const p = at(e.clientX, e.clientY)
     if (p) act({ type: 'click', x: p.x, y: p.y, button, count: 1, ...heldMods(e) })
@@ -185,7 +222,7 @@ export function BrowserStage({
 
   const isPaste = (e: React.KeyboardEvent) => (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v'
   const onKey = (down: boolean) => (e: React.KeyboardEvent) => {
-    if (touch || e.target !== e.currentTarget) return
+    if (picker || performance.now() < resumeAt.current || touch || e.target !== e.currentTarget) return
     // Escape belongs to the page; Shift+Escape (or a click outside) gives the keyboard back
     if (e.key === 'Escape' && e.shiftKey) {
       if (down) wrap.current?.blur()
@@ -198,7 +235,7 @@ export function BrowserStage({
     act(keyEvent(e, down))
   }
   const onPaste = (e: React.ClipboardEvent) => {
-    if (touch) return
+    if (picker || performance.now() < resumeAt.current || touch) return
     e.preventDefault()
     for (const ev of textEvents(e.clipboardData.getData('text'))) act(ev)
   }
@@ -213,9 +250,10 @@ export function BrowserStage({
       data-testid="browser-stage"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
+      onPointerLeave={picker ? () => picker.point(null, false) : undefined}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onClick={onClick}
+      onClick={picker ? (e) => picker.point(at(e.clientX, e.clientY), true) : onClick}
       onContextMenu={onOther('right')}
       onAuxClick={onOther('middle')}
       onKeyDown={onKey(true)}
@@ -224,12 +262,32 @@ export function BrowserStage({
       onPaste={onPaste}
       className={cn(
         'min-h-0 min-w-0 flex-1 select-none bg-[#0a0a0a] touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+        picker && 'relative cursor-crosshair',
         shown ? 'block' : 'hidden',
       )}
     >
       <canvas ref={canvasRef} data-testid="browser-canvas" className="size-full object-contain" />
+      {picker && (
+        <canvas
+          ref={picker.still}
+          className="pointer-events-none absolute inset-0 size-full bg-[#0a0a0a] object-contain"
+        />
+      )}
+      {picker?.part && (
+        <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" viewBox={`0 0 ${w} ${h}`}>
+          <rect
+            x={picker.part.x}
+            y={picker.part.y}
+            width={picker.part.w}
+            height={picker.part.h}
+            vectorEffect="non-scaling-stroke"
+            strokeWidth={3}
+            className="fill-accent/15 stroke-accent"
+          />
+        </svg>
+      )}
       <span id="browser-view-help" className="sr-only">
-        {BROWSER_WORDS.view}
+        {picker ? BROWSER_WORDS.point : BROWSER_WORDS.view}
       </span>
     </div>
   )

@@ -13,7 +13,9 @@ export const MAIN_FIRST_LINE =
 /** The same for a thread's own session (sdk-thread/first-turn.ts). */
 export const THREAD_FIRST_LINE =
   'Talos: new message in this thread, already read for you: this is what read_inbound gave. Answer it; do not call read_inbound for it.'
-export const FIRST_LINES = [MAIN_FIRST_LINE, THREAD_FIRST_LINE]
+export const MAIN_REWOUND_LINE =
+  'Talos: the chat was rewound to this message. Keep it as context only. Answer the next request.'
+export const FIRST_LINES = [MAIN_FIRST_LINE, THREAD_FIRST_LINE, MAIN_REWOUND_LINE]
 /**
  * The whole first message: that line, then the result as `read_inbound` writes it, so nothing in the owner's words can pose as a field.
  * An `@` is written as JSON writes any character: Claude Code would otherwise open what `@name` names, which it does not do in a tool's result.

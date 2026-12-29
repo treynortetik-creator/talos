@@ -1,7 +1,16 @@
-import { type FrameOf, MAIN_REWIND_FEATURE, type MessageT, REWIND_FEATURE, sharedRewinds } from '@talos-app/protocol'
+import {
+  type FrameOf,
+  MAIN_REWIND_FEATURE,
+  type MessageT,
+  ownValue,
+  REWIND_FEATURE,
+  sharedRewinds,
+} from '@talos-app/protocol'
 import { useCallback, useState } from 'react'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
+import { useConnectionMeta } from '../../lib/connectionMeta.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog.tsx'
 import { Button } from '../../ui/index.ts'
@@ -14,6 +23,7 @@ export function useRewind(threadId: string) {
   const relayMain = useTalos((s) => s.relayFeatures.includes(MAIN_REWIND_FEATURE))
   const isMain = useTalos((s) => s.config?.default_thread === threadId)
   const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
+  const hidden = usePrivateDetailsHidden()
   const bridgeRewind = useBridgeRewind()
   const relayRewind = useFeature(REWIND_FEATURE) === 'on'
   const main = isMain && workerStatus?.main_rewind?.thread_id === threadId ? workerStatus.main_rewind : undefined
@@ -21,6 +31,11 @@ export function useRewind(threadId: string) {
     relayRewind && bridgeRewind === 'on' && (isMain ? relayMain && !!main : hasSdkSession(thread, workerStatus))
   const [preview, setPreview] = useState<FrameOf<'thread.session.control'>['main_rewind']>()
   const [target, setTarget] = useState<MessageT | null>(null)
+  const failed = useConnectionMeta((s) => s.failed)
+  const waiting = useTalos(
+    (s) =>
+      target && s.waitingFiles && ownValue(s.messages, threadId)?.some((m) => s.waitingFiles?.[m.id] && !failed[m.id]),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const start = useCallback(
@@ -54,13 +69,16 @@ export function useRewind(threadId: string) {
       }}
     >
       <DialogContent>
-        <DialogTitle>Rewind chat?</DialogTitle>
+        <DialogTitle className="break-words">
+          {hidden && thread ? `Rewind “${thread.name}”?` : 'Rewind chat?'}
+        </DialogTitle>
         <DialogDescription className="break-words">
           The agent will pick up from this message. Later messages will stay here in gray. Any work the agent already
           did, including changes to files, stays as it is.
-          {names?.length
-            ? ` The agent will also forget later messages in ${new Intl.ListFormat('en-US').format(names)}.`
-            : ''}
+          {waiting && ' Photos that are still waiting are sent afterwards.'}
+          {names?.length ? (
+            <> The agent will also forget later messages in {new Intl.ListFormat('en-US').format(names)}.</>
+          ) : null}
         </DialogDescription>
         {error && (
           <p role="alert" className="mt-3 text-sm text-text">

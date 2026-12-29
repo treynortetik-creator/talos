@@ -26,6 +26,7 @@ import { SharedContentBox } from '../share/SharedContentBox.tsx'
 import { WidgetCard } from '../widgets/WidgetCard.tsx'
 import { AttachmentView } from './Attachments.tsx'
 import { ChoiceButtons } from './ChoiceButtons.tsx'
+import { CopyFile } from './CopyFile.tsx'
 import { Markdown } from './Markdown.tsx'
 import { relayHolds } from './media.ts'
 import { PRESS_MS, REVEAL } from './messageRow.ts'
@@ -39,6 +40,11 @@ import { SystemRowActions } from './SystemRowActions.tsx'
 import { ThreadMentionText } from './ThreadMentionText.tsx'
 import { useAgentName } from './useThreads.ts'
 
+function pageParts(m: MessageT) {
+  if (m.share_content?.text?.startsWith('Selected '))
+    return m.attachments?.filter((a) => a.kind === 'image' && a.name.startsWith('Part of '))
+}
+
 /**
  * The files of a message taken back with Edit. One that never left the phone's queue has its files on the relay. One the agent never
  * got may be hours old (the Mac gave it up or refused it) or have waited out the relay's whole buffer, its files deleted with it: the
@@ -46,11 +52,13 @@ import { useAgentName } from './useThreads.ts'
  * with a 410 and the agent would never get.
  */
 async function chipsOf(m: MessageT): Promise<Chip[]> {
+  const selection = pageParts(m)?.[0]
   return Promise.all(
     (m.attachments ?? []).map(async (a): Promise<Chip> => {
       const chip = { key: `re-${a.media_id}`, name: a.name ?? 'file' }
       const there = m.receipt !== 'not_delivered' || (await relayHolds(a.media_id))
-      if (there) return { ...chip, state: 'ready', ref: a }
+      const page = a === selection ? m.share_content : undefined
+      if (there) return { ...chip, state: 'ready', ref: a, page }
       const note =
         there === false
           ? 'No longer stored. Attach it again.'
@@ -145,12 +153,17 @@ function SendState({ m }: { m: MessageT }) {
   const failed = useConnectionMeta((s) => s.failed[m.id])
   const queued = useConnectionMeta((s) => s.queuedIds.includes(m.id))
   const waiting = useTalos((s) => s.waitingFiles?.[m.id])
+  const progress = useTalos((s) => (s.fileProgress?.id === m.id ? s.fileProgress : undefined))
   const waitingForPin = useTalos((s) => s.deviceId !== null && !s.devicePinned)
   if (waiting && !failed)
     return (
       <div className="flex flex-wrap items-center justify-end gap-1">
         <span role="status" className="text-sm text-text-2">
-          {waitingForPin ? placeWords('Waiting for your Mac to confirm this device', host) : 'Waiting for a connection'}
+          {waitingForPin
+            ? placeWords('Waiting for your Mac to confirm this device', host)
+            : progress
+              ? `Uploading file ${progress.current} of ${progress.total}`
+              : 'Waiting for a connection'}
         </span>
         <FailedActions m={m} removeOnly />
       </div>
@@ -221,9 +234,10 @@ function SendState({ m }: { m: MessageT }) {
 
 function Receipt({ m }: { m: MessageT }) {
   const queued = useConnectionMeta((s) => s.queuedIds.includes(m.id))
+  const waiting = useTalos((s) => Boolean(s.waitingFiles?.[m.id]))
   const failed = useConnectionMeta((s) => Boolean(s.failed[m.id]))
   if (failed) return null
-  if (queued)
+  if (queued || waiting)
     return (
       <span className="inline-flex items-center gap-1" role="img" aria-label="Waiting to send">
         <IconClock width={14} height={14} />
@@ -277,7 +291,7 @@ async function copyText(t: string): Promise<boolean> {
 
 /** An agent's markdown reply goes as formatted text too (so it pastes well into Mail or Word); anything else, or a refusal, as plain text. */
 async function copyReply(m: MessageT): Promise<boolean> {
-  const text = m.text ?? ''
+  const text = m.text || pageParts(m)?.[0]?.name || ''
   if (m.author === 'agent' && m.format === 'markdown' && (await copyReplyRich(text))) return true
   return copyText(text)
 }
@@ -377,7 +391,7 @@ function MessageActions({
     },
     [],
   )
-  const text = m.text ?? ''
+  const text = m.text || pageParts(m)?.[0]?.name || ''
   // The menu copies a table too, one row for each in this message: on a touch screen it is the only way
   const [tables, setTables] = useState<HTMLTableElement[]>([])
   const [tableSaid, setTableSaid] = useState<{ n: number; ok: boolean } | null>(null)
@@ -472,7 +486,7 @@ function MessageActions({
       <PopoverContent
         id={menuId}
         aria-label="Message actions"
-        className="flex w-44 flex-col gap-1 p-1"
+        className="flex max-h-[75dvh] w-44 flex-col gap-1 overflow-y-auto p-1"
         align={owner ? 'end' : 'start'}
         // The finger that opened the menu is still down, or has only just lifted: the focus and click events the browser
         // makes up from it land outside the menu and must not close it.
@@ -501,6 +515,9 @@ function MessageActions({
         >
           {copied === 'ok' ? 'Copied' : copied === 'fail' ? "Couldn't copy" : 'Copy'}
         </button>
+        {m.attachments?.map((att) => (
+          <CopyFile key={att.media_id} att={att} menu showName={(m.attachments?.length ?? 0) > 1} />
+        ))}
         {tables.map((table, n) => (
           <button
             // biome-ignore lint/suspicious/noArrayIndexKey: the tables of one message, in the order they are drawn
@@ -969,8 +986,8 @@ export const MessageView = memo(function MessageView({
     )
   }
   const owner = m.author === 'owner'
-  // text a person can copy or reply to; a shared page or an app view has none of these
-  const actionable = Boolean(m.text) && !m.share_content
+  const parts = pageParts(m)
+  const actionable = Boolean(parts?.length) || (Boolean(m.text) && !m.share_content)
   const bubble = (
     <div
       className={cn(
@@ -987,7 +1004,16 @@ export const MessageView = memo(function MessageView({
       <Body m={m} onOpenImage={onOpenImage} />
       {m.share_content && Object.keys(m.share_content).length > 0 && (
         <div className={cn((m.text || (m.attachments ?? []).length > 0) && 'mt-2')}>
-          <SharedContentBox content={m.share_content} source="Shared page" />
+          {parts && parts.length > 0 ? (
+            <details className="text-sm">
+              <summary className="cursor-pointer break-words">
+                {parts.map((a) => a.name.replace(/\.png$/, '')).join(', ')}
+              </summary>
+              <SharedContentBox content={m.share_content} source="Shared page" />
+            </details>
+          ) : (
+            <SharedContentBox content={m.share_content} source="Shared page" />
+          )}
         </div>
       )}
       <UnderRow m={m} actionable={actionable} />

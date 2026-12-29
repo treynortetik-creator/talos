@@ -4,6 +4,11 @@
 import type { TerminalSessionItemT } from '@talos-app/protocol'
 import { create } from 'zustand'
 
+/** Both terminal lists start with Main. Keep the order and the target of each tap. */
+export function terminalLabels<T extends { id: string; name: string }>(items: T[], hidden: boolean): T[] {
+  return hidden ? items.map((t, i) => (t.id === 'main' ? t : { ...t, name: `Thread ${i}` })) : items
+}
+
 export type ResumeOutcome = 'asked' | 'already_pending' | 'park_pending' | 'failed'
 
 /** One answer to a Resume/Start press, with the tab's state when it came: a later state change makes it stale. */

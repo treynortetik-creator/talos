@@ -1,5 +1,6 @@
 // The list that opens over the box when the owner types `@`: the other threads, by name. Choosing one writes `@Name`, which is
 // the link itself (protocol thread-mentions.ts). It opens for typing only, never for words put in the box or a moved caret.
+
 import { type ThreadT, threadNameKey } from '@talos-app/protocol'
 import {
   type Dispatch,
@@ -13,6 +14,7 @@ import {
 import { cn } from '../../ui/cn.ts'
 import { IconThreads } from '../../ui/icons.tsx'
 import { useLinkableThreads } from '../threads/ThreadMentionText.tsx'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { detectMention, replaceMention } from './mentionTrigger.ts'
 
 export const MENTION_LIST = 'mention-list'
@@ -130,9 +132,11 @@ export function ThreadMentionPicker({ picker, threadId }: { picker: ThreadMentio
             )}
           >
             <IconThreads width={16} height={16} className="shrink-0 text-text-2" />
-            <span className="min-w-0 truncate text-sm">{t.name}</span>
+            <ThreadName thread={t} className="min-w-0 truncate text-sm" />
             {parent && (
-              <span className="ml-auto max-w-[45%] shrink-0 truncate text-xs text-text-2">In {parent.name}</span>
+              <span data-mask className="ml-auto max-w-[45%] shrink-0 truncate text-xs text-text-2">
+                In {parent.name}
+              </span>
             )}
           </div>
         )

@@ -24,6 +24,7 @@ const BUTTON =
   'flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text'
 
 export function HtmlFrameCard({
+  action,
   name,
   frameSrc,
   newTabHref,
@@ -34,6 +35,7 @@ export function HtmlFrameCard({
   pin,
   className,
 }: {
+  action?: React.ReactNode
   name: string
   /** The sandboxed page the preview and the full-screen overlay load. */
   frameSrc: string
@@ -111,7 +113,7 @@ export function HtmlFrameCard({
         placeholder
       )}
       {open && ready && (
-        <FrameOverlay title={name} onClose={close} link={newTabHref} includePage={published}>
+        <FrameOverlay action={action} title={name} onClose={close} link={newTabHref} includePage={published}>
           <SandboxedFrame
             title={`${name} (full screen)`}
             src={frameSrc}

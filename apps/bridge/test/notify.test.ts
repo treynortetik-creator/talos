@@ -26,9 +26,9 @@ describe('notification meta', () => {
     ChannelMeta.parse(h.notes[0]?.meta)
   })
 
-  test('files past the tenth are named in the text of a message, a backlog and a share, so no path is lost', () => {
+  test('every file reaches the thread, backlog and share', () => {
     const thread = { id: 'general', name: 'General' }
-    const files = Array.from({ length: 13 }, (_, i) => ({
+    const files = Array.from({ length: 30 }, (_, i) => ({
       path: `/inbox/f${i + 1}.bin`,
       mime: 'a/b',
       name: `n${i + 1}`,
@@ -54,8 +54,8 @@ describe('notification meta', () => {
       files,
     })
     for (const n of [text, backlog, share]) {
-      expect(seen(n)).toBe(13)
-      for (const f of files.slice(10)) expect(n.content).toContain(f.path)
+      expect(seen(n)).toBe(30)
+      for (const f of files.slice(10)) expect(n === text ? meta(n) : n.content).toContain(f.path)
       expect(ChannelMeta.safeParse(n.meta).success).toBe(true)
     }
     // ten or fewer: nothing added

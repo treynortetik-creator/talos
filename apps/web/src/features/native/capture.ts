@@ -3,8 +3,9 @@
 // the image (it may still be uploading), or why not, so the Mac app can tell the owner and drop the image.
 
 import type { NativeToWebT, WebToNativeT } from '@talos-app/protocol'
-import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
+import { ownValue } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
+import { messageFileLimit } from '../../lib/waitingFiles.ts'
 import { composerResets, takesSlot, useComposerStore } from '../composer/composerStore.ts'
 import { notAddedWords } from '../composer/uploadError.ts'
 
@@ -107,8 +108,9 @@ export function handleCaptureDrop(
   const waiting =
     (ownValue(store.getState().chips, thread) ?? []).filter(takesSlot).length +
     (ownValue(store.getState().dropped, thread) ?? []).length
-  if (waiting >= MAX_MESSAGE_ATTACHMENTS) {
-    store.getState().setNotice(thread, notAddedWords(1))
+  const limit = messageFileLimit(o.client.store.getState())
+  if (waiting >= limit) {
+    store.getState().setNotice(thread, notAddedWords(1, limit))
     const path = `/t/${encodeURIComponent(thread)}`
     if (typeof location === 'undefined' || location.pathname !== path) o.nav(path)
     return Promise.resolve(ack(true))

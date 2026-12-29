@@ -8,7 +8,9 @@ import {
   cardHistoryRow,
   type FrameOf,
   isNativeReplyMessageId,
+  legacyMessage,
   MAX_FRAME_BYTES,
+  MAX_MESSAGE_ATTACHMENTS,
   type MessageT,
   ownerMessageFromFrame,
   ownValue,
@@ -127,7 +129,8 @@ export const historyFrames = {
       }
       cursor = (events[events.length - 1] as StoredFrame).relay.seq
     }
-    const messages = shown.slice(0, frame.limit).reverse()
+    const rows = shown.slice(0, frame.limit).reverse()
+    const messages = a.messageFiles ? rows : rows.map(legacyMessage)
     const respond = (extra: Record<string, unknown>) =>
       this.sendApp(
         a,
@@ -219,6 +222,7 @@ export const historyFrames = {
     if (a.catchupSnapshot && decideCatchup(size) === 'snapshot') {
       const now = buildCatchupSnapshot(store, since, (f) => this.eventMessage(f))
       if (now) {
+        if (!a.messageFiles) now.messages = now.messages.map(legacyMessage)
         summary()
         this.sendApp(a, mkFrame(this.d.clock, 'catchup.snapshot', now))
         return
@@ -233,7 +237,25 @@ export const historyFrames = {
     for (const f of page) {
       const size = Buffer.byteLength(JSON.stringify(f)) + 1
       if (frames.length > 0 && size > room) break
-      frames.push(f)
+      // Older pages get the same display row as a live send. Never shorten a signed message.
+      if (
+        !a.messageFiles &&
+        f.type === 'message' &&
+        Array.isArray(f.attachments) &&
+        f.attachments.length > MAX_MESSAGE_ATTACHMENTS
+      ) {
+        const row = this.eventMessage(f)
+        if (row)
+          frames.push({
+            type: 'message.stored',
+            v: 1,
+            id: f.id,
+            ts: f.ts,
+            relay: f.relay,
+            client_msg_id: row.id,
+            message: legacyMessage(row),
+          })
+      } else frames.push(f)
       room -= size
     }
     if (frames.length === 0) return

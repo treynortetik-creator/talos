@@ -1,7 +1,7 @@
 // Sending the box: a message with its ready attachments, or a typed session control. The words are taken off the box
 // first and handed back (with the chips) if the send fails.
 
-import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
+import { ownValue } from '@talos-app/protocol'
 import {
   type Dispatch,
   type MutableRefObject,
@@ -17,7 +17,7 @@ import { type TalosClient, TalosClientError } from '../../lib/client.ts'
 import { getPlatform, playChatSound, unlockChatAudio } from '../../lib/platform.ts'
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
-import { fileKey, NO_ROOM } from '../../lib/waitingFiles.ts'
+import { fileKey, messageFileLimit, NO_ROOM } from '../../lib/waitingFiles.ts'
 import type { useSessionController } from '../session/store.ts'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import {
@@ -34,7 +34,7 @@ import {
 import { dropKept, holdWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import { moveBox, ThreadNotMade, type ThreadStarter } from './threadStarter.ts'
-import { MAX_MESSAGE_NOTES, removeNotesToSendWords, removeToSendWords } from './uploadError.ts'
+import { fileBudgetNote, MAX_MESSAGE_NOTES, removeNotesToSendWords, removeToSendWords } from './uploadError.ts'
 import { dropStoredReply } from './useReplyQuote.ts'
 
 // Zero-width space, ZWNJ, ZWJ, word joiner and BOM: JS trim() keeps them, yet a draft of only these shows nothing.
@@ -183,8 +183,14 @@ export function useComposerSend(o: {
       return offline && c.file && c.ref ? [{ file: c.file, ref: c.ref }] : []
     })
     const refs = ready.flatMap((c) => c.memory ?? [])
-    if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
-      setError(removeToSendWords(attachments.length - MAX_MESSAGE_ATTACHMENTS))
+    const limit = messageFileLimit(client.store.getState())
+    if (attachments.length > limit) {
+      setError(removeToSendWords(attachments.length - limit, limit))
+      return
+    }
+    const budgetNote = fileBudgetNote(attachments)
+    if (budgetNote) {
+      setError(budgetNote)
       return
     }
     if (refs.length > MAX_MESSAGE_NOTES) {
@@ -197,6 +203,18 @@ export function useComposerSend(o: {
       return
     }
     const body = !hasWords(composed.text) && refs.length > 0 && attachments.length === 0 ? NOTE_ALONE : composed.text
+    // Page text and file names go through the shared-page wrapper, never into the typed message.
+    const pages = ready.flatMap((c) => c.page ?? [])
+    const shareContent =
+      pages.length <= 1
+        ? pages[0]
+        : {
+            text: pages.map((p) => [p.text, p.title, p.url].join('\n')).join('\n\n'),
+          }
+    if ((shareContent?.text?.length ?? 0) > 32000) {
+      setError('Too many page details for one message. Remove a picture and try again.')
+      return
+    }
     const sentQuotes = quotes
     // CC-C3: /compact, /clear, /model x ... typed out run as session controls when the mod's list knows them.
     const typed = !starter && ready.length === 0 && sentQuotes.length === 0 ? session.typed(threadId, body) : null
@@ -255,6 +273,7 @@ export function useComposerSend(o: {
         threadId: to,
         text: body,
         attachments,
+        ...(shareContent ? { shareContent } : {}),
         ...(local.length
           ? { waitingFiles: Object.fromEntries(local.map(({ ref, file }) => [ref.media_id, file])) }
           : {}),

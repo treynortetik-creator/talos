@@ -166,6 +166,7 @@ export function createOutboxQueue(c: SocketCtx) {
           text: typeof f.text === 'string' ? f.text : '',
           attachments: Array.isArray(f.attachments) ? (f.attachments as AttachmentRefT[]) : [],
           ...(Array.isArray(f.refs) ? { refs: f.refs as MessageRefT[] } : {}),
+          ...(f.share_content ? { share_content: f.share_content } : {}),
           ...(typeof f.reply_to === 'string' ? { reply_to: f.reply_to } : {}),
         } as MessageT)
       } catch {}

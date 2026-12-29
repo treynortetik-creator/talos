@@ -46,6 +46,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   private var lastEvent: ComposeStatus.Event?
   /// What the panel last read from the page; an open panel reads again when the page's answer differs (`ComposeRefresh`).
   private var shownWorld: ComposeRefresh.World?
+  private var hidden = false
   private var webWatch: AnyCancellable?
   private var previousApp: NSRunningApplication?
   private var web = WebController.shared
@@ -167,7 +168,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   }
 
   private func followWeb() {
-    guard ComposeRefresh.needed(open: isVisible, shown: shownWorld, now: world()) else { return }
+    guard isVisible, hidden != web.hidePrivateDetails || ComposeRefresh.needed(open: isVisible, shown: shownWorld, now: world()) else { return }
     // Reading rebuilds the picker: a draft keeps the thread it was written for, and so does the owner's pick in an empty box.
     rememberDraft()
     if (text?.string ?? "").isEmpty, let id = selectedThreadId() { requestedThread = id }
@@ -175,6 +176,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   }
 
   private func refresh() {
+    hidden = web.hidePrivateDetails
     shownWorld = world()
     let why = gate
     composeStack?.isHidden = why != nil
@@ -191,8 +193,10 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     shown = ComposeRules.order(web.threads, lastUsed: last)
     // One menu item per thread, carrying the thread id: items must never be looked up by title (equal names are normal).
     popup?.removeAllItems()
-    for (t, label) in zip(shown, ComposeRules.labels(shown)) {
-      let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+    let labels = ComposeRules.labels(shown)
+    for (i, t) in shown.enumerated() {
+      let item = NSMenuItem(title: hidden ? "Thread \(i + 1)" : labels[i], action: nil, keyEquivalent: "")
+      item.setAccessibilityLabel(labels[i])
       item.representedObject = t.id
       popup?.menu?.addItem(item)
     }
@@ -205,7 +209,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
     var keeping: String?
     if !threadGone, hasDraft, let want = requestedThread, let d = draftThread, want != d, let i = shown.firstIndex(where: { $0.id == d }) {
-      keeping = ComposeRules.labels(shown)[i]
+      keeping = hidden ? "Thread \(i + 1)" : labels[i]
     }
     let kept = ComposeStatus.eventKeptThroughRefresh(lastEvent, statusInputs(keeping: keeping))
     applyStatus(event: kept?.line, eventIsInfo: kept?.isInfo ?? false, keeping: keeping)

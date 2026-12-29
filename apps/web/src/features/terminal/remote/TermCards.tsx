@@ -2,6 +2,7 @@
 // terminal" (read-only), "Type into your agent's terminal" and, when the Mac lists term-shell/1, "Open a shell on your Mac". They are app UI. Nothing an agent writes can make, fill in or point at
 // one: there is no agent card, no deep link and no notification button that opens either, and one tap is one session. Typing is never
 // an upgrade of a view in place: it is its own card and its own tap (a new `term.open`).
+
 import { forwardRef, useState } from 'react'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'

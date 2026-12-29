@@ -24,6 +24,7 @@ import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { ImageViewer } from '../threads/Attachments.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { useImageViewer } from '../threads/useImageViewer.ts'
 
 type Load = 'loading' | 'ready' | 'offline' | 'missing' | 'error'
@@ -265,7 +266,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
             data-look-title
             className={cn('m-0 truncate font-display font-semibold leading-tight', phone ? 'text-base' : 'text-xl')}
           >
-            {thread?.name ?? 'Past conversation'}
+            {thread ? <ThreadName thread={thread} /> : 'Past conversation'}
           </h1>
         </div>
       </header>
@@ -273,7 +274,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
         className="flex items-center justify-between gap-3 border-b border-line/60 bg-surface px-4 py-2 text-sm"
         role="status"
       >
-        <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span data-mask className="min-w-0 [overflow-wrap:anywhere]">
           {thread && when ? `From ${thread.name}, ${when}` : 'Showing a past conversation'}
         </span>
         <Button variant="ghost" className="shrink-0" onClick={latest}>

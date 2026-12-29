@@ -145,7 +145,7 @@ export function AlwaysAllowedSection() {
                 >
                   <span className="flex min-w-0 flex-col">
                     <span className="text-base [overflow-wrap:anywhere]">{what}</span>
-                    <span className="text-xs text-text-2">
+                    <span data-mask className="text-xs text-text-2">
                       {where}
                       {on ? ` · Added ${on}` : ''}
                     </span>

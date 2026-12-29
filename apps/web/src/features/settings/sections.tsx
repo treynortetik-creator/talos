@@ -1,4 +1,5 @@
 // Settings sections owned by WP6: Account, Notifications, Appearance (8.5). Connection moved into Health.
+
 import {
   type GreekTile,
   PHONE_NEEDS_SERVER,
@@ -23,6 +24,7 @@ import { onIphone } from '../../lib/onIphone.ts'
 import { setOriginalPhotos, useOriginalPhotos } from '../../lib/originalPhotos.ts'
 import { onOwnServer } from '../../lib/ownServer.ts'
 import { getPlatform, setChatSounds, useChatSounds } from '../../lib/platform.ts'
+import { setPrivateDetailsHidden, usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import {
   CODE_FONTS,
@@ -54,6 +56,7 @@ import { FollowRow } from '../pwa/FollowRow.tsx'
 import { NativePushRow } from '../pwa/NativePushRow.tsx'
 import { disablePush, enablePush, resubscribeOnOpen, sendTestPush, usePushState } from '../pwa/push.ts'
 import { knownRefusal, patchFailure, SAVE_FAILED } from '../threads/manage/useThreadPatch.ts'
+import { ThreadName } from '../threads/ThreadName.tsx'
 import { NOTIFY_LABEL } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
@@ -357,7 +360,7 @@ export function AccountSection(_props: SectionProps) {
             opener.current?.focus()
           }}
         >
-          <DialogTitle className="text-lg font-medium text-text">
+          <DialogTitle className="break-words text-lg font-medium text-text">
             {confirm?.kind === 'revoke-self'
               ? 'Remove this device?'
               : confirm?.kind === 'revoke-other'
@@ -380,7 +383,9 @@ export function AccountSection(_props: SectionProps) {
               </>
             ) : confirm?.kind === 'revoke-self' ? (
               <>
-                <span className="block">You are on this device right now. Removing it signs you out here.</span>
+                <span className="block break-words">
+                  You are on this device right now. Removing “{confirm.device.name}” signs you out here.
+                </span>
                 {confirm.device.shared_passkey && <span className="block">{SHARED_PASSKEY_BEFORE}</span>}
                 <span className="block">To use it again, {phoneLinkStep()} to get a new link, and open it here.</span>
               </>
@@ -569,7 +574,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
                 >
                   <span className="min-w-0 truncate">
                     <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={20} className="mr-1 align-text-bottom" />
-                    {t.name}
+                    <ThreadName thread={t} />
                   </span>
                   <span className="shrink-0 text-sm text-text-2">
                     {NOTIFY_LABEL[t.notify]}
@@ -954,6 +959,7 @@ export function AppearanceSection(p: SectionProps) {
   const tile = useIconTile()
   const seasonal = useSeasonalLooks()
   const original = useOriginalPhotos()
+  const hidden = usePrivateDetailsHidden()
   // Offered only where a look can show: a season has real art, and not on a phone (no seasonal clip plays there).
   const phone = usePhoneLayout()
   const seasonalOffered = hasSeasonalArt() && !phone
@@ -1050,6 +1056,17 @@ export function AppearanceSection(p: SectionProps) {
         <LookRow />
       </Suspense>
       <RestoreDeviceDefaults />
+      <Row>
+        <span>
+          <label htmlFor="hide-private-details" className="block">
+            Hide private details
+          </label>
+          <span className="block text-xs text-text-2">
+            For when you share your screen: blurs names, previews and account details on this device.
+          </span>
+        </span>
+        <Switch id="hide-private-details" checked={hidden} onCheckedChange={setPrivateDetailsHidden} />
+      </Row>
     </section>
   )
 }

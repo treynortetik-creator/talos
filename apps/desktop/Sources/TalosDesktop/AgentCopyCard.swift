@@ -6,6 +6,7 @@ import TalosDesktopCore
 /// and inside the Talos page.
 struct AgentCopyCard: View {
   @ObservedObject var model: SupervisorController
+  @ObservedObject private var web = WebController.shared
   @ObservedObject var copy = AgentCopyController.shared
   @Environment(\.openWindow) private var openWindow
   @Environment(\.settingsLook) private var look
@@ -47,15 +48,15 @@ struct AgentCopyCard: View {
           .toggleStyle(.checkbox).settingsFont(14).foregroundStyle(SP.ink).tint(SP.accent)
           .padding(.horizontal, edge).padding(.bottom, 4)
           .accessibilityIdentifier("agent-copy-projects")
-        caption(AgentCopy.projectNames(p))
+        caption(AgentCopy.projectNames(p)).blur(radius: web.hidePrivateDetails ? 7 : 0)
         if copy.tooLarge { caption(AgentCopy.largeNote, SP.orange) }
       }
       if let refused = AgentCopy.refusedNote(p.refused) {
-        caption(refused, SP.orange)
+        caption(refused, SP.orange).blur(radius: web.hidePrivateDetails ? 7 : 0)
         systemSettings
       }
       // the last copy's own line says the same afterward
-      if let named = AgentCopy.namedNote(p.named.filter { copy.last?.leftOut.contains($0) != true }) { caption(named) }
+      if let named = AgentCopy.namedNote(p.named.filter { copy.last?.leftOut.contains($0) != true }) { caption(named).blur(radius: web.hidePrivateDetails ? 7 : 0) }
     }
   }
 
@@ -124,7 +125,7 @@ struct AgentCopyCard: View {
       if let last = copy.last {
         if old { caption(AgentCopy.oldNote, SP.orange) }
         if let taken = AgentCopy.projectsIn(last.projects ?? 0) { caption(taken) }
-        if let left = AgentCopy.leftOutNote(last.leftOut) { caption(left, SP.orange) }
+        if let left = AgentCopy.leftOutNote(last.leftOut) { caption(left, SP.orange).blur(radius: web.hidePrivateDetails ? 7 : 0) }
         if last.broken > 0 { caption(AgentCopy.brokenNote, SP.orange) }
         caption(AgentCopy.stayedNote)
         caption(AgentCopy.eject)

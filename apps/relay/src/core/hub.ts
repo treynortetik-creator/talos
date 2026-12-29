@@ -13,6 +13,8 @@ import {
   type FrameType,
   isInheritedName,
   isQuiet,
+  legacyMessage,
+  type MessageT,
   newUlid,
   type PresenceT,
   sentConfigWithDefaults,
@@ -223,6 +225,8 @@ export class Hub implements Bus {
     })
 
     this.chatCtx = {
+      bridgeHas: (feature) => this.bridgeFeatures.has(feature),
+      appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       d,
       ownerDeviceOk: (a, deviceId, frameId) => this.ownerDeviceOk(a, deviceId, frameId),
       acceptOwner: this.acceptOwner.bind(this),
@@ -575,12 +579,19 @@ export class Hub implements Bus {
   private fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void {
     const text = JSON.stringify(frame)
     const type = String(frame.type)
+    const row = type === 'message.stored' ? (frame.message as MessageT) : undefined
+    const firstFiles = row && legacyMessage(row)
+    const legacy = firstFiles === row ? text : JSON.stringify({ ...frame, message: firstFiles })
     let wide: string | undefined // the whole bridge features list, for an app that reads it (features.ts widen)
     for (const a of this.apps.values()) {
       if (!a.authed || a.id === except) continue
       if (onlyDeviceId && a.deviceId !== onlyDeviceId) continue
       if (!this.refreshPairing(a)) continue
       if (a.limited ? !PAIRING_OUT.has(type) : type === 'thread.sleep' && !a.threadSleep) continue
+      if (!a.messageFiles && legacy !== text) {
+        a.conn.send(textFor(a, legacy))
+        continue
+      }
       if (a.wideFeatures && wide === undefined) wide = this.bridgeFeatures.widenText(frame, text)
       a.conn.send(textFor(a, a.wideFeatures ? (wide as string) : text))
     }

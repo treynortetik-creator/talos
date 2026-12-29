@@ -17,10 +17,12 @@ import { TERM_SHELL_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
+import { usePrivateDetailsHidden } from '../../../lib/privateDetails.ts'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'
 import { useWorkersStatus } from '../../thread-sessions/store.ts'
 import { useAgentName } from '../../threads/useThreads.ts'
+import { terminalLabels } from '../sessions.ts'
 import { bufferedSink } from './buffered.ts'
 import type { InputState } from './input.ts'
 import { PhoneTyping } from './PhoneTyping.tsx'
@@ -73,6 +75,8 @@ export function shellSizeFor(width: number, height: number): { cols: number; row
 export default function RemoteTerminalScreen() {
   const client = useTalosClient()
   const targets = useTargets()
+  const hidden = usePrivateDetailsHidden()
+  const labels = useMemo(() => terminalLabels(targets, hidden), [targets, hidden])
   const agent = useAgentName()
   const unavailable = useUnavailable()
   const typeUnavailable = useUnavailable('type')
@@ -334,7 +338,7 @@ export default function RemoteTerminalScreen() {
     return (
       <TermCards
         ref={typeButton}
-        targets={targets}
+        targets={labels}
         words={view.phase === 'ended' ? view.words : null}
         unavailable={unavailable}
         typeUnavailable={typeUnavailable}
@@ -376,7 +380,7 @@ export default function RemoteTerminalScreen() {
       <TermHeader
         compact={compact}
         accent={typeView ? (shell ? 'shell' : 'type') : null}
-        title={shell ? TERM_WORDS.shellTitle : terminalTitle(name)}
+        title={shell ? TERM_WORDS.shellTitle : terminalTitle(labels.find((t) => t.id === view.target)?.name ?? agent)}
         status={status}
         onWatchOnly={typeView && !shell ? onWatchOnly : null}
         onClose={() => {

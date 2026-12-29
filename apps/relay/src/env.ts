@@ -99,8 +99,8 @@ const base = z.object({
    * never slower than the default, never under 5 s.
    */
   SCHEDULE_ALERT_HOLD_POLL_S: int(60, 5, 60),
-  /** Uploads one owner may make in an hour. The default is today's limit. */
-  MEDIA_UPLOADS_PER_HOUR: int(60, 1, 100_000),
+  /** Uploads one owner may make in an hour. */
+  MEDIA_UPLOADS_PER_HOUR: int(300, 1, 100_000),
   /** Megabytes of owner uploads in any 24 hours before the relay answers 429. Share uploads have their own budget and also stop at this limit. */
   MEDIA_DAILY_MAX_MB: int(200, 1, 100_000),
   /** How long a sign-in lasts, in days, counted from when it was last used (the end moves forward each time it is used). */

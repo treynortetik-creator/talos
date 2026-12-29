@@ -9,6 +9,7 @@ import {
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
+import { HttpError } from './http.ts'
 import { holdUntilAck } from './reloadHold.ts'
 import {
   DEDUPE_WINDOW_MS,
@@ -20,6 +21,7 @@ import {
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
 import { uploadWithStallLimit } from './uploadStall.ts'
+import { messageFileLimit } from './waitingFiles.ts'
 
 export function createOutboxSend(c: SocketCtx) {
   const { discarding, queueKeptAt, signedTs, storage, store, writtenOn } = c
@@ -54,20 +56,34 @@ export function createOutboxSend(c: SocketCtx) {
       return false
     }
     try {
-      for (const id of pending_media) {
+      let failure: { error: unknown } | undefined
+      for (const [i, id] of pending_media.entries()) {
         const index = attachments.findIndex((a) => a.media_id === id)
         const a = attachments[index]
         const file = files[id]
         if (!a || !file || a.size !== file.size) throw new Error('Missing attachment')
         if (!(await stillHere())) return
-        const ref = await uploadWithStallLimit({ uploadMedia: c.uploadMediaNow }, file, {
-          name: file.name,
-          uploadId: id,
-          expectedHash: a.sha256,
-          signal: controller.signal,
-        })
-        attachments[index] = c.ownerAttachment(ref)
+        c.set(() => ({ fileProgress: { id: e.clientMsgId, current: i + 1, total: pending_media.length } }))
+        try {
+          const ref = await uploadWithStallLimit({ uploadMedia: c.uploadMediaNow }, file, {
+            name: file.name,
+            uploadId: id,
+            expectedHash: a.sha256,
+            signal: controller.signal,
+          })
+          attachments[index] = c.ownerAttachment(ref)
+        } catch (err) {
+          if (
+            controller.signal.aborted ||
+            !c.isOnline() ||
+            (err instanceof HttpError && [401, 403, 429, 507].includes(err.status))
+          )
+            throw err
+          failure ??= { error: err }
+        }
       }
+      // Keep the complete signed message for Retry. Successful uploads reuse their original ids.
+      if (failure) throw failure.error
       const bytes = JSON.stringify(await signOwnerFrame({ ...fields, attachments }, key.privateKey))
       if (overFrameLimit(bytes)) throw new Error('Message too large')
       if (!(await stillHere())) return
@@ -78,6 +94,7 @@ export function createOutboxSend(c: SocketCtx) {
       if (controller.signal.aborted) throw new TypeError('Interrupted')
       throw err
     } finally {
+      c.set(() => ({ fileProgress: undefined }))
       delete c.pendingUpload
     }
   }
@@ -91,6 +108,9 @@ export function createOutboxSend(c: SocketCtx) {
     return c.withEntryLock(clientMsgId, async () => {
       const cur = c.outbox.find((x) => x.clientMsgId === clientMsgId)
       if (!live() || !cur || discarding.has(clientMsgId)) return false
+      // A message may have waited offline through a downgrade. Keep the original for Retry.
+      if (JSON.parse(cur.bytes).attachments?.length > messageFileLimit(store.getState()))
+        throw new TalosClientError('too_large', 'Only 10 files fit in one message until you update.')
       const ready = cur.files ? await finishFiles(cur, live) : cur
       if (!ready || !live() || !store.getState().devicePinned || discarding.has(clientMsgId)) return false
       const fresh = await freshEntry(ready, cur.tapped === true, began)

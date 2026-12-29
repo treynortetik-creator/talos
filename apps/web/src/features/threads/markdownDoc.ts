@@ -8,15 +8,16 @@ export const LARGE_BYTES = 1024 * 1024
 /** About this much source per chunk (a chunk ends at the first blank line outside a code fence after it). */
 export const CHUNK_BYTES = 64 * 1024
 
-export const isMarkdownAtt = (a: AttachmentRefT): boolean =>
+type FileInfo = Pick<AttachmentRefT, 'name' | 'mime' | 'kind'>
+export const isMarkdownAtt = (a: FileInfo): boolean =>
   a.kind === 'file' && (/^text\/(x-)?markdown\b/i.test(a.mime) || /\.(md|markdown)$/i.test(a.name))
 
 const TEXT_EXT = /\.(txt|log|csv|tsv|json|ya?ml|toml|sh|py|ts|js|swift|diff|eml)$/i
 
-const isHtmlFile = (a: AttachmentRefT): boolean => /^text\/html\b/i.test(a.mime) || /\.html?$/i.test(a.name)
+const isHtmlFile = (a: FileInfo): boolean => /^text\/html\b/i.test(a.mime) || /\.html?$/i.test(a.name)
 
 /** A common text file the chat shows as a card (TextFileCard.tsx): a listed extension or any text/* mime. Markdown keeps its own card, so it is checked first; an HTML file stays a file chip. */
-export const isTextAtt = (a: AttachmentRefT): boolean =>
+export const isTextAtt = (a: FileInfo): boolean =>
   a.kind === 'file' && !isMarkdownAtt(a) && !isHtmlFile(a) && (TEXT_EXT.test(a.name) || /^text\//i.test(a.mime))
 
 /** Bare file name -> `/media/:id` of every image attachment of the same message. Nothing else can ever be shown as an image. */

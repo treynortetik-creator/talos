@@ -7,9 +7,10 @@ import { TERMINAL_RECT_MAX, type TerminalSessionItemT } from '@talos-app/protoco
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShellBridge } from '../../lib/native/bridge.ts'
 import { getShell } from '../../lib/native/shell.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { Button } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
-import { rememberedTab, rememberTab, resumeSentence, useTerminalSessions } from './sessions.ts'
+import { rememberedTab, rememberTab, resumeSentence, terminalLabels, useTerminalSessions } from './sessions.ts'
 
 const whole = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(n)))
 
@@ -224,11 +225,15 @@ function Panel({ item, bridge }: { item: TerminalSessionItemT; bridge: ShellBrid
 
 function Screen({ bridge }: { bridge: ShellBridge }) {
   const listed = useTerminalSessions((s) => s.items)
+  const hidden = usePrivateDetailsHidden()
   // No list yet (an older Mac app, or the first moment): Main alone, as this screen always was, and no strip.
   // The Mac app calls the agent's own tab "Main".
   const items = useMemo(
-    () => (listed && listed.length > 0 ? listed : [MAIN]).map((i) => (i.id === 'main' ? { ...i, name: MAIN_NAME } : i)),
-    [listed],
+    () =>
+      terminalLabels(listed?.length ? listed : [MAIN], hidden).map((i) =>
+        i.id === 'main' ? { ...i, name: MAIN_NAME } : i,
+      ),
+    [listed, hidden],
   )
   const hasStrip = listed !== null && listed.length > 0
   const [picked, setPicked] = useState(() => useTerminalSessions.getState().wanted ?? rememberedTab())

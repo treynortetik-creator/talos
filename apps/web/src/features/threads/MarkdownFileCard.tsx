@@ -2,6 +2,7 @@
 // that takes the whole viewport. The text is rendered by the one markdown renderer (lib/markdown.ts via ./Markdown.tsx): no raw HTML,
 // links leave through `platform.openExternal`, and a relative image shows only if it names an image attachment of the same message.
 // Files over LARGE_BYTES are cut into chunks (markdownDoc.ts) and drawn one chunk at a time as the reader scrolls.
+
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type MdImages, parseMarkdown } from '../../lib/markdown.ts'
@@ -11,6 +12,7 @@ import { IconClose, IconExpand } from '../../ui/icons.tsx'
 import { PopoverBox } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
+import { CopyFile } from './CopyFile.tsx'
 import { Markdown } from './Markdown.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { type Chunk, type Heading, isOutlineHeading, LARGE_BYTES, siblingImages, splitDoc } from './markdownDoc.ts'
@@ -125,7 +127,7 @@ export function MarkdownDoc({
   images,
   tall,
 }: {
-  att: AttachmentRefT
+  att: Pick<AttachmentRefT, 'name'>
   text: string
   images: MdImages
   tall?: boolean
@@ -424,6 +426,7 @@ function MarkdownFullscreen({
     >
       <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2">
         <span className="min-w-0 flex-1 truncate">{att.name}</span>
+        <CopyFile att={att} />
         <button
           ref={closeBtn}
           data-document-close=""

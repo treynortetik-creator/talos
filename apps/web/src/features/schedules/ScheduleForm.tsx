@@ -1,5 +1,6 @@
 // The create / edit form (docs/SCHEDULES.md S5.4). Edit sends only the fields the owner touched; "Save" sends
 // `schedule.patch` with `form_save`: a current Mac applies it at once, with no card; an older one draws an approval card.
+
 import {
   EDIT_LIMITS,
   runsInSession,
@@ -20,6 +21,7 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input, Textarea } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { threadAgentOf } from '../thread-sessions/threadAgent.ts'
 import { bothTimes, nextFire } from './clocks.ts'
@@ -534,9 +536,9 @@ export function ScheduleForm(p: Props) {
                     {threads
                       .filter((t) => !t.archived && (threadAgentOf(t, workers)?.jobs ?? true))
                       .map((t) => (
-                        <option key={t.id} value={t.id}>
+                        <ThreadOption key={t.id} value={t.id}>
                           {t.name}
-                        </option>
+                        </ThreadOption>
                       ))}
                   </select>
                 )}

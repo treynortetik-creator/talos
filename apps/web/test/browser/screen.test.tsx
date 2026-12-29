@@ -22,9 +22,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D,
   )
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    () => ({ left: 10, top: 20, width: 400, height: 400, right: 410, bottom: 420, x: 10, y: 20 }) as DOMRect,
-  )
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 20, 400, 400))
 })
 afterEach(() => {
   cleanup()
@@ -189,14 +187,7 @@ describe('the page', () => {
   it('the wheel is sent in frame pixels, and the page under it does not scroll', async () => {
     await live()
     const stage = screen.getByTestId('browser-stage')
-    const e = new WheelEvent('wheel', {
-      clientX: 210,
-      clientY: 220,
-      deltaX: 0,
-      deltaY: 100,
-      bubbles: true,
-      cancelable: true,
-    })
+    const e = new WheelEvent('wheel', { clientX: 210, clientY: 220, deltaY: 100, bubbles: true, cancelable: true })
     act(() => void stage.dispatchEvent(e))
     await settle()
     expect(e.defaultPrevented).toBe(true)
@@ -206,19 +197,14 @@ describe('the page', () => {
     await live()
     const stage = screen.getByTestId('browser-stage')
     stage.focus()
-    for (const key of ['h', 'i']) {
-      fireEvent.keyDown(stage, { key, code: `Key${key.toUpperCase()}` })
-      fireEvent.keyUp(stage, { key, code: `Key${key.toUpperCase()}` })
+    for (const key of ['h', 'i', 'Enter', 'Escape']) {
+      const code = key.length === 1 ? `Key${key.toUpperCase()}` : key
+      fireEvent.keyDown(stage, { key, code })
+      fireEvent.keyUp(stage, { key, code })
     }
-    fireEvent.keyDown(stage, { key: 'Enter', code: 'Enter' })
-    fireEvent.keyUp(stage, { key: 'Enter', code: 'Enter' })
-    fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape' })
-    fireEvent.keyUp(stage, { key: 'Escape', code: 'Escape' })
     expect(document.activeElement).toBe(stage)
     fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape', shiftKey: true })
-    await settle()
-    await settle()
-    await settle()
+    for (let i = 0; i < 3; i++) await settle()
     expect(inputs()).toEqual([
       { type: 'key', key: 'h', code: 'KeyH', mods: [], down: true },
       { type: 'key', key: 'h', code: 'KeyH', mods: [], down: false },
@@ -260,18 +246,12 @@ describe('the phone', () => {
     fireEvent.click(screen.getByTestId('browser-type-button'))
     expect(document.activeElement).toBe(input)
     const before = (inputType: string, data: string | null = null) =>
-      act(
-        () =>
-          void input.dispatchEvent(new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true })),
-      )
+      fireEvent(input, new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true }))
     before('insertText', 'h')
     before('insertText', 'i')
     before('deleteContentBackward')
     before('insertLineBreak')
-    await settle()
-    await settle()
-    await settle()
-    await settle()
+    for (let i = 0; i < 4; i++) await settle()
     expect(
       inputs().map((e) => (e.type === 'text' ? e.s : `${(e as { key: string }).key}:${(e as { down: boolean }).down}`)),
     ).toEqual(['h', 'i', 'Backspace:true', 'Backspace:false', 'Enter:true', 'Enter:false'])

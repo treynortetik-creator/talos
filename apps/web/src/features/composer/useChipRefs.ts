@@ -12,7 +12,7 @@
 // /api/status), so a stored file older than that window comes back as a failed chip ("attach it again"), never as a ready
 // one that Send would post as a missing file. While the window is unknown (the status can not be read) the file is kept.
 
-import { AttachmentRef, type AttachmentRefT, MessageRef, ownValue } from '@talos-app/protocol'
+import { AttachmentRef, type AttachmentRefT, MessageRef, ownValue, ShareContent } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { Storage } from '../../lib/storage.ts'
 import { fileKey, type LocalFile, NO_ROOM } from '../../lib/waitingFiles.ts'
@@ -33,7 +33,8 @@ export const UNFINISHED_NOTE = "Didn't finish uploading. Attach it again."
 /** An older relay sends no `limits`; its window was the fixed 7. Remembered so the status is not read again per thread. */
 let fallbackDays: number | undefined
 
-type Entry = { ref: AttachmentRefT; at: number; legacy: boolean }
+const savedRef = AttachmentRef.extend({ page: ShareContent.optional().catch(undefined) })
+type Entry = { page?: Chip['page']; ref: AttachmentRefT; at: number; legacy: boolean }
 
 /** The list, each file with the time it was stored; a file with no time (stored before it was kept) gets one window from now. */
 async function loadRefs(storage: Storage, threadId: string, now: number): Promise<Entry[]> {
@@ -41,15 +42,16 @@ async function loadRefs(storage: Storage, threadId: string, now: number): Promis
   if (!Array.isArray(v)) return []
   const times = await fileTimes(storage, threadId)
   return v.flatMap((x): Entry[] => {
-    const p = AttachmentRef.safeParse(x)
+    const p = savedRef.safeParse(x)
     if (!p.success) return []
     const at = ownValue(times, p.data.media_id)
-    return [{ ref: p.data, at: at ?? now, legacy: at === undefined }]
+    const { page, ...ref } = p.data
+    return [{ page, ref, at: at ?? now, legacy: at === undefined }]
   })
 }
 
 /** A file with no reference to store. `note` is kept only where the restart is not the reason: a lost file, one too big. */
-type Lost = { local?: LocalFile; key: string; name: string; tab: string; note?: string }
+type Lost = { page?: Chip['page']; local?: LocalFile; key: string; name: string; tab: string; note?: string }
 const isLost = (v: unknown): v is Lost =>
   typeof v === 'object' &&
   v !== null &&
@@ -81,6 +83,7 @@ const lostOf = (chips: Chip[]): Lost[] =>
           {
             key: c.key,
             name: c.name,
+            page: c.page,
             tab: tabId(),
             ...(c.note && (c.lost || c.note === NO_ROOM || isTooBigNote(c.note)) ? { note: c.note } : {}),
           },
@@ -152,7 +155,9 @@ type Kept = { written: string; lost: string; notes: string; stamps: Map<string, 
 
 /** The thread's ready files as they are stored; a file seen for the first time gets its time now. */
 function listOf(chips: Chip[], kept: Kept): { refs: AttachmentRefT[]; raw: string } {
-  const refs = chips.flatMap((c) => (c.state === 'ready' && c.ref && c.fromText === undefined ? [c.ref] : []))
+  const refs = chips.flatMap((c) =>
+    c.state === 'ready' && c.ref && c.fromText === undefined ? [c.page ? { ...c.ref, page: c.page } : c.ref] : [],
+  )
   const now = Date.now()
   // a file put back from a draft that was set aside brings its own time
   for (const c of chips) if (c.ref && c.at !== undefined) kept.stamps.set(c.ref.media_id, c.at)
@@ -274,7 +279,14 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
       ).map(
         (e): Chip =>
           e.local
-            ? { key: e.key, name: e.name, file: e.local.file, local: e.local, state: 'ready' }
+            ? {
+                key: e.key,
+                name: e.name,
+                page: ShareContent.safeParse(e.page).data,
+                file: e.local.file,
+                local: e.local,
+                state: 'ready',
+              }
             : { key: e.key, name: e.name, state: 'error', note: e.note ?? UNFINISHED_NOTE, lost: true },
       )
       const notes = (notesRead ?? []).filter((c) => !keys.has(c.key) && !before.has(c.key))
@@ -289,6 +301,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
             name: e.ref.name,
             state: 'ready' as const,
             ref: e.ref,
+            page: e.page,
             progress: 1,
           })),
           ...lost,
@@ -310,7 +323,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
         mine.written = listOf(ownValue(useComposerStore.getState().chips, threadId) ?? [], mine).raw
       } else if (!entries.some((e) => e.legacy)) {
         mine.written = stampedRaw(
-          entries.map((e) => e.ref),
+          entries.map((e) => (e.page ? { ...e.ref, page: e.page } : e.ref)),
           mine.stamps,
         )
       }

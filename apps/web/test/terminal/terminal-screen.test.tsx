@@ -52,16 +52,8 @@ describe('terminal tabs', () => {
 
   const posted: Array<Record<string, unknown>> = []
   const views = () => posted.filter((m) => m.type === 'terminal_view')
-
-  const item = (o: Record<string, unknown> & { id?: string }) => ({
-    name: 'X',
-    state: 'live',
-    key: null,
-    panel: 'terminal',
-    action: null,
-    detail: '',
-    ...o,
-  })
+  const defaults = { name: 'X', state: 'live', key: null, panel: 'terminal', action: null, detail: '' }
+  const item = (o: Record<string, unknown> & { id?: string }) => ({ ...defaults, ...o })
   const LIST = [
     item({ id: 'main', name: 'Main', state: 'working', key: '1' }),
     item({ id: 'trip', name: 'OC Test', state: 'idle', key: '2' }),
@@ -201,9 +193,7 @@ describe('terminal tabs', () => {
         list()
         fireEvent.click(tab(/^Work/))
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
-        act(() => {
-          vi.advanceTimersByTime(6100)
-        })
+        act(() => void vi.advanceTimersByTime(6100))
         expect(screen.getByTestId('terminal-resume-note').textContent).toMatch(/didn't answer/)
         expect(screen.getByRole('button', { name: 'Resume' }).getAttribute('aria-disabled')).toBe('false')
       } finally {

@@ -352,7 +352,7 @@ function ThreadSessionRows() {
         {status.threads.map((w) => (
           <li key={w.thread_id} className="flex min-h-11 items-center justify-between gap-3 text-sm">
             <Link to={`/t/${w.thread_id}`} className="min-w-0 truncate font-medium">
-              {threads.find((t) => t.id === w.thread_id)?.name ?? w.thread_id}
+              <span data-mask>{threads.find((t) => t.id === w.thread_id)?.name ?? w.thread_id}</span>
             </Link>
             <span className="shrink-0 text-text-2">{WORKER_STATE_TEXT[w.state]}</span>
           </li>
@@ -430,7 +430,9 @@ function HelpersAtWork({ threadId }: { threadId: string }) {
       {here && <AgentsList threadId={threadId} view={view} />}
       {others.map((w) => (
         <Link key={w.thread_id} to={`/t/${w.thread_id}`} className="flex min-h-11 items-center text-sm font-medium">
-          <span className="min-w-0 truncate">{threads.find((t) => t.id === w.thread_id)?.name ?? w.thread_id}</span>
+          <span className="min-w-0 truncate">
+            <span data-mask>{threads.find((t) => t.id === w.thread_id)?.name ?? w.thread_id}</span>
+          </span>
         </Link>
       ))}
     </section>

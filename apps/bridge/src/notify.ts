@@ -7,6 +7,7 @@ import {
   EXTERNAL_START,
   EXTERNAL_WARNING,
   type Frame,
+  MAX_MESSAGE_ATTACHMENTS_V2,
   RUN_META_VALUE,
   randomBytes,
   type ShareContentT,
@@ -93,10 +94,10 @@ export const shownName = (name: string) => cutToUnits(name, FILE_NAME_MAX)
 /** `withName: false` leaves the name out: it is a stranger's text and goes inside a wrapper instead. */
 export function fileMeta(
   files: Array<{ path: string; mime: string; name: string }>,
-  opts: { withName?: boolean } = {},
+  opts: { withName?: boolean; limit?: number } = {},
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {}
-  files.slice(0, 10).forEach((f, i) => {
+  files.slice(0, opts.limit ?? 10).forEach((f, i) => {
     out[i === 0 ? 'file_path' : `file_path_${i + 1}`] = f.path
   })
   if (files[0]) {
@@ -106,7 +107,7 @@ export function fileMeta(
   return out
 }
 
-/** Meta carries ten file paths. Any beyond that are named here, in the text, so no file the owner sent goes unseen. */
+/** Backlogs and shares carry ten file paths in metadata. Any beyond that are named here, in the text, so no file the owner sent goes unseen. */
 export function moreFiles(files: Array<{ path: string }>): string | undefined {
   if (files.length <= 10) return undefined
   const rest = files.slice(10)
@@ -190,16 +191,15 @@ export function textNotification(a: {
     )
   for (const n of a.notes ?? []) lines.push(n)
   if (!lines.length && files.length) lines.push(`(${files.length === 1 ? 'a file' : `${files.length} files`})`)
-  const more = moreFiles(files)
-  if (more) lines.push(more)
   return {
     content: lines.join('\n'),
     meta: base(a.thread, a.messageId, a.ts, files.length ? 'file' : 'text', 'owner', {
       user: 'owner',
       written_at: a.writtenAt,
       ...(a.run ? { run: RUN_META_VALUE } : {}),
-      ...fileMeta(files, { withName: a.shareContent === undefined }),
-      ...moreFilesMeta(files),
+      // A thread copies only paths named in metadata into its own folder.
+      ...fileMeta(files, { withName: a.shareContent === undefined, limit: MAX_MESSAGE_ATTACHMENTS_V2 }),
+      ...(files.length ? { [MORE_FILES_META]: '0' } : {}),
       ...(shared ? { share_source: 'page' } : {}),
       // shared material and none of the owner's own words (the rule of share-only.ts): not the owner speaking to the agent
       ...(shared && !a.text.trim() ? { share_only: 'true' } : {}),

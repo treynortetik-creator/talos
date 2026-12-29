@@ -11,10 +11,12 @@ import {
   FOLDER_WORDING,
   type Frame,
   HISTORY_UPDATE_APP_MESSAGE,
+  legacyMessage,
   MAX_FRAME_BYTES,
   MCP_ADDED_WORDING,
   MEDIA_FETCH_UPDATE_APP_MESSAGE,
   MEMORY_ROOTS_WORDING,
+  MESSAGE_FILES_FEATURE,
   Message,
   type MessageT,
   RELAY_STORAGE_LOW,
@@ -506,11 +508,12 @@ export const readsFrames = {
       thread_id: f.thread_id,
       ...extra,
     }
-    // A stored row the Message schema refuses (a voice transcript over the 32,000-char text cap, > 10 attachments) would
+    // A stored row the Message schema refuses (a voice transcript over the 32,000-char text cap, too many attachments) would
     // make the relay refuse the whole page as bad_frame: it goes as the stand-in, in its place.
     // A row whose stand-in is refused too (a malformed id or time) is left out.
     const ok = (m: MessageT) => Message.safeParse(m).success
     page.messages = page.messages.flatMap((m) => (ok(m) ? [m] : ok(tooLarge(m)) ? [tooLarge(m)] : []))
+    if (!this.relayFeatures.includes(MESSAGE_FILES_FEATURE)) page.messages = page.messages.map(legacyMessage)
     let room = MAX_FRAME_BYTES - frameBytes(historyPageFrame(now, { ...head, messages: [], has_more: true })) - 64
     let kept: MessageT[] = []
     let hasMore = page.hasMore

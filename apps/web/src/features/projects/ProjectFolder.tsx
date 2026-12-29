@@ -1,10 +1,12 @@
 // Where a project works: a new folder in Documents with the project's name, or a folder the person already has. Nothing is made or saved
 // here: the Mac checks the folder, and makes a new one, when the project is saved (apps/bridge/src/folders/project-folder.ts).
+
 import { dialogVisibleText, FOLDERS_FEATURE, proposedProjectFolder } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { canPickNative, pickFolderNative } from '../../lib/native/folderPick.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { IconFolder } from '../../ui/icons.tsx'
 import { FolderBrowser } from '../thread-sessions/FolderBrowser.tsx'
@@ -99,6 +101,7 @@ export function useProjectPlace(
     setOwnPath(path)
     onChange()
   }
+  const hidden = usePrivateDetailsHidden()
   const labelId = useId()
   const typed = name.trim()
   const documents = home ? proposedProjectFolder(home, typed) : null
@@ -128,8 +131,10 @@ export function useProjectPlace(
         data-testid="project-folder"
       >
         <IconFolder aria-hidden="true" className="shrink-0 text-text-2" />
-        <div className="min-w-0" title={path ?? undefined}>
-          <div className="truncate">{dialogVisibleText(shown)}</div>
+        <div className="min-w-0" title={hidden ? undefined : (path ?? undefined)}>
+          <div data-mask className="truncate">
+            {dialogVisibleText(shown)}
+          </div>
           <div className="text-sm text-text-2">{where}</div>
         </div>
       </div>

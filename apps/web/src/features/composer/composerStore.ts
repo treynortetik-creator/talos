@@ -2,7 +2,7 @@
 // expiry included; only the queued messages survive that). What this store holds in memory (words of a failed send, a
 // prefill, dropped files, attachments, a quote) is emptied on every session end, whatever the reason. Other features (the
 // inbox item sheet's "Ask <agent>") prefill a thread's composer through `prefillComposer`.
-import type { AttachmentRefT, MessageRefT } from '@talos-app/protocol'
+import type { AttachmentRefT, MessageRefT, ShareContentT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { create } from 'zustand'
 import type { TalosClient } from '../../lib/client.ts'
@@ -21,12 +21,16 @@ import type { AsideDraft } from './useAsideDrafts.ts'
 
 export { answerWaitMs, UPLOAD_STALL_MS } from '../../lib/uploadStall.ts'
 
+// Until a dropped picture reaches its chip, keep the page details with that File only.
+export const browserPictures = new WeakMap<File, ShareContentT>()
+
 /** One attachment waiting to be sent. Kept per thread, outside the component, so a thread switch loses nothing. */
 export type Chip = {
   key: string
   name: string
   state: 'uploading' | 'ready' | 'error'
   ref?: AttachmentRefT
+  page?: ShareContentT
   local?: LocalFile
   /** A note from Memory instead of a file: always ready, with nothing to upload (see noteChip). */
   memory?: MessageRefT
@@ -41,8 +45,8 @@ export type Chip = {
   fromText?: string
   /** True once those words are kept aside and the box has been emptied of them (see fileWords.ts). */
   kept?: boolean
-  /** Where a paste would have gone. Only replace that selection if the draft is still the same. */
-  paste?: { draft: string; start: number; end: number }
+  /** Insert before the selection if the draft is still the same. */
+  paste?: { draft: string; start: number }
   /** The file itself is gone (a restart cut its upload off, or the relay let it go): only attaching it again helps. */
   lost?: true
   /** A Send went without this file and said so: a restart does not bring it up again. */
@@ -575,9 +579,13 @@ async function smallerPhoto(file: File): Promise<File> {
   const tooSlow = new Promise<File>((done) => {
     timer = setTimeout(() => done(file), PREPARE_MAX_MS)
   })
-  const smaller = await Promise.race([prepareImageForAttachment(file), tooSlow])
-  clearTimeout(timer)
-  return smaller
+  try {
+    return await Promise.race([prepareImageForAttachment(file), tooSlow])
+  } catch {
+    return file
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export const newChipKey = (name: string): string => `${name}-${Date.now()}-${Math.random()}`
@@ -599,6 +607,7 @@ export const attachNotes = (threadId: string, notes: Chip[]): void =>
 const startChip = (key: string, file: File, fromText?: string, photo = false): Chip => ({
   key,
   name: file.name,
+  page: browserPictures.get(file),
   ...(file.size > MAX_UPLOAD_BYTES
     ? { state: 'error', note: tooBigNote(file.size) }
     : { state: 'uploading', progress: 0, file, ...(photo ? { preparing: true } : {}) }),
@@ -642,7 +651,9 @@ export async function uploadChip(
   const chip = startChip(key, file, fromText, photo)
   setChips(threadId, (c) =>
     existingKey
-      ? c.map((x) => (x.key !== key ? x : x.paste ? { ...chip, paste: x.paste, kept: true } : chip))
+      ? c.map((x) =>
+          x.key !== key ? x : x.paste ? { ...chip, paste: x.paste, kept: true } : { ...chip, page: x.page },
+        )
       : addChip(c, chip),
   )
   if (chip.state === 'error') return false

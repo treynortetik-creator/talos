@@ -15,14 +15,10 @@ import { setup } from '../cards/helpers.tsx'
 
 // A key sent down must come up: a view that loses the keyboard (Shift+Escape, a click elsewhere, a window switch, the view ending,
 describe('held keys', () => {
-  const key = (
-    k: string,
-    code: string,
-    down: boolean,
-    mods: Array<'alt' | 'ctrl' | 'meta' | 'shift'> = [],
-  ): BrowserEv => ({
+  type Mods = Extract<BrowserEv, { type: 'key' }>['mods']
+  const key = (key: string, code: string, down: boolean, mods: Mods = []): BrowserEv => ({
     type: 'key',
-    key: k,
+    key,
     code,
     mods,
     down,
@@ -243,9 +239,7 @@ describe('input', () => {
     it('never re-sends a frame that could not leave: it is Not sent, its n is free, and what waited behind it is Not sent too', async () => {
       auto = false
       const q = make()
-      q.push(click(1))
-      q.push(click(2))
-      q.push(click(3))
+      for (const x of [1, 2, 3]) q.push(click(x))
       await tick()
       settle[0]?.no()
       await tick()
@@ -302,12 +296,10 @@ describe('input', () => {
       for (const x of [1, 2, 3]) q.push({ type: 'move', x, y: 0 })
       q.push({ type: 'wheel', x: 5, y: 5, dx: 1, dy: 10 })
       q.push({ type: 'wheel', x: 6, y: 6, dx: 2, dy: 20 })
-      settle[0]?.ok()
-      await tick()
-      settle[1]?.ok()
-      await tick()
-      settle[2]?.ok()
-      await tick()
+      for (const i of [0, 1, 2]) {
+        settle[i]?.ok()
+        await tick()
+      }
       expect(sent.map((s) => s.ev)).toEqual([
         click(0),
         { type: 'move', x: 3, y: 0 },
@@ -332,39 +324,19 @@ describe('keys', () => {
 
   describe('a key on a computer', () => {
     it('goes as a real key down and up when printable, so Space and single-key shortcuts reach the page', () => {
-      expect(keyEvent(k('h'), true)).toEqual({ type: 'key', key: 'h', code: 'KeyH', mods: [], down: true })
-      expect(keyEvent(k('h'), false)).toEqual({ type: 'key', key: 'h', code: 'KeyH', mods: [], down: false })
-      expect(keyEvent(k('H', { shiftKey: true }), true)).toEqual({
-        type: 'key',
-        key: 'H',
-        code: 'KeyH',
-        mods: ['shift'],
-        down: true,
-      })
-      expect(keyEvent({ ...k(' '), code: 'Space' }, true)).toEqual({
-        type: 'key',
-        key: ' ',
-        code: 'Space',
-        mods: [],
-        down: true,
-      })
+      for (const down of [true, false])
+        expect(keyEvent(k('h'), down)).toEqual({ type: 'key', key: 'h', code: 'KeyH', mods: [], down })
+      const shift = keyEvent(k('H', { shiftKey: true }), true)
+      expect(shift).toEqual({ type: 'key', key: 'H', code: 'KeyH', mods: ['shift'], down: true })
+      const space = keyEvent({ ...k(' '), code: 'Space' }, true)
+      expect(space).toEqual({ type: 'key', key: ' ', code: 'Space', mods: [], down: true })
     })
     it('goes as key down then key up when it is named or has Ctrl or Meta', () => {
-      expect(keyEvent({ ...k('Enter'), code: 'Enter' }, true)).toEqual({
-        type: 'key',
-        key: 'Enter',
-        code: 'Enter',
-        mods: [],
-        down: true,
-      })
-      expect(keyEvent({ ...k('Enter'), code: 'Enter' }, false)).toMatchObject({ down: false })
-      expect(keyEvent(k('a', { ctrlKey: true, shiftKey: true }), true)).toEqual({
-        type: 'key',
-        key: 'a',
-        code: 'KeyA',
-        mods: ['ctrl', 'shift'],
-        down: true,
-      })
+      const enter = { ...k('Enter'), code: 'Enter' }
+      expect(keyEvent(enter, true)).toEqual({ type: 'key', key: 'Enter', code: 'Enter', mods: [], down: true })
+      expect(keyEvent(enter, false)).toMatchObject({ down: false })
+      const chord = keyEvent(k('a', { ctrlKey: true, shiftKey: true }), true)
+      expect(chord).toEqual({ type: 'key', key: 'a', code: 'KeyA', mods: ['ctrl', 'shift'], down: true })
       expect(keyEvent(k('c', { metaKey: true }), true)).toMatchObject({ type: 'key' })
     })
   })
@@ -612,16 +584,7 @@ describe('session', () => {
       session.close()
       expect(view()).toEqual({ phase: 'idle' })
       expect(sentOf('browser.close')).toEqual([{ type: 'browser.close', view_id: id }])
-      client.emit('browser.frame', {
-        view_id: id as string,
-        seq: 9,
-        tab_id: 't',
-        w: 8,
-        h: 8,
-        jpeg: 'AQID',
-        url: 'u',
-        title: 't',
-      })
+      frame(9, { view_id: id, tab_id: 't', w: 8, jpeg: 'AQID', url: 'u', title: 't' })
       await flush()
       expect(drawn).toHaveLength(n)
     })

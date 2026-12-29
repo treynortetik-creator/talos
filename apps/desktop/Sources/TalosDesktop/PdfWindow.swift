@@ -4,8 +4,8 @@ import TalosDesktopCore
 import WebKit
 
 /// A PDF in its own window, so the chat stays where it is (#1437). It shows the app's own viewer page (`/pdf/<id>`) with the
-/// Talos window's sign-in, and nothing else: a step to any other page closes it and shows the Talos window. The page has no way
-/// to talk to the Mac app, and the input guard is on without a stamp, so a protected button never works here.
+/// Talos window's sign-in, and nothing else: a step to any other page closes it and shows the Talos window. Only a guarded press to copy this PDF
+/// reaches the Mac, with no page-world bridge.
 @MainActor
 final class PdfWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
   private static var open: [String: PdfWindow] = [:]
@@ -13,7 +13,7 @@ final class PdfWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
   private let url: URL
   private let relay: RelayOrigin
   private unowned let owner: WebController
-  private let window: NSWindow
+  private let window: WebNSWindow
   private let page: WKWebView
   private var watch: AnyCancellable?
 
@@ -38,11 +38,19 @@ final class PdfWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
     let cfg = WKWebViewConfiguration()
     cfg.websiteDataStore = .default()  // the Talos window's sign-in
     SyntheticInputGuard.install(in: cfg)
+    cfg.applicationNameForUserAgent = "TalosFeatures/copy-file"
+    FileCopy.install(in: cfg, gate: NativeBridge(relay: relay)) { [weak owner] view, id in
+      owner?.signedIn == true && view.url?.path == url.path && id == url.lastPathComponent && Self.open[url.path]?.page === view
+    }
     page = WKWebView(frame: .zero, configuration: cfg)
-    window = NSWindow(
+    window = WebNSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 800, height: 780),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     super.init()
+    window.stamp = { [weak page] origin, name, token, code in
+      SyntheticInputGuard.stamp(page, origin, name, token: token, keyCode: code)
+    }
+    window.answer = { [weak page] token in SyntheticInputGuard.ack(page, token: token) }
     page.navigationDelegate = self
     window.title = "PDF"
     window.contentView = page

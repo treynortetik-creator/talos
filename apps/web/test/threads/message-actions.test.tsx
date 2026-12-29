@@ -301,25 +301,24 @@ describe('message actions mac', () => {
   })
 })
 
+const message = (text: string, over: Partial<MessageT> = {}): MessageT => ({
+  id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
+  thread_id: 'general',
+  author: 'agent',
+  kind: 'text',
+  text,
+  format: 'plain',
+  attachments: [],
+  via: 'app',
+  created_at: '2026-10-28T15:00:00.000Z',
+  ...over,
+})
+
 // A one-line preview of a formatted message (the quote above a reply, the reply bar, the thread's activity, the jump banner)
 // reads as words, without heading marks or table bars. A plain message keeps every character.
 describe('one line previews', () => {
   const HOTELS = '### Hotel comparison\n\n| Hotel | Nightly |\n| --- | --- |\n| Alto | 120 |'
-  const AT = '2026-10-28T15:00:00.000Z'
-
-  const msg = (over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      thread_id: 'general',
-      author: 'agent',
-      kind: 'text',
-      text: HOTELS,
-      format: 'markdown',
-      attachments: [],
-      via: 'app',
-      created_at: AT,
-      ...over,
-    }) as MessageT
+  const msg = (over: Partial<MessageT>) => message(HOTELS, { format: 'markdown', ...over })
 
   function mount(node: React.ReactNode, stored: MessageT[] = []) {
     const client = setup({})
@@ -357,18 +356,7 @@ describe('quote selection', () => {
   })
 
   const TEXT = 'Alpha beta. Gamma delta. Alpha beta. Epsilon zeta eta theta.'
-  const msg = (): MessageT =>
-    ({
-      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      thread_id: 'general',
-      author: 'agent',
-      kind: 'text',
-      text: TEXT,
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: '2026-10-28T15:00:00.000Z',
-    }) as MessageT
+  const msg = () => message(TEXT)
 
   function mount(withComposer = true) {
     const client = setup({})
@@ -413,19 +401,7 @@ describe('review pkg c', () => {
   beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
   afterEach(cleanup)
 
-  const msg = (over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      thread_id: 'general',
-      author: 'owner',
-      kind: 'text',
-      text: 'doomed words',
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: '2026-10-28T15:00:00.000Z',
-      ...over,
-    }) as MessageT
+  const msg = (over: Partial<MessageT> = {}) => message('doomed words', { author: 'owner', ...over })
 
   function failedClient() {
     const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }

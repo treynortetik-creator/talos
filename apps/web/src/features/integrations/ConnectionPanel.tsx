@@ -1,10 +1,12 @@
 // Screen 5 of the wizard and the connection page: status line, Pause, Edit filters, Recent deliveries, Rotate secret,
 // Disconnect (spec 7.7).
+
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime } from '../../lib/format.ts'
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { type Conn, type Spec, statusWord, useConnections, useDeliveries } from './data.ts'
@@ -74,7 +76,7 @@ export function ConnectionPanel({
   return (
     <section aria-label={`${name} connection`} className="space-y-3">
       <p className="text-text" data-testid="conn-status">
-        <strong>{name}</strong> ·{' '}
+        <strong data-mask>{name}</strong> ·{' '}
         {identityOf(conn) ? (
           <>
             <span data-testid="conn-identity">{IDENTITY_LINE[identityOf(conn) ?? 'owner']}</span>
@@ -133,6 +135,7 @@ export function ConnectionPanel({
           <div className="flex gap-2">
             <Input
               id={nameId}
+              data-mask
               value={nameText ?? conn.name}
               maxLength={80}
               onChange={(e) => setNameText(e.target.value)}
@@ -164,9 +167,9 @@ export function ConnectionPanel({
             {threads
               .filter((t) => (!t.archived && (t.kind !== 'system' || t.id === 'inbox')) || t.id === conn.thread)
               .map((t) => (
-                <option key={t.id} value={t.id}>
+                <ThreadOption key={t.id} value={t.id}>
                   {t.name}
-                </option>
+                </ThreadOption>
               ))}
           </select>
           <span>New events go to this thread. Events already in the Inbox stay where they are.</span>
@@ -298,7 +301,7 @@ function ConnectionKey({ conn }: { conn: Conn }) {
   }
   return (
     <div>
-      <h3>{conn.name}</h3>
+      <h3 data-mask>{conn.name}</h3>
       <Button variant="outline" onClick={rotate}>
         Rotate secret
       </Button>

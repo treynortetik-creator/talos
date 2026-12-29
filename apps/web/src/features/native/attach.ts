@@ -15,6 +15,7 @@ import { pairCodeArrived } from '../../lib/native/newPairCode.ts'
 import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
 import { openPath } from '../../lib/openPath.ts'
+import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { useSession } from '../auth/session.ts'
 import { keepCarried } from '../composer/composerStore.ts'
@@ -159,17 +160,20 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
   if (opts.storage) shell.drafts = serverDrafts(client, opts.storage, signedIn)
   let lastSigned: boolean | null = null
   let lastConnected = false
+  let lastHidden = false
   const ready = () => {
     const now = signedIn()
     const s = client.store.getState()
     const connected = !!(now && shell.drafts && s.connection === 'online' && s.readySeq && s.config && !s.catchingUp)
-    if (now === lastSigned && connected === lastConnected) return
+    const hidden = shell.kind === 'desktop' && usePrivateDetailsHidden.getState()
+    if (now === lastSigned && connected === lastConnected && hidden === lastHidden) return
+    lastHidden = hidden
     lastConnected = connected
     lastSigned = now
     bridge.send({
       type: 'ready',
       shell_api: 1,
-      features: connected ? [...features, 'server-drafts/1'] : features,
+      features: [...features, ...(connected ? ['server-drafts/1'] : []), ...(hidden ? ['hide-private-details/1'] : [])],
       signed_in: now,
     })
     shellReadySent()
@@ -211,6 +215,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
     }
   }
   mirror()
+  const offPrivacy = usePrivateDetailsHidden.subscribe(mirror)
   const offSession = useSession.subscribe(mirror)
   const offStore = client.store.subscribe(mirror)
   const offNotify = startNativeNotify(client, bridge)
@@ -219,6 +224,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
     setCompanionReplies(false) // a detached shell is a lost shell
     delete shell.drafts
     feed.stop()
+    offPrivacy()
     offSession()
     offStore()
     offNotify()

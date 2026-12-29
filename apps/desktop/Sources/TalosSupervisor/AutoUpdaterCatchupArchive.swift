@@ -60,13 +60,12 @@ extension AutoUpdater {
         r.tree = t
         catchup = r
         if !run.byOwner { setStatus(.finishUpdate(version: version)) }
-      case .failure(let e) where e.why == .noSpace || (e.why == .fetch && hooks.offline()):
-        audit("catchup_offered", ["why": e.why == .noSpace ? "no_space" : "offline"])
+      case .failure(.lowSpace):
+        audit("catchup_offered", ["why": "no_space"])
         catchup = nil
         if hooks.settings().on { catchupBackoff = r; catchupRetryAt = now + Self.catchupRetryEvery } else { catchupOffer = r }
-        if e.why == .noSpace { return needsRoom(version) }
-        setStatus(.finishUpdate(version: version))
-      case .failure(let e): catchupTransient(run.key, e.why, beforeMove: true)
+        return needsRoom(version)
+      case .failure(.failed(let why)): catchupTransient(run.key, why, beforeMove: true)
       }
       return
     }
@@ -88,23 +87,26 @@ extension AutoUpdater {
     catchupProve(run, now: now)
   }
 
-  private struct Refused: Error { var why: AutoUpdate.Failure }
+  private enum Refused: Error {
+    case lowSpace  // Only the space check before the download can wait without spending a try.
+    case failed(AutoUpdate.Failure)
+  }
 
   /// The digest of the app's own code, downloaded, checked and unpacked beside the folder.
   private func archiveCatchupUnpack(_ run: CatchupRun, version: String) -> Result<String, Refused> {
     guard let sum = options.bundledSourceSHA256, CloneProvisioner.isSha256(sum), let tag = CloneProvisioner.tag(forVersion: version) else {
-      return .failure(Refused(why: .noSource))
+      return .failure(.failed(.noSource))
     }
     let folder = dir + "/" + version
     try? FileManager.default.removeItem(atPath: folder)
     defer { try? FileManager.default.removeItem(atPath: folder) }
     guard (try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
-    else { return .failure(Refused(why: .install)) }
-    if let why = fetchSource(sha256: sum, tag: tag, folder: folder) { return .failure(Refused(why: why)) }
+    else { return .failure(.failed(.install)) }
+    if let why = fetchSource(sha256: sum, tag: tag, folder: folder) { return .failure(why == .noSpace ? .lowSpace : .failed(why)) }
     let plan = ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag)
     let (out, res) = unpackBeside(run.checkout, plan, commit: run.commit, version: version)
     guard out.ok, res?.ok == true, let tree = res?.tree_sha256 else {
-      return .failure(Refused(why: res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout)))
+      return .failure(.failed(res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout)))
     }
     return .success(tree)
   }
