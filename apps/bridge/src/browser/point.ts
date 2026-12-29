@@ -22,7 +22,22 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
     '[role~="textbox" i],[role~="searchbox" i],[role~="combobox" i],[role~="spinbutton" i]'
   if (!hit) return verify ? {moved:true} : undefined
   if (hit.closest(field) || hit.isContentEditable) return
-  const el = hit.closest('button,a[href],[role=button],[role=link]') || hit
+  const action = 'button,a[href],[role=button],[role=link]'
+  const link = hit.closest(action)
+  const containsBox = (outer, inner) => outer.left <= inner.left && outer.right >= inner.right &&
+    outer.top <= inner.top && outer.bottom >= inner.bottom
+  let el = hit
+  if (link && (link === hit || containsBox(link.getBoundingClientRect(), hit.getBoundingClientRect()))) el = link
+  // At the join of two inline runs, either run can win the hit by a fraction of a pixel.
+  if (!link) {
+    const before = document.elementFromPoint(x - 1, y), after = document.elementFromPoint(x + 1, y)
+    if (before && after && before !== after) {
+      let common = before
+      while (common && !common.contains(after)) common = common.parentElement
+      if (common && (common.contains(hit) || hit.contains(common)) &&
+          common.matches('h1,h2,h3,h4,h5,h6,[role=heading],p,[role=paragraph],' + action)) el = common
+    }
+  }
   if (verify && prior.element !== el) return {moved:true}
   if (el === document.body || el === document.documentElement || el.shadowRoot) return
   const visible = node => node.checkVisibility({opacityProperty:true, visibilityProperty:true})
@@ -66,7 +81,7 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
       if (node.shadowRoot) roots.push(node.shadowRoot)
       const sensitive = closed.has(node) || node.matches(field)
       if (root === document && !node.shadowRoot && !sensitive) continue
-      if (el.contains(node) || node.contains(el) || overlaps(node.getBoundingClientRect())) return
+      if ((link || el).contains(node) || node.contains(el) || overlaps(node.getBoundingClientRect())) return
       if (sensitive) {
         for (const child of node.getElementsByTagName('*')) if (overlaps(child.getBoundingClientRect())) return
         if (spills(node)) return
@@ -83,6 +98,8 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
   }
   // Prefer visible letters inside the cutout. Skip clipped and covered characters.
   const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const textTop = Math.max(first.box.top, box.top, 0)
+  const textBottom = Math.min(first.box.bottom, box.bottom, deviceHeight - offsetTop)
   let words = '', budget = 800
   for (let node; budget-- > 0 && words.length < 400 && (node = nodes.nextNode());) {
     const parent = node.parentElement
@@ -106,11 +123,12 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
       range.setStart(node, i)
       range.setEnd(node, i + 1)
       const r = range.getBoundingClientRect()
+      const middle = r.top + r.height / 2
       if (r.width && r.height && r.left >= first.box.left && r.right <= first.box.right &&
-          r.top >= first.box.top && r.bottom <= first.box.bottom &&
+          middle >= textTop && middle < textBottom &&
+          Math.min(r.bottom, textBottom) - Math.max(r.top, textTop) >= 0.6 * r.height &&
           r.left * sx >= left && r.right * sx <= right &&
-          (r.top + offsetTop) * sy >= top && (r.bottom + offsetTop) * sy <= bottom &&
-          document.elementFromPoint(r.left + r.width/2, r.top + r.height/2) === parent) {
+          document.elementFromPoint(r.left + r.width/2, middle) === parent) {
         const letter = node.data[i]
         words += style.textTransform === 'uppercase' ? letter.toUpperCase()
           : style.textTransform === 'lowercase' ? letter.toLowerCase() : letter
@@ -118,10 +136,10 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
     }
     words += ' '
   }
-  if (!words.replace(/[\s\p{Cc}\p{Cf}]+/gu,'') && box.left >= first.box.left && box.right <= first.box.right &&
-      box.top >= first.box.top && box.bottom <= first.box.bottom) {
+  if (!words.replace(/[\s\p{Cc}\p{Cf}]+/gu,'') && containsBox(first.box, box)) {
     words = el.getAttribute('aria-label')?.trim() || (el.matches(buttonInput) && el.getAttribute('value')?.trim()) ||
-      el.getAttribute('title')?.trim() || el.getAttribute('alt') || ''
+      el.getAttribute('alt')?.trim() || link?.getAttribute('aria-label')?.trim() || link?.getAttribute('alt')?.trim() ||
+      el.getAttribute('title')?.trim() || ''
   }
   part.words = words.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim().slice(0,400).toWellFormed()
   return {part}

@@ -4,9 +4,8 @@
 // one is held while it waits its turn to be drawn, and it is dropped the moment it is drawn.
 //
 // The Mac has no separate "opened" frame: the view is open when its first `browser.frame` or `browser.tabs` arrives. A view that
-// ends (`browser.closed`, a dropped connection, a refused input) is over; opening again is a new view_id, and a new tap. One
-// exception: a view the Mac ended or refused because its browser is not running (`browser.closed{reason}`). The Mac cannot tell a
-// closed view that the browser came up, so the page asks again by itself, now and then, keeping the words it shows until it opens.
+// ends is over. The screen can open a new view when the Mac reconnects. When the Mac says its browser is down, the session
+// asks again now and then, keeping the words it shows until it opens.
 import {
   BROWSER_JPEG_MAX_BYTES,
   BROWSER_SIZE_MAX,
@@ -40,7 +39,7 @@ export type BrowserViewState =
     }
   /** The Mac is installing the browser for this view: it opens by itself when that is done. */
   | { phase: 'installing'; pct: number }
-  | { phase: 'ended'; words: string /** The Mac can install the browser: about this many MB. */; installMb?: number }
+  | { phase: 'ended'; words: string; installMb?: number; resumeOnReturn?: true }
 
 type FrameIn = FrameOf<'browser.frame'>
 
@@ -452,6 +451,9 @@ export class BrowserSession {
     this.set({
       phase: 'ended',
       words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' '),
+      ...(this.view.phase === 'watching' && !reason && !installableMb && (why === 'ended' || why === 'gone')
+        ? { resumeOnReturn: true }
+        : {}),
       ...(installableMb ? { installMb: installableMb } : {}),
     })
     // the Mac gives a reason only when it has no browser to show; one that must be installed first is the owner's to ask for

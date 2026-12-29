@@ -24,7 +24,14 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { getSession, requireCsrf, requireSession } from '../auth/contract.ts'
 import type { AppEnv } from '../services.ts'
-import { bodyTimeout, idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
+import {
+  bodyTimeout,
+  idleBodyTimeout,
+  lateRequest,
+  limitBody,
+  readBodyWithDeadline,
+  smallBodyGuard,
+} from './body-guard.ts'
 import { bridgeAuth } from './index.ts'
 import { escapeHtml, listLinks, makeLink, pageCaps, sharedPage } from './page-links.ts'
 import {
@@ -97,6 +104,7 @@ pageRoutes.post('/bridge/pages', ...publishBodyGuard, async (c) => {
   )
 })
 
+pageRoutes.post('/s/:token', smallBodyGuard(4096), (c) => sharedPage(c, deps(c)))
 pageRoutes.get('/s/:token', (c) => sharedPage(c, deps(c)))
 pageRoutes.get('/s/*', (c) => sharedPage(c, deps(c)))
 pageRoutes.get('/api/page-links', requireSession, listLinks)

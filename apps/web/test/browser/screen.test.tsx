@@ -1,7 +1,4 @@
-// The Browser screen (features/browser/BrowserScreen.tsx) in a test DOM against the fake client's made-up browser: the way in (the
-// menus list Browser only when the Mac lists it), the states in words, the bar's controls, the page's pointer and keys, the phone's
-// hidden input, and that nothing is stored. The canvas has no pixels in a test DOM; the real picture, letterbox and CSP are
-// not covered.
+// Browser controls and input against the fake client. The test canvas has no pixels.
 import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -16,8 +13,7 @@ import { setup } from '../cards/helpers.tsx'
 let client: FakeClient
 beforeEach(() => {
   client = setup()
-  // the stage is 400x400 at (10, 20); the made-up page is 160x96, so it is drawn 400x240 with bars of 80 above and below
-  // a test DOM has no decoder and no canvas: a picture "draws" (a frame that is not drawn moves nothing the owner sees)
+  // The 160x96 page fits a 400x400 stage at (10, 20) with bars of 80 above and below.
   vi.stubGlobal('createImageBitmap', () => Promise.resolve({ close() {} }))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D,
@@ -205,16 +201,8 @@ describe('the page', () => {
     expect(document.activeElement).toBe(stage)
     fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape', shiftKey: true })
     for (let i = 0; i < 3; i++) await settle()
-    expect(inputs()).toEqual([
-      { type: 'key', key: 'h', code: 'KeyH', mods: [], down: true },
-      { type: 'key', key: 'h', code: 'KeyH', mods: [], down: false },
-      { type: 'key', key: 'i', code: 'KeyI', mods: [], down: true },
-      { type: 'key', key: 'i', code: 'KeyI', mods: [], down: false },
-      { type: 'key', key: 'Enter', code: 'Enter', mods: [], down: true },
-      { type: 'key', key: 'Enter', code: 'Enter', mods: [], down: false },
-      { type: 'key', key: 'Escape', code: 'Escape', mods: [], down: true },
-      { type: 'key', key: 'Escape', code: 'Escape', mods: [], down: false },
-    ])
+    const pair = (key: string, code = key) => [true, false].map((down) => ({ type: 'key', key, code, mods: [], down }))
+    expect(inputs()).toEqual([...pair('h', 'KeyH'), ...pair('i', 'KeyI'), ...pair('Enter'), ...pair('Escape')])
     expect(document.activeElement).not.toBe(stage)
   })
   it('keeps nothing typed or drawn: no storage, and no typed text in the page', async () => {
@@ -239,8 +227,7 @@ describe('the phone', () => {
   it('has a keyboard button; its hidden input sends text and Backspace and Return as keys, and is password-safe', async () => {
     await live()
     const input = screen.getByTestId('browser-type-input') as HTMLInputElement
-    expect(input.getAttribute('autocorrect')).toBe('off')
-    expect(input.getAttribute('autocomplete')).toBe('off')
+    for (const attr of ['autocorrect', 'autocomplete']) expect(input.getAttribute(attr)).toBe('off')
     expect(input.getAttribute('spellcheck')).toBe('false')
     expect(input.getAttribute('autocapitalize')).toBe('none')
     fireEvent.click(screen.getByTestId('browser-type-button'))

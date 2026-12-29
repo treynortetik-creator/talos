@@ -133,22 +133,16 @@ describe('launching', () => {
     expect(b.changes).toEqual([true])
     await b.done()
   })
-  test('a different browser answering on the port is never taken for its own', async () => {
-    const b = box()
-    b.world.version = 'ws://127.0.0.1:9333/devtools/browser/someone-else'
-    await b.start()
-    await b.until(() => b.launches[0]?.proc.exited === true, 'it gives up on this one')
-    expect(b.keeper.reachable).toBe(false)
-    expect(b.keeper.wsUrl).toBeNull()
-    await b.done()
-  })
-  test('refuses an address that is not on this computer', async () => {
-    const b = box()
-    b.world.version = 'ws://203.0.113.5:9333/devtools/browser/x'
-    await b.start(b.world.version)
-    await b.settle()
-    expect(b.keeper.reachable).toBe(false)
-    await b.done()
+  test('a different browser on the port, or an address elsewhere, is never taken for its own', async () => {
+    const elsewhere = 'ws://203.0.113.5:9333/devtools/browser/x'
+    for (const [version, said] of [['ws://127.0.0.1:9333/devtools/browser/someone-else'], [elsewhere, elsewhere]]) {
+      const b = box()
+      b.world.version = version as string
+      await b.start(said)
+      await b.until(() => b.launches[0]?.proc.exited === true, 'it gives up on this one')
+      expect([b.keeper.reachable, b.keeper.wsUrl]).toEqual([false, null])
+      await b.done()
+    }
   })
   test('says so when Chrome for Testing is not installed, and looks again', async () => {
     let bin: string | null = null
@@ -156,8 +150,7 @@ describe('launching', () => {
     b.keeper.start()
     await b.until(() => b.keeper.reason !== null, 'a reason')
     expect(b.keeper.reason).toContain("isn't installed")
-    expect(b.keeper.notInstalled).toBe(true)
-    expect(b.launches).toEqual([])
+    expect([b.keeper.notInstalled, b.launches]).toEqual([true, []])
     bin = '/opt/chrome/Chrome'
     await b.settle()
     b.clock.advance(1000)
@@ -167,8 +160,8 @@ describe('launching', () => {
   })
 })
 describe('the profile lock', () => {
-  const held = (args: string) => {
-    const b = box()
+  const held = (args: string, over: Partial<ChromeKeeperDeps> = {}) => {
+    const b = box(over)
     b.lock('owner-mac', 4242)
     b.world.alive.add(4242)
     b.world.commands.set(4242, `/x/Chrome ${args} --user-data-dir=${b.profileDir}`)
@@ -200,6 +193,17 @@ describe('the profile lock', () => {
     await b.up()
     expect(b.launches[0]?.args).toEqual(expect.arrayContaining(['--deny-permission-prompts', '--restore-last-session']))
     await b.done()
+  })
+  test('one that never closes is ended by its own pid, but not with somebody else on the port', async () => {
+    for (const on of [[4242], [], [4242, 7]]) {
+      const killed: number[] = []
+      const b = held(args, { killBrowser: (pid) => void killed.push(pid) })
+      await b.until(() => b.world.closes.length === 1, 'the request to close')
+      b.world.listeners = on
+      for (let i = 0; i < 40; i++) await b.settle().then(() => b.clock.advance(1000))
+      expect(killed).toEqual(on.length > 1 ? [] : [4242])
+      await b.done()
+    }
   })
   test('a browser with prompts off stays open and keeps the supported grant', async () => {
     const b = held(`${args} --deny-permission-prompts`)
@@ -250,9 +254,7 @@ describe('keeping it alive', () => {
     const b = box()
     await b.up()
     await b.keeper.stop()
-    expect(b.world.closes).toEqual([])
-    expect(b.launches[0]?.proc.signals).toEqual([])
-    expect(b.keeper.reachable).toBe(false)
+    expect([b.world.closes, b.launches[0]?.proc.signals, b.keeper.reachable]).toEqual([[], [], false])
     b.clock.advance(120_000)
     await b.settle()
     expect(b.launches).toHaveLength(1)
@@ -275,12 +277,10 @@ describe('keeping it alive', () => {
     await b.up()
     b.world.onClose = () => b.launches[0]?.proc.exit()
     await b.keeper.close()
-    expect(b.world.closes).toEqual([URL_A])
-    expect(b.launches[0]?.proc.signals).toEqual([])
+    expect([b.world.closes, b.launches[0]?.proc.signals]).toEqual([[URL_A], []])
     b.clock.advance(120_000)
     await b.settle()
-    expect(b.launches).toHaveLength(1)
-    expect(b.keeper.reachable).toBe(false)
+    expect([b.launches.length, b.keeper.reachable]).toEqual([1, false])
     await b.done()
   })
 })

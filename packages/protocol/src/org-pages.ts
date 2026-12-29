@@ -75,7 +75,26 @@ export type PageRefT = z.infer<typeof PageRef>
 
 // ---- public links and company shares ------------------------------------------------------------------
 
+export const PAGE_PASSWORD_FEATURE = 'page_password/1'
 export const PAGE_LINKS_FEATURE = 'page_links/1'
+
+export function pagePasswordForm(error?: 'limit' | 'wrong' | 'empty') {
+  const message =
+    error &&
+    {
+      limit: 'Too many tries. Try again in 15 minutes.',
+      wrong: 'That password didn’t work. Try again.',
+      empty: 'Enter a password.',
+    }[error]
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protected page</title><style>
+body{font:1rem/1.5 system-ui;margin:0 auto;padding:16vh 1.5rem;max-width:22rem;background:white;color:#202323}
+input,button{box-sizing:border-box;font:inherit;width:100%;padding:.7rem;border:1px solid #999;border-radius:.5rem;margin-top:1rem}
+button{background:#203f38;color:white;border:none;cursor:pointer}p{color:#983322}
+</style><form method="post"><label>This page is protected. Enter the password you were given.
+<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+${message ? `<p role="alert">${message}</p>` : ''}<button>Open</button></form></html>`
+}
 
 // Link details travel only on the owner's link routes. Older readers keep their strict PageInfo shape.
 export const PageLink = z.strictObject({
@@ -86,6 +105,7 @@ export const PageLink = z.strictObject({
   shared_at: IsoTs,
   expires_at: IsoTs.nullable(),
   url: z.string().url(),
+  protected: z.literal(true).optional(),
 })
 export type PageLinkT = z.infer<typeof PageLink>
 export const PageShareScope = z.enum(['people', 'org', 'link'])
@@ -150,6 +170,15 @@ export const PageOwnerAction = z.union([
     page_id: z.union([PageId, MediaId]),
     thread_id: ThreadId,
     version: PageHash,
+    password: z
+      .string()
+      .max(256)
+      .regex(/^[^\r\n]*\S[^\r\n]*$/)
+      .optional(),
+    edit_link: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     expires_at: IsoTs.nullable().optional(),
   }),
   z.strictObject({

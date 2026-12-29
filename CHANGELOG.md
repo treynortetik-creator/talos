@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.87
+
+- **A password for a shared page.** Under "Share link", switch on "Ask for a password", type one or let Talos make three easy words. You can change it or take it off later.
+- **Point at something** takes a linked picture whole, and headlines keep their words.
+- Talos's browser opens again by itself after an update, and says so while it restarts.
+
 ## 0.1.86
 
 - **Point at something** no longer disturbs the page while it takes the picture, so parts of YouTube, GitHub and other lively pages arrive every time.

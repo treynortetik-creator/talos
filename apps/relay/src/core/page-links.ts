@@ -14,8 +14,10 @@ import {
 } from '@talos-app/protocol'
 import type { Context } from 'hono'
 import type { AppEnv, RelayServices } from '../services.ts'
+import { readBodyWithDeadline } from './body-guard.ts'
 import { openJson, sealJson } from './crypto.ts'
 import { APP_PERMISSIONS_POLICY } from './index.ts'
+import { hashPassword, lookup, unlock } from './page-password.ts'
 import { type Caps, type Deps, pageRow, publishPage, readVersion } from './pages-store.ts'
 import { findRuntime, runtimeOf } from './runtime.ts'
 
@@ -25,6 +27,7 @@ type Row = {
   source_media: string | null
   title: string
   hash: string
+  password_hash: Buffer | null
   sealed_token: Buffer
   shared_at: number
   expires_at: number | null
@@ -39,6 +42,7 @@ export const pageCaps = (s: RelayServices): Caps => ({
 function details(s: RelayServices, r: Row): PageLinkT {
   const token = openJson<string>(s.crypto, r.sealed_token, `page-link:${r.page_id}`)
   return {
+    ...(r.password_hash && { protected: true as const }),
     page_id: r.page_id,
     media_id: r.source_media,
     title: r.title,
@@ -63,9 +67,23 @@ export function listLinks(c: Context<AppEnv>) {
   )
 }
 
-export function makeLink(c: Context<AppEnv>, d: Deps, a: LinkAction, now: number, expires: number | null) {
+export async function makeLink(c: Context<AppEnv>, d: Deps, a: LinkAction, now: number, expires: number | null) {
   const s = c.get('services')
-  if (!s.env.PUBLIC_PAGE_LINKS || findRuntime(s)?.store.deleted.has(a.thread_id)) return c.notFound()
+  if (!s.env.PUBLIC_PAGE_LINKS) return c.notFound()
+  const password_hash = a.password ? await hashPassword(a.password) : null
+  if (findRuntime(s)?.store.deleted.has(a.thread_id)) return c.notFound()
+  if (a.edit_link) {
+    const row = d.db
+      .prepare(`select l.*, p.source_media from core_page_links l join core_pages p using(page_id)
+      where page_id = ? and p.thread_id = ? and l.hash = ? and (expires_at is null or expires_at > ?)`)
+      .get(a.page_id, a.thread_id, a.version, d.clock.now()) as Row | undefined
+    if (!row || sha256Hex(details(s, row).url) !== a.edit_link) return c.json({ error: 'changed' }, 409)
+    const token = openJson<string>(s.crypto, row.sealed_token, `page-link:${row.page_id}`)
+    d.db
+      .prepare("update core_page_links set password_hash = ?, token_hash = ?, tries = '[]' where page_id = ?")
+      .run(password_hash, lookup(token, !!password_hash), row.page_id)
+    return c.json(details(s, { ...row, password_hash }), 200, { 'Cache-Control': 'no-store' })
+  }
   let id = a.page_id
   if (MediaId.safeParse(id).success) {
     const rt = runtimeOf(s)
@@ -100,12 +118,16 @@ export function makeLink(c: Context<AppEnv>, d: Deps, a: LinkAction, now: number
   const token = randomBytes(32).toString('base64url')
   const sealed = sealJson(s.crypto, token, `page-link:${id}`)
   d.db
-    .prepare(`insert or replace into core_page_links (page_id, hash, title, token_hash, sealed_token, shared_at, expires_at)
-     values (?,?,?,?,?,?,?)`)
-    .run(id, a.version, p.title, sha256Hex(token), sealed, now, expires)
-  return c.json(details(s, { ...p, hash: a.version, sealed_token: sealed, shared_at: now, expires_at: expires }), 200, {
-    'Cache-Control': 'no-store',
-  })
+    .prepare(`insert or replace into core_page_links (page_id, hash, title, token_hash, sealed_token, shared_at, expires_at, password_hash)
+     values (?,?,?,?,?,?,?,?)`)
+    .run(id, a.version, p.title, lookup(token, !!password_hash), sealed, now, expires, password_hash)
+  return c.json(
+    details(s, { ...p, password_hash, hash: a.version, sealed_token: sealed, shared_at: now, expires_at: expires }),
+    200,
+    {
+      'Cache-Control': 'no-store',
+    },
+  )
 }
 
 const head = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -144,7 +166,7 @@ function pageTitle(html: string): string {
   return ''
 }
 
-export function sharedPage(c: Context<AppEnv>, d: Deps) {
+export async function sharedPage(c: Context<AppEnv>, d: Deps) {
   c.header('X-Robots-Tag', 'noindex, nofollow')
   c.header('Referrer-Policy', 'no-referrer')
   c.header('Cache-Control', 'no-store')
@@ -155,12 +177,23 @@ export function sharedPage(c: Context<AppEnv>, d: Deps) {
   if (!c.get('services').env.PUBLIC_PAGE_LINKS) return missing()
   const token = /^\/s\/([\w-]{43})$/.exec(c.req.path)?.[1]
   if (!token) return missing()
+  let password: string | undefined
+  if (c.req.method === 'POST') {
+    const read = await readBodyWithDeadline(c, 4096)
+    if (!read.ok) return missing()
+    password = new URLSearchParams(new TextDecoder().decode(read.body)).get('password') ?? ''
+  }
   const r = d.db
-    .prepare(
-      'select page_id, hash from core_page_links where token_hash = ? and (expires_at is null or expires_at > ?)',
-    )
-    .get(sha256Hex(token), d.clock.now()) as { page_id: string; hash: string } | undefined
-  const bytes = r && readVersion(d, r.page_id, r.hash)
+    .prepare('select * from core_page_links where token_hash in (?, ?) and (expires_at is null or expires_at > ?)')
+    .get(lookup(token, false), lookup(token, true), d.clock.now()) as
+    | (Row & { token_hash: string; tries: string })
+    | undefined
+  if (!r) return missing()
+  if (r.password_hash) {
+    const answer = await unlock(c, d, { ...r, password_hash: r.password_hash }, password)
+    if (answer) return answer
+  } else if (password !== undefined) return missing()
+  const bytes = readVersion(d, r.page_id, r.hash)
   if (!bytes) return missing()
   // Keep untrusted scripts out of the top window. The parent's default-src blocks frame navigation off the page.
   const html = new TextDecoder().decode(injectFrameLinkScript(bytes))

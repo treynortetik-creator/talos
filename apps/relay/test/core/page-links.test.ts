@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fromSpecCsp, generateBridgeKey, PAGE_CSP, PageLink, signBridgeHttp } from '@talos-app/protocol'
+import { fromSpecCsp, generateBridgeKey, PAGE_CSP, PageLink, sha256Hex, signBridgeHttp } from '@talos-app/protocol'
 import { expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
@@ -35,19 +35,19 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   const caps = { maxBytes: 10000, maxPages: 10 }
   const p = publishPage(deps, { thread_id, title: 'Private title' }, bytes, caps)
   if (p.kind !== 'ok') throw Error(p.kind)
-  const id = p.page_id
+  const { page_id: id, version } = p
   const path = `/api/pages/${id}/share`
-  const fields = { scope: 'link', thread_id, version: p.version }
+  const fields = { scope: 'link', thread_id, version }
   const body = JSON.stringify(fields)
   const method = 'POST'
   const authorization = await signBridgeHttp({ ...key, method, pathWithQuery: path, body })
   expect((await app.request(path, { method, headers, body })).status).toBe(400)
   expect((await app.request(path, { method, headers: { authorization }, body })).status).toBe(401)
-  const post = async (page: string, verb = 'share') =>
+  const post = async (page: string, verb = 'share', data = fields) =>
     app.request(`/api/pages/${page}/${verb}`, {
       method,
       headers,
-      body: JSON.stringify(await action(s, dev, page, `page.${verb}`, verb === 'share' ? fields : { scope: 'link' })),
+      body: JSON.stringify(await action(s, dev, page, `page.${verb}`, verb === 'share' ? data : { scope: 'link' })),
     })
   const media = { bytes, claimedMime: 'text/html', name: 'test.html', origin: 'bridge' as const }
   const pinned = rt.media.save({ ...media, appCsp: fromSpecCsp({}).csp })
@@ -68,6 +68,22 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   expect(html).toContain('<title>First &amp; &lt;test&gt;</title><iframe')
   expect(html).toContain('scrollIntoView()')
   expect(html).not.toMatch(/Later|Private title|private_thread|pg_|dev_/)
+  const edit = (password?: string) => ({ ...fields, edit_link: sha256Hex(link.url), ...(password && { password }) })
+  expect(await (await post(id, 'share', edit('test words'))).json()).toEqual({ ...link, protected: true })
+  expect(await (await app.request(link.url)).text()).not.toContain('<iframe')
+  const unlock = (password: string) => app.request(link.url, { method, body: new URLSearchParams({ password }) })
+  const opened = await unlock('test words')
+  expect(opened.headers.get('set-cookie')).toContain(`Path=${new URL(link.url).pathname}`)
+  const cookie = opened.headers.get('set-cookie')?.split(';')[0] ?? ''
+  const visit = async () => (await app.request(link.url, { headers: { cookie } })).text()
+  expect(await visit()).toBe(html)
+  expect((await post(id, 'share', edit('other words'))).status).toBe(200)
+  expect(await visit()).toContain('Enter the password')
+  for (let i = 0; i < 9; i++) expect((await unlock('wrong')).status).toBe(401)
+  expect(await (await unlock('wrong')).text()).toContain('Too many tries. Try again in 15 minutes.')
+  expect((await unlock('other words')).status).toBe(429)
+  expect(await (await post(id, 'share', edit())).json()).toEqual(link)
+  expect(await (await app.request(link.url)).text()).toBe(html)
   const missing = async (url: string) => {
     const r = await app.request(url)
     return [r.status, await r.text()]

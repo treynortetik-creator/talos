@@ -33,6 +33,7 @@ const START_MS = 20_000
 const ASK_AGAIN_MS = 250
 const CHECK_MS = 5000
 const CLOSE_MS = 5000
+const RESTART_CLOSE_MS = 30_000
 
 export type ChromeProcess = {
   pid: number | undefined
@@ -62,6 +63,7 @@ export type ChromeKeeperDeps = {
   /** The processes listening on a TCP port. */
   listenerPids?(port: number): Promise<number[]>
   closeBrowser?(wsUrl: string): Promise<void>
+  killBrowser?(pid: number): void
   connect?(wsUrl: string): Promise<Pick<Cdp, 'send' | 'close'>>
 }
 
@@ -192,6 +194,7 @@ export class ChromeKeeper {
   private why: string | null = null
   private missing = false
   private restore = false
+  private closing: { pid: number; cmd: string; deadline: number } | null = null
   private warnedPermissions = false
   private listeners: Array<() => void> = []
   private exited: Promise<void> = Promise.resolve()
@@ -237,6 +240,7 @@ export class ChromeKeeper {
   async stop(): Promise<void> {
     const keep = this.d.port !== 0 && this.running !== null
     this.stopped = true
+    this.closing = null
     this.clear()
     if (!keep) return this.endChild()
     // let go of: it is nobody's child to signal from here on
@@ -247,6 +251,7 @@ export class ChromeKeeper {
   /** The browser is no longer wanted: ends the one this keeper started or took over, or one an earlier bridge left running. */
   async close(): Promise<void> {
     this.stopped = true
+    this.closing = null
     this.clear()
     if (this.child) return this.endChild()
     const url = this.running?.url ?? (await this.leftover())
@@ -329,7 +334,8 @@ export class ChromeKeeper {
       return null
     }
     const m = /^(.*)-(\d+)$/.exec(target)
-    return m ? { host: m[1] as string, pid: Number(m[2]) } : null
+    const pid = Number(m?.[2])
+    return m && pid > 1 && pid <= 0x7fffffff ? { host: m[1] as string, pid } : null
   }
 
   private async look(): Promise<void> {
@@ -338,6 +344,7 @@ export class ChromeKeeper {
       const held = this.lock()
       if (held) {
         if (held.host !== (this.d.hostname ?? osHostname)()) {
+          this.closing = null
           this.fail(`A Chrome on ${held.host} is using the Talos browser profile. Quit it there first.`)
           return void this.retry()
         }
@@ -355,6 +362,7 @@ export class ChromeKeeper {
           }
         }
       }
+      this.closing = null
       this.launch()
     } catch (e) {
       this.fail(`Chrome could not be started (${(e as NodeJS.ErrnoException).code ?? 'error'}).`)
@@ -399,12 +407,41 @@ export class ChromeKeeper {
   }
 
   private async takeOver(pid: number, cmd: string): Promise<boolean> {
+    const closing = this.closing
+    if (closing && closing.pid === pid && closing.cmd === cmd) {
+      const left = closing.deadline - this.d.clock.now()
+      if (left > 0) {
+        this.later(() => void this.look(), Math.min(left, CHECK_MS))
+        return true
+      }
+      // The same command still names the port and profile. A closing browser may no longer answer HTTP.
+      // One that hangs while quitting may have left the port already: nobody listens, or it does, but never anybody else.
+      const listeners = await (this.d.listenerPids ?? listenersOn)(this.d.port)
+      const now = await (this.d.pidCommand ?? commandOf)(pid)
+      const held = this.lock()
+      if (this.stopped || this.closing !== closing) return true
+      if (
+        held?.pid === pid &&
+        held.host === (this.d.hostname ?? osHostname)() &&
+        listeners.every((p) => p === pid) &&
+        now === cmd
+      ) {
+        this.closing = null
+        if (this.d.killBrowser) this.d.killBrowser(pid)
+        else process.kill(pid, 'SIGKILL')
+      }
+      this.retry()
+      return true
+    }
+    this.closing = null
     const url = await this.ours(pid, cmd)
     if (this.stopped || !url) return false
     if (!` ${cmd} `.includes(' --deny-permission-prompts ')) {
-      await (this.d.closeBrowser ?? askToClose)(url)
+      this.why = 'Talos is restarting its browser.'
+      this.closing = { pid, cmd, deadline: this.d.clock.now() + RESTART_CLOSE_MS }
       this.restore = true
-      this.retry() // Check the profile lock again before launching.
+      void (this.d.closeBrowser ?? askToClose)(url).catch(() => {})
+      this.later(() => void this.look(), 1000)
       return true
     }
     const permissions = await this.grantPermissions(url)

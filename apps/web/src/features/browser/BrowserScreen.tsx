@@ -43,6 +43,8 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const client = useTalosClient()
   const unavailable = useBrowserUnavailable()
   const connection = useTalos((s) => s.connection)
+  const online = useTalos((s) => s.presence.bridge_online)
+  const superseded = useTalos((s) => s.presence.superseded)
   // a click's `mods` go only when the relay AND the Mac list them: both parse strictly, and an older one refuses the click
   const clickMods = useTalos(
     (s) =>
@@ -57,7 +59,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const rootRef = useRef<HTMLDivElement>(null)
   const phoneInput = useRef<HTMLInputElement>(null)
   const autoOpened = useRef(false)
-  /** The connection dropped while the view was still opening: it never showed anything, so it opens again on reconnect. */
+  /** One fresh open after the Mac went away or the connection dropped before the first picture. */
   const retry = useRef(false)
   const phase = useRef(view.phase)
   phase.current = view.phase
@@ -69,7 +71,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   }, [])
   /** The page may ask by itself for a browser that was not running: only while somebody can see it and the Mac can be reached. */
   const mayAsk = useRef(false)
-  mayAsk.current = connection === 'online' && unavailable === null
+  mayAsk.current = connection === 'online' && unavailable === null && !superseded
   const session = useMemo(
     () =>
       new BrowserSession({
@@ -94,6 +96,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const open = useCallback(
     (install = false) => {
       if (unavailable) return
+      retry.current = false
       const { maxW, maxH } = boxNow()
       setInput({ waiting: 0, notSent: 0 })
       setKeyboard(false)
@@ -102,17 +105,24 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     [session, unavailable, boxNow],
   )
 
-  // The panel opens the view once, when it is first shown, the connection is up and the Mac can show it (and again when the
-  // connection dropped before the first picture). After Close or an end, opening again is a tap, except when the Mac's browser was
-  // not running: the session asks for that one again by itself.
+  // A shutdown can end the view before the Mac goes offline. A direct replacement never goes offline.
+  const resumeOnReturn = view.phase === 'ended' && view.resumeOnReturn
   useEffect(() => {
+    if (superseded || view.phase === 'idle') retry.current = false
+    else if (!online && resumeOnReturn) retry.current = true
     if (connection !== 'online' || unavailable) return
-    const again = retry.current && view.phase === 'ended'
-    if (!again && (autoOpened.current || view.phase !== 'idle')) return
-    autoOpened.current = true
-    retry.current = false
-    open()
-  }, [connection, unavailable, view.phase, open])
+    if (!autoOpened.current && view.phase === 'idle') {
+      autoOpened.current = true
+      return open()
+    }
+    if (view.phase !== 'ended' || !retry.current) return
+    const resume = () => {
+      if (document.visibilityState === 'visible' && mayAsk.current && retry.current) open()
+    }
+    resume()
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [view.phase, resumeOnReturn, online, superseded, open, connection, unavailable])
 
   const live = view.phase === 'watching' || view.phase === 'opening'
   // a view that opens by itself later does not bring the phone's keyboard up with it

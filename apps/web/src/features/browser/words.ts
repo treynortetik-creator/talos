@@ -56,6 +56,7 @@ export const BROWSER_WORDS = {
 export function closedWords(why: BrowserClosedWhy | string, reason?: string, installableMb?: number): string {
   // the Mac can install it: the fixed words, or the Mac's own when an install just failed (its words say why and what to do)
   if (installableMb) return reason?.startsWith("Couldn't install the browser") ? reason : BROWSER_WORDS.notInstalled
+  if (reason === 'Talos is restarting its browser.') return reason
   if (reason) return `${BROWSER_WORDS.notRunning.slice(0, -1)}: ${reason}`
   switch (why) {
     case 'lag':

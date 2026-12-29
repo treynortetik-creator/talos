@@ -1,4 +1,12 @@
-import { type AttachmentRefT, newUlid, PAGE_LINKS_FEATURE, PageLink, type PageLinkT } from '@talos-app/protocol'
+import {
+  type AttachmentRefT,
+  newUlid,
+  PAGE_LINKS_FEATURE,
+  PAGE_PASSWORD_FEATURE,
+  PageLink,
+  type PageLinkT,
+  sha256Hex,
+} from '@talos-app/protocol'
 import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
 import { type TalosClient, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -47,15 +55,22 @@ function linkStore(client: TalosClient) {
       ...fields,
     })
 
-  async function make(t: LinkTarget, days: number) {
+  async function make(t: LinkTarget, days: number, password?: string, edit?: PageLinkT) {
+    const id = edit?.page_id ?? t.id
+    const version = edit?.version ?? t.version
     const time = now(client)
     const expires_at = days ? new Date(time + days * 86_400_000).toISOString() : null
     const send = async () =>
       PageLink.parse(
         await http.json(
           'POST',
-          `/api/pages/${t.id}/share`,
-          await sign('page.share', t.id, { thread_id: t.thread, version: t.version, expires_at }),
+          `/api/pages/${id}/share`,
+          await sign('page.share', id, {
+            thread_id: t.thread,
+            version,
+            ...(password && { password }),
+            ...(edit ? { edit_link: sha256Hex(edit.url) } : { expires_at }),
+          }),
         ),
       )
     let link: PageLinkT
@@ -68,12 +83,14 @@ function linkStore(client: TalosClient) {
         shared_at: new Date(time).toISOString(),
         expires_at,
         url: `https://example.org/s/${newUlid()}`,
+        ...edit,
+        protected: password ? true : undefined,
       }
     else {
       try {
         link = await send()
       } catch (e) {
-        if (!(e instanceof HttpError && e.status === 410 && t.attachment)) throw e
+        if (edit || !(e instanceof HttpError && e.status === 410 && t.attachment)) throw e
         await restoreForSharing(client, t.attachment)
         link = await send()
       }
@@ -117,6 +134,7 @@ function linkStore(client: TalosClient) {
 const stores = new WeakMap<TalosClient, ReturnType<typeof linkStore>>()
 export function usePageLinks() {
   const client = useTalosClient()
+  const passwords = useTalos((s) => s.relayFeatures?.includes(PAGE_PASSWORD_FEATURE))
   const enabled = useTalos((s) => s.relayFeatures?.includes(PAGE_LINKS_FEATURE))
   let actions = stores.get(client)
   if (!actions) {
@@ -130,6 +148,7 @@ export function usePageLinks() {
     ...state,
     ...actions,
     enabled,
+    passwords,
     find: (id: string) => (enabled ? state.links?.find((l) => l.page_id === id || l.media_id === id) : undefined),
   }
 }

@@ -30,7 +30,6 @@ afterEach(async () => {
 })
 const THREAD = 'trip'
 const html = (n: number | string) => `<!doctype html><title>t</title><p>version ${n}</p>`
-// what the relay serves: the link script right after a leading doctype
 const withScript = (h: string) => new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(h)))
 async function world(opts: Parameters<typeof startTestRelay>[0] = {}) {
   const r = await startTestRelay(opts)
@@ -69,11 +68,20 @@ async function act(
     body: JSON.stringify(frame),
   })
 }
+function expectPrivateHeaders(res: Response) {
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+  expect(res.headers.get('cache-control')).toBe('private, no-store')
+}
+async function firstPage(title?: string, clock?: ReturnType<typeof fakeClock>) {
+  const { r, dev } = await world(clock ? { clock } : {})
+  const { page_id } = (await (await publish(r, html(1), title ? { title } : {})).json()) as { page_id: string }
+  return { r, dev, page_id }
+}
 const pageRows = (r: TestRelay) =>
   (r.relay.services.db.prepare('select count(*) n from core_pages').get() as { n: number }).n
 const versionRows = (r: TestRelay, id: string) =>
   r.relay.services.db.prepare('select hash from core_page_versions where page_id = ?').all(id)
-
 describe('publishing (the bridge, signed)', () => {
   it('a signed publish makes a page (201): pg_ id, its version, the owner link; stored encrypted', async () => {
     const { r } = await world()
@@ -101,8 +109,7 @@ describe('publishing (the bridge, signed)', () => {
     expect(pageRows(r)).toBe(0)
   })
   it('a page_id this thread did not publish, or that does not exist, is not_found (404), identical either way', async () => {
-    const { r } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, page_id } = await firstPage()
     const other = await publish(r, html(2), { page_id, thread_id: 'work' })
     const missing = await publish(r, html(2), { page_id: `pg_${newUlid()}` })
     expect(other.status).toBe(404)
@@ -111,11 +118,9 @@ describe('publishing (the bridge, signed)', () => {
     expect(versionRows(r, page_id)).toHaveLength(1)
   })
 })
-
 describe('the download (the owner’s session, the current version, inert)', () => {
   it('is the page bytes as an attachment under the locked policy, with no injected script', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1), { title: 'Rota é "x"/y' })).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage('Rota é "x"/y')
     await publish(r, html(2), { page_id, title: 'Rota é "x"/y' })
     const res = await get(r, `/p/${page_id}/download`, owner(dev))
     expect(res.status).toBe(200)
@@ -127,17 +132,13 @@ describe('the download (the owner’s session, the current version, inert)', () 
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
     expect(res.headers.get('content-security-policy')).toBe(LOCKED_PAGE_CSP)
     expect(res.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'")
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+    expectPrivateHeaders(res)
     expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
-    expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 })
-
 describe('the frame (the owner’s devices only in phase 1)', () => {
   it('serves the current version under exactly the page policy, private and never cached', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     await publish(r, html(2), { page_id })
     const res = await get(r, `/p/${page_id}/frame`, owner(dev))
     expect(res.status).toBe(200)
@@ -145,28 +146,22 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
     // word for word, so the test does not follow a loosened constant: opaque origin, script only, no network
     expect(res.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts; default-src 'none';/)
-    expect(res.headers.get('content-security-policy')).not.toMatch(
-      /connect-src|allow-same-origin|allow-forms|allow-popups|allow-top-navigation/,
-    )
-    expect(res.headers.get('cache-control')).toBe('private, no-store')
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+    const forbidden = /connect-src|allow-same-origin|allow-forms|allow-popups|allow-top-navigation/
+    expect(res.headers.get('content-security-policy')).not.toMatch(forbidden)
+    expectPrivateHeaders(res)
     expect(await res.text()).toBe(withScript(html(2)))
-    // a kept older version, by its hash
     const old = await get(r, `/p/${page_id}/frame?v=${sha(html(1))}`, owner(dev))
     expect(old.status).toBe(200)
     expect(old.headers.get('content-security-policy')).toBe(PAGE_CSP)
     expect(await old.text()).toBe(withScript(html(1)))
   })
   it('anyone without the owner’s session gets 401; the link and the frame alike', async () => {
-    const { r } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, page_id } = await firstPage()
     expect((await get(r, `/p/${page_id}/frame`)).status).toBe(401)
     expect((await get(r, `/p/${page_id}`)).status).toBe(401)
   })
   it('missing, malformed, a hash it does not keep: identical 404s', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     const frame = `/p/${page_id}/frame`
     const answers = await Promise.all(
       [`/p/pg_${newUlid()}/frame`, '/p/nope/frame', `${frame}?v=${'0'.repeat(64)}`, `${frame}?v=x`].map(async (p) => {
@@ -178,8 +173,7 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(answers[0]?.[0]).toBe(404)
   })
   it('the link is a small wrapper under the app policy that frames the page (its frame-src stops self-navigation)', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1), { title: 'Rota <&> "x"' })).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage('Rota <&> "x"')
     const res = await get(r, `/p/${page_id}`, owner(dev))
     expect(res.status).toBe(200)
     const csp = res.headers.get('content-security-policy') ?? ''
@@ -187,9 +181,8 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(csp).toContain("frame-ancestors 'none'")
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     const body = await res.text()
-    expect(body).toContain(
-      `<iframe src="/p/${page_id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer"`,
-    )
+    const frame = `<iframe src="/p/${page_id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer"`
+    expect(body).toContain(frame)
     expect(body).toContain('sandbox="allow-scripts"') // literally: never allow-same-origin
     expect(body).not.toContain('allow-same-origin')
     expect(body).toContain('<title>Rota &lt;&amp;&gt; &quot;x&quot;</title>')
@@ -201,17 +194,14 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(body).not.toContain('version 1') // the page's bytes are never in the wrapper
   })
   it('the frame is never served as a top-level page (Sec-Fetch-Dest: document), only inside a frame', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     expect((await get(r, `/p/${page_id}/frame`, { ...owner(dev), 'Sec-Fetch-Dest': 'document' })).status).toBe(404)
     expect((await get(r, `/p/${page_id}/frame`, { ...owner(dev), 'Sec-Fetch-Dest': 'iframe' })).status).toBe(200)
   })
 })
-
 describe('the owner’s list and changes (device-signed)', () => {
   it('share: stored, 30 days by default; again with a later end extends it; null is until unshared; unshare ends it', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     const now = r.relay.services.clock.now()
     const share = async (fields: Record<string, unknown>) =>
       (await (await act(r, dev, page_id, 'page.share', fields)).json()) as PageInfoT
@@ -227,8 +217,7 @@ describe('the owner’s list and changes (device-signed)', () => {
     expect(off.share).toBeNull()
   })
   it('a change signed by another key (401), for another device (403), replayed (409) or for another page (400) does nothing', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     const stranger = await createDeviceKey()
     expect((await act(r, dev, page_id, 'page.unshare', {}, stranger)).status).toBe(401)
     const wrong = await action(r.relay.services, stranger, page_id, 'page.unshare')
@@ -239,14 +228,12 @@ describe('the owner’s list and changes (device-signed)', () => {
     const send = () => post(`/api/pages/${page_id}/share`, frame)
     expect((await send()).status).toBe(200)
     expect((await send()).status).toBe(409)
-    // a frame for one page posted at another page's path
     const { page_id: other } = (await (await publish(r, html(2))).json()) as { page_id: string }
     const mismatch = await action(r.relay.services, dev, page_id, 'page.unshare')
     expect((await post(`/api/pages/${other}/unshare`, mismatch)).status).toBe(400)
   })
   it('current restores a kept version; delete removes the page, its versions and its files', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage()
     await publish(r, html(2), { page_id })
     const back = (await (await act(r, dev, page_id, 'page.current', { hash: sha(html(1)) })).json()) as PageInfoT
     expect(back.current).toBe(sha(html(1)))
@@ -259,12 +246,10 @@ describe('the owner’s list and changes (device-signed)', () => {
     expect((await get(r, `/p/${page_id}/frame`, owner(dev))).status).toBe(404)
   })
 })
-
 describe('the sweeper', () => {
   it('ends a share past its end and keeps the page; an orphan file (no row) goes', async () => {
     const clock = fakeClock('2026-11-11T12:00:00.000Z')
-    const { r, dev } = await world({ clock })
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const { r, dev, page_id } = await firstPage(undefined, clock)
     await act(r, dev, page_id, 'page.share', { scope: 'org', emails: [] })
     const deps = { db: r.relay.services.db, clock, dataDir: r.dir }
     clock.set(clock.now() + 29 * 86_400_000)
@@ -283,7 +268,6 @@ describe('the sweeper', () => {
     expect(page.versions).toHaveLength(1)
   })
 })
-
 describe('a full page store', () => {
   it('507 pages_full past the relay-wide bytes cap and past the page count, with its own message', async () => {
     const { r } = await world({ env: { PAGES_MAX_MB: '1', PAGES_MAX: '2' } })

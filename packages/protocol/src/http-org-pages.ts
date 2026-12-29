@@ -12,6 +12,14 @@ export const orgPageRouteDefs = {
     res: PageLink.array(),
     note: 'Active links, for the owner only.',
   },
+  openSharedPage: {
+    id: 'openSharedPage',
+    method: 'POST',
+    path: '/s/:token',
+    auth: 'none',
+    owner: 'ORG-PAGES',
+    note: 'A correct password sets a cookie for this link and returns to the page.',
+  },
   sharedPage: {
     id: 'sharedPage',
     method: 'GET',

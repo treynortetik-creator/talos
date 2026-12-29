@@ -14,6 +14,7 @@ import {
   NEEDS_YOU_FEATURE,
   newUlid,
   PAGE_LINKS_FEATURE,
+  PAGE_PASSWORD_FEATURE,
   type PresenceT,
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
@@ -88,7 +89,7 @@ export const readyFrames = {
     pingMs: number = LEGACY_PING_MS, // the bridge's ready, and any caller that names none: the slow rate
   ): Record<string, unknown> {
     const features = uncappedReadyFeatures()
-    if (forApp && this.d.env.PUBLIC_PAGE_LINKS) features.push(PAGE_LINKS_FEATURE)
+    if (forApp && this.d.env.PUBLIC_PAGE_LINKS) features.push(PAGE_PASSWORD_FEATURE, PAGE_LINKS_FEATURE)
     const base = mkFrame(this.d.clock, 'ready', {
       session_id: `sess_${newUlid().slice(-12)}`,
       policy: { max_frame_bytes: MAX_FRAME_BYTES, ping_ms: pingMs },
